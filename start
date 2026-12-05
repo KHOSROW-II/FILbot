@@ -67,7 +67,7 @@ else
 fi
 
 if [[ "$AUTO_AUTH" =~ [^0-9] ]] || (( AUTO_AUTH < 0 || AUTO_AUTH > 10 )); then
-  echo "Invalid --auto-auth count: $AUTO_AUTH (use 1–5; omit the value for 2)." >&2; exit 2
+  echo "Invalid --auto-auth count: $AUTO_AUTH (use 1–10; omit the value for 2)." >&2; exit 2
 fi
 
 if [[ "$PORT" =~ [^0-9] ]] || (( PORT < 1 || PORT > 65535 )); then
