@@ -88,6 +88,18 @@ test('challenge detection pauses auth and clears in-flight command', () => {
   assert.equal(markCommandSent(account, session, 'register', 'secret'), null);
 });
 
+
+test('only a configured trusted transfer marker can confirm registration', () => {
+  const account = { accountStatus: 'registration_pending', password: 'secret' };
+  const session = createSession();
+  const profile = createServerProfile('host', 25565);
+  profile.trustedRules.transferMarkers = ['registration complete; transfer approved'];
+  const evidence = classifyMessage('Registration complete; transfer approved', profile);
+  applyMessageEvidence(account, session, evidence, { autoAuth: true });
+  assert.equal(account.accountStatus, 'registered');
+  assert.equal(session.status, 'auth_required');
+});
+
 test('ordinary use of verify does not trigger AntiBot pause', () => {
   assert.equal(classifyMessage('Verify your email address in settings').type, 'unclassified');
 });
