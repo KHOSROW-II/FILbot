@@ -112,6 +112,6 @@ This summary is intended to distinguish rejection before world initialization fr
 
 ## Disconnect-reason diagnostics
 
-For inbound protocol packets named `disconnect` or `kick_disconnect`, and for Mineflayer's `kicked` lifecycle event, the JSONL trace now includes a `disconnectReason` object. It extracts readable Minecraft text components (including nested `extra` and `with` components and JSON-encoded components), records the text length, and caps retained text at 2,000 characters. The component structure is also summarized with the existing redaction rules.
+For inbound protocol packets named `disconnect` or `kick_disconnect`, and for Mineflayer's `kicked` lifecycle event, the JSONL trace now includes a `disconnectReason` object. It extracts readable Minecraft text components (including nested `extra` and `with` components, JSON-encoded components, and typed NBT `compound`/`list`/`string` wrappers emitted by minecraft-protocol), records the text length, and caps retained text at 2,000 characters. The component structure is also summarized with the existing redaction rules.
 
 This makes server-provided rejection messages visible for diagnosis, including disconnects during Login before the client reaches Configuration or Play. The trace still does not store passwords, access tokens, signatures, cookies, or binary packet bodies. Treat server-provided reason text as potentially sensitive: it is written to the local session log, whose directory and file permissions are restricted by the logger.
