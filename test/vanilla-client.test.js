@@ -150,3 +150,19 @@ test('treats Mineflayer internal physics as pending until inject_allowed', () =>
 
   monitor.destroy();
 });
+
+
+test('streams every packet name and physics samples to the diagnostic sink without payloads', () => {
+  const bot = createFakeBot();
+  const events = [];
+  const monitor = attach(bot, { onEvent: event => events.push(event) });
+  bot._client.emit('packet', { secret: 'private' }, { name: 'unlisted_server_packet', state: 'play' });
+  bot._client.write('unlisted_client_packet', { password: 'private' });
+  bot.emit('physicsTick');
+
+  assert.equal(events.some(event => event.kind === 'inbound' && event.name === 'unlisted_server_packet'), true);
+  assert.equal(events.some(event => event.kind === 'outbound' && event.name === 'unlisted_client_packet'), true);
+  assert.equal(events.some(event => event.kind === 'physics' && event.name === 'sample'), true);
+  assert.equal(JSON.stringify(events).includes('private'), false);
+  monitor.destroy();
+});
