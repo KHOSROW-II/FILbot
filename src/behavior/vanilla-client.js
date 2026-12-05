@@ -46,6 +46,49 @@ function summarizePacketValue(value, depth = 0, fieldName = '') {
   return { type: typeof value };
 }
 
+function extractComponentText(value, depth = 0) {
+  if (depth > 8 || value === null || value === undefined) return '';
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+        (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object') return extractComponentText(parsed, depth + 1);
+      } catch (_) {}
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(item => extractComponentText(item, depth + 1)).filter(Boolean).join('');
+  }
+  if (typeof value !== 'object') return '';
+  const parts = [];
+  if (typeof value.text === 'string') parts.push(value.text);
+  if (typeof value.translate === 'string') parts.push('[' + value.translate + ']');
+  if (Array.isArray(value.with)) {
+    const withText = extractComponentText(value.with, depth + 1);
+    if (withText) parts.push(withText);
+  }
+  if (Array.isArray(value.extra)) {
+    const extraText = extractComponentText(value.extra, depth + 1);
+    if (extraText) parts.push(extraText);
+  }
+  return parts.join('');
+}
+
+function summarizeDisconnectReason(reason) {
+  const extracted = extractComponentText(reason).replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]/g, '');
+  const maxLength = 2000;
+  return {
+    format: Array.isArray(reason) ? 'array' : (reason === null ? 'null' : typeof reason),
+    text: extracted.slice(0, maxLength),
+    truncated: extracted.length > maxLength,
+    textLength: extracted.length,
+    structure: summarizePacketValue(reason)
+  };
+}
+
 function summarizePacket(name, params) {
   const shape = summarizePacketValue(params);
   return {
@@ -134,7 +177,12 @@ class VanillaClientRuntime {
       }
     }
     // Record every packet name, not just a hand-picked subset. Never store raw params/payloads.
-    this._record(direction, name, effectiveState, summarizePacket(name, params));
+    const packetDetail = summarizePacket(name, params);
+    if (direction === 'inbound' && (name === 'disconnect' || name === 'kick_disconnect') &&
+        params && Object.prototype.hasOwnProperty.call(params, 'reason')) {
+      packetDetail.disconnectReason = summarizeDisconnectReason(params.reason);
+    }
+    this._record(direction, name, effectiveState, packetDetail);
     if (direction === 'inbound' && name === 'kick_disconnect' && effectiveState === 'play') {
       this._recordPlayWindow('server_kick_packet');
     }
@@ -269,7 +317,7 @@ class VanillaClientRuntime {
     this._listen(this.bot, 'kicked', reason => {
       this.lifecycleStage = 'kicked';
       // Keep the kick component's structure, but never persist arbitrary server text.
-      this._record('lifecycle', 'kicked', this.client.state, summarizePacketValue(reason));
+      this._record('lifecycle', 'kicked', this.client.state, { disconnectReason: summarizeDisconnectReason(reason) });
       this._recordPlayWindow('bot_kicked_event');
     });
 
