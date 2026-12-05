@@ -23,8 +23,8 @@ const spaces = process.argv[6] || '0';
 const autoAuthAttempts = Number.parseInt(process.argv[7] || '0', 10);
 const autoAuth = Number.isInteger(autoAuthAttempts) && autoAuthAttempts > 0;
 const keyControlEnabledAtStart = process.argv[8] === 'true';
-const registerCommand = (process.env.FILBOT_REGISTER_COMMAND || 'register').trim().replace(/^\\/+/, '');
-const loginCommand = (process.env.FILBOT_LOGIN_COMMAND || 'login').trim().replace(/^\\/+/, '');
+const registerCommand = (process.env.FILBOT_REGISTER_COMMAND || 'register').trim().replace(/^\/+/, '');
+const loginCommand = (process.env.FILBOT_LOGIN_COMMAND || 'login').trim().replace(/^\/+/, '');
 
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   console.error('Invalid port.');
@@ -93,8 +93,8 @@ function handleAuthMessage(rawMessage) {
   if (!text) return;
   const record = getAuthRecord();
   const saysAlreadyRegistered = /(already\s+registered|account\s+already\s+exists|username\s+already\s+registered|قبلاً\s*ثبت|قبلا\s*ثبت|از\s*قبل\s*ثبت)/i.test(text);
-  const asksLogin = /(\\/?login|please\\s+log\\s*in|enter\\s+your\\s+password|لطفاً?\\s*(وارد|ورود)|ابتدا\\s*(وارد|ورود))/i.test(text);
-  const asksRegister = /(\\/?register|please\\s+register|you\\s+need\\s+to\\s+register|لطفاً?\\s*ثبت\\s*نام|ابتدا\\s*ثبت\\s*نام)/i.test(text);
+  const asksLogin = /(\/?login|please\s+log\s*in|enter\s+your\s+password|لطفاً?\s*(وارد|ورود)|ابتدا\s*(وارد|ورود))/i.test(text);
+  const asksRegister = /(\/?register|please\s+register|you\s+need\s+to\s+register|لطفاً?\s*ثبت\s*نام|ابتدا\s*ثبت\s*نام)/i.test(text);
   const loginSuccess = /(successfully\s+logged\s*in|login\s+successful|you\s+are\s+now\s+logged\s*in|ورود\s*موفق)/i.test(text);
   const registerSuccess = /(successfully\s+registered|registration\s+successful|account\s+created|ثبت\s*نام\s*موفق)/i.test(text);
 
