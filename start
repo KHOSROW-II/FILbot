@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+
+usage() {
+  cat <<'HELP'
+FILbot launcher
+
+Usage:
+  ./start --host HOST [--port PORT] [--username NAME] [--version VERSION] [--spaces N]
+  ./start --check
+  ./start --diagnose [--host HOST] [--port PORT]
+  ./start --help
+
+Options:
+  --host HOST       Minecraft server hostname/IP (required to connect)
+  --port PORT       Server port (default: 25565)
+  --username NAME   Bot username (default: FILbot)
+  --version VERSION Minecraft version (default: 1.20.4)
+  --spaces N        Compatibility argument (default: 0)
+  --check           Check runtime dependencies and Minecraft data
+  --diagnose        Check DNS and TCP reachability only
+  -h, --help        Show this help
+
+Legacy positional form:
+  ./start HOST PORT USERNAME VERSION SPACES
+HELP
+}
+
+HOST=""
+PORT="25565"
+USERNAME="FILbot"
+MC_VERSION="1.20.4"
+SPACES="0"
+MODE="run"
+
+if [[ "${1:-}" != "" && "${1:0:1}" != "-" ]]; then
+  HOST="${1:-}"; PORT="${2:-25565}"; USERNAME="${3:-FILbot}"
+  MC_VERSION="${4:-1.20.4}"; SPACES="${5:-0}"
+  shift "${#@}"
+else
+  while (($#)); do
+    case "$1" in
+      --host) (($# >= 2)) || { echo "Missing value for --host" >&2; exit 2; }; HOST="$2"; shift 2 ;;
+      --port) (($# >= 2)) || { echo "Missing value for --port" >&2; exit 2; }; PORT="$2"; shift 2 ;;
+      --username) (($# >= 2)) || { echo "Missing value for --username" >&2; exit 2; }; USERNAME="$2"; shift 2 ;;
+      --version) (($# >= 2)) || { echo "Missing value for --version" >&2; exit 2; }; MC_VERSION="$2"; shift 2 ;;
+      --spaces) (($# >= 2)) || { echo "Missing value for --spaces" >&2; exit 2; }; SPACES="$2"; shift 2 ;;
+      --check) MODE="check"; shift ;;
+      --diagnose) MODE="diagnose"; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+    esac
+  done
+fi
+
+if [[ "$PORT" =~ [^0-9] ]] || (( PORT < 1 || PORT > 65535 )); then
+  echo "Invalid port: $PORT" >&2; exit 2
+fi
+
+# Load the project's NVM-managed Node.js when available.
+export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+if [[ -s "$NVM_DIR/nvm.sh" ]]; then
+  # shellcheck source=/dev/null
+  . "$NVM_DIR/nvm.sh"
+  nvm use --silent 22 >/dev/null 2>&1 || true
+fi
+
+command -v node >/dev/null 2>&1 || { echo "Node.js is missing. Run: bash ./install.sh" >&2; exit 1; }
+NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
+(( NODE_MAJOR >= 22 )) || { echo "Node.js 22+ required; found $(node -v). Run: bash ./install.sh" >&2; exit 1; }
+
+if [[ ! -d node_modules/mineflayer || ! -d node_modules/blessed ]]; then
+  echo "Dependencies are missing. Run: bash ./install.sh" >&2
+  exit 1
+fi
+
+if [[ "$MODE" == "check" ]]; then
+  node --check src/scripts/connect.js
+  node --check tools/diagnose.js
+  node - <<'NODE'
+const mf = require('mineflayer')
+const blessed = require('blessed')
+const data = require('minecraft-data')('1.20.4')
+if (!mf.createBot || !blessed.screen || !data) process.exit(1)
+console.log('FILbot checks passed; Minecraft 1.20.4 data is available.')
+NODE
+  exit $?
+fi
+
+if [[ "$MODE" == "diagnose" ]]; then
+  [[ -n "$HOST" ]] || { echo "--host is required for --diagnose" >&2; usage >&2; exit 2; }
+  exec node tools/diagnose.js "$HOST" "$PORT"
+fi
+
+[[ -n "$HOST" ]] || { echo "--host is required." >&2; usage >&2; exit 2; }
+exec node src/scripts/connect.js "$HOST" "$PORT" "$USERNAME" "$MC_VERSION" "$SPACES"
