@@ -220,3 +220,38 @@ test('summarizes the Play window when the server kicks before world initializati
 
   monitor.destroy();
 });
+
+test('captures readable disconnect reasons while retaining bounded component structure', () => {
+  const bot = createFakeBot();
+  const events = [];
+  const monitor = attach(bot, { onEvent: event => events.push(event) });
+  const reason = {
+    text: 'Login rejected: verification required. ',
+    extra: [{ text: 'Please retry in a few seconds.' }]
+  };
+
+  bot._client.emit('packet', { reason }, { name: 'disconnect', state: 'login' });
+  bot.emit('kicked', reason);
+
+  const packet = events.find(event => event.kind === 'inbound' && event.name === 'disconnect');
+  const lifecycle = events.find(event => event.kind === 'lifecycle' && event.name === 'kicked');
+  assert.equal(packet.detail.disconnectReason.text,
+    'Login rejected: verification required. Please retry in a few seconds.');
+  assert.equal(lifecycle.detail.disconnectReason.text, packet.detail.disconnectReason.text);
+  assert.equal(packet.detail.disconnectReason.textLength, packet.detail.disconnectReason.text.length);
+  assert.equal(JSON.stringify(events).includes('"extra"'), true);
+  monitor.destroy();
+});
+
+test('extracts readable text from JSON-encoded disconnect components', () => {
+  const bot = createFakeBot();
+  const events = [];
+  const monitor = attach(bot, { onEvent: event => events.push(event) });
+  bot._client.emit('packet', {
+    reason: JSON.stringify({ text: 'Account check failed', extra: [{ text: 'Contact an administrator.' }] })
+  }, { name: 'disconnect', state: 'login' });
+
+  const packet = events.find(event => event.kind === 'inbound' && event.name === 'disconnect');
+  assert.equal(packet.detail.disconnectReason.text, 'Account check failedContact an administrator.');
+  monitor.destroy();
+});
