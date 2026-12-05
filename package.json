@@ -1,0 +1,9 @@
+{
+  "name": "mcptool-terminal-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Blessed terminal dashboard integration for MCPTool Mineflayer connection",
+  "dependencies": {
+    "blessed": "^0.1.81"
+  }
+}
