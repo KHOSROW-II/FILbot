@@ -124,3 +124,29 @@ test('records kick, error and disconnect lifecycle transitions', () => {
 
   monitor.destroy();
 });
+
+
+test('treats Mineflayer internal physics as pending until inject_allowed', () => {
+  const bot = createFakeBot();
+  delete bot.physics;
+  delete bot.physicsEnabled;
+  let readySnapshot = null;
+  const monitor = attach(bot, {
+    onPhysicsReady(snapshot) {
+      readySnapshot = snapshot;
+    }
+  });
+
+  assert.equal(monitor.getSnapshot().physics.initialization, 'pending');
+
+  // Mineflayer emits this after protocol negotiation and internal plugin injection.
+  bot.physics = {};
+  bot.physicsEnabled = true;
+  bot.emit('inject_allowed');
+
+  assert.equal(monitor.getSnapshot().physics.initialization, 'ready');
+  assert.equal(readySnapshot.physics.engineAvailable, true);
+  assert.equal(readySnapshot.physics.enabled, true);
+
+  monitor.destroy();
+});

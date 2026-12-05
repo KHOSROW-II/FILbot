@@ -9,13 +9,13 @@ usage() {
 FILbot launcher
 
 Usage:
-  ./start --host HOST [--port PORT] [--username NAME] [--version VERSION] [--spaces N] [--auto-auth [N]] [--force-auth login|register]
+  ./start --host HOST[:PORT] [--port PORT] [--username NAME] [--version VERSION] [--spaces N] [--auto-auth [N]] [--force-auth login|register]
   ./start --check
   ./start --diagnose [--host HOST] [--port PORT]
   ./start --help
 
 Options:
-  --host HOST       Minecraft server hostname/IP (required to connect)
+  --host HOST[:PORT] Minecraft server hostname/IP and optional port
   --port PORT       Server port (default: 25565)
   --username NAME   Bot username (default: FILbot)
   --version VERSION Minecraft version (default: 1.20.4)
@@ -28,12 +28,13 @@ Options:
   -h, --help        Show this help
 
 Legacy positional form:
-  ./start HOST PORT USERNAME VERSION SPACES
+  ./start HOST[:PORT] [PORT USERNAME VERSION SPACES]
 HELP
 }
 
 HOST=""
 PORT="25565"
+PORT_EXPLICIT="0"
 USERNAME="FILbot"
 MC_VERSION="1.20.4"
 SPACES="0"
@@ -42,14 +43,14 @@ FORCE_AUTH=""
 MODE="run"
 
 if [[ "${1:-}" != "" && "${1:0:1}" != "-" ]]; then
-  HOST="${1:-}"; PORT="${2:-25565}"; USERNAME="${3:-FILbot}"
+  HOST="${1:-}"; PORT="${2:-25565}"; if (($# >= 2)); then PORT_EXPLICIT="1"; fi; USERNAME="${3:-FILbot}"
   MC_VERSION="${4:-1.20.4}"; SPACES="${5:-0}"
   shift "${#@}"
 else
   while (($#)); do
     case "$1" in
       --host) (($# >= 2)) || { echo "Missing value for --host" >&2; exit 2; }; HOST="$2"; shift 2 ;;
-      --port) (($# >= 2)) || { echo "Missing value for --port" >&2; exit 2; }; PORT="$2"; shift 2 ;;
+      --port) (($# >= 2)) || { echo "Missing value for --port" >&2; exit 2; }; PORT="$2"; PORT_EXPLICIT="1"; shift 2 ;;
       --username) (($# >= 2)) || { echo "Missing value for --username" >&2; exit 2; }; USERNAME="$2"; shift 2 ;;
       --version) (($# >= 2)) || { echo "Missing value for --version" >&2; exit 2; }; MC_VERSION="$2"; shift 2 ;;
       --spaces) (($# >= 2)) || { echo "Missing value for --spaces" >&2; exit 2; }; SPACES="$2"; shift 2 ;;
@@ -66,6 +67,26 @@ else
       *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
   done
+fi
+
+# Accept HOST:PORT as a convenience, while retaining separate HOST and PORT
+# arguments as the canonical form. Bracketed IPv6 endpoints are supported too.
+EMBEDDED_HOST=""
+EMBEDDED_PORT=""
+if [[ "$HOST" =~ ^\[([^]]+)\]:([0-9]{1,5})$ ]]; then
+  EMBEDDED_HOST="${BASH_REMATCH[1]}"
+  EMBEDDED_PORT="${BASH_REMATCH[2]}"
+elif [[ "$HOST" =~ ^([^:]+):([0-9]{1,5})$ ]]; then
+  EMBEDDED_HOST="${BASH_REMATCH[1]}"
+  EMBEDDED_PORT="${BASH_REMATCH[2]}"
+fi
+if [[ -n "$EMBEDDED_HOST" ]]; then
+  if [[ "$PORT_EXPLICIT" == "1" && "$PORT" != "$EMBEDDED_PORT" ]]; then
+    echo "Conflicting ports: host contains $EMBEDDED_PORT but --port/positional port is $PORT." >&2
+    exit 2
+  fi
+  HOST="$EMBEDDED_HOST"
+  PORT="$EMBEDDED_PORT"
 fi
 
 if [[ -n "$FORCE_AUTH" && "$FORCE_AUTH" != "login" && "$FORCE_AUTH" != "register" ]]; then
