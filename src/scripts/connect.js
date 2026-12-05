@@ -40,6 +40,8 @@ let followTimer = null;
 let followUsername = null;
 let keyControlEnabled = keyControlEnabledAtStart;
 let authAttempted = false;
+let authFallbackTimer = null;
+let receivedServerMessage = false;
 const authFile = path.resolve(process.cwd(), 'auth-data.json');
 const authKey = `${host}:${port}|${username}`;
 let authStore = { version: 1, accounts: {} };
@@ -85,6 +87,33 @@ function sendAuthCommand(command, description) {
   } catch (error) {
     log('ERROR', `Authentication command failed: ${error.message}`);
   }
+}
+
+function forceAutoRegisterAfterSilence() {
+  if (!autoAuth || !bot || shuttingDown || authAttempted || receivedServerMessage) return;
+
+  const record = getAuthRecord();
+  const hasSavedPassword = Boolean(record && record.password);
+  const knownRegistered = Boolean(record && ['registered', 'already_registered'].includes(record.status));
+
+  authAttempted = true;
+
+  // If this account was previously confirmed as registered, log in instead
+  // of trying to register it again.
+  if (knownRegistered) {
+    if (hasSavedPassword) {
+      sendAuthCommand(`/${loginCommand} ${record.password}`, 'Auto-login (5-second fallback)');
+    } else {
+      log('WARN', 'No server chat arrived within 5 seconds, but this account is already marked registered and has no saved password. Skipping forced registration.');
+    }
+    return;
+  }
+
+  const password = hasSavedPassword ? record.password : makeRandomPassword();
+  const repeatCount = Math.min(10, Math.max(1, autoAuthAttempts));
+  saveAuthRecord({ ...(record || {}), password, status: 'pending_registration', registerArguments: repeatCount });
+  const repeatedPassword = Array(repeatCount).fill(password).join(' ');
+  sendAuthCommand(`/${registerCommand} ${repeatedPassword}`, `Forced auto-register after 5 seconds of server-chat silence (${repeatCount} password argument${repeatCount === 1 ? '' : 's'})`);
 }
 
 function handleAuthMessage(rawMessage) {
@@ -610,6 +639,8 @@ function shutdown() {
   shuttingDown = true;
   ready = false;
   if (statusTimer) clearInterval(statusTimer);
+  if (authFallbackTimer) clearTimeout(authFallbackTimer);
+  authFallbackTimer = null;
   if (followTimer) clearInterval(followTimer);
   followTimer = null;
   followUsername = null;
@@ -724,12 +755,21 @@ function connect() {
   bot.on('spawn', () => {
     ready = true;
     log('INFO', 'Spawn event received; world state is available.');
+    if (autoAuth && !authAttempted && !receivedServerMessage) {
+      if (authFallbackTimer) clearTimeout(authFallbackTimer);
+      log('AUTH', 'No server-chat message detected yet; waiting 5 seconds before forced registration.');
+      authFallbackTimer = setTimeout(() => {
+        authFallbackTimer = null;
+        forceAutoRegisterAfterSilence();
+      }, 5000);
+    }
     renderStatus();
   });
 
   bot.on('message', message => {
     // Use one chat event only to avoid duplicate output from message + messagestr.
     const messageText = message && typeof message.toString === 'function' ? message.toString() : String(message);
+    if (messageText.trim()) receivedServerMessage = true;
     chat(messageText);
     handleAuthMessage(messageText);
   });
@@ -740,6 +780,8 @@ function connect() {
   bot.on('playerLeft', renderStatus);
 
   bot.on('kicked', reason => {
+    if (authFallbackTimer) clearTimeout(authFallbackTimer);
+    authFallbackTimer = null;
     ready = false;
     stopMovement();
     let detail;
@@ -760,6 +802,8 @@ function connect() {
   });
 
   bot.on('end', reason => {
+    if (authFallbackTimer) clearTimeout(authFallbackTimer);
+    authFallbackTimer = null;
     ready = false;
     stopMovement();
     log('DISCONNECTED', reason || 'Connection ended');
