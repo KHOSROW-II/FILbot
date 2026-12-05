@@ -461,7 +461,7 @@ function renderStatus() {
     `Position   : ${position}`,
     `Dimension  : ${dimension}`,
     `Held item  : ${held}`,
-    `Movement   : ${moveState}`, 
+    `Movement   : ${moveState}`,
     `Client      : ${behaviorState} | physics ticks: ${physicsTicks}`,
     '',
     'Online players:',
@@ -648,7 +648,7 @@ function showHelp() {
 
 function showBehaviorReport(traceLimit = 12) {
   if (!behaviorMonitor) return log('WARN', 'Behavior diagnostics are not attached yet.');
-  for (const line of behaviorMonitor.formatReport({ traceLimit }).split('\\n')) {
+  for (const line of behaviorMonitor.formatReport({ traceLimit }).split('\n')) {
     log('BEHAVIOR', line);
   }
 }
@@ -696,7 +696,7 @@ async function executeCommand(raw) {
   }
   if (command === '.plugins') return listPluginsHints();
   if (command === '.behavior') {
-    const parts = rest.split(/\\s+/).filter(Boolean);
+    const parts = rest.split(/\s+/).filter(Boolean);
     if (parts.length && parts[0] !== 'trace') return log('WARN', 'Usage: .behavior [trace [1..30]]');
     const traceLimit = parts.length > 1 ? Number.parseInt(parts[1], 10) : 12;
     if (parts.length > 1 && (!Number.isInteger(traceLimit) || traceLimit < 1 || traceLimit > 30)) {
