@@ -76,7 +76,8 @@ function saveAuthRecord(record) {
 function persistAuthState() {
   const record = getAuthRecord();
   record.accountStatus = record.accountStatus || 'unknown';
-  record.evidence = [...(record.evidence || []), ...authSession.evidence.slice(-5)].slice(-50);
+  const migrationEvidence = (record.evidence || []).filter(item => item && item.type === 'legacy_pending_unverified');
+  record.evidence = [...migrationEvidence, ...authSession.evidence.slice(-50)].slice(-50);
   record.session = { status: authSession.status, lastDimension: authSession.lastDimension, spawnCount: authSession.spawnCount, updatedAt: new Date().toISOString() };
   authStore.serverProfiles[serverKey] = authProfile;
   saveAuthStore();
@@ -368,6 +369,10 @@ function renderStatus() {
   const health = bot && Number.isFinite(bot.health) ? `${bot.health}/20` : 'unknown';
   const food = bot && Number.isFinite(bot.food) ? `${bot.food}/20` : 'unknown';
   const dimension = bot && bot.game ? (bot.game.dimension || 'unknown') : 'unknown';
+  if (bot && bot.game && dimension !== 'unknown' && dimension !== authSession.lastDimension) {
+    authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'dimension', dimension }, authProfile);
+    persistAuthState();
+  }
   const held = bot && bot.heldItem ? bot.heldItem.name : 'empty';
   const moveState = movement ? movement : 'idle';
 
@@ -759,8 +764,6 @@ function connect() {
   });
 
   bot.on('end', reason => {
-    if (authFallbackTimer) clearTimeout(authFallbackTimer);
-    authFallbackTimer = null;
     ready = false;
     observeAuthLifecycle('disconnect', reason || 'connection ended');
     stopMovement();
