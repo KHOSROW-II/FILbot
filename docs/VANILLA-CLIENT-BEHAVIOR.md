@@ -109,3 +109,9 @@ A final `kind: "summary"` JSONL record is written at shutdown. It reports packet
 The runtime marks the first transition into the Play protocol state and measures the time until a server kick. If a `kick_disconnect` arrives in Play, it writes a `diagnostic/play_window_summary` event containing elapsed time, inbound/outbound packet counts and top packet names observed during that window, plus whether common world-initialization packets (`login`, `respawn`, `position`, `update_view_position`, or `chunk_data`) were observed.
 
 This summary is intended to distinguish rejection before world initialization from rejection after the client begins receiving world state. It does not infer the server's verification rule. Arbitrary kick-message text is no longer persisted by the behavior monitor; the component structure is summarized with text values redacted.
+
+## Disconnect-reason diagnostics
+
+For inbound protocol packets named `disconnect` or `kick_disconnect`, and for Mineflayer's `kicked` lifecycle event, the JSONL trace now includes a `disconnectReason` object. It extracts readable Minecraft text components (including nested `extra` and `with` components and JSON-encoded components), records the text length, and caps retained text at 2,000 characters. The component structure is also summarized with the existing redaction rules.
+
+This makes server-provided rejection messages visible for diagnosis, including disconnects during Login before the client reaches Configuration or Play. The trace still does not store passwords, access tokens, signatures, cookies, or binary packet bodies. Treat server-provided reason text as potentially sensitive: it is written to the local session log, whose directory and file permissions are restricted by the logger.
