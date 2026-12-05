@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   migrateAuthStore, createServerProfile, classifyMessage, createSession,
-  applyMessageEvidence, applyLifecycleEvent, markCommandSent
+  applyMessageEvidence, applyLifecycleEvent, markCommandSent, recordPlayerPopulation
 } = require('../src/auth/auth-engine');
 
 test('legacy pending registration migrates to unknown and preserves password', () => {
@@ -128,6 +128,34 @@ test('custom auth command names are respected', () => {
   const session = createSession();
   const result = applyMessageEvidence(account, session, classifyMessage('Please login'), { autoAuth: true });
   assert.equal(markCommandSent(account, session, result.action, account.password, 1, { login: 'auth', register: 'signup' }).command, '/auth secret');
+});
+
+
+test('force register overrides a registered account and reuses its saved password', () => {
+  const account = { accountStatus: 'registered', password: 'saved-pass' };
+  const session = createSession();
+  const command = markCommandSent(account, session, 'register', account.password, 2, { force: true });
+  assert.equal(command.command, '/register saved-pass saved-pass');
+  assert.equal(account.accountStatus, 'registration_pending');
+});
+
+test('force login sends the saved password regardless of account classification', () => {
+  const account = { accountStatus: 'unknown', password: 'saved-pass' };
+  const session = createSession();
+  const command = markCommandSent(account, session, 'login', account.password, 2, { force: true });
+  assert.equal(command.command, '/login saved-pass');
+  assert.equal(account.accountStatus, 'unknown');
+});
+
+test('server profile records first-join population and observed range', () => {
+  const profile = createServerProfile('host', 25565);
+  recordPlayerPopulation(profile, 3, true);
+  recordPlayerPopulation(profile, 5);
+  recordPlayerPopulation(profile, 2);
+  assert.equal(profile.worldBehavior.population.initialSpawnCount, 3);
+  assert.equal(profile.worldBehavior.population.lowestObserved, 2);
+  assert.equal(profile.worldBehavior.population.highestObserved, 5);
+  assert.equal(profile.worldBehavior.population.samples, 3);
 });
 
 test('registered account is never auto-registered by a register-looking prompt', () => {
