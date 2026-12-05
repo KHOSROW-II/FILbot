@@ -101,6 +101,12 @@ function handleAuthMessage(rawMessage) {
     log('AUTH', 'Server confirmed successful registration; credentials saved locally.');
     return;
   }
+  if (saysAlreadyRegistered && record && record.status === 'pending_registration') {
+    authAttempted = true;
+    saveAuthRecord({ ...record, status: 'already_registered', password: null });
+    log('WARN', `Username ${username} is already registered, but no existing password was saved.`);
+    return;
+  }
   if (authAttempted) return;
   if (saysAlreadyRegistered) {
     if (record && record.password) {
@@ -113,9 +119,14 @@ function handleAuthMessage(rawMessage) {
     }
     return;
   }
-  if (asksLogin && record && record.password) {
+  if (asksLogin) {
     authAttempted = true;
-    sendAuthCommand(`/login ${record.password}`, 'Auto-login');
+    if (record && record.password) {
+      sendAuthCommand(`/login ${record.password}`, 'Auto-login');
+    } else {
+      saveAuthRecord({ status: 'already_registered', password: null });
+      log('WARN', `Username ${username} is already registered, but no saved password exists. Automatic login is not possible.`);
+    }
     return;
   }
   if (asksRegister && (!record || !record.password)) {
