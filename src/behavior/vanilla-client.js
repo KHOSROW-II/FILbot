@@ -128,6 +128,22 @@ class VanillaClientRuntime {
       this._recordPacket('inbound', metadata.name, metadata.state || this.client.state);
     });
 
+    const socket = this.client.socket;
+    if (socket && typeof socket.on === 'function') {
+      this._listen(socket, 'connect', () => this._record('socket', 'connect', this.client.state, {
+        remoteAddress: socket.remoteAddress || null,
+        remotePort: socket.remotePort || null,
+        localAddress: socket.localAddress || null,
+        localPort: socket.localPort || null
+      }));
+      this._listen(socket, 'timeout', () => this._record('socket', 'timeout', this.client.state));
+      this._listen(socket, 'close', hadError => this._record('socket', 'close', this.client.state, { hadError: Boolean(hadError) }));
+      this._listen(socket, 'error', error => this._record('socket', 'error', this.client.state, {
+        code: error && error.code ? String(error.code) : 'SOCKET_ERROR',
+        message: error && error.message ? String(error.message).slice(0, 240) : 'Socket error'
+      }));
+    }
+
     this._listen(this.client, 'start_configuration', () => {
       this._record('state', 'start_configuration', this.client.state, 'Client entered configuration transition');
     });
@@ -176,9 +192,12 @@ class VanillaClientRuntime {
       this._record('lifecycle', 'death', this.client.state);
     });
 
-    this._listen(this.bot, 'kicked', () => {
+    this._listen(this.bot, 'kicked', reason => {
       this.lifecycleStage = 'kicked';
-      this._record('lifecycle', 'kicked', this.client.state);
+      let safeReason = null;
+      try { safeReason = typeof reason === 'string' ? reason.slice(0, 1000) : JSON.stringify(reason).slice(0, 1000); }
+      catch (_) { safeReason = 'unserializable kick reason'; }
+      this._record('lifecycle', 'kicked', this.client.state, safeReason);
     });
 
     this._listen(this.bot, 'error', error => {
@@ -186,7 +205,7 @@ class VanillaClientRuntime {
       this.lastErrorCode = error && (error.code || error.name)
         ? String(error.code || error.name)
         : 'Error';
-      this._record('lifecycle', 'error', this.client.state, this.lastErrorCode);
+      this._record('lifecycle', 'error', this.client.state, { code: this.lastErrorCode, message: error && error.message ? String(error.message).slice(0, 240) : null });
     });
 
     this._listen(this.bot, 'end', reason => {
