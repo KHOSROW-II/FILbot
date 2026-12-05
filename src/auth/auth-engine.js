@@ -66,6 +66,9 @@ function classifyMessage(raw, profile = createServerProfile('unknown', 25565)) {
       matchesAny(profile.trustedRules && profile.trustedRules.registrationSuccessPatterns || [])) {
     return { type: 'register_success', confidence: 'high' };
   }
+  if (matchesAny(profile.trustedRules && profile.trustedRules.transferMarkers || [])) {
+    return { type: 'trusted_transfer_success', confidence: 'configured' };
+  }
   if (/\b(successfully\s+logged\s*in|login\s+successful|you\s+are\s+now\s+logged\s*in)\b|ورود\s*موفق/i.test(text)) {
     return { type: 'login_success', confidence: 'high' };
   }
@@ -104,6 +107,12 @@ function applyMessageEvidence(account, session, evidence, options = {}) {
     return result;
   }
   if (session.antibotPaused) return result;
+  if (evidence.type === 'trusted_transfer_success') {
+    account.accountStatus = 'registered';
+    session.status = 'auth_required';
+    session.inFlightCommand = null;
+    return result;
+  }
   if (evidence.type === 'login_success') {
     account.accountStatus = 'registered';
     session.status = 'authenticated';
