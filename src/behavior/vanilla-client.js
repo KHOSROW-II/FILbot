@@ -12,6 +12,50 @@ function finiteVector(vector) {
   return { x: vector.x, y: vector.y, z: vector.z };
 }
 
+function summarizePacketValue(value, depth = 0, fieldName = '') {
+  if (value === null || value === undefined) return value === null ? null : { type: 'undefined' };
+  if (typeof value === 'boolean' || typeof value === 'number') return value;
+  if (typeof value === 'string') {
+    const safeIdentifier = /^(channel|locale|brand|dimension)$/i.test(fieldName);
+    return safeIdentifier
+      ? { type: 'string', length: value.length, value: value.slice(0, 80) }
+      : { type: 'string', length: value.length };
+  }
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) return { type: 'binary', bytes: value.byteLength };
+  if (Array.isArray(value)) {
+    return {
+      type: 'array',
+      length: value.length,
+      sample: depth < 2 ? value.slice(0, 4).map(item => summarizePacketValue(item, depth + 1, fieldName)) : undefined
+    };
+  }
+  if (typeof value === 'object') {
+    const keys = Object.keys(value).slice(0, 32);
+    const fields = {};
+    for (const key of keys) {
+      if (/^(?:pass(?:word)?|token|secret|authorization|cookie|chat|message|text|signature|profile|publickey|privatekey|session)$/i.test(key)) {
+        fields[key] = '[redacted]';
+      } else if (depth < 2) {
+        fields[key] = summarizePacketValue(value[key], depth + 1, key);
+      } else {
+        fields[key] = { type: typeof value[key] };
+      }
+    }
+    return { type: 'object', keys, fields, truncatedKeys: Math.max(0, Object.keys(value).length - keys.length) };
+  }
+  return { type: typeof value };
+}
+
+function summarizePacket(name, params) {
+  const shape = summarizePacketValue(params);
+  return {
+    shape,
+    summaryBytes: (() => {
+      try { return Buffer.byteLength(JSON.stringify(shape)); } catch (_) { return null; }
+    })()
+  };
+}
+
 function topCounts(counts, limit = 8) {
   return Object.entries(counts)
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
@@ -72,12 +116,12 @@ class VanillaClientRuntime {
     }
   }
 
-  _recordPacket(direction, name, state) {
+  _recordPacket(direction, name, state, params) {
     if (typeof name !== 'string' || !name) return;
     const counts = direction === 'inbound' ? this.inboundCounts : this.outboundCounts;
     counts[name] = (counts[name] || 0) + 1;
     // Record every packet name, not just a hand-picked subset. Never store params/payloads.
-    this._record(direction, name, state);
+    this._record(direction, name, state, summarizePacket(name, params));
   }
 
   _listen(emitter, eventName, listener) {
@@ -94,8 +138,16 @@ class VanillaClientRuntime {
     const originalDescriptor = hadOwnWrite ? Object.getOwnPropertyDescriptor(client, 'write') : null;
     const runtime = this;
     const wrappedWrite = function monitoredWrite(name, params) {
-      runtime._recordPacket('outbound', name, client.state);
-      return originalWrite.call(this, name, params);
+      runtime._recordPacket('outbound', name, client.state, params);
+      try {
+        return originalWrite.call(this, name, params);
+      } catch (error) {
+        runtime._record('packet', 'outbound_write_error', client.state, {
+          packet: typeof name === 'string' ? name : 'unknown',
+          code: error && error.code ? String(error.code) : 'WRITE_ERROR'
+        });
+        throw error;
+      }
     };
 
     client.write = wrappedWrite;
@@ -123,9 +175,9 @@ class VanillaClientRuntime {
         (previousState || 'unknown') + ' -> ' + this.protocolState);
     });
 
-    this._listen(this.client, 'packet', (_data, metadata) => {
+    this._listen(this.client, 'packet', (data, metadata) => {
       if (!metadata) return;
-      this._recordPacket('inbound', metadata.name, metadata.state || this.client.state);
+      this._recordPacket('inbound', metadata.name, metadata.state || this.client.state, data);
     });
 
     const socket = this.client.socket;

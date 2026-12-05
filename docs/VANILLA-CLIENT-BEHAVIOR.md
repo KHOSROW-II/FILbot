@@ -45,7 +45,9 @@ src/behavior/vanilla-client.js attaches to the Mineflayer bot and its protocol c
 
 Every inbound and outbound packet name is now streamed to a per-session JSONL file, along with protocol state, elapsed time, lifecycle events, socket lifecycle, physics samples, kick/error details and session metadata. Packet payloads, chat contents, authentication values and player-specific data are not stored. The in-memory ring buffer remains bounded; the file log preserves the full session timeline.
 
-Use .behavior to print the summary and .behavior trace 30 to show a longer recent event sequence. Each connection creates a private file under `logs/session-<timestamp>.jsonl` (directory mode 0700, file mode 0600). The dashboard prints the relative file path at startup. JSONL entries have UTC timestamps and monotonically increasing sequence numbers, so they can be sorted and diffed. The logger intentionally records packet names and safe metadata, never raw packet bodies.
+Use .behavior to print the summary and .behavior trace 30 to show a longer recent event sequence. Each connection creates a private file under `logs/session-<timestamp>.jsonl` (directory mode 0700, file mode 0600). The dashboard prints the relative file path at startup. JSONL entries have UTC timestamps and monotonically increasing sequence numbers, so they can be sorted and diffed. The logger records packet names plus a bounded structural summary of parsed fields: field names, scalar numeric/boolean values, array/object shapes, string lengths, and binary lengths. Only a small allowlist of non-secret protocol identifiers (channel, locale, brand, dimension) retains string values. Text, chat, credentials, tokens, signatures, profiles and binary payload contents are excluded. Outbound entries represent calls into the protocol client's write method, not proof that the remote server received the packet. Inbound entries represent decoded packet events emitted by minecraft-protocol, not raw socket frames.
+
+When a session closes, a final summary record is written before the end record. It contains elapsed duration, inbound/outbound totals, top packet names, event-kind counts and the last 12 packet events. This makes the failure phase and packet timeline easier to inspect without retaining raw packet bodies.
 
 The instrumentation uses Mineflayer's internal _client object because the public API does not expose a complete packet lifecycle trace. This is intentionally isolated in one module and should be revalidated when Mineflayer is upgraded.
 
@@ -91,3 +93,12 @@ Keep protocol differences explicit. Do not assume packet order, packet availabil
 Stage 1 is observability, not a full Java-client emulator. A Mineflayer bot does not reproduce every detail of the official client, its user input, rendering, resource loading, brand identity or every optional packet. The current trace cannot by itself prove why a server rejected a connection. A controlled comparison and server-side logs are required before attributing a failure to a specific packet or physics behavior.
 
 Do not add random delays, random movement, fabricated packet sequences or client-brand impersonation as substitutes for protocol correctness.
+
+
+## Deep protocol diagnostics
+
+The deep diagnostics branch adds packet-shape summaries to the existing packet-name timeline. For each decoded inbound packet and each outbound write call, the JSONL event includes a bounded schema-like view of field names and types. Numeric and boolean fields remain visible; arbitrary strings are represented by their length. Only protocol identifier fields such as `channel`, `locale`, `brand` and `dimension` retain their value. Binary values are represented by byte length only.
+
+Interpret packet direction carefully: outbound means Mineflayer called `client.write()`; it does not prove successful delivery to the server. Inbound means minecraft-protocol emitted a decoded packet event. The instrumentation does not capture raw TCP frames, packet bodies, chat text or authentication material.
+
+A final `kind: "summary"` JSONL record is written at shutdown. It reports packet totals and top packet names by direction, event-kind counts, session duration and the final 12 packet events. Compare sessions using the same server, Minecraft version, account state and network path. A single trace can identify where behavior diverges, but without server-side logs it cannot establish the server's internal rejection rule.

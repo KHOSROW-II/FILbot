@@ -166,3 +166,26 @@ test('streams every packet name and physics samples to the diagnostic sink witho
   assert.equal(JSON.stringify(events).includes('private'), false);
   monitor.destroy();
 });
+
+
+test('records packet shape and safe scalar metadata without retaining string or binary payloads', () => {
+  const bot = createFakeBot();
+  const events = [];
+  const monitor = attach(bot, { onEvent: event => events.push(event) });
+  bot._client.write('settings', {
+    locale: 'en_US',
+    viewDistance: 10,
+    chatMode: 0,
+    chatColors: true,
+    password: 'never-store-this',
+    customPayload: Buffer.from('private-payload')
+  });
+  const packet = events.find(event => event.kind === 'outbound' && event.name === 'settings');
+  assert.equal(packet.detail.shape.fields.viewDistance, 10);
+  assert.equal(packet.detail.shape.fields.chatColors, true);
+  assert.equal(packet.detail.shape.fields.locale.length, 5);
+  assert.equal(packet.detail.shape.fields.password, '[redacted]');
+  assert.equal(JSON.stringify(events).includes('never-store-this'), false);
+  assert.equal(JSON.stringify(events).includes('private-payload'), false);
+  monitor.destroy();
+});
