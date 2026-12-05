@@ -53,7 +53,7 @@ function saveAuthRecord(record) {
     updatedAt: new Date().toISOString()
   };
   const temporary = `${authFile}.tmp`;
-  fs.writeFileSync(temporary, JSON.stringify(authStore, null, 2) + '\\n', { mode: 0o600 });
+  fs.writeFileSync(temporary, JSON.stringify(authStore, null, 2) + '\n', { mode: 0o600 });
   fs.renameSync(temporary, authFile);
   try { fs.chmodSync(authFile, 0o600); } catch (_) {}
 }
@@ -82,14 +82,14 @@ function sendAuthCommand(command, description) {
 
 function handleAuthMessage(rawMessage) {
   if (!autoAuth || !bot || shuttingDown) return;
-  const text = cleanText(rawMessage).replace(/\\s+/g, ' ').trim();
+  const text = cleanText(rawMessage).replace(/\s+/g, ' ').trim();
   if (!text) return;
   const record = getAuthRecord();
-  const saysAlreadyRegistered = /(already\\s+registered|account\\s+already\\s+exists|username\\s+already\\s+registered|قبلاً\\s*ثبت|قبلا\\s*ثبت|از\\s*قبل\\s*ثبت)/i.test(text);
-  const asksLogin = /(\\/login|please\\s+login|please\\s+log\\s*in|enter\\s+your\\s+password|لطفاً?\\s*(وارد|ورود)|ابتدا\\s*(وارد|ورود))/i.test(text);
-  const asksRegister = /(\\/register|please\\s+register|you\\s+need\\s+to\\s+register|لطفاً?\\s*ثبت\\s*نام|ابتدا\\s*ثبت\\s*نام)/i.test(text);
-  const loginSuccess = /(successfully\\s+logged\\s*in|login\\s+successful|you\\s+are\\s+now\\s+logged\\s*in|ورود\\s*موفق)/i.test(text);
-  const registerSuccess = /(successfully\\s+registered|registration\\s+successful|account\\s+created|ثبت\\s*نام\\s*موفق)/i.test(text);
+  const saysAlreadyRegistered = /(already\s+registered|account\s+already\s+exists|username\s+already\s+registered|قبلاً\s*ثبت|قبلا\s*ثبت|از\s*قبل\s*ثبت)/i.test(text);
+  const asksLogin = /(\/login|please\s+login|please\s+log\s*in|enter\s+your\s+password|لطفاً?\s*(وارد|ورود)|ابتدا\s*(وارد|ورود))/i.test(text);
+  const asksRegister = /(\/register|please\s+register|you\s+need\s+to\s+register|لطفاً?\s*ثبت\s*نام|ابتدا\s*ثبت\s*نام)/i.test(text);
+  const loginSuccess = /(successfully\s+logged\s*in|login\s+successful|you\s+are\s+now\s+logged\s*in|ورود\s*موفق)/i.test(text);
+  const registerSuccess = /(successfully\s+registered|registration\s+successful|account\s+created|ثبت\s*نام\s*موفق)/i.test(text);
 
   if (loginSuccess && record && record.password) {
     saveAuthRecord({ ...record, status: 'registered' });
@@ -101,7 +101,8 @@ function handleAuthMessage(rawMessage) {
     log('AUTH', 'Server confirmed successful registration; credentials saved locally.');
     return;
   }
-  if (authAttempted) return;\n  if (saysAlreadyRegistered) {
+  if (authAttempted) return;
+  if (saysAlreadyRegistered) {
     if (record && record.password) {
       authAttempted = true;
       sendAuthCommand(`/login ${record.password}`, 'Auto-login (account already registered)');
