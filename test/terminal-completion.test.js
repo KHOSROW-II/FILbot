@@ -22,7 +22,7 @@ test('completes local commands and movement arguments', () => {
 
 test('completes known players and files case-insensitively', () => {
   assert.deepEqual(getLocalCompletions('.follow al', ['Alex', 'Steve']), ['.follow Alex']);
-  assert.deepEqual(getLocalCompletions('.file con', [], ['config.txt', 'commands.txt']), ['.file config.txt', '.file commands.txt']);
+  assert.deepEqual(getLocalCompletions('.file co', [], ['config.txt', 'commands.txt']), ['.file config.txt', '.file commands.txt']);
 });
 
 test('normalizes Mineflayer string and object suggestions', () => {
