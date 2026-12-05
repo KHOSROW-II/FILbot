@@ -9,13 +9,13 @@ usage() {
 FILbot launcher
 
 Usage:
-  ./start --host HOST [--port PORT] [--username NAME] [--version VERSION] [--spaces N] [--auto-auth [N]] [--force-auth login|register]
+  ./start --host HOST[:PORT] [--port PORT] [--username NAME] [--version VERSION] [--spaces N] [--auto-auth [N]] [--force-auth login|register]
   ./start --check
   ./start --diagnose [--host HOST] [--port PORT]
   ./start --help
 
 Options:
-  --host HOST       Minecraft server hostname/IP (required to connect)
+  --host HOST[:PORT] Minecraft server hostname/IP and optional port
   --port PORT       Server port (default: 25565)
   --username NAME   Bot username (default: FILbot)
   --version VERSION Minecraft version (default: 1.20.4)
@@ -28,7 +28,7 @@ Options:
   -h, --help        Show this help
 
 Legacy positional form:
-  ./start HOST PORT USERNAME VERSION SPACES
+  ./start HOST[:PORT] [PORT USERNAME VERSION SPACES]
 HELP
 }
 
