@@ -445,6 +445,7 @@ function renderStatus() {
   const moveState = movement ? movement : 'idle';
   const behavior = behaviorMonitor ? behaviorMonitor.getSnapshot() : null;
   const behaviorState = behavior ? behavior.lifecycleStage + '/' + behavior.protocolState : 'initializing';
+  const physicsState = behavior ? behavior.physics.initialization : 'pending';
   const physicsTicks = behavior ? behavior.physics.ticks : 0;
 
   statusPanel.setContent([
@@ -462,7 +463,7 @@ function renderStatus() {
     `Dimension  : ${dimension}`,
     `Held item  : ${held}`,
     `Movement   : ${moveState}`,
-    `Client      : ${behaviorState} | physics ticks: ${physicsTicks}`,
+    `Client      : ${behaviorState} | physics: ${physicsState} | ticks: ${physicsTicks}`,
     '',
     'Online players:',
     ...players.slice(0, 14).map(name => ` • ${name}`),
@@ -807,11 +808,19 @@ function connect() {
     return;
   }
 
-  behaviorMonitor = vanillaClient.attach(bot, { maxEvents: 256, sampleIntervalMs: 250 });
+  behaviorMonitor = vanillaClient.attach(bot, {
+    maxEvents: 256,
+    sampleIntervalMs: 250,
+    onPhysicsReady(snapshot) {
+      log('INFO', 'Mineflayer internal plugins initialized: physics engine ' +
+        (snapshot.physics.engineAvailable ? 'available' : 'not exposed') + ', enabled=' +
+        (snapshot.physics.enabled === null ? 'unknown' : snapshot.physics.enabled) + '.');
+      renderStatus();
+    }
+  });
   const runtimeSnapshot = behaviorMonitor.getSnapshot();
-  log('INFO', 'Vanilla behavior runtime attached: physics engine ' +
-    (runtimeSnapshot.physics.engineAvailable ? 'available' : 'missing') + ', physics ' +
-    (runtimeSnapshot.physics.enabled === true ? 'enabled' : 'not confirmed') + '.');
+  log('INFO', 'Vanilla behavior monitor attached; Mineflayer protocol plugins are ' +
+    runtimeSnapshot.physics.initialization + '.');
 
   bot.on('login', () => {
     ready = true;
