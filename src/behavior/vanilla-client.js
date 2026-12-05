@@ -138,8 +138,16 @@ class VanillaClientRuntime {
     const originalDescriptor = hadOwnWrite ? Object.getOwnPropertyDescriptor(client, 'write') : null;
     const runtime = this;
     const wrappedWrite = function monitoredWrite(name, params) {
-      runtime._recordPacket('outbound', name, client.state);
-      return originalWrite.call(this, name, params);
+      runtime._recordPacket('outbound', name, client.state, params);
+      try {
+        return originalWrite.call(this, name, params);
+      } catch (error) {
+        runtime._record('packet', 'outbound_write_error', client.state, {
+          packet: typeof name === 'string' ? name : 'unknown',
+          code: error && error.code ? String(error.code) : 'WRITE_ERROR'
+        });
+        throw error;
+      }
     };
 
     client.write = wrappedWrite;
@@ -167,9 +175,9 @@ class VanillaClientRuntime {
         (previousState || 'unknown') + ' -> ' + this.protocolState);
     });
 
-    this._listen(this.client, 'packet', (_data, metadata) => {
+    this._listen(this.client, 'packet', (data, metadata) => {
       if (!metadata) return;
-      this._recordPacket('inbound', metadata.name, metadata.state || this.client.state);
+      this._recordPacket('inbound', metadata.name, metadata.state || this.client.state, data);
     });
 
     const socket = this.client.socket;
