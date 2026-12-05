@@ -19,7 +19,9 @@ Options:
   --port PORT       Server port (default: 25565)
   --username NAME   Bot username (default: FILbot)
   --version VERSION Minecraft version (default: 1.20.4)
-  --spaces N        Compatibility argument (default: 0)\n  --auto-auth       Auto-login or auto-register and save credentials locally\n  --auto-login      Alias for --auto-auth
+  --spaces N        Compatibility argument (default: 0)
+  --auto-auth       Auto-login or auto-register and save credentials locally
+  --auto-login      Alias for --auto-auth
   --check           Check runtime dependencies and Minecraft data
   --diagnose        Check DNS and TCP reachability only
   -h, --help        Show this help
@@ -34,6 +36,7 @@ PORT="25565"
 USERNAME="FILbot"
 MC_VERSION="1.20.4"
 SPACES="0"
+AUTO_AUTH="false"
 MODE="run"
 
 if [[ "${1:-}" != "" && "${1:0:1}" != "-" ]]; then
@@ -47,7 +50,8 @@ else
       --port) (($# >= 2)) || { echo "Missing value for --port" >&2; exit 2; }; PORT="$2"; shift 2 ;;
       --username) (($# >= 2)) || { echo "Missing value for --username" >&2; exit 2; }; USERNAME="$2"; shift 2 ;;
       --version) (($# >= 2)) || { echo "Missing value for --version" >&2; exit 2; }; MC_VERSION="$2"; shift 2 ;;
-      --spaces) (($# >= 2)) || { echo "Missing value for --spaces" >&2; exit 2; }; SPACES="$2"; shift 2 ;;\n      --auto-auth|--auto-login) AUTO_AUTH="true"; shift ;;
+      --spaces) (($# >= 2)) || { echo "Missing value for --spaces" >&2; exit 2; }; SPACES="$2"; shift 2 ;;
+      --auto-auth|--auto-login) AUTO_AUTH="true"; shift ;;
       --check) MODE="check"; shift ;;
       --diagnose) MODE="diagnose"; shift ;;
       -h|--help) usage; exit 0 ;;
