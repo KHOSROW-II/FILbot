@@ -105,13 +105,14 @@ function applyMessageEvidence(account, session, evidence, options = {}) {
   }
   if (session.antibotPaused) return result;
   if (evidence.type === 'login_success') {
+    account.accountStatus = 'registered';
     session.status = 'authenticated';
     session.inFlightCommand = null;
     return result;
   }
   if (evidence.type === 'register_success') {
     account.accountStatus = 'registered';
-    session.status = 'authenticated';
+    session.status = 'auth_required';
     session.inFlightCommand = null;
     return result;
   }
@@ -138,6 +139,7 @@ function applyLifecycleEvent(account, session, event, profile) {
   if (event.type === 'spawn') {
     session.status = session.antibotPaused ? 'antibot_check' : 'spawned';
     session.spawnCount += 1;
+    if (event.dimension) session.lastDimension = event.dimension;
     if (!session.firstSpawnAt) session.firstSpawnAt = new Date().toISOString();
     if (profile) {
       profile.worldBehavior.initialSpawnObserved = true;
