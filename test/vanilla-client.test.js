@@ -189,3 +189,34 @@ test('records packet shape and safe scalar metadata without retaining string or 
   assert.equal(JSON.stringify(events).includes('private-payload'), false);
   monitor.destroy();
 });
+
+
+test('summarizes the Play window when the server kicks before world initialization', () => {
+  const bot = createFakeBot();
+  const events = [];
+  let now = 100;
+  const monitor = attach(bot, { now: () => now, onEvent: event => events.push(event) });
+
+  bot._client.state = 'play';
+  now = 105;
+  bot._client.emit('state', 'play', 'configuration');
+  now = 106;
+  bot._client.emit('packet', {}, { name: 'login', state: 'play' });
+  now = 110;
+  bot._client.emit('packet', { reason: { text: 'private verification detail' } }, {
+    name: 'kick_disconnect',
+    state: 'play'
+  });
+  bot.emit('kicked', { text: 'private verification detail' });
+
+  const summary = events.find(event => event.kind === 'diagnostic' && event.name === 'play_window_summary');
+  assert.ok(summary);
+  assert.equal(summary.detail.trigger, 'server_kick_packet');
+  assert.equal(summary.detail.elapsedSincePlayMs, 5);
+  assert.equal(summary.detail.inboundPackets, 2);
+  assert.equal(summary.detail.outboundPackets, 0);
+  assert.equal(summary.detail.worldInitializationObserved, true);
+  assert.equal(JSON.stringify(events).includes('private verification detail'), false);
+
+  monitor.destroy();
+});
