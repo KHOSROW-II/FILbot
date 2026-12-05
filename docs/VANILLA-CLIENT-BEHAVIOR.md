@@ -97,7 +97,7 @@ Do not add random delays, random movement, fabricated packet sequences or client
 
 ## Deep protocol diagnostics
 
-The deep diagnostics branch adds packet-shape summaries to the existing packet-name timeline. For each decoded inbound packet and each outbound write call, the JSONL event includes a bounded schema-like view of field names and types. Numeric and boolean fields remain visible; arbitrary strings are represented by their length. Only protocol identifier fields such as `channel`, `locale`, `brand` and `dimension` retain their value. Binary values are represented by byte length only.
+The deep diagnostics branch adds packet-shape summaries to the existing packet-name timeline. For each decoded inbound packet and each outbound write call, the JSONL event includes a bounded schema-like view of field names and types. Numeric and boolean fields remain visible; arbitrary strings are represented by their length. Only protocol identifier fields such as `channel`, `locale`, `brand`, `dimension` and bounded player `username` values retain their value; credentials, signatures and binary payloads remain redacted. Binary values are represented by byte length only.
 
 Interpret packet direction carefully: outbound means Mineflayer called `client.write()`; it does not prove successful delivery to the server. Inbound means minecraft-protocol emitted a decoded packet event. The instrumentation does not capture raw TCP frames, packet bodies, chat text or authentication material.
 
