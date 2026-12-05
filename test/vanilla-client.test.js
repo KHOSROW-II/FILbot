@@ -322,8 +322,7 @@ test('reports mismatched username returned by login success', () => {
   assert.ok(mismatch);
   assert.deepEqual(mismatch.detail, {
     clientUsername: 'blyatBot',
-    serverUsername: 'blyat',
-    caseOnlyDifference: false
+    serverUsername: 'blyat'
   });
 
   monitor.destroy();
