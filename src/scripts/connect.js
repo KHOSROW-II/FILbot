@@ -410,6 +410,7 @@ function followPlayer(playerName) {
   const player = bot.players[playerName];
   if (!player) return log('WARN', `Player ${playerName} is not currently known to the bot.`);
   if (!player.entity) return log('WARN', `Player ${playerName} is online but has not spawned nearby.`);
+  if (!bot.entity) return log('WARN', 'Bot has not spawned into the world yet.');
 
   stopMovement();
   followUsername = playerName;
@@ -658,7 +659,7 @@ input.on('keypress', (ch, key) => {
   const typed = String(ch || '').toLowerCase();
   const controls = { w: 'forward', a: 'left', s: 'back', d: 'right', ' ': 'jump' };
   const control = controls[typed] || (keyName === 'space' ? 'jump' : null);
-  if (control && current === ch) {
+  if (control && (current === ch || current === '')) {
     input.clearValue();
     if (followTimer) { clearInterval(followTimer); followTimer = null; followUsername = null; }
     if (movementKeyTimer) clearTimeout(movementKeyTimer);
