@@ -1,6 +1,6 @@
 // MCPTool interactive terminal dashboard
 // Drop-in replacement for src/scripts/connect.js
-// Requires: mineflayer (already used by MCPTool), blessed, and ./utils
+// Requires: mineflayer and blessed
 
 'use strict';
 
@@ -8,7 +8,6 @@ const mineflayer = require('mineflayer');
 const blessed = require('blessed');
 const fs = require('fs');
 const path = require('path');
-const utils = require('./utils');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -100,13 +99,16 @@ const logPanel = blessed.box({
   }
 });
 
-const divider = blessed.line({
+const divider = blessed.box({
   parent: screen,
-  orientation: 'vertical',
   top: 0,
   left: 0,
+  width: 1,
   height: 1,
-  style: { fg: 'gray' }
+  content: '',
+  border: { left: { ch: '│', fg: 'gray' } },
+  style: { fg: 'gray', border: { fg: 'gray' } },
+  tags: false
 });
 
 const input = blessed.textbox({
@@ -143,13 +145,13 @@ function layoutPanels() {
   const rightLeft = leftWidth + 1; // reserve one full cell for the divider
   const rightWidth = Math.max(10, width - rightLeft);
   const statusHeight = Math.max(4, Math.min(workHeight - 4, Math.floor(workHeight * 0.55)));
-  const logTop = statusHeight;
-  const logHeight = Math.max(4, workHeight - logTop);
+  const logTop = statusHeight + 1; // keep a blank row between the two right panels
+  const logHeight = Math.max(3, workHeight - logTop);
 
   chatPanel.position = { left: 0, top: 0, width: leftWidth, height: workHeight };
   statusPanel.position = { left: rightLeft, top: 0, width: rightWidth, height: statusHeight };
   logPanel.position = { left: rightLeft, top: logTop, width: rightWidth, height: logHeight };
-  divider.position = { left: leftWidth, top: 0, height: workHeight };
+  divider.position = { left: leftWidth, top: 0, width: 1, height: workHeight };
   input.position = { left: 0, bottom: 0, width, height: inputHeight };
   screen.render();
 }
