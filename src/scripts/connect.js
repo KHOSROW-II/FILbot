@@ -20,7 +20,9 @@ const port = Number.parseInt(process.argv[3], 10);
 const username = process.argv[4];
 const version = process.argv[5];
 const spaces = process.argv[6] || '0';
-const autoAuth = process.argv[7] === 'true';
+const autoAuthAttempts = Number.parseInt(process.argv[7] || '0', 10);
+const autoAuth = Number.isInteger(autoAuthAttempts) && autoAuthAttempts > 0;
+const keyControlEnabledAtStart = process.argv[8] === 'true';
 
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   console.error('Invalid port.');
@@ -32,6 +34,9 @@ let ready = false;
 let shuttingDown = false;
 let statusTimer = null;
 let movement = null;
+let followTimer = null;
+let followUsername = null;
+let keyControlEnabled = keyControlEnabledAtStart;
 let authAttempted = false;
 const authFile = path.resolve(process.cwd(), 'auth-data.json');
 const authKey = `${host}:${port}|${username}`;
@@ -101,39 +106,29 @@ function handleAuthMessage(rawMessage) {
     log('AUTH', 'Server confirmed successful registration; credentials saved locally.');
     return;
   }
-  if (saysAlreadyRegistered && record && record.status === 'pending_registration') {
-    authAttempted = true;
-    saveAuthRecord({ ...record, status: 'already_registered', password: null });
-    log('WARN', `Username ${username} is already registered, but no existing password was saved.`);
-    return;
-  }
   if (authAttempted) return;
-  if (saysAlreadyRegistered) {
-    if (record && record.password) {
-      authAttempted = true;
-      sendAuthCommand(`/login ${record.password}`, 'Auto-login (account already registered)');
-    } else {
-      authAttempted = true;
-      saveAuthRecord({ status: 'already_registered', password: null });
-      log('WARN', `Username ${username} is already registered on this server, but no saved password exists. Automatic login is not possible.`);
-    }
-    return;
-  }
-  if (asksLogin) {
+
+  // A saved registered account must log in even if a plugin uses a generic
+  // registration-looking prompt. Never generate a second password for it.
+  const hasSavedPassword = Boolean(record && record.password);
+  const knownRegistered = hasSavedPassword && ['registered', 'already_registered'].includes(record.status);
+  if (saysAlreadyRegistered || asksLogin || (knownRegistered && asksRegister)) {
     authAttempted = true;
-    if (record && record.password) {
+    if (hasSavedPassword) {
       sendAuthCommand(`/login ${record.password}`, 'Auto-login');
     } else {
       saveAuthRecord({ status: 'already_registered', password: null });
-      log('WARN', `Username ${username} is already registered, but no saved password exists. Automatic login is not possible.`);
+      log('WARN', `Username ${username} is already registered, but auth-data.json has no saved password. Automatic login is not possible.`);
     }
     return;
   }
-  if (asksRegister && (!record || !record.password)) {
+
+  if (asksRegister && !hasSavedPassword) {
     authAttempted = true;
     const password = makeRandomPassword();
-    saveAuthRecord({ password, status: 'pending_registration' });
-    sendAuthCommand(`/register ${password} ${password}`, 'Auto-register');
+    saveAuthRecord({ password, status: 'pending_registration', registerArguments: autoAuthAttempts });
+    const repeatedPassword = Array(Math.min(5, Math.max(1, autoAuthAttempts))).fill(password).join(' ');
+    sendAuthCommand(`/register ${repeatedPassword}`, `Auto-register (${Math.min(5, Math.max(1, autoAuthAttempts))} password argument${autoAuthAttempts === 1 ? '' : 's'})`);
   }
 }
 
@@ -239,6 +234,46 @@ const input = blessed.textbox({
 
 const history = [];
 let historyIndex = 0;
+let completionPrefix = null;
+let completionMatches = [];
+let completionIndex = -1;
+
+async function completeInput() {
+  const current = input.getValue().replace(/\\s+$/, '');
+  if (!current) return;
+  if (completionPrefix === current && completionMatches.length) {
+    completionIndex = (completionIndex + 1) % completionMatches.length;
+    input.setValue(completionMatches[completionIndex]);
+    screen.render();
+    return;
+  }
+
+  completionPrefix = current;
+  completionIndex = -1;
+  completionMatches = [];
+  const localCommands = ['chat ', 'cmd ', '.move ', 'stop', '.players', '.follow ', '.unfollow', '.item ', '.plugins', '.file ', '.help', '.exit'];
+  if (current.startsWith('cmd ')) {
+    if (!ready || !bot) return log('WARN', 'Server tab completion requires a connected bot.');
+    let query = current.slice(4);
+    if (!query.startsWith('/')) query = `/${query}`;
+    try {
+      const matches = await bot.tabComplete(query, true, false, 3000);
+      completionMatches = (matches || []).map(entry => typeof entry === 'string' ? entry : entry.match).filter(Boolean)
+        .map(match => `cmd ${match}`);
+    } catch (error) {
+      log('WARN', `Server tab completion failed: ${error.message}`);
+      return;
+    }
+  } else {
+    completionMatches = localCommands.filter(value => value.startsWith(current));
+  }
+
+  if (!completionMatches.length) return log('INFO', 'No completion matches.');
+  completionIndex = 0;
+  input.setValue(completionMatches[0]);
+  if (completionMatches.length > 1) log('DATA', `Tab matches (${completionMatches.length}): ${completionMatches.slice(0, 12).join(' | ')}`);
+  screen.render();
+}
 
 // Compute integer cell coordinates instead of percentage dimensions. Blessed's
 // percentage sizing plus borders can overlap by one cell at panel boundaries.
@@ -330,6 +365,9 @@ function renderStatus() {
 }
 
 function stopMovement() {
+  if (followTimer) clearInterval(followTimer);
+  followTimer = null;
+  followUsername = null;
   if (!bot) return;
   const controls = ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak'];
   for (const control of controls) {
@@ -360,6 +398,58 @@ function setMovement(control) {
   }
   log('INFO', `${control} ${next ? 'enabled' : 'disabled'}`);
   renderStatus();
+}
+
+function followPlayer(playerName) {
+  if (!ready || !bot) return log('WARN', 'Bot is not connected yet.');
+  if (!playerName) return log('WARN', 'Usage: .follow <player>');
+  const player = bot.players[playerName];
+  if (!player) return log('WARN', `Player ${playerName} is not currently known to the bot.`);
+  if (!player.entity) return log('WARN', `Player ${playerName} is online but has not spawned nearby.`);
+
+  stopMovement();
+  followUsername = playerName;
+  movement = `following ${playerName}`;
+  log('INFO', `Following ${playerName}. Use stop or .unfollow to stop.`);
+  followTimer = setInterval(async () => {
+    if (!ready || !bot || !followUsername) return stopMovement();
+    const target = bot.players[followUsername] && bot.players[followUsername].entity;
+    if (!target) {
+      log('WARN', `Lost sight of ${followUsername}; follow stopped.`);
+      stopMovement();
+      return;
+    }
+    const distance = bot.entity.position.distanceTo(target.position);
+    if (distance <= 2.5) {
+      bot.setControlState('forward', false);
+    } else {
+      bot.setControlState('forward', true);
+      try { await bot.lookAt(target.position.offset(0, 1, 0), true); } catch (_) {}
+    }
+    renderStatus();
+  }, 300);
+  renderStatus();
+}
+
+async function addCreativeItem(itemName, countText, slotText) {
+  if (!ready || !bot) return log('WARN', 'Bot is not connected yet.');
+  if (!bot.creative || typeof bot.creative.setInventorySlot !== 'function') {
+    return log('ERROR', 'Creative inventory API is unavailable in this Mineflayer version.');
+  }
+  const normalized = String(itemName || '').toLowerCase().replace(/\s+/g, '_');
+  const itemDef = bot.registry && bot.registry.itemsByName && bot.registry.itemsByName[normalized];
+  if (!itemDef) return log('ERROR', `Unknown item: ${itemName}. Use the Minecraft item name, e.g. diamond_block.`);
+  const count = countText ? Number.parseInt(countText, 10) : 1;
+  const slot = slotText ? Number.parseInt(slotText, 10) : 36;
+  if (!Number.isInteger(count) || count < 1 || count > 64) return log('ERROR', 'Item count must be between 1 and 64.');
+  if (!Number.isInteger(slot) || slot < 9 || slot > 44) return log('ERROR', 'Inventory slot must be between 9 and 44 (36–44 are hotbar slots).');
+  try {
+    const Item = require('prismarine-item')(bot.version);
+    await bot.creative.setInventorySlot(slot, new Item(itemDef.id, count, 0));
+    log('INFO', `Creative item set: ${normalized} x${count} in inventory slot ${slot}.`);
+  } catch (error) {
+    log('ERROR', `Could not set creative inventory slot: ${error.message}`);
+  }
 }
 
 function sendChat(message) {
@@ -431,10 +521,15 @@ function showHelp() {
     '  .move <direction>     Toggle forward/back/left/right/jump/sprint/sneak',
     '  stop                  Stop all movement',
     '  .players              Print currently known players',
+    '  .follow <player>      Follow a currently visible player (simple steering)',
+    '  .unfollow / stop      Stop following and release movement',
+    '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
     '  .file <filename>      Send lines from files/<filename> at 1.1s intervals',
     '  .help                 Show this help',
-    '  Auto-auth             Enable with launcher flag --auto-auth (or --auto-login)',
+    '  Auto-auth             --auto-auth [1..5], default: 2 password arguments',
+    '  Key control           --key-control; WASD/Space toggles movement when input is empty; F6 toggles it',
+    '  Tab                   Complete local commands or server commands after cmd',
     '  .exit                 Disconnect and close dashboard',
     '  Plain text            Also sends a chat message'
   ].forEach(line => log('HELP', line));
@@ -474,21 +569,18 @@ async function executeCommand(raw) {
   }
 
   if (command === '.players') return showPlayers();
+  if (command === '.follow') return followPlayer(rest.split(/\\s+/)[0]);
+  if (command === '.unfollow') { stopMovement(); log('INFO', 'Follow stopped.'); return; }
+  if (command === '.item') {
+    const parts = rest.split(/\\s+/).filter(Boolean);
+    if (!parts.length) return log('WARN', 'Usage: .item <item_name> [count] [slot]');
+    return addCreativeItem(parts[0], parts[1], parts[2]);
+  }
   if (command === '.plugins') return listPluginsHints();
 
   if (command === '.file') {
     if (!rest) return log('WARN', 'Usage: .file <filename>');
     return runFile(rest);
-  }
-
-  if (text.endsWith(' ')) {
-    try {
-      const suggestions = await bot.tabComplete(text);
-      log('DATA', `Suggestions: ${(suggestions || []).map(x => x.match || x).join(', ')}`);
-    } catch (error) {
-      log('WARN', `Tab completion failed: ${error.message}`);
-    }
-    return;
   }
 
   // Convenient fallback: unprefixed text is sent as chat.
@@ -500,6 +592,9 @@ function shutdown() {
   shuttingDown = true;
   ready = false;
   if (statusTimer) clearInterval(statusTimer);
+  if (followTimer) clearInterval(followTimer);
+  followTimer = null;
+  followUsername = null;
 
   // Release every control before closing the socket.
   if (bot) {
@@ -531,11 +626,27 @@ input.on('submit', value => {
 });
 
 screen.key(['C-c'], () => shutdown());
-input.on('keypress', (_ch, key) => {
+input.on('keypress', (ch, key) => {
   if (key && key.ctrl && key.name === 'c') shutdown();
+  if (!keyControlEnabled || !ready || !key) return;
+  const current = input.getValue();
+  // When the command box is empty, WASD/Space act as toggle controls. Typing
+  // into a non-empty command line remains normal text entry.
+  const keyName = String(key.name || '').toLowerCase();
+  const typed = String(ch || '').toLowerCase();
+  const controls = { w: 'forward', a: 'left', s: 'back', d: 'right', ' ': 'jump' };
+  if (current === ch && (controls[typed] || keyName === 'space')) {
+    input.clearValue();
+    setMovement(controls[typed] || 'jump');
+  }
 });
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+screen.key(['tab'], () => { completeInput().catch(error => log('ERROR', `Completion error: ${error.message}`)); });
+screen.key(['f6'], () => {
+  keyControlEnabled = !keyControlEnabled;
+  log('INFO', `Keyboard movement ${keyControlEnabled ? 'enabled' : 'disabled'}.`);
+});
 screen.key(['escape'], () => {
   stopMovement();
   log('INFO', 'Escape: movement stopped.');
@@ -565,7 +676,8 @@ input.on('submit', value => {
 function connect() {
   loadAuthStore();
   log('INFO', `Connecting directly to ${host}:${port}`);
-  log('INFO', `Automatic authentication: ${autoAuth ? 'enabled' : 'disabled'}`);
+  log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(5, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
+  log('INFO', `Keyboard movement: ${keyControlEnabled ? 'enabled (F6 toggles)' : 'disabled'}`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
   try {
     bot = mineflayer.createBot({
