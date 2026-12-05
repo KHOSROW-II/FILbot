@@ -158,6 +158,7 @@ class VanillaClientRuntime {
     this.playOutboundCounts = Object.create(null);
     this.worldInitializationObserved = false;
     this.playWindowReported = false;
+    this.loginStartUsername = null;
     this.destroyed = false;
 
     this._wrapClientWrite();
@@ -190,6 +191,11 @@ class VanillaClientRuntime {
         this.worldInitializationObserved = true;
       }
     }
+    if (direction === 'outbound' && name === 'login_start' &&
+        params && typeof params.username === 'string') {
+      this.loginStartUsername = params.username;
+    }
+
     // Record every packet name, not just a hand-picked subset. Never store raw params/payloads.
     const packetDetail = summarizePacket(name, params);
     if (direction === 'inbound' && (name === 'disconnect' || name === 'kick_disconnect') &&
@@ -197,6 +203,18 @@ class VanillaClientRuntime {
       packetDetail.disconnectReason = summarizeDisconnectReason(params.reason);
     }
     this._record(direction, name, effectiveState, packetDetail);
+
+    if (direction === 'inbound' && name === 'success' &&
+        this.loginStartUsername !== null &&
+        params && typeof params.username === 'string' &&
+        params.username !== this.loginStartUsername) {
+      this._record('diagnostic', 'login_username_mismatch', effectiveState, {
+        clientUsername: this.loginStartUsername,
+        serverUsername: params.username,
+        caseOnlyDifference: params.username.toLowerCase() === this.loginStartUsername.toLowerCase()
+      });
+    }
+
     if (direction === 'inbound' && name === 'kick_disconnect' && effectiveState === 'play') {
       this._recordPlayWindow('server_kick_packet');
     }
