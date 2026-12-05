@@ -283,3 +283,28 @@ test('extracts disconnect text from minecraft-protocol typed NBT components', ()
     packet.detail.disconnectReason.text.length);
   monitor.destroy();
 });
+
+test('retains bounded player usernames for login identity diagnostics', () => {
+  const bot = createFakeBot();
+  const events = [];
+  const monitor = attach(bot, { onEvent: event => events.push(event) });
+
+  bot._client.write('login_start', {
+    username: 'blyatBot',
+    signature: 'must-remain-redacted'
+  });
+  bot._client.emit('packet', {
+    uuid: '00000000-0000-0000-0000-000000000000',
+    username: 'blyat',
+    properties: []
+  }, { name: 'success', state: 'login' });
+
+  const loginStart = events.find(event => event.kind === 'outbound' && event.name === 'login_start');
+  const success = events.find(event => event.kind === 'inbound' && event.name === 'success');
+  assert.equal(loginStart.detail.shape.fields.username.value, 'blyatBot');
+  assert.equal(success.detail.shape.fields.username.value, 'blyat');
+  assert.equal(loginStart.detail.shape.fields.signature, '[redacted]');
+  assert.equal(JSON.stringify(events).includes('must-remain-redacted'), false);
+
+  monitor.destroy();
+});
