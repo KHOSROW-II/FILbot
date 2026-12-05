@@ -12,6 +12,8 @@ class SessionLogger {
     this.stream = fs.createWriteStream(this.filePath, { flags: 'wx', mode: 0o600 });
     this.sequence = 0;
     this.closed = false;
+    this.writeFailed = false;
+    this.stream.on('error', () => { this.writeFailed = true; });
     this.write({
       kind: 'session',
       name: 'start',
@@ -24,7 +26,7 @@ class SessionLogger {
   }
 
   write(event) {
-    if (this.closed || !this.stream || this.stream.destroyed) return false;
+    if (this.closed || this.writeFailed || !this.stream || this.stream.destroyed) return false;
     const entry = {
       timestamp: new Date().toISOString(),
       sequence: ++this.sequence,
