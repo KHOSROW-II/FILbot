@@ -9,7 +9,7 @@ usage() {
 FILbot launcher
 
 Usage:
-  ./start --host HOST [--port PORT] [--username NAME] [--version VERSION] [--spaces N]
+  ./start --host HOST [--port PORT] [--username NAME] [--version VERSION] [--spaces N] [--auto-auth [N]] [--force-auth login|register]
   ./start --check
   ./start --diagnose [--host HOST] [--port PORT]
   ./start --help
