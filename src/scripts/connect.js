@@ -128,6 +128,7 @@ function handleAuthMessage(rawMessage) {
     performAuthAction('register');
   } else if (evidence.type === 'login_success') log('AUTH', 'Server explicitly confirmed successful login.');
   else if (evidence.type === 'register_success') log('AUTH', 'Server explicitly confirmed successful registration.');
+  else if (evidence.type === 'trusted_transfer_success') log('AUTH', 'A manually configured trusted server marker confirmed registration.');
   persistAuthState();
 }
 
