@@ -437,7 +437,7 @@ function followPlayer(playerName) {
 
 async function addCreativeItem(itemName, countText, slotText) {
   if (!ready || !bot) return log('WARN', 'Bot is not connected yet.');
-  if (!bot.game || String(bot.game.gameMode || '').toLowerCase() !== 'creative') {
+  if (!bot.game || !(String(bot.game.gameMode || '').toLowerCase() === 'creative' || bot.game.gameMode === 1)) {
     return log('WARN', 'The .item command works only when the bot is in Creative mode.');
   }
   if (!bot.creative || typeof bot.creative.setInventorySlot !== 'function') {
@@ -698,7 +698,7 @@ screen.key(['down'], () => {
 function connect() {
   loadAuthStore();
   log('INFO', `Connecting directly to ${host}:${port}`);
-  log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(5, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
+  log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
   log('INFO', `Keyboard movement: ${keyControlEnabled ? 'enabled (F6 toggles)' : 'disabled'}`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
   try {
