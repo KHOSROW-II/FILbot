@@ -322,7 +322,10 @@ class VanillaClientRuntime {
     if (traceLimit > 0) {
       lines.push('Recent protocol events:');
       for (const event of this.getRecentEvents(traceLimit)) {
-        const detail = event.detail ? ' (' + event.detail + ')' : '';
+        const detailText = event.detail && typeof event.detail === 'object'
+          ? JSON.stringify(event.detail)
+          : event.detail;
+        const detail = detailText ? ' (' + detailText + ')' : '';
         lines.push('  +' + event.elapsedMs + 'ms ' + event.kind + ' ' +
           event.state + ' ' + event.name + detail);
       }
