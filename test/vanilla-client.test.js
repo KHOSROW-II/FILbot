@@ -308,3 +308,37 @@ test('retains bounded player usernames for login identity diagnostics', () => {
 
   monitor.destroy();
 });
+
+test('reports mismatched username returned by login success', () => {
+  const bot = createFakeBot();
+  const events = [];
+  const monitor = attach(bot, { onEvent: event => events.push(event) });
+
+  bot._client.write('login_start', { username: 'blyatBot' });
+  bot._client.emit('packet', { username: 'blyat' }, { name: 'success', state: 'login' });
+
+  const mismatch = events.find(event =>
+    event.kind === 'diagnostic' && event.name === 'login_username_mismatch');
+  assert.ok(mismatch);
+  assert.deepEqual(mismatch.detail, {
+    clientUsername: 'blyatBot',
+    serverUsername: 'blyat',
+    caseOnlyDifference: false
+  });
+
+  monitor.destroy();
+});
+
+test('does not report a login username mismatch when only casing differs', () => {
+  const bot = createFakeBot();
+  const events = [];
+  const monitor = attach(bot, { onEvent: event => events.push(event) });
+
+  bot._client.write('login_start', { username: 'BlyatBot' });
+  bot._client.emit('packet', { username: 'blyatbot' }, { name: 'success', state: 'login' });
+
+  assert.equal(events.some(event =>
+    event.kind === 'diagnostic' && event.name === 'login_username_mismatch'), false);
+
+  monitor.destroy();
+});
