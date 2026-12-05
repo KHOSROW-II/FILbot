@@ -17,10 +17,11 @@ test('writes ordered JSONL session records with private file permissions', async
   await new Promise(resolve => logger.stream.on('finish', resolve));
 
   const records = fs.readFileSync(filePath, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line));
-  assert.deepEqual(records.map(record => record.sequence), [1, 2, 3, 4]);
+  assert.deepEqual(records.map(record => record.sequence), [1, 2, 3, 4, 5]);
   assert.equal(records[0].name, 'start');
   assert.equal(records[1].packet, 'keep_alive');
-  assert.equal(records[3].reason, 'test_complete');
+  assert.equal(records[3].kind, 'summary');
+  assert.equal(records[4].reason, 'test_complete');
   assert.equal(fs.statSync(filePath).mode & 0o777, 0o600);
   fs.rmSync(directory, { recursive: true, force: true });
 });
