@@ -3,20 +3,7 @@
 const DEFAULT_MAX_EVENTS = 256;
 const DEFAULT_SAMPLE_INTERVAL_MS = 250;
 
-// Store packet names and protocol states only; never retain packet payloads,
-// chat contents, authentication values, or player-specific data.
-const TRACE_PACKETS = new Set([
-  'login', 'success', 'login_plugin_request', 'compress',
-  'registry_data', 'tags', 'finish_configuration', 'start_configuration',
-  'position', 'respawn', 'map_chunk', 'chunk_batch_start', 'chunk_batch_finished',
-  'update_time', 'game_state_change', 'keep_alive', 'ping', 'pong',
-  'spawn_entity', 'set_passengers', 'remove_entities', 'update_health',
-  'disconnect', 'system_chat', 'player_info_update', 'login_acknowledged',
-  'client_settings', 'settings', 'custom_payload', 'plugin_message',
-  'teleport_confirm', 'position_look', 'look', 'flying', 'set_held_item',
-  'arm_animation', 'animation', 'player_input', 'paddle', 'vehicle_move',
-  'player_loaded', 'chunk_batch_received', 'chat', 'chat_message'
-]);
+// Persist packet names and safe state metadata only. Packet payloads are never retained.
 
 function finiteVector(vector) {
   if (!vector || !Number.isFinite(vector.x) || !Number.isFinite(vector.y) || !Number.isFinite(vector.z)) {
@@ -57,6 +44,7 @@ class VanillaClientRuntime {
     this.disposers = [];
     this.lastSampleAt = -Infinity;
     this.onPhysicsReady = typeof options.onPhysicsReady === 'function' ? options.onPhysicsReady : null;
+    this.onEvent = typeof options.onEvent === 'function' ? options.onEvent : null;
     this.lastSample = null;
     this.physicsTicks = 0;
     this.movementEvents = 0;
@@ -74,7 +62,11 @@ class VanillaClientRuntime {
 
   _record(kind, name, state, detail = null) {
     const elapsedMs = Math.max(0, this.now() - this.startedAt);
-    this.events.push({ elapsedMs, kind, name, state: state || 'unknown', detail });
+    const event = { elapsedMs, kind, name, state: state || 'unknown', detail };
+    this.events.push(event);
+    if (this.onEvent) {
+      try { this.onEvent({ ...event }); } catch (_) {}
+    }
     if (this.events.length > this.maxEvents) {
       this.events.splice(0, this.events.length - this.maxEvents);
     }
@@ -84,7 +76,8 @@ class VanillaClientRuntime {
     if (typeof name !== 'string' || !name) return;
     const counts = direction === 'inbound' ? this.inboundCounts : this.outboundCounts;
     counts[name] = (counts[name] || 0) + 1;
-    if (TRACE_PACKETS.has(name)) this._record(direction, name, state);
+    // Record every packet name, not just a hand-picked subset. Never store params/payloads.
+    this._record(direction, name, state);
   }
 
   _listen(emitter, eventName, listener) {
@@ -227,6 +220,7 @@ class VanillaClientRuntime {
       onGround: entity && typeof entity.onGround === 'boolean' ? entity.onGround : null,
       worldBlockLoaded
     };
+    this._record('physics', 'sample', this.client.state, { ...this.lastSample });
   }
 
   getSnapshot() {
