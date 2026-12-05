@@ -45,7 +45,7 @@ Evaluate evidence in this order:
 
 1. AntiBot/challenge evidence: enter `antibot_check`, cancel timers, clear queued auth commands, and send nothing.
 2. Explicit successful login: session becomes `authenticated`.
-3. Explicit successful registration: account becomes `registered`; session becomes `authenticated` only if the server's message clearly confirms entry.
+3. Explicit successful registration: account becomes `registered`; session remains `auth_required` until a separate signal confirms that the session is logged in or the server clearly confirms entry.
 4. Explicit login-required prompt: account becomes `registered` (the server is asking an existing account to authenticate); send login only if a password exists.
 5. Explicit already-registered response: account becomes `registered`; send login only if a password exists.
 6. Explicit not-registered/register-required prompt: account becomes `unregistered`; registration may be attempted once if auto-auth is enabled.
@@ -71,7 +71,7 @@ on every event:
 
     if explicit_registration_success:
         account = registered
-        session = authenticated (only if success text confirms access)
+        session = auth_required (unless the same explicit signal confirms access)
         clear in_flight_command
         persist
         return
