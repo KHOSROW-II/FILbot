@@ -622,7 +622,7 @@ function showHelp() {
   [
     'Commands:',
     '  chat <message>        Send a public chat message',
-    '  cmd <command>         Send a server command (slash added automatically)',
+    '  cmd /cmd <command>    Send a server command (slash added automatically)',
     '  .move <direction>     Toggle forward/back/left/right/jump/sprint/sneak',
     '  stop                  Stop all movement',
     '  .players              Print currently known players',
