@@ -23,6 +23,8 @@ const spaces = process.argv[6] || '0';
 const autoAuthAttempts = Number.parseInt(process.argv[7] || '0', 10);
 const autoAuth = Number.isInteger(autoAuthAttempts) && autoAuthAttempts > 0;
 const keyControlEnabledAtStart = process.argv[8] === 'true';
+const registerCommand = (process.env.FILBOT_REGISTER_COMMAND || 'register').trim().replace(/^\\/+/, '');
+const loginCommand = (process.env.FILBOT_LOGIN_COMMAND || 'login').trim().replace(/^\\/+/, '');
 
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   console.error('Invalid port.');
@@ -69,7 +71,7 @@ function getAuthRecord() {
 
 function makeRandomPassword() {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-  const length = crypto.randomInt(8, 17);
+  const length = crypto.randomInt(8, 13);
   let password = '';
   for (let i = 0; i < length; i++) password += alphabet[crypto.randomInt(0, alphabet.length)];
   return password;
@@ -91,8 +93,8 @@ function handleAuthMessage(rawMessage) {
   if (!text) return;
   const record = getAuthRecord();
   const saysAlreadyRegistered = /(already\s+registered|account\s+already\s+exists|username\s+already\s+registered|قبلاً\s*ثبت|قبلا\s*ثبت|از\s*قبل\s*ثبت)/i.test(text);
-  const asksLogin = /(\/login|please\s+login|please\s+log\s*in|enter\s+your\s+password|لطفاً?\s*(وارد|ورود)|ابتدا\s*(وارد|ورود))/i.test(text);
-  const asksRegister = /(\/register|please\s+register|you\s+need\s+to\s+register|لطفاً?\s*ثبت\s*نام|ابتدا\s*ثبت\s*نام)/i.test(text);
+  const asksLogin = /(\\/?login|please\\s+log\\s*in|enter\\s+your\\s+password|لطفاً?\\s*(وارد|ورود)|ابتدا\\s*(وارد|ورود))/i.test(text);
+  const asksRegister = /(\\/?register|please\\s+register|you\\s+need\\s+to\\s+register|لطفاً?\\s*ثبت\\s*نام|ابتدا\\s*ثبت\\s*نام)/i.test(text);
   const loginSuccess = /(successfully\s+logged\s*in|login\s+successful|you\s+are\s+now\s+logged\s*in|ورود\s*موفق)/i.test(text);
   const registerSuccess = /(successfully\s+registered|registration\s+successful|account\s+created|ثبت\s*نام\s*موفق)/i.test(text);
 
@@ -115,7 +117,7 @@ function handleAuthMessage(rawMessage) {
   if (saysAlreadyRegistered || asksLogin || (knownRegistered && asksRegister)) {
     authAttempted = true;
     if (hasSavedPassword) {
-      sendAuthCommand(`/login ${record.password}`, 'Auto-login');
+      sendAuthCommand(`/${loginCommand} ${record.password}`, 'Auto-login');
     } else {
       saveAuthRecord({ status: 'already_registered', password: null });
       log('WARN', `Username ${username} is already registered, but auth-data.json has no saved password. Automatic login is not possible.`);
@@ -123,12 +125,13 @@ function handleAuthMessage(rawMessage) {
     return;
   }
 
-  if (asksRegister && !hasSavedPassword) {
+  if (asksRegister && !knownRegistered) {
     authAttempted = true;
-    const password = makeRandomPassword();
-    saveAuthRecord({ password, status: 'pending_registration', registerArguments: autoAuthAttempts });
-    const repeatedPassword = Array(Math.min(5, Math.max(1, autoAuthAttempts))).fill(password).join(' ');
-    sendAuthCommand(`/register ${repeatedPassword}`, `Auto-register (${Math.min(5, Math.max(1, autoAuthAttempts))} password argument${autoAuthAttempts === 1 ? '' : 's'})`);
+    const password = hasSavedPassword ? record.password : makeRandomPassword();
+    saveAuthRecord({ ...(record || {}), password, status: 'pending_registration', registerArguments: autoAuthAttempts });
+    const repeatCount = Math.min(10, Math.max(1, autoAuthAttempts));
+    const repeatedPassword = Array(repeatCount).fill(password).join(' ');
+    sendAuthCommand(`/${registerCommand} ${repeatedPassword}`, `Auto-register (${repeatCount} password argument${repeatCount === 1 ? '' : 's'})`);
   }
 }
 
@@ -234,44 +237,43 @@ const input = blessed.textbox({
 
 const history = [];
 let historyIndex = 0;
-let completionPrefix = null;
-let completionMatches = [];
-let completionIndex = -1;
+let completionState = null;
+let movementKeyTimer = null;
 
 async function completeInput() {
-  const current = input.getValue().replace(/\\s+$/, '');
+  const current = String(input.getValue() || '');
   if (!current) return;
-  if (completionPrefix === current && completionMatches.length) {
-    completionIndex = (completionIndex + 1) % completionMatches.length;
-    input.setValue(completionMatches[completionIndex]);
+  if (completionState && current === completionState.lastValue) {
+    completionState.index = (completionState.index + 1) % completionState.items.length;
+    completionState.lastValue = completionState.items[completionState.index];
+    input.setValue(completionState.lastValue);
     screen.render();
     return;
   }
-
-  completionPrefix = current;
-  completionIndex = -1;
-  completionMatches = [];
-  const localCommands = ['chat ', 'cmd ', '.move ', 'stop', '.players', '.follow ', '.unfollow', '.item ', '.plugins', '.file ', '.help', '.exit'];
+  const localCommands = ['chat ', 'cmd ', '.move ', '.keycontroll ', 'stop', '.players', '.follow ', '.unfollow', '.item ', '.plugins', '.file ', '.help', '.exit'];
+  let matches = [];
   if (current.startsWith('cmd ')) {
     if (!ready || !bot) return log('WARN', 'Server tab completion requires a connected bot.');
     let query = current.slice(4);
     if (!query.startsWith('/')) query = `/${query}`;
     try {
-      const matches = await bot.tabComplete(query, true, false, 3000);
-      completionMatches = (matches || []).map(entry => typeof entry === 'string' ? entry : entry.match).filter(Boolean)
+      const result = await bot.tabComplete(query, true, false, 3000);
+      matches = (result || []).map(entry => typeof entry === 'string' ? entry : entry.match).filter(Boolean)
         .map(match => `cmd ${match}`);
     } catch (error) {
       log('WARN', `Server tab completion failed: ${error.message}`);
       return;
     }
   } else {
-    completionMatches = localCommands.filter(value => value.startsWith(current));
+    matches = localCommands.filter(value => value.startsWith(current));
   }
-
-  if (!completionMatches.length) return log('INFO', 'No completion matches.');
-  completionIndex = 0;
-  input.setValue(completionMatches[0]);
-  if (completionMatches.length > 1) log('DATA', `Tab matches (${completionMatches.length}): ${completionMatches.slice(0, 12).join(' | ')}`);
+  if (!matches.length) {
+    completionState = null;
+    return log('INFO', 'No completion matches.');
+  }
+  completionState = { items: matches, index: 0, lastValue: matches[0] };
+  input.setValue(matches[0]);
+  if (matches.length > 1) log('DATA', `Tab matches (${matches.length}): ${matches.slice(0, 12).join(' | ')}`);
   screen.render();
 }
 
@@ -365,6 +367,8 @@ function renderStatus() {
 }
 
 function stopMovement() {
+  if (movementKeyTimer) clearTimeout(movementKeyTimer);
+  movementKeyTimer = null;
   if (followTimer) clearInterval(followTimer);
   followTimer = null;
   followUsername = null;
@@ -433,6 +437,9 @@ function followPlayer(playerName) {
 
 async function addCreativeItem(itemName, countText, slotText) {
   if (!ready || !bot) return log('WARN', 'Bot is not connected yet.');
+  if (!bot.game || String(bot.game.gameMode || '').toLowerCase() !== 'creative') {
+    return log('WARN', 'The .item command works only when the bot is in Creative mode.');
+  }
   if (!bot.creative || typeof bot.creative.setInventorySlot !== 'function') {
     return log('ERROR', 'Creative inventory API is unavailable in this Mineflayer version.');
   }
@@ -513,12 +520,21 @@ function showPlayers() {
   log('DATA', rows.length ? rows.join(' || ') : 'No players currently listed.');
 }
 
+function setKeyControl(value) {
+  if (value === 'on' || value === 'enable') keyControlEnabled = true;
+  else if (value === 'off' || value === 'disable') keyControlEnabled = false;
+  else keyControlEnabled = !keyControlEnabled;
+  if (!keyControlEnabled) stopMovement();
+  log('INFO', `Keyboard movement ${keyControlEnabled ? 'enabled' : 'disabled'} (WASD / Space; F6 toggles).`);
+}
+
 function showHelp() {
   [
     'Commands:',
     '  chat <message>        Send a public chat message',
     '  cmd <command>         Send a server command (slash added automatically)',
     '  .move <direction>     Toggle forward/back/left/right/jump/sprint/sneak',
+    '  .keycontroll [on|off] Toggle keyboard movement (WASD / Space; F6)',
     '  stop                  Stop all movement',
     '  .players              Print currently known players',
     '  .follow <player>      Follow a currently visible player (simple steering)',
@@ -568,6 +584,7 @@ async function executeCommand(raw) {
     return setMovement(rest.split(/\s+/)[0]);
   }
 
+  if (command === '.keycontroll' || command === 'keycontroll') return setKeyControl(rest.toLowerCase());
   if (command === '.players') return showPlayers();
   if (command === '.follow') return followPlayer(rest.split(/\\s+/)[0]);
   if (command === '.unfollow') { stopMovement(); log('INFO', 'Follow stopped.'); return; }
@@ -619,25 +636,40 @@ function shutdown() {
 }
 
 input.on('submit', value => {
+  const submitted = String(value || '').trim();
+  if (submitted) {
+    history.push(submitted);
+    if (history.length > 100) history.shift();
+    historyIndex = history.length;
+  }
   input.clearValue();
   input.focus();
-  executeCommand(value).catch(error => log('ERROR', error.stack || error.message));
+  completionState = null;
+  if (submitted) executeCommand(submitted).catch(error => log('ERROR', error.stack || error.message));
   screen.render();
 });
 
 screen.key(['C-c'], () => shutdown());
 input.on('keypress', (ch, key) => {
-  if (key && key.ctrl && key.name === 'c') shutdown();
+  if (key && key.ctrl && key.name === 'c') return shutdown();
   if (!keyControlEnabled || !ready || !key) return;
-  const current = input.getValue();
-  // When the command box is empty, WASD/Space act as toggle controls. Typing
-  // into a non-empty command line remains normal text entry.
+  const current = String(input.getValue() || '');
   const keyName = String(key.name || '').toLowerCase();
   const typed = String(ch || '').toLowerCase();
   const controls = { w: 'forward', a: 'left', s: 'back', d: 'right', ' ': 'jump' };
-  if (current === ch && (controls[typed] || keyName === 'space')) {
+  const control = controls[typed] || (keyName === 'space' ? 'jump' : null);
+  if (control && current === ch) {
     input.clearValue();
-    setMovement(controls[typed] || 'jump');
+    if (followTimer) { clearInterval(followTimer); followTimer = null; followUsername = null; }
+    if (movementKeyTimer) clearTimeout(movementKeyTimer);
+    try { bot.setControlState(control, true); movement = control; } catch (_) {}
+    movementKeyTimer = setTimeout(() => {
+      try { if (bot) bot.setControlState(control, false); } catch (_) {}
+      movement = null;
+      movementKeyTimer = null;
+      renderStatus();
+    }, 180);
+    renderStatus();
   }
 });
 process.on('SIGINT', shutdown);
@@ -661,16 +693,6 @@ screen.key(['down'], () => {
   historyIndex = Math.min(history.length, historyIndex + 1);
   input.setValue(history[historyIndex] || '');
   screen.render();
-});
-
-// Store submitted commands for ↑/↓ history.
-input.on('submit', value => {
-  const text = String(value || '').trim();
-  if (text) {
-    history.push(text);
-    if (history.length > 100) history.shift();
-    historyIndex = history.length;
-  }
 });
 
 function connect() {
