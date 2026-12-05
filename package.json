@@ -6,8 +6,8 @@
   "main": "src/scripts/connect.js",
   "scripts": {
     "start": "bash ./start",
-    "install": "bash ./install.sh",
-    "check": "node --check src/scripts/connect.js && node --check tools/diagnose.js"
+    "check": "node --check src/scripts/connect.js && node --check tools/diagnose.js",
+    "setup": "bash ./install.sh"
   },
   "engines": {
     "node": ">=22"
