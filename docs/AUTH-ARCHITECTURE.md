@@ -122,9 +122,10 @@ Mineflayer reliably exposes a dimension and entity position, but a dimension is 
 - Record observed dimension, spawn position, first-spawn timestamp, and subsequent respawn transitions.
 - Treat dimension/position changes as context signals, not proof of registration.
 - Record a backend identifier only when the server actually exposes one through a supported plugin message or explicit server protocol.
-- Keep a configurable list of known lobby/backend markers only when the server provides a reliable marker.
+- Keep a manually configured list of known lobby/backend or registration-transfer markers only when the server provides a reliable marker. `trustedRules.transferMarkers` accepts regular-expression strings and is never populated automatically.
 - Never register merely because the bot is in a lobby or because a world name is unavailable.
 - A server that does not require login is simply a session that reaches a stable spawned state without an auth prompt. Do not send any auth command.
+- A configured transfer marker may confirm registration only when the marker is specific to that server and its meaning has been independently verified by the operator. It confirms the account state, not necessarily that the current session is authenticated.
 
 ## AntiBot behavior
 
@@ -190,6 +191,7 @@ Passwords must never appear in logs, evidence, errors, or Git. The local auth fi
 5. A second register prompt while a command is pending does not send another command.
 6. Explicit registration success changes durable account state to registered.
 7. Respawn/dimension change after register records transfer evidence but does not blindly confirm success.
+8. An explicitly configured trusted transfer marker can confirm account registration; generic transfer evidence cannot.
 8. Kick/end while registration is pending changes result to unknown and does not retry.
 9. AntiBot detection cancels queued auth and sends no auth command.
 10. AntiBot false positives are reduced by requiring contextual challenge patterns.
