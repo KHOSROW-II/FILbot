@@ -1,0 +1,315 @@
+'use strict';
+
+const DEFAULT_MAX_EVENTS = 256;
+const DEFAULT_SAMPLE_INTERVAL_MS = 250;
+
+// Store packet names and protocol states only; never retain packet payloads,
+// chat contents, authentication values, or player-specific data.
+const TRACE_PACKETS = new Set([
+  'login', 'success', 'login_plugin_request', 'compress',
+  'registry_data', 'tags', 'finish_configuration', 'start_configuration',
+  'position', 'respawn', 'map_chunk', 'chunk_batch_start', 'chunk_batch_finished',
+  'update_time', 'game_state_change', 'keep_alive', 'ping', 'pong',
+  'spawn_entity', 'set_passengers', 'remove_entities', 'update_health',
+  'disconnect', 'system_chat', 'player_info_update', 'login_acknowledged',
+  'client_settings', 'settings', 'custom_payload', 'plugin_message',
+  'teleport_confirm', 'position_look', 'look', 'flying', 'set_held_item',
+  'arm_animation', 'animation', 'player_input', 'paddle', 'vehicle_move',
+  'player_loaded', 'chunk_batch_received', 'chat', 'chat_message'
+]);
+
+function finiteVector(vector) {
+  if (!vector || !Number.isFinite(vector.x) || !Number.isFinite(vector.y) || !Number.isFinite(vector.z)) {
+    return null;
+  }
+  return { x: vector.x, y: vector.y, z: vector.z };
+}
+
+function topCounts(counts, limit = 8) {
+  return Object.entries(counts)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit)
+    .map(([name, count]) => ({ name, count }));
+}
+
+class VanillaClientRuntime {
+  constructor(bot, options = {}) {
+    if (!bot || typeof bot.on !== 'function' || !bot._client || typeof bot._client.on !== 'function') {
+      throw new TypeError('A Mineflayer bot with an active protocol client is required.');
+    }
+
+    this.bot = bot;
+    this.client = bot._client;
+    this.now = typeof options.now === 'function' ? options.now : Date.now;
+    this.maxEvents = Math.max(16, Math.min(2048, Number(options.maxEvents) || DEFAULT_MAX_EVENTS));
+    this.sampleIntervalMs = Math.max(0, Number.isFinite(options.sampleIntervalMs)
+      ? options.sampleIntervalMs
+      : DEFAULT_SAMPLE_INTERVAL_MS);
+    this.startedAt = this.now();
+    this.lifecycleStage = 'connecting';
+    this.protocolState = this.client.state || 'unknown';
+    this.inboundCounts = Object.create(null);
+    this.outboundCounts = Object.create(null);
+    this.events = [];
+    this.disposers = [];
+    this.lastSampleAt = -Infinity;
+    this.lastSample = null;
+    this.physicsTicks = 0;
+    this.movementEvents = 0;
+    this.forcedMoves = 0;
+    this.mountEvents = 0;
+    this.lastMovementAt = null;
+    this.lastErrorCode = null;
+    this.destroyed = false;
+
+    this._wrapClientWrite();
+    this._attachProtocolListeners();
+    this._attachBotListeners();
+    this._record('runtime', 'attached', this.protocolState, 'Mineflayer native physics monitoring enabled');
+  }
+
+  _record(kind, name, state, detail = null) {
+    const elapsedMs = Math.max(0, this.now() - this.startedAt);
+    this.events.push({ elapsedMs, kind, name, state: state || 'unknown', detail });
+    if (this.events.length > this.maxEvents) {
+      this.events.splice(0, this.events.length - this.maxEvents);
+    }
+  }
+
+  _recordPacket(direction, name, state) {
+    if (typeof name !== 'string' || !name) return;
+    const counts = direction === 'inbound' ? this.inboundCounts : this.outboundCounts;
+    counts[name] = (counts[name] || 0) + 1;
+    if (TRACE_PACKETS.has(name)) this._record(direction, name, state);
+  }
+
+  _listen(emitter, eventName, listener) {
+    emitter.on(eventName, listener);
+    this.disposers.push(() => emitter.removeListener(eventName, listener));
+  }
+
+  _wrapClientWrite() {
+    const client = this.client;
+    const originalWrite = client.write;
+    if (typeof originalWrite !== 'function') return;
+
+    const hadOwnWrite = Object.prototype.hasOwnProperty.call(client, 'write');
+    const originalDescriptor = hadOwnWrite ? Object.getOwnPropertyDescriptor(client, 'write') : null;
+    const runtime = this;
+    const wrappedWrite = function monitoredWrite(name, params) {
+      runtime._recordPacket('outbound', name, client.state);
+      return originalWrite.call(this, name, params);
+    };
+
+    client.write = wrappedWrite;
+    this.disposers.push(() => {
+      if (client.write !== wrappedWrite) return;
+      if (hadOwnWrite) Object.defineProperty(client, 'write', originalDescriptor);
+      else delete client.write;
+    });
+  }
+
+  _attachProtocolListeners() {
+    this._listen(this.client, 'state', (nextState, previousState) => {
+      this.protocolState = nextState || this.client.state || 'unknown';
+      this._record('state', 'protocol', this.protocolState,
+        (previousState || 'unknown') + ' -> ' + this.protocolState);
+    });
+
+    this._listen(this.client, 'packet', (_data, metadata) => {
+      if (!metadata) return;
+      this._recordPacket('inbound', metadata.name, metadata.state || this.client.state);
+    });
+
+    this._listen(this.client, 'start_configuration', () => {
+      this._record('state', 'start_configuration', this.client.state, 'Client entered configuration transition');
+    });
+  }
+
+  _attachBotListeners() {
+    this._listen(this.bot, 'login', () => {
+      this.lifecycleStage = 'login_accepted';
+      this._record('lifecycle', 'login', this.client.state);
+    });
+
+    this._listen(this.bot, 'spawn', () => {
+      this.lifecycleStage = 'spawned';
+      this._record('lifecycle', 'spawn', this.client.state);
+      this._samplePhysics(true);
+    });
+
+    this._listen(this.bot, 'respawn', () => {
+      this.lifecycleStage = 'respawning';
+      this._record('lifecycle', 'respawn', this.client.state);
+    });
+
+    this._listen(this.bot, 'physicsTick', () => this._samplePhysics(false));
+
+    this._listen(this.bot, 'move', () => {
+      this.movementEvents += 1;
+      this.lastMovementAt = this.now();
+    });
+
+    this._listen(this.bot, 'forcedMove', () => {
+      this.forcedMoves += 1;
+      this._record('movement', 'forced_move', this.client.state);
+    });
+
+    this._listen(this.bot, 'mount', () => {
+      this.mountEvents += 1;
+      this._record('vehicle', 'mount', this.client.state);
+    });
+
+    this._listen(this.bot, 'dismount', () => {
+      this.mountEvents += 1;
+      this._record('vehicle', 'dismount', this.client.state);
+    });
+
+    this._listen(this.bot, 'death', () => {
+      this._record('lifecycle', 'death', this.client.state);
+    });
+
+    this._listen(this.bot, 'kicked', () => {
+      this.lifecycleStage = 'kicked';
+      this._record('lifecycle', 'kicked', this.client.state);
+    });
+
+    this._listen(this.bot, 'error', error => {
+      this.lifecycleStage = 'error';
+      this.lastErrorCode = error && (error.code || error.name)
+        ? String(error.code || error.name)
+        : 'Error';
+      this._record('lifecycle', 'error', this.client.state, this.lastErrorCode);
+    });
+
+    this._listen(this.bot, 'end', reason => {
+      this.lifecycleStage = 'disconnected';
+      this._record('lifecycle', 'end', this.client.state, reason ? String(reason).slice(0, 100) : null);
+    });
+  }
+
+  _samplePhysics(force) {
+    this.physicsTicks += 1;
+    const sampledAt = this.now();
+    if (!force && sampledAt - this.lastSampleAt < this.sampleIntervalMs) return;
+    this.lastSampleAt = sampledAt;
+
+    const entity = this.bot && this.bot.entity;
+    const position = finiteVector(entity && entity.position);
+    const velocity = finiteVector(entity && entity.velocity);
+    let worldBlockLoaded = null;
+    if (position && typeof this.bot.blockAt === 'function') {
+      try {
+        worldBlockLoaded = this.bot.blockAt(position, false) !== null;
+      } catch (_) {
+        worldBlockLoaded = null;
+      }
+    }
+
+    this.lastSample = {
+      elapsedMs: Math.max(0, sampledAt - this.startedAt),
+      position,
+      velocity,
+      onGround: entity && typeof entity.onGround === 'boolean' ? entity.onGround : null,
+      worldBlockLoaded
+    };
+  }
+
+  getSnapshot() {
+    const physicsAvailable = Boolean(this.bot && this.bot.physics);
+    const physicsEnabled = this.bot && typeof this.bot.physicsEnabled === 'boolean'
+      ? this.bot.physicsEnabled
+      : null;
+
+    return {
+      lifecycleStage: this.lifecycleStage,
+      protocolState: this.client && this.client.state ? this.client.state : this.protocolState,
+      elapsedMs: Math.max(0, this.now() - this.startedAt),
+      physics: {
+        engineAvailable: physicsAvailable,
+        enabled: physicsEnabled,
+        ticks: this.physicsTicks,
+        movementEvents: this.movementEvents,
+        forcedMoves: this.forcedMoves,
+        mountEvents: this.mountEvents,
+        lastMovementAgoMs: this.lastMovementAt === null
+          ? null
+          : Math.max(0, this.now() - this.lastMovementAt),
+        lastSample: this.lastSample ? { ...this.lastSample } : null
+      },
+      packets: {
+        inboundTotal: Object.values(this.inboundCounts).reduce((sum, count) => sum + count, 0),
+        outboundTotal: Object.values(this.outboundCounts).reduce((sum, count) => sum + count, 0),
+        inboundTop: topCounts(this.inboundCounts),
+        outboundTop: topCounts(this.outboundCounts)
+      },
+      lastErrorCode: this.lastErrorCode
+    };
+  }
+
+  getRecentEvents(limit = 20) {
+    const safeLimit = Math.max(0, Math.min(this.events.length, Number(limit) || 0));
+    if (safeLimit === 0) return [];
+    return this.events.slice(-safeLimit).map(event => ({ ...event }));
+  }
+
+  formatReport(options = {}) {
+    const snapshot = this.getSnapshot();
+    const sample = snapshot.physics.lastSample;
+    const position = sample && sample.position
+      ? [sample.position.x, sample.position.y, sample.position.z].map(value => value.toFixed(3)).join(', ')
+      : 'not available';
+    const velocity = sample && sample.velocity
+      ? [sample.velocity.x, sample.velocity.y, sample.velocity.z].map(value => value.toFixed(4)).join(', ')
+      : 'not available';
+    const ground = sample && sample.onGround !== null ? String(sample.onGround) : 'unknown';
+    const blockLoaded = sample && sample.worldBlockLoaded !== null ? String(sample.worldBlockLoaded) : 'unknown';
+    const packetList = items => items.length
+      ? items.map(item => item.name + ':' + item.count).join(', ')
+      : 'none observed';
+
+    const lines = [
+      'Lifecycle: ' + snapshot.lifecycleStage,
+      'Protocol state: ' + snapshot.protocolState,
+      'Mineflayer physics: engine=' + (snapshot.physics.engineAvailable ? 'available' : 'missing') +
+        ', enabled=' + (snapshot.physics.enabled === null ? 'unknown' : snapshot.physics.enabled),
+      'Physics ticks: ' + snapshot.physics.ticks + '; movement events: ' +
+        snapshot.physics.movementEvents + '; forced moves: ' + snapshot.physics.forcedMoves,
+      'Last position: ' + position + '; velocity: ' + velocity +
+        '; onGround=' + ground + '; blockLoaded=' + blockLoaded,
+      'Packets in (' + snapshot.packets.inboundTotal + '): ' + packetList(snapshot.packets.inboundTop),
+      'Packets out (' + snapshot.packets.outboundTotal + '): ' + packetList(snapshot.packets.outboundTop)
+    ];
+
+    if (snapshot.lastErrorCode) lines.push('Last client error: ' + snapshot.lastErrorCode);
+
+    const requestedTrace = options.traceLimit === undefined ? 12 : Number(options.traceLimit);
+    const traceLimit = Number.isFinite(requestedTrace)
+      ? Math.max(0, Math.min(30, requestedTrace))
+      : 0;
+    if (traceLimit > 0) {
+      lines.push('Recent protocol events:');
+      for (const event of this.getRecentEvents(traceLimit)) {
+        const detail = event.detail ? ' (' + event.detail + ')' : '';
+        lines.push('  +' + event.elapsedMs + 'ms ' + event.kind + ' ' +
+          event.state + ' ' + event.name + detail);
+      }
+    }
+
+    return lines.join('\n');
+  }
+
+  destroy() {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    for (const dispose of this.disposers.splice(0).reverse()) {
+      try { dispose(); } catch (_) {}
+    }
+  }
+}
+
+function attach(bot, options) {
+  return new VanillaClientRuntime(bot, options);
+}
+
+module.exports = { VanillaClientRuntime, attach };

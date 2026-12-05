@@ -11,6 +11,7 @@ const path = require('path');
 const crypto = require('crypto');
 const authEngine = require('../auth/auth-engine');
 const commandCompletion = require('../terminal/command-completion');
+const vanillaClient = require('../behavior/vanilla-client');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -50,6 +51,7 @@ let forceAuthTriggered = false;
 let movement = null;
 let followTimer = null;
 let followUsername = null;
+let behaviorMonitor = null;
 const authFile = path.resolve(process.cwd(), 'auth-data.json');
 const authKey = host + ':' + port + '|' + username;
 const serverKey = authEngine.normalizeServerKey(host, port);
@@ -441,6 +443,9 @@ function renderStatus() {
   }
   const held = bot && bot.heldItem ? bot.heldItem.name : 'empty';
   const moveState = movement ? movement : 'idle';
+  const behavior = behaviorMonitor ? behaviorMonitor.getSnapshot() : null;
+  const behaviorState = behavior ? behavior.lifecycleStage + '/' + behavior.protocolState : 'initializing';
+  const physicsTicks = behavior ? behavior.physics.ticks : 0;
 
   statusPanel.setContent([
     `Connection : ${ready ? 'CONNECTED' : 'CONNECTING / OFFLINE'}`,
@@ -457,6 +462,7 @@ function renderStatus() {
     `Dimension  : ${dimension}`,
     `Held item  : ${held}`,
     `Movement   : ${moveState}`,
+    `Client      : ${behaviorState} | physics ticks: ${physicsTicks}`,
     '',
     'Online players:',
     ...players.slice(0, 14).map(name => ` • ${name}`),
@@ -630,6 +636,7 @@ function showHelp() {
     '  .unfollow / stop      Stop following and release movement',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
+    '  .behavior [trace [n]] Inspect protocol phases, packet flow and Mineflayer physics',
     '  .file <filename>      Send lines from files/<filename> at 1.1s intervals',
     '  .help                 Show this help',
     '  Auto-auth             --auto-auth [1..10], default: 2 password arguments',
@@ -637,6 +644,13 @@ function showHelp() {
     '  .exit                 Disconnect and close dashboard',
     '  Plain text            Also sends a chat message'
   ].forEach(line => log('HELP', line));
+}
+
+function showBehaviorReport(traceLimit = 12) {
+  if (!behaviorMonitor) return log('WARN', 'Behavior diagnostics are not attached yet.');
+  for (const line of behaviorMonitor.formatReport({ traceLimit }).split('\n')) {
+    log('BEHAVIOR', line);
+  }
 }
 
 async function executeCommand(raw) {
@@ -681,6 +695,15 @@ async function executeCommand(raw) {
     return addCreativeItem(parts[0], parts[1], parts[2]);
   }
   if (command === '.plugins') return listPluginsHints();
+  if (command === '.behavior') {
+    const parts = rest.split(/\s+/).filter(Boolean);
+    if (parts.length && parts[0] !== 'trace') return log('WARN', 'Usage: .behavior [trace [1..30]]');
+    const traceLimit = parts.length > 1 ? Number.parseInt(parts[1], 10) : 12;
+    if (parts.length > 1 && (!Number.isInteger(traceLimit) || traceLimit < 1 || traceLimit > 30)) {
+      return log('WARN', 'Trace length must be between 1 and 30.');
+    }
+    return showBehaviorReport(traceLimit);
+  }
 
   if (command === '.file') {
     if (!rest) return log('WARN', 'Usage: .file <filename>');
@@ -709,6 +732,7 @@ function shutdown() {
     }
   }
   movement = null;
+  if (behaviorMonitor) behaviorMonitor.destroy();
 
   try { if (bot && bot.quit) bot.quit('Dashboard closed'); } catch (_) {}
 
@@ -774,12 +798,20 @@ function connect() {
       port,
       username,
       version,
-      hideErrors: false
+      hideErrors: false,
+      physicsEnabled: true,
+      maxCatchupTicks: 4
     });
   } catch (error) {
     log('FATAL', error.stack || error.message);
     return;
   }
+
+  behaviorMonitor = vanillaClient.attach(bot, { maxEvents: 256, sampleIntervalMs: 250 });
+  const runtimeSnapshot = behaviorMonitor.getSnapshot();
+  log('INFO', 'Vanilla behavior runtime attached: physics engine ' +
+    (runtimeSnapshot.physics.engineAvailable ? 'available' : 'missing') + ', physics ' +
+    (runtimeSnapshot.physics.enabled === true ? 'enabled' : 'not confirmed') + '.');
 
   bot.on('login', () => {
     ready = true;

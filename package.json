@@ -6,7 +6,7 @@
   "main": "src/scripts/connect.js",
   "scripts": {
     "start": "bash ./start",
-    "check": "bash -n start && node --check src/scripts/connect.js && node --check src/auth/auth-engine.js && node --check src/terminal/command-completion.js && node --check tools/diagnose.js && node --check test/auth-engine.test.js && node --check test/terminal-completion.test.js",
+    "check": "bash -n start && node --check src/scripts/connect.js && node --check src/auth/auth-engine.js && node --check src/terminal/command-completion.js && node --check src/behavior/vanilla-client.js && node --check tools/diagnose.js && node --check test/auth-engine.test.js && node --check test/terminal-completion.test.js && node --check test/vanilla-client.test.js",
     "setup": "bash ./install.sh",
     "test": "node --test"
   },
