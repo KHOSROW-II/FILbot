@@ -207,11 +207,10 @@ class VanillaClientRuntime {
     if (direction === 'inbound' && name === 'success' &&
         this.loginStartUsername !== null &&
         params && typeof params.username === 'string' &&
-        params.username !== this.loginStartUsername) {
+        params.username.toLowerCase() !== this.loginStartUsername.toLowerCase()) {
       this._record('diagnostic', 'login_username_mismatch', effectiveState, {
         clientUsername: this.loginStartUsername,
-        serverUsername: params.username,
-        caseOnlyDifference: params.username.toLowerCase() === this.loginStartUsername.toLowerCase()
+        serverUsername: params.username
       });
     }
 
