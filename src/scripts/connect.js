@@ -9,6 +9,7 @@ const blessed = require('blessed');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const authEngine = require('../auth/auth-engine');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -37,36 +38,48 @@ let statusTimer = null;
 let movement = null;
 let followTimer = null;
 let followUsername = null;
-let authAttempted = false;
-let authFallbackTimer = null;
-let receivedServerMessage = false;
 const authFile = path.resolve(process.cwd(), 'auth-data.json');
-const authKey = `${host}:${port}|${username}`;
-let authStore = { version: 1, accounts: {} };
+const authKey = host + ':' + port + '|' + username;
+const serverKey = authEngine.normalizeServerKey(host, port);
+let authStore = { version: 2, accounts: {}, serverProfiles: {} };
+let authSession = authEngine.createSession();
+let authProfile = authEngine.createServerProfile(host, port);
 
-function loadAuthStore() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(authFile, 'utf8'));
-    if (parsed && parsed.accounts && typeof parsed.accounts === 'object') authStore = parsed;
-  } catch (error) {
-    if (error.code !== 'ENOENT') log('WARN', `Could not read auth-data.json: ${error.message}`);
-  }
-}
-
-function saveAuthRecord(record) {
-  authStore.accounts[authKey] = {
-    host, port, username,
-    ...record,
-    updatedAt: new Date().toISOString()
-  };
-  const temporary = `${authFile}.tmp`;
+function saveAuthStore() {
+  const temporary = authFile + '.tmp';
   fs.writeFileSync(temporary, JSON.stringify(authStore, null, 2) + '\n', { mode: 0o600 });
   fs.renameSync(temporary, authFile);
   try { fs.chmodSync(authFile, 0o600); } catch (_) {}
 }
 
-function getAuthRecord() {
-  return authStore.accounts[authKey] || null;
+function loadAuthStore() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(authFile, 'utf8'));
+    authStore = authEngine.migrateAuthStore(parsed);
+  } catch (error) {
+    if (error.code !== 'ENOENT') log('WARN', 'Could not read auth-data.json: ' + error.message);
+    authStore = authEngine.migrateAuthStore();
+  }
+  if (!authStore.accounts[authKey]) authStore.accounts[authKey] = { host, port, username, password: null, accountStatus: 'unknown', evidence: [] };
+  if (!authStore.serverProfiles[serverKey]) authStore.serverProfiles[serverKey] = authEngine.createServerProfile(host, port);
+  authProfile = authStore.serverProfiles[serverKey];
+  saveAuthStore();
+}
+
+function getAuthRecord() { return authStore.accounts[authKey]; }
+
+function saveAuthRecord(record) {
+  authStore.accounts[authKey] = { host, port, username, ...record, updatedAt: new Date().toISOString() };
+  saveAuthStore();
+}
+
+function persistAuthState() {
+  const record = getAuthRecord();
+  record.accountStatus = record.accountStatus || 'unknown';
+  record.evidence = [...(record.evidence || []), ...authSession.evidence.slice(-5)].slice(-50);
+  record.session = { status: authSession.status, lastDimension: authSession.lastDimension, spawnCount: authSession.spawnCount, updatedAt: new Date().toISOString() };
+  authStore.serverProfiles[serverKey] = authProfile;
+  saveAuthStore();
 }
 
 function makeRandomPassword() {
@@ -77,93 +90,50 @@ function makeRandomPassword() {
   return password;
 }
 
-function sendAuthCommand(command, description) {
-  if (!bot || shuttingDown) return;
-  try {
-    bot.chat(command);
-    log('AUTH', `${description} command sent; waiting for server response.`);
-  } catch (error) {
-    log('ERROR', `Authentication command failed: ${error.message}`);
-  }
-}
-
-function forceAutoRegisterAfterSilence() {
-  if (!autoAuth || !bot || shuttingDown || authAttempted || receivedServerMessage) return;
-
+function performAuthAction(action) {
+  if (!autoAuth || !bot || shuttingDown || authSession.antibotPaused) return;
   const record = getAuthRecord();
-  const hasSavedPassword = Boolean(record && record.password);
-  const knownRegistered = Boolean(record && ['registered', 'already_registered'].includes(record.status));
-
-  authAttempted = true;
-
-  // If this account was previously confirmed as registered, log in instead
-  // of trying to register it again.
-  if (knownRegistered) {
-    if (hasSavedPassword) {
-      sendAuthCommand(`/${loginCommand} ${record.password}`, 'Auto-login (5-second fallback)');
-    } else {
-      log('WARN', 'No server chat arrived within 5 seconds, but this account is already marked registered and has no saved password. Skipping forced registration.');
-    }
-    return;
+  const password = action === 'register' ? (record.password || makeRandomPassword()) : record.password;
+  const commandInfo = authEngine.markCommandSent(record, authSession, action, password, Math.min(10, Math.max(1, autoAuthAttempts)));
+  if (!commandInfo) return;
+  persistAuthState(); // Persist pending/in-flight state before sending.
+  try {
+    bot.chat(commandInfo.command);
+    log('AUTH', action === 'login' ? 'Login command sent; waiting for explicit server confirmation.' : 'Registration command sent once; waiting for explicit server confirmation.');
+  } catch (error) {
+    authEngine.applyLifecycleEvent(record, authSession, { type: 'error', reason: 'auth command send failed' }, authProfile);
+    persistAuthState();
+    log('ERROR', 'Authentication command could not be sent: ' + error.message);
   }
-
-  const password = hasSavedPassword ? record.password : makeRandomPassword();
-  const repeatCount = Math.min(10, Math.max(1, autoAuthAttempts));
-  saveAuthRecord({ ...(record || {}), password, status: 'pending_registration', registerArguments: repeatCount });
-  const repeatedPassword = Array(repeatCount).fill(password).join(' ');
-  sendAuthCommand(`/${registerCommand} ${repeatedPassword}`, `Forced auto-register after 5 seconds of server-chat silence (${repeatCount} password argument${repeatCount === 1 ? '' : 's'})`);
 }
 
 function handleAuthMessage(rawMessage) {
   if (!autoAuth || !bot || shuttingDown) return;
-  const text = cleanText(rawMessage).replace(/\s+/g, ' ').trim();
-  if (!text) return;
-  const record = getAuthRecord();
-  const saysAlreadyRegistered = /(already\s+registered|account\s+(?:is\s+)?registered|account\s+already\s+exists|username\s+already\s+registered|قبلاً\s*ثبت|قبلا\s*ثبت|از\s*قبل\s*ثبت)/i.test(text);
-  const asksLogin = /(\/?login\b|please\s+log\s*in|enter\s+your\s+password|لطفاً?\s*(وارد|ورود)|ابتدا\s*(وارد|ورود))/i.test(text);
-  const asksRegister = /(\/?register\b|please\s+register|you\s+need\s+to\s+register|لطفاً?\s*ثبت\s*نام|ابتدا\s*ثبت\s*نام)/i.test(text);
-  const loginSuccess = /(successfully\s+logged\s*in|login\s+successful|you\s+are\s+now\s+logged\s*in|ورود\s*موفق)/i.test(text);
-  const registerSuccess = /(successfully\s+registered|registration\s+successful|account\s+created|ثبت\s*نام\s*موفق)/i.test(text);
-
-  if (loginSuccess && record && record.password) {
-    saveAuthRecord({ ...record, status: 'registered' });
-    log('AUTH', 'Server confirmed successful login.');
-    return;
-  }
-  if (registerSuccess && record && record.password) {
-    saveAuthRecord({ ...record, status: 'registered' });
-    log('AUTH', 'Server confirmed successful registration; credentials saved locally.');
-    return;
-  }
-  // A saved registered account must log in even if a plugin uses a generic
-  // registration-looking prompt. Never generate a second password for it.
-  const hasSavedPassword = Boolean(record && record.password);
-  const knownRegistered = Boolean(record && ['registered', 'already_registered'].includes(record.status));
-  if (saysAlreadyRegistered || asksLogin || (knownRegistered && asksRegister)) {
-    authAttempted = true;
-    if (hasSavedPassword) {
-      sendAuthCommand(`/${loginCommand} ${record.password}`, 'Auto-login');
-    } else {
-      saveAuthRecord({ status: 'already_registered', password: null });
-      log('WARN', `Username ${username} is already registered, but auth-data.json has no saved password. Automatic login is not possible.`);
-    }
-    return;
-  }
-
-  // Allow a late "already registered" or login prompt to recover from the
-  // 5-second forced-registration fallback, but never send registration twice.
-  if (authAttempted) return;
-
-  if (asksRegister && !knownRegistered) {
-    authAttempted = true;
-    const password = hasSavedPassword ? record.password : makeRandomPassword();
-    saveAuthRecord({ ...(record || {}), password, status: 'pending_registration', registerArguments: autoAuthAttempts });
-    const repeatCount = Math.min(10, Math.max(1, autoAuthAttempts));
-    const repeatedPassword = Array(repeatCount).fill(password).join(' ');
-    sendAuthCommand(`/${registerCommand} ${repeatedPassword}`, `Auto-register (${repeatCount} password argument${repeatCount === 1 ? '' : 's'})`);
-  }
+  const evidence = authEngine.classifyMessage(cleanText(rawMessage), authProfile);
+  if (evidence.type === 'unclassified' || evidence.type === 'none') return;
+  if (evidence.type === 'login_required' || evidence.type === 'already_registered') authProfile.authentication.loginRequired = 'confirmed';
+  else if (evidence.type === 'register_required') authProfile.authentication.registrationRequired = 'confirmed';
+  authProfile.authentication.chatPrompts = 'observed';
+  const result = authEngine.applyMessageEvidence(getAuthRecord(), authSession, evidence, { autoAuth });
+  if (result.action === 'pause') {
+    authProfile.antibot.challengeObserved = true;
+    authProfile.antibot.automationPaused = true;
+    log('WARN', 'AntiBot challenge detected. Authentication automation is paused; no challenge interaction will be attempted.');
+  } else if (result.action === 'login') {
+    log('AUTH', 'Explicit login-required evidence received.');
+    performAuthAction('login');
+  } else if (result.action === 'register') {
+    log('AUTH', 'Explicit register-required evidence received.');
+    performAuthAction('register');
+  } else if (evidence.type === 'login_success') log('AUTH', 'Server explicitly confirmed successful login.');
+  else if (evidence.type === 'register_success') log('AUTH', 'Server explicitly confirmed successful registration.');
+  persistAuthState();
 }
 
+function observeAuthLifecycle(type, reason = '') {
+  authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type, reason, dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
+  persistAuthState();
+}
 const chatLines = [];
 const logLines = [];
 const MAX_LINES = 500;
@@ -653,8 +623,6 @@ function shutdown() {
   shuttingDown = true;
   ready = false;
   if (statusTimer) clearInterval(statusTimer);
-  if (authFallbackTimer) clearTimeout(authFallbackTimer);
-  authFallbackTimer = null;
   if (followTimer) clearInterval(followTimer);
   followTimer = null;
   followUsername = null;
@@ -744,22 +712,21 @@ function connect() {
 
   bot.on('spawn', () => {
     ready = true;
-    log('INFO', 'Spawn event received; world state is available.');
-    if (autoAuth && !authAttempted && !receivedServerMessage) {
-      if (authFallbackTimer) clearTimeout(authFallbackTimer);
-      log('AUTH', 'No server-chat message detected yet; waiting 5 seconds before forced registration.');
-      authFallbackTimer = setTimeout(() => {
-        authFallbackTimer = null;
-        forceAutoRegisterAfterSilence();
-      }, 5000);
-    }
+    authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'spawn', dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
+    persistAuthState();
+    log('INFO', 'Spawn observed. Spawn alone does not establish account registration or authentication.');
+    renderStatus();
+  });
+
+  bot.on('respawn', () => {
+    observeAuthLifecycle('respawn');
+    log('INFO', 'Respawn observed; treated as weak world-context evidence only.');
     renderStatus();
   });
 
   bot.on('message', message => {
     // Use one chat event only to avoid duplicate output from message + messagestr.
     const messageText = message && typeof message.toString === 'function' ? message.toString() : String(message);
-    if (messageText.trim()) receivedServerMessage = true;
     chat(messageText);
     handleAuthMessage(messageText);
   });
@@ -770,9 +737,8 @@ function connect() {
   bot.on('playerLeft', renderStatus);
 
   bot.on('kicked', reason => {
-    if (authFallbackTimer) clearTimeout(authFallbackTimer);
-    authFallbackTimer = null;
     ready = false;
+    observeAuthLifecycle('kick', typeof reason === 'string' ? reason : 'server kick');
     stopMovement();
     let detail;
     try {
@@ -786,6 +752,7 @@ function connect() {
 
   bot.on('error', error => {
     ready = false;
+    observeAuthLifecycle('error', error && error.message ? error.message : 'network/client error');
     stopMovement();
     log('NETWORK/CLIENT ERROR', `${error.code || error.name || 'Error'}: ${error.message || error}`);
     renderStatus();
@@ -795,6 +762,7 @@ function connect() {
     if (authFallbackTimer) clearTimeout(authFallbackTimer);
     authFallbackTimer = null;
     ready = false;
+    observeAuthLifecycle('disconnect', reason || 'connection ended');
     stopMovement();
     log('DISCONNECTED', reason || 'Connection ended');
     renderStatus();
