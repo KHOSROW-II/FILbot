@@ -45,6 +45,7 @@ let ready = false;
 let shuttingDown = false;
 let statusTimer = null;
 let forceAuthTimer = null;
+let forceAuthTriggered = false;
 let movement = null;
 let followTimer = null;
 let followUsername = null;
@@ -152,7 +153,7 @@ function observePlayerPopulation(initialSpawn = false) {
 }
 
 function scheduleForcedAuth() {
-  if (!forceAuthMode || !autoAuth) return;
+  if (!forceAuthMode || !autoAuth || forceAuthTriggered) return;
   if (forceAuthTimer) clearTimeout(forceAuthTimer);
   log('AUTH', 'Force auth mode: waiting 5 seconds after first spawn before sending /' + forceAuthMode + '.');
   forceAuthTimer = setTimeout(() => {
@@ -167,6 +168,7 @@ function scheduleForcedAuth() {
       log('ERROR', 'Force login requested, but no saved password exists for this account.');
       return;
     }
+    forceAuthTriggered = true;
     performAuthAction(forceAuthMode, true);
   }, 5000);
 }
