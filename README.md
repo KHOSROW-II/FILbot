@@ -50,7 +50,7 @@ The installer does not configure or bypass server-side access controls.
 | `--username` | `FILbot` | Bot username |
 | `--version` | `1.20.4` | Minecraft Java protocol version |
 | `--spaces` | `0` | Compatibility argument retained for the original launcher |
-| `--auto-auth [N]` | off; N defaults to `2` | Auto-login with a saved password or register with N copies of the generated password (`1`–`10`); e.g. `/register pass pass` |
+| `--auto-auth [N]` | off; N defaults to `2` | Enable evidence-driven login/register automation. N controls repeated password arguments (`1`–`10`) only when registration is explicitly requested. |
 | `--auto-login [N]` | off; N defaults to `2` | Alias for `--auto-auth` |
 | `--check` | — | Check Node.js, dependencies, and Minecraft data without connecting |
 | `--diagnose` | — | Run DNS and TCP reachability checks only |
@@ -62,15 +62,21 @@ Enable automatic authentication with:
 ./start --host mc.example.net --username FILbot --auto-auth 2
 ```
 
-When the server asks for registration, FILbot generates an 8–12 character password and sends `/register <password>` by default; `--auto-auth 2` sends `/register <password> <password>`, while `--auto-auth 1` sends one password argument. Counts from 1 to 10 are accepted. If the JSON record already marks the account as registered and stores a password, the bot prefers `/login <password>` rather than registering again. Credentials are stored with the username, server, and status in `auth-data.json`. The file is local, excluded from Git, and restricted to owner read/write permissions where supported. Passwords are stored in plaintext so the bot can reuse them; protect this file and do not share it.
+When the server explicitly requests registration, FILbot generates an 8–12 character password and sends `/register <password>` by default; `--auto-auth 2` sends two copies of the same password. Counts from 1 to 10 are accepted. A previously confirmed registered account is never auto-registered: it logs in only after an explicit login-required prompt. A server that does not expose an authentication prompt receives no automatic auth command. Silence, spawn, respawn, dimension changes, kicks, and disconnects never trigger registration or prove success. Credentials and evidence are stored per account in `auth-data.json`; server behavior observations are stored in a separate per-server profile. The file is local, excluded from Git, and restricted to owner read/write permissions where supported. Passwords are stored in plaintext so the bot can reuse them; protect this file and do not share it.
 
-Automatic detection depends on the authentication plugin's chat messages and the common `/login` and `/register` command syntax. The command words can be customized with `FILBOT_LOGIN_COMMAND` and `FILBOT_REGISTER_COMMAND` environment variables. If an account is already registered but no password is saved, FILbot reports that it cannot log in automatically; it does not guess or reset the password.
+Authentication prompt detection uses explicit server messages and conservative AntiBot challenge patterns. When a challenge is detected, authentication automation pauses without interacting with or attempting to solve the challenge. The command words can be customized with `FILBOT_LOGIN_COMMAND` and `FILBOT_REGISTER_COMMAND` environment variables. If an account is already registered but no password is saved, FILbot reports that it cannot log in automatically; it does not guess or reset the password. Legacy `pending_registration` records migrate to `unknown`, because sending a command is not proof of successful registration.
+
+Run the unit tests with `npm test`; `npm run check` also checks the authentication engine and tests.
 
 The legacy positional form is also supported:
 
 ```bash
 ./start mc.example.net 25565 FILbot 1.20.4 0
 ```
+
+## Authentication architecture
+
+The evidence-driven authentication design, state model, AntiBot pause behavior, migration rules, and acceptance tests are documented in [docs/AUTH-ARCHITECTURE.md](docs/AUTH-ARCHITECTURE.md). The design intentionally does not register on silence or infer registration success from a generic kick/respawn.
 
 ## Dashboard commands
 
