@@ -137,8 +137,6 @@ function handleAuthMessage(rawMessage) {
     log('AUTH', 'Server confirmed successful registration; credentials saved locally.');
     return;
   }
-  if (authAttempted) return;
-
   // A saved registered account must log in even if a plugin uses a generic
   // registration-looking prompt. Never generate a second password for it.
   const hasSavedPassword = Boolean(record && record.password);
@@ -153,6 +151,10 @@ function handleAuthMessage(rawMessage) {
     }
     return;
   }
+
+  // Allow a late "already registered" or login prompt to recover from the
+  // 5-second forced-registration fallback, but never send registration twice.
+  if (authAttempted) return;
 
   if (asksRegister && !knownRegistered) {
     authAttempted = true;
