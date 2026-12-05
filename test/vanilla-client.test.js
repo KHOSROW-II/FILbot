@@ -1,0 +1,126 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { attach } = require('../src/behavior/vanilla-client');
+
+function createFakeBot() {
+  const bot = new EventEmitter();
+  const client = new EventEmitter();
+  client.state = 'handshaking';
+  client.writes = [];
+  client.write = function write(name, params) {
+    this.writes.push({ name, params });
+    return 'write-result';
+  };
+
+  bot._client = client;
+  bot.physics = {};
+  bot.physicsEnabled = true;
+  bot.entity = {
+    position: { x: 8, y: 70, z: 8 },
+    velocity: { x: 0.1, y: -0.08, z: 0 },
+    onGround: false
+  };
+  bot.game = { dimension: 'overworld' };
+  bot.blockAt = () => ({ name: 'air' });
+  return bot;
+}
+
+test('tracks protocol state, client lifecycle and both packet directions', () => {
+  const bot = createFakeBot();
+  const monitor = attach(bot);
+
+  bot._client.state = 'login';
+  bot._client.emit('state', 'login', 'handshaking');
+  bot._client.emit('packet', {}, { name: 'success', state: 'login' });
+  bot._client.state = 'configuration';
+  bot._client.emit('state', 'configuration', 'login');
+  bot._client.write('login_acknowledged', {});
+  bot._client.state = 'play';
+  bot._client.emit('state', 'play', 'configuration');
+  bot._client.emit('packet', {}, { name: 'position', state: 'play' });
+  bot.emit('login');
+  bot.emit('spawn');
+
+  const snapshot = monitor.getSnapshot();
+  assert.equal(snapshot.lifecycleStage, 'spawned');
+  assert.equal(snapshot.protocolState, 'play');
+  assert.equal(snapshot.packets.inboundTotal, 2);
+  assert.equal(snapshot.packets.outboundTotal, 1);
+  assert.equal(snapshot.packets.inboundTop.some(item => item.name === 'position'), true);
+  assert.equal(snapshot.packets.outboundTop[0].name, 'login_acknowledged');
+  assert.equal(snapshot.physics.engineAvailable, true);
+  assert.equal(snapshot.physics.enabled, true);
+  assert.equal(snapshot.physics.lastSample.worldBlockLoaded, true);
+
+  monitor.destroy();
+});
+
+test('counts physics ticks while sampling current position and velocity', () => {
+  const bot = createFakeBot();
+  let now = 1000;
+  const monitor = attach(bot, { now: () => now, sampleIntervalMs: 200 });
+
+  bot.emit('physicsTick');
+  now += 50;
+  bot.entity.position.y = 69.9;
+  bot.emit('physicsTick');
+  assert.equal(monitor.getSnapshot().physics.ticks, 2);
+  assert.equal(monitor.getSnapshot().physics.lastSample.position.y, 70);
+
+  now += 200;
+  bot.entity.position.y = 69.7;
+  bot.emit('physicsTick');
+  const snapshot = monitor.getSnapshot();
+  assert.equal(snapshot.physics.ticks, 3);
+  assert.equal(snapshot.physics.lastSample.position.y, 69.7);
+
+  monitor.destroy();
+});
+
+test('keeps a bounded event history and does not retain packet payloads', () => {
+  const bot = createFakeBot();
+  const monitor = attach(bot, { maxEvents: 16 });
+
+  for (let index = 0; index < 40; index++) {
+    bot._client.write('position', { x: index, password: 'must-not-be-recorded' });
+  }
+
+  const events = monitor.getRecentEvents(100);
+  assert.equal(events.length, 16);
+  assert.equal(JSON.stringify(events).includes('must-not-be-recorded'), false);
+  assert.deepEqual(monitor.getRecentEvents(0), []);
+  monitor.destroy();
+});
+
+test('preserves write return values and restores the original client method', () => {
+  const bot = createFakeBot();
+  const originalWrite = bot._client.write;
+  const monitor = attach(bot);
+
+  assert.equal(bot._client.write('teleport_confirm', { teleportId: 7 }), 'write-result');
+  assert.equal(bot._client.writes.length, 1);
+  assert.equal(monitor.getSnapshot().packets.outboundTotal, 1);
+
+  monitor.destroy();
+  assert.equal(bot._client.write, originalWrite);
+  assert.equal(bot._client.write('keep_alive', { id: 8 }), 'write-result');
+  assert.equal(monitor.getSnapshot().packets.outboundTotal, 1);
+});
+
+test('records kick, error and disconnect lifecycle transitions', () => {
+  const bot = createFakeBot();
+  const monitor = attach(bot);
+
+  bot.emit('kicked', 'verification failed');
+  assert.equal(monitor.getSnapshot().lifecycleStage, 'kicked');
+  bot.emit('error', Object.assign(new Error('socket failed'), { code: 'ECONNRESET' }));
+  assert.equal(monitor.getSnapshot().lastErrorCode, 'ECONNRESET');
+  bot.emit('end', 'socketClosed');
+  assert.equal(monitor.getSnapshot().lifecycleStage, 'disconnected');
+  assert.equal(monitor.getRecentEvents(5).some(event => event.name === 'end'), true);
+
+  monitor.destroy();
+});
