@@ -47,7 +47,7 @@ function summarizePacketValue(value, depth = 0, fieldName = '') {
 }
 
 function extractComponentText(value, depth = 0) {
-  if (depth > 8 || value === null || value === undefined) return '';
+  if (depth > 16 || value === null || value === undefined) return '';
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
@@ -63,14 +63,28 @@ function extractComponentText(value, depth = 0) {
     return value.map(item => extractComponentText(item, depth + 1)).filter(Boolean).join('');
   }
   if (typeof value !== 'object') return '';
+
+  // minecraft-protocol can expose chat components as typed NBT nodes:
+  // { type: 'compound', value: { text: '...', extra: { type: 'list', value: ... } } }.
+  // Unwrap these nodes before applying the regular chat-component rules.
+  if (typeof value.type === 'string' && Object.prototype.hasOwnProperty.call(value, 'value')) {
+    return extractComponentText(value.value, depth + 1);
+  }
+
   const parts = [];
-  if (typeof value.text === 'string') parts.push(value.text);
-  if (typeof value.translate === 'string') parts.push('[' + value.translate + ']');
-  if (Array.isArray(value.with)) {
+  if (value.text !== undefined) {
+    const text = extractComponentText(value.text, depth + 1);
+    if (text) parts.push(text);
+  }
+  if (value.translate !== undefined) {
+    const translate = extractComponentText(value.translate, depth + 1);
+    if (translate) parts.push('[' + translate + ']');
+  }
+  if (value.with !== undefined) {
     const withText = extractComponentText(value.with, depth + 1);
     if (withText) parts.push(withText);
   }
-  if (Array.isArray(value.extra)) {
+  if (value.extra !== undefined) {
     const extraText = extractComponentText(value.extra, depth + 1);
     if (extraText) parts.push(extraText);
   }
