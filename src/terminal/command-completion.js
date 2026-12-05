@@ -19,14 +19,31 @@ const LOCAL_COMMANDS = [
 const MOVEMENT_DIRECTIONS = ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak'];
 
 function parseServerCommandInput(value) {
-  const match = /^(\/?cmd)(?:\s+(.*))?$/i.exec(String(value || ''));
-  if (!match || match[2] === undefined) return null;
+  const current = String(value || '');
 
-  const prefix = `${match[1]} `;
-  let query = match[2];
+  // Keep the legacy wrapper, but also accept native Minecraft-style input
+  // such as "/creative" and "/gamemode creative".
+  const wrapped = /^(\/?cmd)\s+(.*)$/i.exec(current);
+  const direct = current.startsWith('/') ? { wrapper: '', query: current } : null;
+  const parsed = wrapped
+    ? { wrapper: `${wrapped[1]} `, query: wrapped[2] }
+    : direct;
+
+  if (!parsed) return null;
+
+  let query = parsed.query;
   if (!query.startsWith('/')) query = `/${query}`;
-  if (query === '/') query = '/';
-  return { prefix, query };
+
+  // Minecraft suggestion packets replace only the current token. Preserve
+  // the command prefix (and, for wrapped input, the "cmd " UI prefix).
+  const lastSpace = query.lastIndexOf(' ');
+  const replacementPrefix = lastSpace >= 0
+    ? query.slice(0, lastSpace + 1)
+    : '/';
+  return {
+    prefix: parsed.wrapper + replacementPrefix,
+    query
+  };
 }
 
 function getLocalCompletions(value, playerNames = [], fileNames = []) {
@@ -62,7 +79,12 @@ function normalizeServerSuggestions(result, prefix) {
   return result
     .map(entry => typeof entry === 'string' ? entry : entry && entry.match)
     .filter(match => typeof match === 'string' && match.length > 0)
-    .map(match => prefix + match);
+    .map(match => {
+      // The leading slash is part of the user's command prefix, not normally
+      // part of Brigadier's replacement token.
+      const token = prefix.endsWith('/') && match.startsWith('/') ? match.slice(1) : match;
+      return prefix + token;
+    });
 }
 
 module.exports = {
