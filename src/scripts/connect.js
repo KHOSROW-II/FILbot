@@ -8,6 +8,7 @@ const mineflayer = require('mineflayer');
 const blessed = require('blessed');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -19,6 +20,7 @@ const port = Number.parseInt(process.argv[3], 10);
 const username = process.argv[4];
 const version = process.argv[5];
 const spaces = process.argv[6] || '0';
+const autoAuth = process.argv[7] === 'true';
 
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   console.error('Invalid port.');
@@ -30,6 +32,98 @@ let ready = false;
 let shuttingDown = false;
 let statusTimer = null;
 let movement = null;
+let authAttempted = false;
+const authFile = path.resolve(process.cwd(), 'auth-data.json');
+const authKey = `${host}:${port}|${username}`;
+let authStore = { version: 1, accounts: {} };
+
+function loadAuthStore() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(authFile, 'utf8'));
+    if (parsed && parsed.accounts && typeof parsed.accounts === 'object') authStore = parsed;
+  } catch (error) {
+    if (error.code !== 'ENOENT') log('WARN', `Could not read auth-data.json: ${error.message}`);
+  }
+}
+
+function saveAuthRecord(record) {
+  authStore.accounts[authKey] = {
+    host, port, username,
+    ...record,
+    updatedAt: new Date().toISOString()
+  };
+  const temporary = `${authFile}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(authStore, null, 2) + '\\n', { mode: 0o600 });
+  fs.renameSync(temporary, authFile);
+  try { fs.chmodSync(authFile, 0o600); } catch (_) {}
+}
+
+function getAuthRecord() {
+  return authStore.accounts[authKey] || null;
+}
+
+function makeRandomPassword() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  const length = crypto.randomInt(8, 17);
+  let password = '';
+  for (let i = 0; i < length; i++) password += alphabet[crypto.randomInt(0, alphabet.length)];
+  return password;
+}
+
+function sendAuthCommand(command, description) {
+  if (!bot || shuttingDown) return;
+  try {
+    bot.chat(command);
+    log('AUTH', `${description} command sent; waiting for server response.`);
+  } catch (error) {
+    log('ERROR', `Authentication command failed: ${error.message}`);
+  }
+}
+
+function handleAuthMessage(rawMessage) {
+  if (!autoAuth || !bot || shuttingDown || authAttempted) return;
+  const text = cleanText(rawMessage).replace(/\\s+/g, ' ').trim();
+  if (!text) return;
+  const record = getAuthRecord();
+  const saysAlreadyRegistered = /(already\\s+registered|account\\s+already\\s+exists|username\\s+already\\s+registered|قبلاً\\s*ثبت|قبلا\\s*ثبت|از\\s*قبل\\s*ثبت)/i.test(text);
+  const asksLogin = /(\\/login|please\\s+login|please\\s+log\\s*in|enter\\s+your\\s+password|لطفاً?\\s*(وارد|ورود)|ابتدا\\s*(وارد|ورود))/i.test(text);
+  const asksRegister = /(\\/register|please\\s+register|you\\s+need\\s+to\\s+register|لطفاً?\\s*ثبت\\s*نام|ابتدا\\s*ثبت\\s*نام)/i.test(text);
+  const loginSuccess = /(successfully\\s+logged\\s*in|login\\s+successful|you\\s+are\\s+now\\s+logged\\s*in|ورود\\s*موفق)/i.test(text);
+  const registerSuccess = /(successfully\\s+registered|registration\\s+successful|account\\s+created|ثبت\\s*نام\\s*موفق)/i.test(text);
+
+  if (loginSuccess && record && record.password) {
+    saveAuthRecord({ ...record, status: 'registered' });
+    log('AUTH', 'Server confirmed successful login.');
+    return;
+  }
+  if (registerSuccess && record && record.password) {
+    saveAuthRecord({ ...record, status: 'registered' });
+    log('AUTH', 'Server confirmed successful registration; credentials saved locally.');
+    return;
+  }
+  if (saysAlreadyRegistered) {
+    if (record && record.password) {
+      authAttempted = true;
+      sendAuthCommand(`/login ${record.password}`, 'Auto-login (account already registered)');
+    } else {
+      authAttempted = true;
+      saveAuthRecord({ status: 'already_registered', password: null });
+      log('WARN', `Username ${username} is already registered on this server, but no saved password exists. Automatic login is not possible.`);
+    }
+    return;
+  }
+  if (asksLogin && record && record.password) {
+    authAttempted = true;
+    sendAuthCommand(`/login ${record.password}`, 'Auto-login');
+    return;
+  }
+  if (asksRegister && (!record || !record.password)) {
+    authAttempted = true;
+    const password = makeRandomPassword();
+    saveAuthRecord({ password, status: 'pending_registration' });
+    sendAuthCommand(`/register ${password} ${password}`, 'Auto-register');
+  }
+}
 
 const chatLines = [];
 const logLines = [];
@@ -328,6 +422,7 @@ function showHelp() {
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
     '  .file <filename>      Send lines from files/<filename> at 1.1s intervals',
     '  .help                 Show this help',
+    '  Auto-auth             Enable with launcher flag --auto-auth (or --auto-login)',
     '  .exit                 Disconnect and close dashboard',
     '  Plain text            Also sends a chat message'
   ].forEach(line => log('HELP', line));
@@ -456,7 +551,9 @@ input.on('submit', value => {
 });
 
 function connect() {
+  loadAuthStore();
   log('INFO', `Connecting directly to ${host}:${port}`);
+  log('INFO', `Automatic authentication: ${autoAuth ? 'enabled' : 'disabled'}`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
   try {
     bot = mineflayer.createBot({
@@ -485,7 +582,9 @@ function connect() {
 
   bot.on('message', message => {
     // Use one chat event only to avoid duplicate output from message + messagestr.
-    chat(message && typeof message.toString === 'function' ? message.toString() : String(message));
+    const messageText = message && typeof message.toString === 'function' ? message.toString() : String(message);
+    chat(messageText);
+    handleAuthMessage(messageText);
   });
 
   // Player join/leave traffic belongs to the server/player feed, not bot logs.
