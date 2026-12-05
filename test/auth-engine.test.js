@@ -158,6 +158,14 @@ test('server profile records first-join population and observed range', () => {
   assert.equal(profile.worldBehavior.population.samples, 3);
 });
 
+
+test('forced auth still refuses to send when an AntiBot challenge is active', () => {
+  const account = { accountStatus: 'registered', password: 'saved-pass' };
+  const session = createSession();
+  session.antibotPaused = true;
+  assert.equal(markCommandSent(account, session, 'login', account.password, 1, { force: true }), null);
+});
+
 test('registered account is never auto-registered by a register-looking prompt', () => {
   const account = { accountStatus: 'registered', password: 'secret' };
   const session = createSession();
