@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # MCPTool Terminal Dashboard
 
 A replacement `connect.js` with:
@@ -117,3 +118,6 @@ A client cannot change the source IP of a TCP connection merely by changing Mine
 - The bottom-right panel records bot-originated actions and lifecycle/errors only. Other players joining/leaving refresh the status panel but do not create log entries.
 - Log lines are compacted to one line and use short severity labels. Blessed uses the terminal's current cell font; it cannot assign a smaller font to only one panel. Change the terminal emulator font size to affect all panels, or use compact log output.
 - Ctrl+C is handled by the Blessed screen, command textbox, and SIGINT/SIGTERM handlers. Shutdown releases movement controls, quits Mineflayer, and restores the terminal.
+=======
+# FILbot
+>>>>>>> e96d35147a10bc39e39d772e7aac9b2dc9447fd0
