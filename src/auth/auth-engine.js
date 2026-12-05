@@ -128,9 +128,13 @@ function applyMessageEvidence(account, session, evidence, options = {}) {
       session.status = 'auth_required';
       return result;
     }
+    if (account.accountStatus === 'registration_pending' || session.inFlightCommand) {
+      session.status = 'authenticating';
+      return result;
+    }
     account.accountStatus = 'unregistered';
     session.status = 'auth_required';
-    if (options.autoAuth && !session.inFlightCommand) result.action = 'register';
+    if (options.autoAuth) result.action = 'register';
   }
   return result;
 }
@@ -170,7 +174,7 @@ function applyLifecycleEvent(account, session, event, profile) {
   return { account, session };
 }
 
-function markCommandSent(account, session, action, password, registerArguments = 1) {
+function markCommandSent(account, session, action, password, registerArguments = 1, commands = {}) {
   if (session.antibotPaused || session.inFlightCommand) return null;
   if (action === 'register') {
     if (account.accountStatus === 'registered' || account.accountStatus === 'credential_missing' || !password) return null;
@@ -178,13 +182,13 @@ function markCommandSent(account, session, action, password, registerArguments =
     account.accountStatus = 'registration_pending';
     session.inFlightCommand = 'register';
     session.status = 'authenticating';
-    return { commandType: 'register', command: '/register ' + Array(registerArguments).fill(password).join(' ') };
+    return { commandType: 'register', command: '/' + String(commands.register || 'register').replace(/^\\/+/, '') + ' ' + Array(registerArguments).fill(password).join(' ') };
   }
   if (action === 'login') {
     if (!account.password) return null;
     session.inFlightCommand = 'login';
     session.status = 'authenticating';
-    return { commandType: 'login', command: '/login ' + account.password };
+    return { commandType: 'login', command: '/' + String(commands.login || 'login').replace(/^\\/+/, '') + ' ' + account.password };
   }
   return null;
 }
