@@ -1,123 +1,110 @@
-<<<<<<< HEAD
-# MCPTool Terminal Dashboard
+# FILbot
 
-A replacement `connect.js` with:
-- Left pane: server chat messages.
-- Right upper pane: bot/server state (connection, ping when exposed, player count, health, food, position, dimension, held item).
-- Right lower pane: bot lifecycle and diagnostic logs.
-- Bottom input: persistent command box.
-- Command history with Up/Down.
-- Escape releases movement; Ctrl+C exits.
+FILbot is a Mineflayer-based Minecraft bot with a Blessed terminal dashboard.
 
-## Important integration note
+## Requirements
 
-This ZIP is based on the public `zxcursed0/MCPTool` `src/scripts/connect.js` and `src/scripts/utils.js` interface. It replaces only `src/scripts/connect.js`; it does not overwrite `utils.js` or other MCPTool files.
+- Linux or macOS (the installer uses Bash).
+- Internet access for the first installation.
+- Node.js 22 or newer. The installer can install Node.js 22 through NVM when the available Node.js is too old.
+- A Minecraft Java server and a username accepted by that server.
 
-The dashboard uses `blessed`. Existing MCPTool dependencies such as `mineflayer` remain provided by the project.
+## Quick start
 
-## Install on Ubuntu
-
-From your MCPTool directory:
+Clone the repository, enter it, and run the installer:
 
 ```bash
-cd ~/MCPTool
-
-# Backup the existing script
-cp src/scripts/connect.js src/scripts/connect.js.backup
-
-# Extract this ZIP somewhere, then copy its replacement script:
-cp /path/to/mcptool-dashboard/src/scripts/connect.js src/scripts/connect.js
-
-# Install the dashboard dependency in the MCPTool project
-npm install blessed@^0.1.81
-
-# Syntax check
-node --check src/scripts/connect.js
+git clone https://github.com/KHOSROW-II/FILbot.git
+cd FILbot
+bash ./install.sh
 ```
 
-If you extracted the ZIP into `~/Downloads/mcptool-dashboard`, the copy command is:
+Then start the bot:
 
 ```bash
-cp ~/Downloads/mcptool-dashboard/src/scripts/connect.js ~/MCPTool/src/scripts/connect.js
+./start --host mc.example.net --port 25565 --username FILbot --version 1.20.4
 ```
 
-## Run
+The installer:
+1. Checks the operating system and required commands.
+2. Selects Node.js 22 or installs it with the pinned NVM installer if needed.
+3. Installs the dependencies declared in `package.json`.
+4. Checks JavaScript syntax and verifies that the installed Mineflayer data supports the requested Minecraft version (the default check is 1.20.4).
+5. Makes the `start` launcher executable.
 
-Use the same MCPTool launcher / Python wrapper you used before. Its Node arguments must remain:
+The installer does not configure or bypass server-side access controls.
+
+## Launcher flags
 
 ```text
-<host> <port> <username> <version> <spaces>
+./start --host HOST [--port PORT] [--username NAME] [--version VERSION] [--spaces N]
+./start --help
+./start --check
+./start --diagnose [--host HOST] [--port PORT]
 ```
 
-For a direct test from the MCPTool folder:
+| Flag | Default | Description |
+|---|---|---|
+| `--host` | required | Minecraft server hostname or IP |
+| `--port` | `25565` | Minecraft server port |
+| `--username` | `FILbot` | Bot username |
+| `--version` | `1.20.4` | Minecraft Java protocol version |
+| `--spaces` | `0` | Compatibility argument retained for the original launcher |
+| `--check` | — | Check Node.js, dependencies, and Minecraft data without connecting |
+| `--diagnose` | — | Run DNS and TCP reachability checks only |
+| `--help` | — | Show usage |
+
+The legacy positional form is also supported:
 
 ```bash
-node src/scripts/connect.js mc.gameup.ir 25565 bahramBot 1.20.4 0
+./start mc.example.net 25565 FILbot 1.20.4 0
 ```
 
-If your MCPTool wrapper launches the script automatically, use that wrapper instead of running the direct command.
+## Dashboard commands
 
-## Commands in the bottom input
+- `chat <message>` — send a public chat message.
+- `cmd <command>` — send a server command (a leading slash is added).
+- `.move <direction>` — toggle forward/back/left/right/jump/sprint/sneak.
+- `stop` — release all movement controls.
+- `.players` — show players currently known to Mineflayer.
+- `.plugins` — query tab-completion suggestions; this is not a guaranteed plugin list.
+- `.file <filename>` — send non-empty lines from `files/<filename>` with a delay.
+- `.help` — show commands.
+- `.exit` — disconnect and exit.
 
-```text
-chat cat11
-cmd spawn
-.move forward
-.move left
-stop
-.players
-.plugins
-.file filename.txt
-.help
-.exit
-```
-
-- `chat cat11` sends `cat11` as a chat message.
-- `cmd spawn` sends `/spawn`.
-- Plain text without a command prefix is also sent as chat.
-- `.move <direction>` toggles a movement key. `stop` releases all movement keys.
-- `.plugins` only checks tab-completion suggestions. It cannot guarantee a complete plugin list.
-- `.file` reads `MCPTool/files/<filename>` and sends non-empty lines with a delay.
+Plain text is sent as public chat. Escape stops movement; Ctrl+C disconnects and exits.
 
 ## Network diagnostic
 
-From the MCPTool folder:
-
 ```bash
-node tools/diagnose.js mc.gameup.ir 25565
+./start --diagnose --host mc.example.net --port 25565
 ```
 
-If you extracted the ZIP outside the repository, run it from the extracted folder:
+This checks DNS resolution and TCP reachability only. A successful TCP connection does not prove that Minecraft login will succeed. It does not attempt proxy rotation, source-IP evasion, or bypassing server restrictions.
+
+## Updating
 
 ```bash
-node tools/diagnose.js mc.gameup.ir 25565
+git pull --ff-only
+npm install
 ```
 
-This tests DNS resolution and TCP reachability only. It does not attempt to bypass source-IP restrictions.
+## Troubleshooting
 
-## Interpreting connection failures
+- **Unsupported protocol version:** run `./start --check`, then `npm install`. Confirm that the selected version is supported by the installed Mineflayer/minecraft-data packages.
+- **Node.js engine warning:** use Node.js 22 or newer. Run `bash ./install.sh` again; it will select the project Node version when NVM is installed.
+- **Permission denied for ./start:** run `chmod +x start` or rerun the installer with `bash ./install.sh`.
+- **Connection timeout/refused:** verify the hostname, port, server status, routing, and server-side network rules.
 
-- `ENOTFOUND`: DNS lookup failed.
-- `ECONNREFUSED`: a TCP reject was received; it does not identify why.
-- `ETIMEDOUT`: no TCP response before timeout; filtering, routing, or an offline service are all possible.
-- `EHOSTUNREACH` / `ENETUNREACH`: routing or reachability problem.
-- TCP connects, then Mineflayer receives `kicked`: the TCP path works; rejection happened later in the Minecraft/proxy/login path.
+## Project structure
 
-A client cannot change the source IP of a TCP connection merely by changing Mineflayer code. A server-side IP/ASN rule is enforced before or during network admission. For an owned server, compare a connection from the VPS with one from a home connection, then correlate timestamps with the network edge and Minecraft/proxy logs. A bot-side error alone cannot prove an ASN block.
-
-## Limitations
-
-- This version intentionally connects directly; it does not include proxy rotation or source-IP evasion.
-- Status fields are limited to data Mineflayer actually exposes. It cannot magically read private server configuration, hidden plugin lists, or arbitrary server metrics.
-- Chat event formatting is shown as plain text to keep the TUI stable.
-- This package has syntax-checked JavaScript; a live login test against your server has not been performed here.
-
-
-## Updated dashboard behavior
-
-- The bottom-right panel records bot-originated actions and lifecycle/errors only. Other players joining/leaving refresh the status panel but do not create log entries.
-- Log lines are compacted to one line and use short severity labels. Blessed uses the terminal's current cell font; it cannot assign a smaller font to only one panel. Change the terminal emulator font size to affect all panels, or use compact log output.
-- Ctrl+C is handled by the Blessed screen, command textbox, and SIGINT/SIGTERM handlers. Shutdown releases movement controls, quits Mineflayer, and restores the terminal.
-=======
-# FILbot
->>>>>>> e96d35147a10bc39e39d772e7aac9b2dc9447fd0
+```text
+FILbot/
+├── install.sh
+├── start
+├── package.json
+├── .nvmrc
+├── src/scripts/connect.js
+├── tools/diagnose.js
+└── files/
+```
