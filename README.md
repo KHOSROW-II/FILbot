@@ -106,7 +106,7 @@ The evidence-driven authentication design, state model, AntiBot pause behavior, 
 - `.help` — show commands.
 - `.exit` — disconnect and exit.
 
-Plain text is sent as public chat. Ctrl+C disconnects and exits. Tab completes local dashboard commands, and after `cmd /` it requests server command suggestions. Repeated Tab cycles through returned matches. Up/Down navigate command history.
+Plain text is sent as public chat. Ctrl+C disconnects and exits. Tab is handled directly by the Blessed input widget (so it is not inserted as whitespace). It completes local dashboard commands and arguments such as `.move`, `.follow`, and `.file`. After `cmd /` or `/cmd /`, it requests command suggestions from the Minecraft server through Mineflayer; the server must expose suggestions for them to appear. Repeated Tab cycles through returned matches. Up/Down navigate command history. Both `cmd <command>` and `/cmd <command>` send a server command.
 
 ## Network diagnostic
 

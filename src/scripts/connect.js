@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const authEngine = require('../auth/auth-engine');
+const commandCompletion = require('../terminal/command-completion');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -280,41 +281,66 @@ const input = blessed.textbox({
 const history = [];
 let historyIndex = 0;
 let completionState = null;
+let completionRequest = 0;
+
+// Blessed's default Textarea listener may treat terminal Tab input as text on
+// some terminal emulators. Intercept it at the widget's own listener so it can
+// never become a literal space/tab in the command line.
+const defaultInputListener = input._listener;
+input._listener = function(ch, key) {
+  if ((key && String(key.name).toLowerCase() === 'tab') || ch === '\t') {
+    completeInput().catch(error => log('ERROR', `Completion error: ${error.message}`));
+    return;
+  }
+  return defaultInputListener.call(this, ch, key);
+};
 
 async function completeInput() {
   const current = String(input.getValue() || '');
   if (!current) return;
-  if (completionState && current === completionState.lastValue) {
+
+  // Repeated Tab cycles the same result set instead of issuing another request.
+  if (completionState && current === completionState.lastValue && completionState.items.length) {
     completionState.index = (completionState.index + 1) % completionState.items.length;
     completionState.lastValue = completionState.items[completionState.index];
     input.setValue(completionState.lastValue);
     screen.render();
     return;
   }
-  const localCommands = ['chat ', 'cmd ', '.move ', 'stop', '.players', '.follow ', '.unfollow', '.item ', '.plugins', '.file ', '.help', '.exit'];
+
+  const serverContext = commandCompletion.parseServerCommandInput(current);
   let matches = [];
-  if (current.startsWith('cmd ')) {
+
+  if (serverContext) {
     if (!ready || !bot) return log('WARN', 'Server tab completion requires a connected bot.');
-    let query = current.slice(4);
-    if (!query.startsWith('/')) query = `/${query}`;
+    const requestId = ++completionRequest;
     try {
-      const result = await bot.tabComplete(query, true, false, 3000);
-      matches = (result || []).map(entry => typeof entry === 'string' ? entry : entry.match).filter(Boolean)
-        .map(match => `cmd ${match}`);
+      // Mineflayer asks the server for protocol-level suggestions. Servers may
+      // disable or filter these suggestions, so an empty result is valid.
+      const result = await bot.tabComplete(serverContext.query, true, false, 3000);
+      if (requestId !== completionRequest || String(input.getValue() || '') !== current) return;
+      matches = commandCompletion.normalizeServerSuggestions(result, serverContext.prefix);
     } catch (error) {
-      log('WARN', `Server tab completion failed: ${error.message}`);
+      if (requestId === completionRequest) log('WARN', `Server tab completion failed: ${error.message}`);
       return;
     }
   } else {
-    matches = localCommands.filter(value => value.startsWith(current));
+    const players = bot && bot.players ? Object.keys(bot.players) : [];
+    let files = [];
+    try { files = fs.readdirSync(path.resolve(process.cwd(), 'files')).filter(name => !name.startsWith('.')); } catch (_) {}
+    matches = commandCompletion.getLocalCompletions(current, players, files);
   }
+
   if (!matches.length) {
     completionState = null;
-    return log('INFO', 'No completion matches.');
+    return log('INFO', 'No completion matches. The server may not expose suggestions for this command.');
   }
+
   completionState = { items: matches, index: 0, lastValue: matches[0] };
   input.setValue(matches[0]);
-  if (matches.length > 1) log('DATA', `Tab matches (${matches.length}): ${matches.slice(0, 12).join(' | ')}`);
+  if (matches.length > 1) {
+    log('DATA', `Tab matches (${matches.length}): ${matches.slice(0, 12).join(' | ')}`);
+  }
   screen.render();
 }
 
@@ -596,7 +622,7 @@ function showHelp() {
   [
     'Commands:',
     '  chat <message>        Send a public chat message',
-    '  cmd <command>         Send a server command (slash added automatically)',
+    '  cmd /cmd <command>    Send a server command (slash added automatically)',
     '  .move <direction>     Toggle forward/back/left/right/jump/sprint/sneak',
     '  stop                  Stop all movement',
     '  .players              Print currently known players',
@@ -630,7 +656,7 @@ async function executeCommand(raw) {
     return sendChat(rest);
   }
 
-  if (command === 'cmd') {
+  if (command === 'cmd' || command === '/cmd') {
     if (!rest) return log('WARN', 'Usage: cmd <server command>');
     return sendCommand(rest);
   }
@@ -718,7 +744,8 @@ input.on('keypress', (ch, key) => {
 });
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
-screen.key(['tab'], () => { completeInput().catch(error => log('ERROR', `Completion error: ${error.message}`)); });
+// Tab is intercepted by the textbox listener below; a screen-level binding
+// allows the focused textbox to process the same key as text on some terminals.
 screen.key(['escape'], () => {
   stopMovement();
   log('INFO', 'Escape: movement stopped.');
