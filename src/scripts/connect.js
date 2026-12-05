@@ -113,7 +113,7 @@ function handleAuthMessage(rawMessage) {
   // A saved registered account must log in even if a plugin uses a generic
   // registration-looking prompt. Never generate a second password for it.
   const hasSavedPassword = Boolean(record && record.password);
-  const knownRegistered = hasSavedPassword && ['registered', 'already_registered'].includes(record.status);
+  const knownRegistered = Boolean(record && ['registered', 'already_registered'].includes(record.status));
   if (saysAlreadyRegistered || asksLogin || (knownRegistered && asksRegister)) {
     authAttempted = true;
     if (hasSavedPassword) {
