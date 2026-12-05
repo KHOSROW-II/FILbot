@@ -43,9 +43,9 @@ src/behavior/vanilla-client.js attaches to the Mineflayer bot and its protocol c
 - Physics tick counts, movement/forced-movement counts, position, velocity, ground state and whether a block is available at the sampled position.
 - A bounded recent event trace.
 
-Only packet names, state names, counters and timing are retained. Packet payloads, chat contents, authentication values and player-specific data are not stored. The trace is an in-memory diagnostic ring buffer, not a packet capture or a persistent log.
+Every inbound and outbound packet name is now streamed to a per-session JSONL file, along with protocol state, elapsed time, lifecycle events, socket lifecycle, physics samples, kick/error details and session metadata. Packet payloads, chat contents, authentication values and player-specific data are not stored. The in-memory ring buffer remains bounded; the file log preserves the full session timeline.
 
-Use .behavior to print the summary and .behavior trace 30 to show a longer recent event sequence.
+Use .behavior to print the summary and .behavior trace 30 to show a longer recent event sequence. Each connection creates a private file under `logs/session-<timestamp>.jsonl` (directory mode 0700, file mode 0600). The dashboard prints the relative file path at startup. JSONL entries have UTC timestamps and monotonically increasing sequence numbers, so they can be sorted and diffed. The logger intentionally records packet names and safe metadata, never raw packet bodies.
 
 The instrumentation uses Mineflayer's internal _client object because the public API does not expose a complete packet lifecycle trace. This is intentionally isolated in one module and should be revalidated when Mineflayer is upgraded.
 

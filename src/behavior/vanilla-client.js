@@ -3,20 +3,7 @@
 const DEFAULT_MAX_EVENTS = 256;
 const DEFAULT_SAMPLE_INTERVAL_MS = 250;
 
-// Store packet names and protocol states only; never retain packet payloads,
-// chat contents, authentication values, or player-specific data.
-const TRACE_PACKETS = new Set([
-  'login', 'success', 'login_plugin_request', 'compress',
-  'registry_data', 'tags', 'finish_configuration', 'start_configuration',
-  'position', 'respawn', 'map_chunk', 'chunk_batch_start', 'chunk_batch_finished',
-  'update_time', 'game_state_change', 'keep_alive', 'ping', 'pong',
-  'spawn_entity', 'set_passengers', 'remove_entities', 'update_health',
-  'disconnect', 'system_chat', 'player_info_update', 'login_acknowledged',
-  'client_settings', 'settings', 'custom_payload', 'plugin_message',
-  'teleport_confirm', 'position_look', 'look', 'flying', 'set_held_item',
-  'arm_animation', 'animation', 'player_input', 'paddle', 'vehicle_move',
-  'player_loaded', 'chunk_batch_received', 'chat', 'chat_message'
-]);
+// Persist packet names and safe state metadata only. Packet payloads are never retained.
 
 function finiteVector(vector) {
   if (!vector || !Number.isFinite(vector.x) || !Number.isFinite(vector.y) || !Number.isFinite(vector.z)) {
@@ -57,6 +44,7 @@ class VanillaClientRuntime {
     this.disposers = [];
     this.lastSampleAt = -Infinity;
     this.onPhysicsReady = typeof options.onPhysicsReady === 'function' ? options.onPhysicsReady : null;
+    this.onEvent = typeof options.onEvent === 'function' ? options.onEvent : null;
     this.lastSample = null;
     this.physicsTicks = 0;
     this.movementEvents = 0;
@@ -74,7 +62,11 @@ class VanillaClientRuntime {
 
   _record(kind, name, state, detail = null) {
     const elapsedMs = Math.max(0, this.now() - this.startedAt);
-    this.events.push({ elapsedMs, kind, name, state: state || 'unknown', detail });
+    const event = { elapsedMs, kind, name, state: state || 'unknown', detail };
+    this.events.push(event);
+    if (this.onEvent) {
+      try { this.onEvent({ ...event }); } catch (_) {}
+    }
     if (this.events.length > this.maxEvents) {
       this.events.splice(0, this.events.length - this.maxEvents);
     }
@@ -84,7 +76,8 @@ class VanillaClientRuntime {
     if (typeof name !== 'string' || !name) return;
     const counts = direction === 'inbound' ? this.inboundCounts : this.outboundCounts;
     counts[name] = (counts[name] || 0) + 1;
-    if (TRACE_PACKETS.has(name)) this._record(direction, name, state);
+    // Record every packet name, not just a hand-picked subset. Never store params/payloads.
+    this._record(direction, name, state);
   }
 
   _listen(emitter, eventName, listener) {
@@ -135,6 +128,22 @@ class VanillaClientRuntime {
       this._recordPacket('inbound', metadata.name, metadata.state || this.client.state);
     });
 
+    const socket = this.client.socket;
+    if (socket && typeof socket.on === 'function') {
+      this._listen(socket, 'connect', () => this._record('socket', 'connect', this.client.state, {
+        remoteAddress: socket.remoteAddress || null,
+        remotePort: socket.remotePort || null,
+        localAddress: socket.localAddress || null,
+        localPort: socket.localPort || null
+      }));
+      this._listen(socket, 'timeout', () => this._record('socket', 'timeout', this.client.state));
+      this._listen(socket, 'close', hadError => this._record('socket', 'close', this.client.state, { hadError: Boolean(hadError) }));
+      this._listen(socket, 'error', error => this._record('socket', 'error', this.client.state, {
+        code: error && error.code ? String(error.code) : 'SOCKET_ERROR',
+        message: error && error.message ? String(error.message).slice(0, 240) : 'Socket error'
+      }));
+    }
+
     this._listen(this.client, 'start_configuration', () => {
       this._record('state', 'start_configuration', this.client.state, 'Client entered configuration transition');
     });
@@ -183,9 +192,12 @@ class VanillaClientRuntime {
       this._record('lifecycle', 'death', this.client.state);
     });
 
-    this._listen(this.bot, 'kicked', () => {
+    this._listen(this.bot, 'kicked', reason => {
       this.lifecycleStage = 'kicked';
-      this._record('lifecycle', 'kicked', this.client.state);
+      let safeReason = null;
+      try { safeReason = typeof reason === 'string' ? reason.slice(0, 1000) : JSON.stringify(reason).slice(0, 1000); }
+      catch (_) { safeReason = 'unserializable kick reason'; }
+      this._record('lifecycle', 'kicked', this.client.state, safeReason);
     });
 
     this._listen(this.bot, 'error', error => {
@@ -193,7 +205,7 @@ class VanillaClientRuntime {
       this.lastErrorCode = error && (error.code || error.name)
         ? String(error.code || error.name)
         : 'Error';
-      this._record('lifecycle', 'error', this.client.state, this.lastErrorCode);
+      this._record('lifecycle', 'error', this.client.state, { code: this.lastErrorCode, message: error && error.message ? String(error.message).slice(0, 240) : null });
     });
 
     this._listen(this.bot, 'end', reason => {
@@ -227,6 +239,7 @@ class VanillaClientRuntime {
       onGround: entity && typeof entity.onGround === 'boolean' ? entity.onGround : null,
       worldBlockLoaded
     };
+    this._record('physics', 'sample', this.client.state, { ...this.lastSample });
   }
 
   getSnapshot() {
@@ -309,7 +322,10 @@ class VanillaClientRuntime {
     if (traceLimit > 0) {
       lines.push('Recent protocol events:');
       for (const event of this.getRecentEvents(traceLimit)) {
-        const detail = event.detail ? ' (' + event.detail + ')' : '';
+        const detailText = event.detail && typeof event.detail === 'object'
+          ? JSON.stringify(event.detail)
+          : event.detail;
+        const detail = detailText ? ' (' + detailText + ')' : '';
         lines.push('  +' + event.elapsedMs + 'ms ' + event.kind + ' ' +
           event.state + ' ' + event.name + detail);
       }

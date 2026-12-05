@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const authEngine = require('../auth/auth-engine');
 const commandCompletion = require('../terminal/command-completion');
 const vanillaClient = require('../behavior/vanilla-client');
+const SessionLogger = require('../diagnostics/session-logger');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -52,6 +53,7 @@ let movement = null;
 let followTimer = null;
 let followUsername = null;
 let behaviorMonitor = null;
+let sessionLogger = null;
 const authFile = path.resolve(process.cwd(), 'auth-data.json');
 const authKey = host + ':' + port + '|' + username;
 const serverKey = authEngine.normalizeServerKey(host, port);
@@ -734,6 +736,7 @@ function shutdown() {
   }
   movement = null;
   if (behaviorMonitor) behaviorMonitor.destroy();
+  if (sessionLogger) sessionLogger.close('dashboard_shutdown');
 
   try { if (bot && bot.quit) bot.quit('Dashboard closed'); } catch (_) {}
 
@@ -788,6 +791,12 @@ screen.key(['down'], () => {
 });
 
 function connect() {
+  sessionLogger = new SessionLogger({
+    target: host + ':' + port,
+    username,
+    version
+  });
+  log('INFO', 'Detailed diagnostics are being written to ' + path.relative(process.cwd(), sessionLogger.filePath));
   loadAuthStore();
   log('INFO', `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
@@ -811,6 +820,9 @@ function connect() {
   behaviorMonitor = vanillaClient.attach(bot, {
     maxEvents: 256,
     sampleIntervalMs: 250,
+    onEvent(event) {
+      if (sessionLogger) sessionLogger.write({ kind: 'runtime', ...event });
+    },
     onPhysicsReady(snapshot) {
       log('INFO', 'Mineflayer internal plugins initialized: physics engine ' +
         (snapshot.physics.engineAvailable ? 'available' : 'not exposed') + ', enabled=' +
