@@ -256,3 +256,30 @@ test('extracts readable text from JSON-encoded disconnect components', () => {
   assert.equal(packet.detail.disconnectReason.text, 'Account check failedContact an administrator.');
   monitor.destroy();
 });
+
+test('extracts disconnect text from minecraft-protocol typed NBT components', () => {
+  const bot = createFakeBot();
+  const events = [];
+  const monitor = attach(bot, { onEvent: event => events.push(event) });
+  const reason = {
+    type: 'compound',
+    value: {
+      text: 'Connection check: ',
+      extra: {
+        type: 'list',
+        value: {
+          type: 'compound',
+          value: [{ text: 'verification was not completed' }]
+        }
+      }
+    }
+  };
+
+  bot._client.emit('packet', { reason }, { name: 'kick_disconnect', state: 'play' });
+  const packet = events.find(event => event.kind === 'inbound' && event.name === 'kick_disconnect');
+  assert.equal(packet.detail.disconnectReason.text,
+    'Connection check: verification was not completed');
+  assert.equal(packet.detail.disconnectReason.textLength,
+    packet.detail.disconnectReason.text.length);
+  monitor.destroy();
+});
