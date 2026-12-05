@@ -586,10 +586,10 @@ async function executeCommand(raw) {
 
   if (command === '.keycontroll' || command === 'keycontroll') return setKeyControl(rest.toLowerCase());
   if (command === '.players') return showPlayers();
-  if (command === '.follow') return followPlayer(rest.split(/\\s+/)[0]);
+  if (command === '.follow') return followPlayer(rest.split(/\s+/)[0]);
   if (command === '.unfollow') { stopMovement(); log('INFO', 'Follow stopped.'); return; }
   if (command === '.item') {
-    const parts = rest.split(/\\s+/).filter(Boolean);
+    const parts = rest.split(/\s+/).filter(Boolean);
     if (!parts.length) return log('WARN', 'Usage: .item <item_name> [count] [slot]');
     return addCreativeItem(parts[0], parts[1], parts[2]);
   }
