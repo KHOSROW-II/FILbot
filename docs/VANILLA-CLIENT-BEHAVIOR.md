@@ -102,3 +102,10 @@ The deep diagnostics branch adds packet-shape summaries to the existing packet-n
 Interpret packet direction carefully: outbound means Mineflayer called `client.write()`; it does not prove successful delivery to the server. Inbound means minecraft-protocol emitted a decoded packet event. The instrumentation does not capture raw TCP frames, packet bodies, chat text or authentication material.
 
 A final `kind: "summary"` JSONL record is written at shutdown. It reports packet totals and top packet names by direction, event-kind counts, session duration and the final 12 packet events. Compare sessions using the same server, Minecraft version, account state and network path. A single trace can identify where behavior diverges, but without server-side logs it cannot establish the server's internal rejection rule.
+
+
+## Play-phase rejection diagnostics
+
+The runtime marks the first transition into the Play protocol state and measures the time until a server kick. If a `kick_disconnect` arrives in Play, it writes a `diagnostic/play_window_summary` event containing elapsed time, inbound/outbound packet counts and top packet names observed during that window, plus whether common world-initialization packets (`login`, `respawn`, `position`, `update_view_position`, or `chunk_data`) were observed.
+
+This summary is intended to distinguish rejection before world initialization from rejection after the client begins receiving world state. It does not infer the server's verification rule. Arbitrary kick-message text is no longer persisted by the behavior monitor; the component structure is summarized with text values redacted.
