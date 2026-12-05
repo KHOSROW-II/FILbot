@@ -22,7 +22,6 @@ const version = process.argv[5];
 const spaces = process.argv[6] || '0';
 const autoAuthAttempts = Number.parseInt(process.argv[7] || '0', 10);
 const autoAuth = Number.isInteger(autoAuthAttempts) && autoAuthAttempts > 0;
-const keyControlEnabledAtStart = process.argv[8] === 'true';
 const registerCommand = (process.env.FILBOT_REGISTER_COMMAND || 'register').trim().replace(/^\/+/, '');
 const loginCommand = (process.env.FILBOT_LOGIN_COMMAND || 'login').trim().replace(/^\/+/, '');
 
@@ -38,7 +37,6 @@ let statusTimer = null;
 let movement = null;
 let followTimer = null;
 let followUsername = null;
-let keyControlEnabled = keyControlEnabledAtStart;
 let authAttempted = false;
 let authFallbackTimer = null;
 let receivedServerMessage = false;
@@ -190,6 +188,7 @@ const chatPanel = blessed.box({
   scrollbar: { ch: ' ', inverse: true },
   keys: true,
   mouse: true,
+  wrap: true,
   tags: false,
   style: {
     border: { fg: 'cyan' },
@@ -226,6 +225,7 @@ const logPanel = blessed.box({
   alwaysScroll: true,
   keys: true,
   mouse: true,
+  wrap: true,
   tags: false,
   style: {
     border: { fg: 'yellow' },
@@ -269,7 +269,6 @@ const input = blessed.textbox({
 const history = [];
 let historyIndex = 0;
 let completionState = null;
-let movementKeyTimer = null;
 
 async function completeInput() {
   const current = String(input.getValue() || '');
@@ -281,7 +280,7 @@ async function completeInput() {
     screen.render();
     return;
   }
-  const localCommands = ['chat ', 'cmd ', '.move ', '.keycontroll ', 'stop', '.players', '.follow ', '.unfollow', '.item ', '.plugins', '.file ', '.help', '.exit'];
+  const localCommands = ['chat ', 'cmd ', '.move ', 'stop', '.players', '.follow ', '.unfollow', '.item ', '.plugins', '.file ', '.help', '.exit'];
   let matches = [];
   if (current.startsWith('cmd ')) {
     if (!ready || !bot) return log('WARN', 'Server tab completion requires a connected bot.');
@@ -341,12 +340,38 @@ function cleanText(value) {
     .replace(/\r/g, '');
 }
 
+function wrapTerminalLine(value, width) {
+  const words = String(value).split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    let remaining = word;
+    while (Array.from(remaining).length > width) {
+      const chars = Array.from(remaining);
+      const chunk = chars.slice(0, width).join('');
+      remaining = chars.slice(width).join('');
+      if (line) { lines.push(line); line = ''; }
+      lines.push(chunk);
+    }
+    if (!remaining) continue;
+    const candidate = line ? `${line} ${remaining}` : remaining;
+    if (Array.from(candidate).length > width) {
+      if (line) lines.push(line);
+      line = remaining;
+    } else line = candidate;
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [''];
+}
+
 function addLine(target, panel, prefix, message) {
   const compact = cleanText(message).replace(/\s+/g, ' ').trim();
   const line = `[${timestamp()}] ${prefix}${compact}`;
   target.push(line);
   if (target.length > MAX_LINES) target.splice(0, target.length - MAX_LINES);
-  panel.setContent(target.join('\n'));
+  const innerWidth = Math.max(12, (Number(panel.width) || 40) - 4);
+  const rendered = target.flatMap(entry => wrapTerminalLine(entry, innerWidth));
+  panel.setContent(rendered.join('\n'));
   panel.setScrollPerc(100);
   screen.render();
 }
@@ -398,8 +423,6 @@ function renderStatus() {
 }
 
 function stopMovement() {
-  if (movementKeyTimer) clearTimeout(movementKeyTimer);
-  movementKeyTimer = null;
   if (followTimer) clearInterval(followTimer);
   followTimer = null;
   followUsername = null;
@@ -552,21 +575,12 @@ function showPlayers() {
   log('DATA', rows.length ? rows.join(' || ') : 'No players currently listed.');
 }
 
-function setKeyControl(value) {
-  if (value === 'on' || value === 'enable') keyControlEnabled = true;
-  else if (value === 'off' || value === 'disable') keyControlEnabled = false;
-  else keyControlEnabled = !keyControlEnabled;
-  if (!keyControlEnabled) stopMovement();
-  log('INFO', `Keyboard movement ${keyControlEnabled ? 'enabled' : 'disabled'} (WASD / Space; F6 toggles).`);
-}
-
 function showHelp() {
   [
     'Commands:',
     '  chat <message>        Send a public chat message',
     '  cmd <command>         Send a server command (slash added automatically)',
     '  .move <direction>     Toggle forward/back/left/right/jump/sprint/sneak',
-    '  .keycontroll [on|off] Toggle keyboard movement (WASD / Space; F6)',
     '  stop                  Stop all movement',
     '  .players              Print currently known players',
     '  .follow <player>      Follow a currently visible player (simple steering)',
@@ -576,7 +590,6 @@ function showHelp() {
     '  .file <filename>      Send lines from files/<filename> at 1.1s intervals',
     '  .help                 Show this help',
     '  Auto-auth             --auto-auth [1..10], default: 2 password arguments',
-    '  Key control           --key-control; WASD/Space toggles movement when input is empty; F6 toggles it',
     '  Tab                   Complete local commands or server commands after cmd',
     '  .exit                 Disconnect and close dashboard',
     '  Plain text            Also sends a chat message'
@@ -616,7 +629,6 @@ async function executeCommand(raw) {
     return setMovement(rest.split(/\s+/)[0]);
   }
 
-  if (command === '.keycontroll' || command === 'keycontroll') return setKeyControl(rest.toLowerCase());
   if (command === '.players') return showPlayers();
   if (command === '.follow') return followPlayer(rest.split(/\s+/)[0]);
   if (command === '.unfollow') { stopMovement(); log('INFO', 'Follow stopped.'); return; }
@@ -686,33 +698,10 @@ input.on('submit', value => {
 screen.key(['C-c'], () => shutdown());
 input.on('keypress', (ch, key) => {
   if (key && key.ctrl && key.name === 'c') return shutdown();
-  if (!keyControlEnabled || !ready || !key) return;
-  const current = String(input.getValue() || '');
-  const keyName = String(key.name || '').toLowerCase();
-  const typed = String(ch || '').toLowerCase();
-  const controls = { w: 'forward', a: 'left', s: 'back', d: 'right', ' ': 'jump' };
-  const control = controls[typed] || (keyName === 'space' ? 'jump' : null);
-  if (control && current === ch) {
-    input.clearValue();
-    if (followTimer) { clearInterval(followTimer); followTimer = null; followUsername = null; }
-    if (movementKeyTimer) clearTimeout(movementKeyTimer);
-    try { bot.setControlState(control, true); movement = control; } catch (_) {}
-    movementKeyTimer = setTimeout(() => {
-      try { if (bot) bot.setControlState(control, false); } catch (_) {}
-      movement = null;
-      movementKeyTimer = null;
-      renderStatus();
-    }, 180);
-    renderStatus();
-  }
 });
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 screen.key(['tab'], () => { completeInput().catch(error => log('ERROR', `Completion error: ${error.message}`)); });
-screen.key(['f6'], () => {
-  keyControlEnabled = !keyControlEnabled;
-  log('INFO', `Keyboard movement ${keyControlEnabled ? 'enabled' : 'disabled'}.`);
-});
 screen.key(['escape'], () => {
   stopMovement();
   log('INFO', 'Escape: movement stopped.');
@@ -733,7 +722,6 @@ function connect() {
   loadAuthStore();
   log('INFO', `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
-  log('INFO', `Keyboard movement: ${keyControlEnabled ? 'enabled (F6 toggles)' : 'disabled'}`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
   try {
     bot = mineflayer.createBot({
