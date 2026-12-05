@@ -23,6 +23,15 @@ const version = process.argv[5];
 const spaces = process.argv[6] || '0';
 const autoAuthAttempts = Number.parseInt(process.argv[7] || '0', 10);
 const autoAuth = Number.isInteger(autoAuthAttempts) && autoAuthAttempts > 0;
+const forceAuthMode = String(process.argv[8] || '').toLowerCase();
+if (forceAuthMode && !['login', 'register'].includes(forceAuthMode)) {
+  console.error('Invalid force-auth mode. Use login or register.');
+  process.exit(2);
+}
+if (forceAuthMode && !autoAuth) {
+  console.error('--force-auth requires --auto-auth.');
+  process.exit(2);
+}
 const registerCommand = (process.env.FILBOT_REGISTER_COMMAND || 'register').trim().replace(/^\/+/, '');
 const loginCommand = (process.env.FILBOT_LOGIN_COMMAND || 'login').trim().replace(/^\/+/, '');
 
@@ -35,6 +44,8 @@ let bot = null;
 let ready = false;
 let shuttingDown = false;
 let statusTimer = null;
+let forceAuthTimer = null;
+let forceAuthTriggered = false;
 let movement = null;
 let followTimer = null;
 let followUsername = null;
@@ -91,11 +102,11 @@ function makeRandomPassword() {
   return password;
 }
 
-function performAuthAction(action) {
+function performAuthAction(action, force = false) {
   if (!autoAuth || !bot || shuttingDown || authSession.antibotPaused) return;
   const record = getAuthRecord();
   const password = action === 'register' ? (record.password || makeRandomPassword()) : record.password;
-  const commandInfo = authEngine.markCommandSent(record, authSession, action, password, Math.min(10, Math.max(1, autoAuthAttempts)), { login: loginCommand, register: registerCommand });
+  const commandInfo = authEngine.markCommandSent(record, authSession, action, password, Math.min(10, Math.max(1, autoAuthAttempts)), { login: loginCommand, register: registerCommand, force });
   if (!commandInfo) return;
   persistAuthState(); // Persist pending/in-flight state before sending.
   try {
@@ -115,7 +126,7 @@ function handleAuthMessage(rawMessage) {
   if (evidence.type === 'login_required' || evidence.type === 'already_registered') authProfile.authentication.loginRequired = 'confirmed';
   else if (evidence.type === 'register_required') authProfile.authentication.registrationRequired = 'confirmed';
   authProfile.authentication.chatPrompts = 'observed';
-  const result = authEngine.applyMessageEvidence(getAuthRecord(), authSession, evidence, { autoAuth });
+  const result = authEngine.applyMessageEvidence(getAuthRecord(), authSession, evidence, { autoAuth: autoAuth && !forceAuthMode });
   if (result.action === 'pause') {
     authProfile.antibot.challengeObserved = true;
     authProfile.antibot.automationPaused = true;
@@ -130,6 +141,34 @@ function handleAuthMessage(rawMessage) {
   else if (evidence.type === 'register_success') log('AUTH', 'Server explicitly confirmed successful registration.');
   else if (evidence.type === 'trusted_transfer_success') log('AUTH', 'A manually configured trusted server marker confirmed registration.');
   persistAuthState();
+}
+
+function observePlayerPopulation(initialSpawn = false) {
+  if (!bot || !bot.players) return;
+  const count = Object.keys(bot.players).filter(name => name.toLowerCase() !== username.toLowerCase()).length;
+  authEngine.recordPlayerPopulation(authProfile, count, initialSpawn);
+  persistAuthState();
+}
+
+function scheduleForcedAuth() {
+  if (!forceAuthMode || !autoAuth || forceAuthTriggered) return;
+  if (forceAuthTimer) clearTimeout(forceAuthTimer);
+  log('AUTH', 'Force auth mode: waiting 5 seconds after first spawn before sending /' + forceAuthMode + '.');
+  forceAuthTimer = setTimeout(() => {
+    forceAuthTimer = null;
+    if (!bot || !ready || shuttingDown) return;
+    if (authSession.antibotPaused) {
+      log('WARN', 'Forced auth was cancelled because an AntiBot challenge was detected.');
+      return;
+    }
+    const record = getAuthRecord();
+    if (forceAuthMode === 'login' && !record.password) {
+      log('ERROR', 'Force login requested, but no saved password exists for this account.');
+      return;
+    }
+    forceAuthTriggered = true;
+    performAuthAction(forceAuthMode, true);
+  }, 5000);
 }
 
 function observeAuthLifecycle(type, reason = '') {
@@ -359,7 +398,7 @@ function chat(message) {
 
 function renderStatus() {
   const p = bot && bot.entity ? bot.entity.position : null;
-  const players = bot && bot.players ? Object.keys(bot.players) : [];
+  const players = bot && bot.players ? Object.keys(bot.players).filter(name => name.toLowerCase() !== username.toLowerCase()) : [];
   const playerCount = players.length;
   const ping = bot && bot.player && Number.isFinite(bot.player.ping)
     ? `${bot.player.ping} ms`
@@ -384,6 +423,8 @@ function renderStatus() {
     `Version    : ${version}`,
     `Ping       : ${ping}`,
     `Players    : ${playerCount}`,
+    `First join : ${authProfile.worldBehavior.population && authProfile.worldBehavior.population.initialSpawnCount !== null ? authProfile.worldBehavior.population.initialSpawnCount : 'not recorded'}`,
+    `Seen range : ${authProfile.worldBehavior.population && authProfile.worldBehavior.population.lowestObserved !== null ? authProfile.worldBehavior.population.lowestObserved + '–' + authProfile.worldBehavior.population.highestObserved : 'not recorded'}`,
     `Health     : ${health}`,
     `Food       : ${food}`,
     `Position   : ${position}`,
@@ -629,6 +670,8 @@ function shutdown() {
   shuttingDown = true;
   ready = false;
   if (statusTimer) clearInterval(statusTimer);
+  if (forceAuthTimer) clearTimeout(forceAuthTimer);
+  forceAuthTimer = null;
   if (followTimer) clearInterval(followTimer);
   followTimer = null;
   followUsername = null;
@@ -696,6 +739,7 @@ function connect() {
   loadAuthStore();
   log('INFO', `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
+  if (forceAuthMode) log('WARN', `Forced authentication mode: ${forceAuthMode.toUpperCase()} after 5 seconds from spawn.`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
   try {
     bot = mineflayer.createBot({
@@ -719,7 +763,9 @@ function connect() {
   bot.on('spawn', () => {
     ready = true;
     authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'spawn', dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
+    observePlayerPopulation(true);
     persistAuthState();
+    scheduleForcedAuth();
     log('INFO', 'Spawn observed. Spawn alone does not establish account registration or authentication.');
     renderStatus();
   });
@@ -739,8 +785,8 @@ function connect() {
 
   // Player join/leave traffic belongs to the server/player feed, not bot logs.
   // Refresh the status panel without polluting the bot event log.
-  bot.on('playerJoined', renderStatus);
-  bot.on('playerLeft', renderStatus);
+  bot.on('playerJoined', () => { observePlayerPopulation(false); renderStatus(); });
+  bot.on('playerLeft', () => { observePlayerPopulation(false); renderStatus(); });
 
   bot.on('kicked', reason => {
     ready = false;

@@ -40,7 +40,7 @@ function createServerProfile(host, port) {
   return {
     serverKey: normalizeServerKey(host, port),
     authentication: { chatPrompts: 'unknown', loginRequired: 'unknown', registrationRequired: 'unknown' },
-    worldBehavior: { initialSpawnObserved: false, spawnCount: 0, lastDimension: null, dimensionChanges: [] },
+    worldBehavior: { initialSpawnObserved: false, spawnCount: 0, lastDimension: null, dimensionChanges: [], population: { initialSpawnCount: null, lowestObserved: null, highestObserved: null, samples: 0 } },
     antibot: { challengeObserved: false, automationPaused: false },
     trustedRules: { registrationSuccessPatterns: [], loginRequiredPatterns: [], registerRequiredPatterns: [], antibotPatterns: [], transferMarkers: [] },
     updatedAt: new Date().toISOString()
@@ -84,6 +84,20 @@ function classifyMessage(raw, profile = createServerProfile('unknown', 25565)) {
   if (matchesAny(profile.trustedRules && profile.trustedRules.loginRequiredPatterns || [])) return { type: 'login_required', confidence: 'configured' };
   if (matchesAny(profile.trustedRules && profile.trustedRules.registerRequiredPatterns || [])) return { type: 'register_required', confidence: 'configured' };
   return { type: 'unclassified', confidence: 'none' };
+}
+
+function recordPlayerPopulation(profile, count, isInitialSpawn = false) {
+  if (!profile || !Number.isFinite(count) || count < 0) return;
+  if (!profile.worldBehavior.population) {
+    profile.worldBehavior.population = { initialSpawnCount: null, lowestObserved: null, highestObserved: null, samples: 0 };
+  }
+  const population = profile.worldBehavior.population;
+  const normalized = Math.floor(count);
+  if (isInitialSpawn && population.initialSpawnCount === null) population.initialSpawnCount = normalized;
+  population.lowestObserved = population.lowestObserved === null ? normalized : Math.min(population.lowestObserved, normalized);
+  population.highestObserved = population.highestObserved === null ? normalized : Math.max(population.highestObserved, normalized);
+  population.samples += 1;
+  profile.updatedAt = new Date().toISOString();
 }
 
 function createSession() {
@@ -186,7 +200,7 @@ function applyLifecycleEvent(account, session, event, profile) {
 function markCommandSent(account, session, action, password, registerArguments = 1, commands = {}) {
   if (session.antibotPaused || session.inFlightCommand) return null;
   if (action === 'register') {
-    if (account.accountStatus === 'registered' || account.accountStatus === 'credential_missing' || !password) return null;
+    if ((!commands.force && (account.accountStatus === 'registered' || account.accountStatus === 'credential_missing')) || !password) return null;
     account.password = password;
     account.accountStatus = 'registration_pending';
     session.inFlightCommand = 'register';
@@ -204,5 +218,5 @@ function markCommandSent(account, session, action, password, registerArguments =
 
 module.exports = {
   ACCOUNT_STATES, SESSION_STATES, normalizeServerKey, migrateAuthStore, createServerProfile,
-  classifyMessage, createSession, applyMessageEvidence, applyLifecycleEvent, markCommandSent
+  classifyMessage, createSession, applyMessageEvidence, applyLifecycleEvent, markCommandSent, recordPlayerPopulation
 };

@@ -37,7 +37,7 @@ The installer does not configure or bypass server-side access controls.
 ## Launcher flags
 
 ```text
-./start --host HOST [--port PORT] [--username NAME] [--version VERSION] [--spaces N] [--auto-auth [N]]
+./start --host HOST [--port PORT] [--username NAME] [--version VERSION] [--spaces N] [--auto-auth [N]] [--force-auth login|register]
 ./start --help
 ./start --check
 ./start --diagnose [--host HOST] [--port PORT]
@@ -52,17 +52,30 @@ The installer does not configure or bypass server-side access controls.
 | `--spaces` | `0` | Compatibility argument retained for the original launcher |
 | `--auto-auth [N]` | off; N defaults to `2` | Enable evidence-driven login/register automation. N controls repeated password arguments (`1`–`10`) only when registration is explicitly requested. |
 | `--auto-login [N]` | off; N defaults to `2` | Alias for `--auto-auth` |
+| `--force-auth login\|register` | off | Requires `--auto-auth`. Waits 5 seconds after first spawn, then sends the selected command once regardless of stored account classification or chat prompts. `login` uses the saved password; `register` reuses the saved password or generates one if none exists. An explicit AntiBot challenge still pauses the command. |
 | `--check` | — | Check Node.js, dependencies, and Minecraft data without connecting |
 | `--diagnose` | — | Run DNS and TCP reachability checks only |
 | `--help` | — | Show usage |
 
-Enable automatic authentication with:
+Enable evidence-based automatic authentication with:
 
 ```bash
 ./start --host mc.example.net --username FILbot --auto-auth 2
 ```
 
-When the server explicitly requests registration, FILbot generates an 8–12 character password and sends `/register <password>` by default; `--auto-auth 2` sends two copies of the same password. Counts from 1 to 10 are accepted. A previously confirmed registered account is never auto-registered: it logs in only after an explicit login-required prompt. A server that does not expose an authentication prompt receives no automatic auth command. Silence, spawn, respawn, dimension changes, kicks, and disconnects never trigger registration or prove success. Credentials and evidence are stored per account in `auth-data.json`; server behavior observations are stored in a separate per-server profile. The file is local, excluded from Git, and restricted to owner read/write permissions where supported. Passwords are stored in plaintext so the bot can reuse them; protect this file and do not share it.
+For servers that do not send login/register prompts, force one specific action five seconds after the bot's first spawn:
+
+```bash
+# Force login using the password already stored for this username in auth-data.json
+./start --host mc.gameup.ir --port 25565 --username tikaBot --version 1.20.4 --auto-auth --force-auth login
+
+# Force registration; reuses the saved password if present, otherwise generates and stores one
+./start --host mc.gameup.ir --port 25565 --username sukaBot --version 1.20.4 --auto-auth 2 --force-auth register
+```
+
+`--force-auth` depends on `--auto-auth` and accepts only `login` or `register`. It sends exactly one forced command per connection after five seconds from the first spawn. Normal prompt-based command dispatch is disabled in force mode, but messages are still observed so explicit success/failure evidence can update the account state. A detected AntiBot challenge cancels the forced command. Do not use `register` for an account you know is already registered unless you deliberately want to test the server's response.
+
+When the server explicitly requests registration, FILbot generates an 8–12 character password and sends `/register <password>` by default; `--auto-auth 2` sends two copies of the same password. Counts from 1 to 10 are accepted. A previously confirmed registered account is never auto-registered: it logs in only after an explicit login-required prompt. A server that does not expose an authentication prompt receives no automatic auth command. Silence, spawn, respawn, dimension changes, kicks, and disconnects never trigger registration or prove success. Credentials and evidence are stored per account in `auth-data.json`; server behavior observations are stored in a separate per-server profile. The profile also records the player count at first spawn and the lowest/highest observed player counts as context only; player population is not used as proof of authentication or as an automatic register/login trigger. The file is local, excluded from Git, and restricted to owner read/write permissions where supported. Passwords are stored in plaintext so the bot can reuse them; protect this file and do not share it.
 
 Authentication prompt detection uses explicit server messages and conservative AntiBot challenge patterns. When a challenge is detected, authentication automation pauses without interacting with or attempting to solve the challenge. The command words can be customized with `FILBOT_LOGIN_COMMAND` and `FILBOT_REGISTER_COMMAND` environment variables. If an account is already registered but no password is saved, FILbot reports that it cannot log in automatically; it does not guess or reset the password. Legacy `pending_registration` records migrate to `unknown`, because sending a command is not proof of successful registration.
 

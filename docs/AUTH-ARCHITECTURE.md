@@ -199,3 +199,12 @@ Passwords must never appear in logs, evidence, errors, or Git. The local auth fi
 12. A new session resets session state but preserves account state.
 13. A server with no auth plugin receives no auth command.
 14. No password is written to logs or evidence.
+
+
+## Explicit forced authentication override
+
+The launcher accepts `--force-auth login` or `--force-auth register` only when `--auto-auth` is enabled. It waits five seconds after the first `spawn` event and sends the selected command once, regardless of account classification or normal chat prompt detection. Login requires a saved password. Register reuses the saved password when present, otherwise it generates and stores one. The mode still observes server responses so explicit success/failure messages can update state, but it does not switch to the other command automatically. A detected AntiBot challenge always cancels the forced action.
+
+## Player population telemetry
+
+The server profile records the number of other visible players at first spawn and the lowest/highest observed counts during the session. This is contextual telemetry only. A low player count may be consistent with an authentication lobby, but it is not reliable proof of a separate auth world, successful login, or registration and never triggers an auth command.
