@@ -145,7 +145,7 @@ function handleAuthMessage(rawMessage) {
 
 function observePlayerPopulation(initialSpawn = false) {
   if (!bot || !bot.players) return;
-  const count = Object.keys(bot.players).length;
+  const count = Object.keys(bot.players).filter(name => name.toLowerCase() !== username.toLowerCase()).length;
   authEngine.recordPlayerPopulation(authProfile, count, initialSpawn);
   persistAuthState();
 }
@@ -398,7 +398,7 @@ function chat(message) {
 
 function renderStatus() {
   const p = bot && bot.entity ? bot.entity.position : null;
-  const players = bot && bot.players ? Object.keys(bot.players) : [];
+  const players = bot && bot.players ? Object.keys(bot.players).filter(name => name.toLowerCase() !== username.toLowerCase()) : [];
   const playerCount = players.length;
   const ping = bot && bot.player && Number.isFinite(bot.player.ping)
     ? `${bot.player.ping} ms`
