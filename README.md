@@ -72,6 +72,10 @@ The legacy positional form is also supported:
 ./start mc.example.net 25565 FILbot 1.20.4 0
 ```
 
+## Authentication architecture
+
+The evidence-driven authentication design, state model, AntiBot pause behavior, migration rules, and acceptance tests are documented in [docs/AUTH-ARCHITECTURE.md](docs/AUTH-ARCHITECTURE.md). The design intentionally does not register on silence or infer registration success from a generic kick/respawn.
+
 ## Dashboard commands
 
 - `chat <message>` — send a public chat message.
