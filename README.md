@@ -37,7 +37,7 @@ The installer does not configure or bypass server-side access controls.
 ## Launcher flags
 
 ```text
-./start --host HOST [--port PORT] [--username NAME] [--version VERSION] [--spaces N]
+./start --host HOST [--port PORT] [--username NAME] [--version VERSION] [--spaces N] [--auto-auth]
 ./start --help
 ./start --check
 ./start --diagnose [--host HOST] [--port PORT]
@@ -50,9 +50,21 @@ The installer does not configure or bypass server-side access controls.
 | `--username` | `FILbot` | Bot username |
 | `--version` | `1.20.4` | Minecraft Java protocol version |
 | `--spaces` | `0` | Compatibility argument retained for the original launcher |
+| `--auto-auth` | off | Automatically responds to common `/login` and `/register` prompts; generates and stores a random password when registration is requested |
+| `--auto-login` | off | Alias for `--auto-auth` |
 | `--check` | — | Check Node.js, dependencies, and Minecraft data without connecting |
 | `--diagnose` | — | Run DNS and TCP reachability checks only |
 | `--help` | — | Show usage |
+
+Enable automatic authentication with:
+
+```bash
+./start --host mc.example.net --username FILbot --auto-auth
+```
+
+When the server asks for registration, FILbot generates an 8–16 character password and stores the username, server, password, and status in `auth-data.json`. When the server asks for login and a saved password exists, it sends `/login`. The file is local, excluded from Git, and restricted to owner read/write permissions where supported. Passwords are stored in plaintext so the bot can reuse them; protect this file and do not share it.
+
+Automatic detection depends on the authentication plugin's chat messages and the common `/login` and `/register` command syntax. If an account is already registered but no password is saved, FILbot reports that it cannot log in automatically; it does not guess or reset the password.
 
 The legacy positional form is also supported:
 
