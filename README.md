@@ -16,7 +16,7 @@ Clone the repository, enter it, and run the installer:
 ```bash
 git clone https://github.com/KHOSROW-II/FILbot.git
 cd FILbot
-bash ./install.sh
+npm run setup
 ```
 
 Then start the bot:
@@ -25,7 +25,7 @@ Then start the bot:
 ./start --host mc.example.net --port 25565 --username FILbot --version 1.20.4
 ```
 
-The installer:
+The installer (run with `npm run setup` or `bash ./install.sh`):
 1. Checks the operating system and required commands.
 2. Selects Node.js 22 or installs it with the pinned NVM installer if needed.
 3. Installs the dependencies declared in `package.json`.

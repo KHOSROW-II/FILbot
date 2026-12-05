@@ -37,7 +37,7 @@ const MAX_LINES = 500;
 
 const screen = blessed.screen({
   smartCSR: true,
-  title: `MCPTool — ${host}:${port}`,
+  title: `FILbot — ${host}:${port}`,
   fullUnicode: true,
   dockBorders: false
 });
@@ -326,7 +326,7 @@ function showHelp() {
     '  stop                  Stop all movement',
     '  .players              Print currently known players',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
-    '  .file <filename>      Send lines from MCPTool/files/<filename> at 1.1s intervals',
+    '  .file <filename>      Send lines from files/<filename> at 1.1s intervals',
     '  .help                 Show this help',
     '  .exit                 Disconnect and close dashboard',
     '  Plain text            Also sends a chat message'
