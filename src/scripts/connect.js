@@ -95,7 +95,7 @@ function performAuthAction(action) {
   if (!autoAuth || !bot || shuttingDown || authSession.antibotPaused) return;
   const record = getAuthRecord();
   const password = action === 'register' ? (record.password || makeRandomPassword()) : record.password;
-  const commandInfo = authEngine.markCommandSent(record, authSession, action, password, Math.min(10, Math.max(1, autoAuthAttempts)));
+  const commandInfo = authEngine.markCommandSent(record, authSession, action, password, Math.min(10, Math.max(1, autoAuthAttempts)), { login: loginCommand, register: registerCommand });
   if (!commandInfo) return;
   persistAuthState(); // Persist pending/in-flight state before sending.
   try {
