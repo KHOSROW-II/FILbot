@@ -36,7 +36,7 @@ test('writes a final packet and event summary before the session end record', as
   const filePath = logger.filePath;
   logger.close('kicked');
   await new Promise(resolve => logger.stream.on('finish', resolve));
-  const records = fs.readFileSync(filePath, 'utf8').trim().split(/\\r?\\n/).map(line => JSON.parse(line));
+  const records = fs.readFileSync(filePath, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line));
   const summary = records.find(record => record.kind === 'summary');
   assert.deepEqual(summary.packetTotals, { inbound: 2, outbound: 1 });
   assert.equal(summary.packetTop.inbound.some(item => item.name === 'kick_disconnect'), true);
