@@ -16,7 +16,7 @@ function summarizePacketValue(value, depth = 0, fieldName = '') {
   if (value === null || value === undefined) return value === null ? null : { type: 'undefined' };
   if (typeof value === 'boolean' || typeof value === 'number') return value;
   if (typeof value === 'string') {
-    const safeIdentifier = /^(channel|locale|brand|dimension|reason)$/i.test(fieldName);
+    const safeIdentifier = /^(channel|locale|brand|dimension)$/i.test(fieldName);
     return safeIdentifier
       ? { type: 'string', length: value.length, value: value.slice(0, 80) }
       : { type: 'string', length: value.length };
