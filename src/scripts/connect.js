@@ -543,7 +543,7 @@ function showHelp() {
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
     '  .file <filename>      Send lines from files/<filename> at 1.1s intervals',
     '  .help                 Show this help',
-    '  Auto-auth             --auto-auth [1..5], default: 2 password arguments',
+    '  Auto-auth             --auto-auth [1..10], default: 2 password arguments',
     '  Key control           --key-control; WASD/Space toggles movement when input is empty; F6 toggles it',
     '  Tab                   Complete local commands or server commands after cmd',
     '  .exit                 Disconnect and close dashboard',
