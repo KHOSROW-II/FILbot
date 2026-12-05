@@ -123,12 +123,10 @@ function handleAuthMessage(rawMessage) {
   if (!autoAuth || !bot || shuttingDown) return;
   const evidence = authEngine.classifyMessage(cleanText(rawMessage), authProfile);
   if (evidence.type === 'unclassified' || evidence.type === 'none') return;
-  // In force mode, ignore normal auth prompts; only AntiBot detection remains a hard stop.
-  if (forceAuthMode && evidence.type !== 'antibot_challenge') return;
   if (evidence.type === 'login_required' || evidence.type === 'already_registered') authProfile.authentication.loginRequired = 'confirmed';
   else if (evidence.type === 'register_required') authProfile.authentication.registrationRequired = 'confirmed';
   authProfile.authentication.chatPrompts = 'observed';
-  const result = authEngine.applyMessageEvidence(getAuthRecord(), authSession, evidence, { autoAuth });
+  const result = authEngine.applyMessageEvidence(getAuthRecord(), authSession, evidence, { autoAuth: autoAuth && !forceAuthMode });
   if (result.action === 'pause') {
     authProfile.antibot.challengeObserved = true;
     authProfile.antibot.automationPaused = true;
