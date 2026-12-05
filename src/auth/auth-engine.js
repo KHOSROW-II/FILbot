@@ -182,13 +182,13 @@ function markCommandSent(account, session, action, password, registerArguments =
     account.accountStatus = 'registration_pending';
     session.inFlightCommand = 'register';
     session.status = 'authenticating';
-    return { commandType: 'register', command: '/' + String(commands.register || 'register').replace(/^\\/+/, '') + ' ' + Array(registerArguments).fill(password).join(' ') };
+    return { commandType: 'register', command: '/' + String(commands.register || 'register').replaceAll('/', '') + ' ' + Array(registerArguments).fill(password).join(' ') };
   }
   if (action === 'login') {
     if (!account.password) return null;
     session.inFlightCommand = 'login';
     session.status = 'authenticating';
-    return { commandType: 'login', command: '/' + String(commands.login || 'login').replace(/^\\/+/, '') + ' ' + account.password };
+    return { commandType: 'login', command: '/' + String(commands.login || 'login').replaceAll('/', '') + ' ' + account.password };
   }
   return null;
 }
