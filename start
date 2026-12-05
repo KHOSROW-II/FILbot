@@ -20,8 +20,9 @@ Options:
   --username NAME   Bot username (default: FILbot)
   --version VERSION Minecraft version (default: 1.20.4)
   --spaces N        Compatibility argument (default: 0)
-  --auto-auth       Auto-login or auto-register and save credentials locally
-  --auto-login      Alias for --auto-auth
+  --auto-auth [N]   Auto-login/register; N password arguments on registration (default: 2)
+  --auto-login [N]  Alias for --auto-auth
+  --key-control     Enable WASD/Space movement controls in the terminal (F6 toggles)
   --check           Check runtime dependencies and Minecraft data
   --diagnose        Check DNS and TCP reachability only
   -h, --help        Show this help
@@ -36,7 +37,8 @@ PORT="25565"
 USERNAME="FILbot"
 MC_VERSION="1.20.4"
 SPACES="0"
-AUTO_AUTH="false"
+AUTO_AUTH="0"
+KEY_CONTROL="false"
 MODE="run"
 
 if [[ "${1:-}" != "" && "${1:0:1}" != "-" ]]; then
@@ -51,13 +53,21 @@ else
       --username) (($# >= 2)) || { echo "Missing value for --username" >&2; exit 2; }; USERNAME="$2"; shift 2 ;;
       --version) (($# >= 2)) || { echo "Missing value for --version" >&2; exit 2; }; MC_VERSION="$2"; shift 2 ;;
       --spaces) (($# >= 2)) || { echo "Missing value for --spaces" >&2; exit 2; }; SPACES="$2"; shift 2 ;;
-      --auto-auth|--auto-login) AUTO_AUTH="true"; shift ;;
+      --auto-auth|--auto-login)
+        AUTO_AUTH="2"
+        if (($# >= 2)) && [[ "$2" =~ ^[0-9]+$ ]]; then AUTO_AUTH="$2"; shift 2; else shift; fi
+        ;;
+      --key-control|--keycontrol) KEY_CONTROL="true"; shift ;;
       --check) MODE="check"; shift ;;
       --diagnose) MODE="diagnose"; shift ;;
       -h|--help) usage; exit 0 ;;
       *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
   done
+fi
+
+if [[ "$AUTO_AUTH" =~ [^0-9] ]] || (( AUTO_AUTH < 0 || AUTO_AUTH > 5 )); then
+  echo "Invalid --auto-auth count: $AUTO_AUTH (use 1–5; omit the value for 2)." >&2; exit 2
 fi
 
 if [[ "$PORT" =~ [^0-9] ]] || (( PORT < 1 || PORT > 65535 )); then
@@ -100,4 +110,4 @@ if [[ "$MODE" == "diagnose" ]]; then
 fi
 
 [[ -n "$HOST" ]] || { echo "--host is required." >&2; usage >&2; exit 2; }
-exec node src/scripts/connect.js "$HOST" "$PORT" "$USERNAME" "$MC_VERSION" "$SPACES" "$AUTO_AUTH"
+exec node src/scripts/connect.js "$HOST" "$PORT" "$USERNAME" "$MC_VERSION" "$SPACES" "$AUTO_AUTH" "$KEY_CONTROL"
