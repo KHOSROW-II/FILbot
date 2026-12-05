@@ -12,26 +12,31 @@ function finiteVector(vector) {
   return { x: vector.x, y: vector.y, z: vector.z };
 }
 
-function summarizePacketValue(value, depth = 0) {
+function summarizePacketValue(value, depth = 0, fieldName = '') {
   if (value === null || value === undefined) return value === null ? null : { type: 'undefined' };
   if (typeof value === 'boolean' || typeof value === 'number') return value;
-  if (typeof value === 'string') return { type: 'string', length: value.length };
+  if (typeof value === 'string') {
+    const safeIdentifier = /^(channel|locale|brand|dimension|reason)$/i.test(fieldName);
+    return safeIdentifier
+      ? { type: 'string', length: value.length, value: value.slice(0, 80) }
+      : { type: 'string', length: value.length };
+  }
   if (Buffer.isBuffer(value) || value instanceof Uint8Array) return { type: 'binary', bytes: value.byteLength };
   if (Array.isArray(value)) {
     return {
       type: 'array',
       length: value.length,
-      sample: depth < 2 ? value.slice(0, 4).map(item => summarizePacketValue(item, depth + 1)) : undefined
+      sample: depth < 2 ? value.slice(0, 4).map(item => summarizePacketValue(item, depth + 1, fieldName)) : undefined
     };
   }
   if (typeof value === 'object') {
     const keys = Object.keys(value).slice(0, 32);
     const fields = {};
     for (const key of keys) {
-      if (/pass(word)?|token|secret|authorization|cookie|chat|message|signature|profile|publickey/i.test(key)) {
+      if (/^(?:pass(?:word)?|token|secret|authorization|cookie|chat|message|text|signature|profile|publickey|privatekey|session)$/i.test(key)) {
         fields[key] = '[redacted]';
       } else if (depth < 2) {
-        fields[key] = summarizePacketValue(value[key], depth + 1);
+        fields[key] = summarizePacketValue(value[key], depth + 1, key);
       } else {
         fields[key] = { type: typeof value[key] };
       }
@@ -45,7 +50,7 @@ function summarizePacket(name, params) {
   const shape = summarizePacketValue(params);
   return {
     shape,
-    approximateJsonBytes: (() => {
+    summaryBytes: (() => {
       try { return Buffer.byteLength(JSON.stringify(shape)); } catch (_) { return null; }
     })()
   };
