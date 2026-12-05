@@ -81,7 +81,7 @@ function sendAuthCommand(command, description) {
 }
 
 function handleAuthMessage(rawMessage) {
-  if (!autoAuth || !bot || shuttingDown || authAttempted) return;
+  if (!autoAuth || !bot || shuttingDown) return;
   const text = cleanText(rawMessage).replace(/\\s+/g, ' ').trim();
   if (!text) return;
   const record = getAuthRecord();
@@ -101,7 +101,7 @@ function handleAuthMessage(rawMessage) {
     log('AUTH', 'Server confirmed successful registration; credentials saved locally.');
     return;
   }
-  if (saysAlreadyRegistered) {
+  if (authAttempted) return;\n  if (saysAlreadyRegistered) {
     if (record && record.password) {
       authAttempted = true;
       sendAuthCommand(`/login ${record.password}`, 'Auto-login (account already registered)');
