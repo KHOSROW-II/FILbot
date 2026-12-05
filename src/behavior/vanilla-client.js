@@ -96,6 +96,11 @@ class VanillaClientRuntime {
     this.mountEvents = 0;
     this.lastMovementAt = null;
     this.lastErrorCode = null;
+    this.playStartedAt = null;
+    this.playInboundCounts = Object.create(null);
+    this.playOutboundCounts = Object.create(null);
+    this.worldInitializationObserved = false;
+    this.playWindowReported = false;
     this.destroyed = false;
 
     this._wrapClientWrite();
@@ -120,8 +125,19 @@ class VanillaClientRuntime {
     if (typeof name !== 'string' || !name) return;
     const counts = direction === 'inbound' ? this.inboundCounts : this.outboundCounts;
     counts[name] = (counts[name] || 0) + 1;
-    // Record every packet name, not just a hand-picked subset. Never store params/payloads.
-    this._record(direction, name, state, summarizePacket(name, params));
+    const effectiveState = state || this.client.state || 'unknown';
+    if (effectiveState === 'play' && this.playStartedAt !== null) {
+      const playCounts = direction === 'inbound' ? this.playInboundCounts : this.playOutboundCounts;
+      playCounts[name] = (playCounts[name] || 0) + 1;
+      if (direction === 'inbound' && ['login', 'respawn', 'position', 'update_view_position', 'chunk_data'].includes(name)) {
+        this.worldInitializationObserved = true;
+      }
+    }
+    // Record every packet name, not just a hand-picked subset. Never store raw params/payloads.
+    this._record(direction, name, effectiveState, summarizePacket(name, params));
+    if (direction === 'inbound' && name === 'kick_disconnect' && effectiveState === 'play') {
+      this._recordPlayWindow('server_kick_packet');
+    }
   }
 
   _listen(emitter, eventName, listener) {
@@ -173,6 +189,12 @@ class VanillaClientRuntime {
       this.protocolState = nextState || this.client.state || 'unknown';
       this._record('state', 'protocol', this.protocolState,
         (previousState || 'unknown') + ' -> ' + this.protocolState);
+      if (this.protocolState === 'play' && this.playStartedAt === null) {
+        this.playStartedAt = this.now();
+        this._record('diagnostic', 'play_window_started', 'play', {
+          previousState: previousState || 'unknown'
+        });
+      }
     });
 
     this._listen(this.client, 'packet', (data, metadata) => {
@@ -246,10 +268,9 @@ class VanillaClientRuntime {
 
     this._listen(this.bot, 'kicked', reason => {
       this.lifecycleStage = 'kicked';
-      let safeReason = null;
-      try { safeReason = typeof reason === 'string' ? reason.slice(0, 1000) : JSON.stringify(reason).slice(0, 1000); }
-      catch (_) { safeReason = 'unserializable kick reason'; }
-      this._record('lifecycle', 'kicked', this.client.state, safeReason);
+      // Keep the kick component's structure, but never persist arbitrary server text.
+      this._record('lifecycle', 'kicked', this.client.state, summarizePacketValue(reason));
+      this._recordPlayWindow('bot_kicked_event');
     });
 
     this._listen(this.bot, 'error', error => {
@@ -263,6 +284,25 @@ class VanillaClientRuntime {
     this._listen(this.bot, 'end', reason => {
       this.lifecycleStage = 'disconnected';
       this._record('lifecycle', 'end', this.client.state, reason ? String(reason).slice(0, 100) : null);
+    });
+  }
+
+
+  _recordPlayWindow(trigger) {
+    if (this.playWindowReported || this.playStartedAt === null) return;
+    this.playWindowReported = true;
+    const top = counts => Object.entries(counts)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 20)
+      .map(([name, packets]) => ({ name, packets }));
+    this._record('diagnostic', 'play_window_summary', 'play', {
+      trigger,
+      elapsedSincePlayMs: Math.max(0, this.now() - this.playStartedAt),
+      inboundPackets: Object.values(this.playInboundCounts).reduce((sum, count) => sum + count, 0),
+      outboundPackets: Object.values(this.playOutboundCounts).reduce((sum, count) => sum + count, 0),
+      inboundTop: top(this.playInboundCounts),
+      outboundTop: top(this.playOutboundCounts),
+      worldInitializationObserved: this.worldInitializationObserved
     });
   }
 
