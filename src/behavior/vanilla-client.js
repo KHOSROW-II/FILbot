@@ -47,12 +47,16 @@ class VanillaClientRuntime {
       : DEFAULT_SAMPLE_INTERVAL_MS);
     this.startedAt = this.now();
     this.lifecycleStage = 'connecting';
+    // Mineflayer injects its internal plugins after protocol version detection.
+    // On ordinary createBot() calls this happens on inject_allowed, not here.
+    this.physicsInitialized = Boolean(bot.physics || typeof bot.physicsEnabled === 'boolean');
     this.protocolState = this.client.state || 'unknown';
     this.inboundCounts = Object.create(null);
     this.outboundCounts = Object.create(null);
     this.events = [];
     this.disposers = [];
     this.lastSampleAt = -Infinity;
+    this.onPhysicsReady = typeof options.onPhysicsReady === 'function' ? options.onPhysicsReady : null;
     this.lastSample = null;
     this.physicsTicks = 0;
     this.movementEvents = 0;
@@ -110,6 +114,16 @@ class VanillaClientRuntime {
   }
 
   _attachProtocolListeners() {
+    this._listen(this.bot, 'inject_allowed', () => {
+      this.physicsInitialized = true;
+      const available = Boolean(this.bot.physics);
+      this._record('runtime', 'physics_plugin_initialized', this.client.state,
+        available ? 'Mineflayer physics plugin ready' : 'Mineflayer physics plugin did not expose bot.physics');
+      if (typeof this.onPhysicsReady === 'function') {
+        this.onPhysicsReady(this.getSnapshot());
+      }
+    });
+
     this._listen(this.client, 'state', (nextState, previousState) => {
       this.protocolState = nextState || this.client.state || 'unknown';
       this._record('state', 'protocol', this.protocolState,
@@ -220,6 +234,9 @@ class VanillaClientRuntime {
     const physicsEnabled = this.bot && typeof this.bot.physicsEnabled === 'boolean'
       ? this.bot.physicsEnabled
       : null;
+    const physicsInitialization = !this.physicsInitialized
+      ? 'pending'
+      : (physicsAvailable ? 'ready' : 'unavailable');
 
     return {
       lifecycleStage: this.lifecycleStage,
@@ -227,6 +244,7 @@ class VanillaClientRuntime {
       elapsedMs: Math.max(0, this.now() - this.startedAt),
       physics: {
         engineAvailable: physicsAvailable,
+        initialization: physicsInitialization,
         enabled: physicsEnabled,
         ticks: this.physicsTicks,
         movementEvents: this.movementEvents,
@@ -271,7 +289,8 @@ class VanillaClientRuntime {
     const lines = [
       'Lifecycle: ' + snapshot.lifecycleStage,
       'Protocol state: ' + snapshot.protocolState,
-      'Mineflayer physics: engine=' + (snapshot.physics.engineAvailable ? 'available' : 'missing') +
+      'Mineflayer physics: initialization=' + snapshot.physics.initialization +
+        ', engine=' + (snapshot.physics.engineAvailable ? 'available' : 'not exposed') +
         ', enabled=' + (snapshot.physics.enabled === null ? 'unknown' : snapshot.physics.enabled),
       'Physics ticks: ' + snapshot.physics.ticks + '; movement events: ' +
         snapshot.physics.movementEvents + '; forced moves: ' + snapshot.physics.forcedMoves,
