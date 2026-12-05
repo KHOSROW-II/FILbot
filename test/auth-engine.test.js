@@ -54,7 +54,7 @@ test('register success confirms durable registration', () => {
   const session = createSession();
   applyMessageEvidence(account, session, classifyMessage('Registration successful'), { autoAuth: true });
   assert.equal(account.accountStatus, 'registered');
-  assert.equal(session.status, 'authenticated');
+  assert.equal(session.status, 'auth_required');
 });
 
 test('respawn and dimension change are weak evidence, never registration confirmation', () => {
@@ -97,6 +97,25 @@ test('login prompt without password becomes credential_missing', () => {
   const session = createSession();
   applyMessageEvidence(account, session, classifyMessage('Please login'), { autoAuth: true });
   assert.equal(account.accountStatus, 'credential_missing');
+});
+
+
+test('a repeated register prompt cannot replace an in-flight registration', () => {
+  const account = { accountStatus: 'registration_pending', password: 'secret' };
+  const session = createSession();
+  session.status = 'authenticating';
+  session.inFlightCommand = 'register';
+  const result = applyMessageEvidence(account, session, classifyMessage('Please register to continue'), { autoAuth: true });
+  assert.equal(result.action, null);
+  assert.equal(account.accountStatus, 'registration_pending');
+  assert.equal(session.inFlightCommand, 'register');
+});
+
+test('custom auth command names are respected', () => {
+  const account = { accountStatus: 'registered', password: 'secret' };
+  const session = createSession();
+  const result = applyMessageEvidence(account, session, classifyMessage('Please login'), { autoAuth: true });
+  assert.equal(markCommandSent(account, session, result.action, account.password, 1, { login: 'auth', register: 'signup' }).command, '/auth secret');
 });
 
 test('registered account is never auto-registered by a register-looking prompt', () => {
