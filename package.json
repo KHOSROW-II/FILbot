@@ -6,8 +6,9 @@
   "main": "src/scripts/connect.js",
   "scripts": {
     "start": "bash ./start",
-    "check": "node --check src/scripts/connect.js && node --check tools/diagnose.js",
-    "setup": "bash ./install.sh"
+    "check": "node --check src/scripts/connect.js && node --check src/auth/auth-engine.js && node --check tools/diagnose.js && node --check test/auth-engine.test.js",
+    "setup": "bash ./install.sh",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=22"
