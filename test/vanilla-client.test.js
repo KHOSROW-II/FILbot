@@ -201,7 +201,7 @@ test('summarizes the Play window when the server kicks before world initializati
   now = 105;
   bot._client.emit('state', 'play', 'configuration');
   now = 106;
-  bot._client.emit('packet', {}, { name: 'login', state: 'play' });
+  bot._client.emit('packet', { id: 17 }, { name: 'keep_alive', state: 'play' });
   now = 110;
   bot._client.emit('packet', { reason: { text: 'private verification detail' } }, {
     name: 'kick_disconnect',
@@ -215,8 +215,9 @@ test('summarizes the Play window when the server kicks before world initializati
   assert.equal(summary.detail.elapsedSincePlayMs, 5);
   assert.equal(summary.detail.inboundPackets, 2);
   assert.equal(summary.detail.outboundPackets, 0);
-  assert.equal(summary.detail.worldInitializationObserved, true);
-  assert.equal(JSON.stringify(events).includes('private verification detail'), false);
+  assert.equal(summary.detail.worldInitializationObserved, false);
+  // Disconnect text is now intentionally retained for diagnosis.
+  assert.equal(JSON.stringify(events).includes('private verification detail'), true);
 
   monitor.destroy();
 });
