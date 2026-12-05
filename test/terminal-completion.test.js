@@ -36,7 +36,7 @@ test('completes known players and files case-insensitively', () => {
 test('normalizes Mineflayer suggestions while preserving command prefixes', () => {
   assert.deepEqual(
     normalizeServerSuggestions([{ match: 'creative' }, { match: '/creative' }, '/help', {}], '/'),
-    ['/creative', '/creative', '//help']
+    ['/creative', '/creative', '/help']
   );
   assert.deepEqual(
     normalizeServerSuggestions([{ match: 'creative' }, { match: 'survival' }], 'cmd /gamemode '),
