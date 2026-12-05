@@ -659,7 +659,7 @@ input.on('keypress', (ch, key) => {
   const typed = String(ch || '').toLowerCase();
   const controls = { w: 'forward', a: 'left', s: 'back', d: 'right', ' ': 'jump' };
   const control = controls[typed] || (keyName === 'space' ? 'jump' : null);
-  if (control && (current === ch || current === '')) {
+  if (control && current === ch) {
     input.clearValue();
     if (followTimer) { clearInterval(followTimer); followTimer = null; followUsername = null; }
     if (movementKeyTimer) clearTimeout(movementKeyTimer);
