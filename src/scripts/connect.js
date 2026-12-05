@@ -92,9 +92,9 @@ function handleAuthMessage(rawMessage) {
   const text = cleanText(rawMessage).replace(/\s+/g, ' ').trim();
   if (!text) return;
   const record = getAuthRecord();
-  const saysAlreadyRegistered = /(already\s+registered|account\s+already\s+exists|username\s+already\s+registered|قبلاً\s*ثبت|قبلا\s*ثبت|از\s*قبل\s*ثبت)/i.test(text);
-  const asksLogin = /(\/?login|please\s+log\s*in|enter\s+your\s+password|لطفاً?\s*(وارد|ورود)|ابتدا\s*(وارد|ورود))/i.test(text);
-  const asksRegister = /(\/?register|please\s+register|you\s+need\s+to\s+register|لطفاً?\s*ثبت\s*نام|ابتدا\s*ثبت\s*نام)/i.test(text);
+  const saysAlreadyRegistered = /(already\s+registered|account\s+(?:is\s+)?registered|account\s+already\s+exists|username\s+already\s+registered|قبلاً\s*ثبت|قبلا\s*ثبت|از\s*قبل\s*ثبت)/i.test(text);
+  const asksLogin = /(\/?login\b|please\s+log\s*in|enter\s+your\s+password|لطفاً?\s*(وارد|ورود)|ابتدا\s*(وارد|ورود))/i.test(text);
+  const asksRegister = /(\/?register\b|please\s+register|you\s+need\s+to\s+register|لطفاً?\s*ثبت\s*نام|ابتدا\s*ثبت\s*نام)/i.test(text);
   const loginSuccess = /(successfully\s+logged\s*in|login\s+successful|you\s+are\s+now\s+logged\s*in|ورود\s*موفق)/i.test(text);
   const registerSuccess = /(successfully\s+registered|registration\s+successful|account\s+created|ثبت\s*نام\s*موفق)/i.test(text);
 
