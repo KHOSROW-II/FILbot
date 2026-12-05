@@ -1,0 +1,108 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  migrateAuthStore, createServerProfile, classifyMessage, createSession,
+  applyMessageEvidence, applyLifecycleEvent, markCommandSent
+} = require('../src/auth/auth-engine');
+
+test('legacy pending registration migrates to unknown and preserves password', () => {
+  const migrated = migrateAuthStore({ version: 1, accounts: {
+    'host:25565|Bot': { host: 'host', port: 25565, username: 'Bot', password: 'secret', status: 'pending_registration' }
+  }});
+  const account = migrated.accounts['host:25565|Bot'];
+  assert.equal(migrated.version, 2);
+  assert.equal(account.accountStatus, 'unknown');
+  assert.equal(account.password, 'secret');
+  assert.equal(account.status, undefined);
+  assert.ok(account.evidence.some(item => item.type === 'legacy_pending_unverified'));
+});
+
+test('silence, generic chat and spawn never produce auth action', () => {
+  const account = { accountStatus: 'unknown', password: null };
+  const session = createSession();
+  const result = applyMessageEvidence(account, session, classifyMessage('Welcome to the lobby'), { autoAuth: true });
+  applyLifecycleEvent(account, session, { type: 'spawn', dimension: 'overworld' }, createServerProfile('host', 25565));
+  assert.equal(result.action, null);
+  assert.equal(account.accountStatus, 'unknown');
+  assert.equal(session.status, 'spawned');
+});
+
+test('registered account logs in on explicit login prompt, not register', () => {
+  const account = { accountStatus: 'registered', password: 'secret' };
+  const session = createSession();
+  const result = applyMessageEvidence(account, session, classifyMessage('Please login with /login <password>'), { autoAuth: true });
+  assert.equal(result.action, 'login');
+  assert.equal(account.accountStatus, 'registered');
+  assert.equal(markCommandSent(account, session, 'login', account.password).command, '/login secret');
+  assert.equal(markCommandSent(account, session, 'login', account.password), null);
+});
+
+test('unknown account registers only after explicit register-required evidence', () => {
+  const account = { accountStatus: 'unknown', password: null };
+  const session = createSession();
+  const result = applyMessageEvidence(account, session, classifyMessage('Please register to continue'), { autoAuth: true });
+  assert.equal(result.action, 'register');
+  const command = markCommandSent(account, session, 'register', 'generated', 2);
+  assert.equal(command.command, '/register generated generated');
+  assert.equal(account.accountStatus, 'registration_pending');
+});
+
+test('register success confirms durable registration', () => {
+  const account = { accountStatus: 'registration_pending', password: 'secret' };
+  const session = createSession();
+  applyMessageEvidence(account, session, classifyMessage('Registration successful'), { autoAuth: true });
+  assert.equal(account.accountStatus, 'registered');
+  assert.equal(session.status, 'authenticated');
+});
+
+test('respawn and dimension change are weak evidence, never registration confirmation', () => {
+  const account = { accountStatus: 'registration_pending', password: 'secret' };
+  const session = createSession();
+  session.status = 'authenticating';
+  session.lastDimension = 'overworld';
+  applyLifecycleEvent(account, session, { type: 'dimension', dimension: 'the_nether' }, createServerProfile('host', 25565));
+  assert.equal(account.accountStatus, 'registration_pending');
+  assert.equal(session.status, 'transfer_suspected');
+});
+
+test('kick/end makes pending result unknown and never retries', () => {
+  const account = { accountStatus: 'registration_pending', password: 'secret' };
+  const session = createSession();
+  session.inFlightCommand = 'register';
+  applyLifecycleEvent(account, session, { type: 'kick', reason: 'Disconnected' });
+  assert.equal(account.accountStatus, 'unknown');
+  assert.equal(session.status, 'disconnected');
+  assert.equal(session.inFlightCommand, null);
+});
+
+test('challenge detection pauses auth and clears in-flight command', () => {
+  const account = { accountStatus: 'unknown', password: null };
+  const session = createSession();
+  session.inFlightCommand = 'register';
+  const result = applyMessageEvidence(account, session, classifyMessage('Please complete the captcha to continue'), { autoAuth: true });
+  assert.equal(result.action, 'pause');
+  assert.equal(session.status, 'antibot_check');
+  assert.equal(session.inFlightCommand, null);
+  assert.equal(markCommandSent(account, session, 'register', 'secret'), null);
+});
+
+test('ordinary use of verify does not trigger AntiBot pause', () => {
+  assert.equal(classifyMessage('Verify your email address in settings').type, 'unclassified');
+});
+
+test('login prompt without password becomes credential_missing', () => {
+  const account = { accountStatus: 'unknown', password: null };
+  const session = createSession();
+  applyMessageEvidence(account, session, classifyMessage('Please login'), { autoAuth: true });
+  assert.equal(account.accountStatus, 'credential_missing');
+});
+
+test('registered account is never auto-registered by a register-looking prompt', () => {
+  const account = { accountStatus: 'registered', password: 'secret' };
+  const session = createSession();
+  const result = applyMessageEvidence(account, session, classifyMessage('Please register to continue'), { autoAuth: true });
+  assert.equal(result.action, null);
+  assert.equal(account.accountStatus, 'registered');
+});
