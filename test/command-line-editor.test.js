@@ -79,11 +79,11 @@ test('backspace and delete remove characters on the correct side of the cursor',
   const { editor } = createEditor('abcd');
   editor.setValue('abcd', 2);
   editor.handle(undefined, { name: 'backspace' });
-  assert.equal(editor.getValue(), 'bcd');
+  assert.equal(editor.getValue(), 'acd');
   assert.equal(editor.cursor, 1);
 
   editor.handle(undefined, { name: 'delete' });
-  assert.equal(editor.getValue(), 'bd');
+  assert.equal(editor.getValue(), 'ad');
   assert.equal(editor.cursor, 1);
 });
 

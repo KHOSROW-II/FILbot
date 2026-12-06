@@ -379,7 +379,6 @@ async function completeInput() {
     completionState.index = (completionState.index + 1) % completionState.items.length;
     completionState.lastValue = completionState.items[completionState.index];
     commandLineEditor.setValue(completionState.lastValue);
-    screen.render();
     return;
   }
 
@@ -416,7 +415,6 @@ async function completeInput() {
   if (matches.length > 1) {
     log('DATA', `Tab matches (${matches.length}): ${matches.slice(0, 12).join(' | ')}`);
   }
-  screen.render();
 }
 
 // Clear each previous rectangle before replacing Blessed's position object.
