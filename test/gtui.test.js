@@ -14,6 +14,7 @@ const { getPanelContentWidth, wrapPanelLines } = require('../src/terminal/panel-
 const { toFinglish, transliterateWord, normalizePersianWord } = require('../src/terminal/finglish');
 const { chatMessageToAnsi, toFinglishAnsi, wrapAnsiText, sanitizeChatAnsi } = require('../src/terminal/ansi-chat');
 const { buildMineflayerOptions } = require('../src/terminal/mineflayer-options');
+const { computeDashboardLayout } = require('../src/terminal/dashboard-layout');
 const { TerminalInputParser } = require('../src/gtui/keyboard-input');
 const { TerminalMovementController } = require('../src/gtui/movement-controller');
 const { computeProjectionAspect, buildPerspectiveFrustum, interpolateFrustumRay } = require('../src/gtui/viewport');
@@ -543,4 +544,46 @@ test('Mineflayer errors are delegated to the Blessed dashboard instead of raw co
   assert.equal(options.version, '1.20.4');
   assert.equal(options.physicsEnabled, true);
   assert.equal(options.maxCatchupTicks, 4);
+});
+
+
+test('dashboard layout keeps wide terminal panels inside bounds with explicit gaps', () => {
+  const layout = computeDashboardLayout(160, 45);
+  for (const key of ['chat', 'status', 'logs', 'divider', 'input']) {
+    const box = layout[key];
+    assert.ok(box.left >= 0 && box.top >= 0, key);
+    assert.ok(box.width >= 1 && box.height >= 1, key);
+    assert.ok(box.left + box.width <= 160, key);
+    assert.ok(box.top + box.height <= 45, key);
+  }
+  assert.equal(layout.chat.left + layout.chat.width, layout.divider.left);
+  assert.equal(layout.divider.left + layout.divider.width, layout.status.left);
+  assert.ok(layout.status.top + layout.status.height < layout.logs.top);
+  assert.ok(layout.logs.top + layout.logs.height < layout.input.top);
+});
+
+test('dashboard layout switches to vertical panes on narrow terminals without overlap', () => {
+  const layout = computeDashboardLayout(48, 30);
+  const panes = [layout.chat, layout.status, layout.logs];
+  for (const box of panes) {
+    assert.equal(box.left, 0);
+    assert.equal(box.width, 48);
+    assert.ok(box.top + box.height <= layout.input.top);
+  }
+  assert.ok(layout.chat.top + layout.chat.height <= layout.status.top);
+  assert.ok(layout.status.top + layout.status.height <= layout.logs.top);
+  assert.equal(layout.visibility.divider, false);
+});
+
+test('dashboard layout remains bounded even at very small terminal sizes', () => {
+  for (const [width, height] of [[20, 8], [1, 1], [40, 12], [59, 18]]) {
+    const layout = computeDashboardLayout(width, height);
+    for (const key of ['chat', 'status', 'logs', 'input']) {
+      const box = layout[key];
+      assert.ok(box.left >= 0 && box.top >= 0, key);
+      assert.ok(box.width >= 1 && box.height >= 1, key);
+      assert.ok(box.left + box.width <= width, key);
+      assert.ok(box.top + box.height <= height, key);
+    }
+  }
 });

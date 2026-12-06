@@ -140,4 +140,47 @@ if [[ "$MODE" == "diagnose" ]]; then
 fi
 
 [[ -n "$HOST" ]] || { echo "--host is required." >&2; usage >&2; exit 2; }
-exec node src/scripts/connect.js "$HOST" "$PORT" "$USERNAME" "$MC_VERSION" "$SPACES" "$AUTO_AUTH" "$FORCE_AUTH"
+# GNOME Terminal supports profile font changes through GSettings. Temporarily
+# reduce the active profile font by 10% for this TUI, then restore it on exit.
+# Other terminal emulators do not expose a portable in-process font-size API.
+FONT_PROFILE_PATH=""
+FONT_OLD_VALUE=""
+FONT_OLD_SYSTEM=""
+FONT_CHANGED=0
+restore_terminal_font() {
+  if [[ "$FONT_CHANGED" == "1" && -n "$FONT_PROFILE_PATH" ]]; then
+    gsettings set "org.gnome.Terminal.Legacy.Profile:$FONT_PROFILE_PATH" font "$FONT_OLD_VALUE" >/dev/null 2>&1 || true
+    gsettings set "org.gnome.Terminal.Legacy.Profile:$FONT_PROFILE_PATH" use-system-font "$FONT_OLD_SYSTEM" >/dev/null 2>&1 || true
+  fi
+}
+if [[ -n "${GNOME_TERMINAL_SCREEN:-}" ]] && command -v gsettings >/dev/null 2>&1; then
+  PROFILE_ID="$(gsettings get org.gnome.Terminal.ProfilesList default 2>/dev/null | tr -d "'")"
+  if [[ "$PROFILE_ID" =~ ^[a-fA-F0-9-]+$ ]]; then
+    FONT_PROFILE_PATH="/org/gnome/terminal/legacy/profiles:/:$PROFILE_ID/"
+    FONT_SCHEMA="org.gnome.Terminal.Legacy.Profile"
+    FONT_OLD_VALUE="$(gsettings get "$FONT_SCHEMA:$FONT_PROFILE_PATH" font 2>/dev/null || true)"
+    FONT_OLD_SYSTEM="$(gsettings get "$FONT_SCHEMA:$FONT_PROFILE_PATH" use-system-font 2>/dev/null || true)"
+    FONT_DESCRIPTION="${FONT_OLD_VALUE#\'}"
+    FONT_DESCRIPTION="${FONT_DESCRIPTION%\'}"
+    FONT_SIZE="${FONT_DESCRIPTION##* }"
+    FONT_FAMILY="${FONT_DESCRIPTION% *}"
+    if [[ "$FONT_SIZE" =~ ^[0-9]+([.][0-9]+)?$ && -n "$FONT_FAMILY" ]]; then
+      SMALLER_SIZE="$(awk -v size="$FONT_SIZE" 'BEGIN { printf "%.1f", size * 0.9 }')"
+      if [[ "$FONT_OLD_SYSTEM" == "true" ]]; then
+        gsettings set "$FONT_SCHEMA:$FONT_PROFILE_PATH" use-system-font false >/dev/null
+      fi
+      gsettings set "$FONT_SCHEMA:$FONT_PROFILE_PATH" font "$FONT_FAMILY $SMALLER_SIZE" >/dev/null
+      FONT_CHANGED=1
+      echo "FILbot: terminal font reduced by 10% for this session; it will be restored on exit."
+    fi
+  fi
+fi
+trap restore_terminal_font EXIT
+if [[ "$FONT_CHANGED" != "1" ]]; then
+  echo "FILbot: this terminal does not expose a safe font-size control; keeping its current font."
+fi
+set +e
+node src/scripts/connect.js "$HOST" "$PORT" "$USERNAME" "$MC_VERSION" "$SPACES" "$AUTO_AUTH" "$FORCE_AUTH"
+STATUS=$?
+set -e
+exit "$STATUS"

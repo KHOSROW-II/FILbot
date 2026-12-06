@@ -20,6 +20,7 @@ const { toFinglish } = require('../terminal/finglish');
 const { chatMessageToAnsi, toFinglishAnsi, wrapAnsiText } = require('../terminal/ansi-chat');
 const { monitorEventLoopDelay } = require('node:perf_hooks');
 const { buildMineflayerOptions } = require('../terminal/mineflayer-options');
+const { computeDashboardLayout } = require('../terminal/dashboard-layout');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -378,25 +379,27 @@ async function completeInput() {
 // Compute integer cell coordinates instead of percentage dimensions. Blessed's
 // percentage sizing plus borders can overlap by one cell at panel boundaries.
 function layoutPanels() {
-  const width = Math.max(20, screen.width);
-  const height = Math.max(8, screen.height);
-  const inputHeight = 3;
-  const workHeight = Math.max(5, height - inputHeight);
-  const leftWidth = Math.max(10, Math.floor((width - 1) / 2));
-  const rightLeft = leftWidth + 1; // reserve one full cell for the divider
-  const rightWidth = Math.max(10, width - rightLeft);
-  panelWidths.chat = Math.max(8, leftWidth);
-  panelWidths.status = Math.max(8, rightWidth);
-  panelWidths.logs = Math.max(8, rightWidth);
-  const statusHeight = Math.max(4, Math.min(workHeight - 4, Math.floor(workHeight * 0.55)));
-  const logTop = statusHeight + 1; // keep a blank row between the two right panels
-  const logHeight = Math.max(3, workHeight - logTop);
+  const layout = computeDashboardLayout(screen.width, screen.height);
 
-  chatPanel.position = { left: 0, top: 0, width: leftWidth, height: workHeight };
-  statusPanel.position = { left: rightLeft, top: 0, width: rightWidth, height: statusHeight };
-  logPanel.position = { left: rightLeft, top: logTop, width: rightWidth, height: logHeight };
-  divider.position = { left: leftWidth, top: 0, width: 1, height: workHeight };
-  input.position = { left: 0, bottom: 0, width, height: inputHeight };
+  chatPanel.position = layout.chat;
+  statusPanel.position = layout.status;
+  logPanel.position = layout.logs;
+  divider.position = layout.divider;
+  input.position = layout.input;
+
+  for (const [panel, visible] of [
+    [chatPanel, layout.visibility.chat],
+    [statusPanel, layout.visibility.status],
+    [logPanel, layout.visibility.logs],
+    [divider, layout.visibility.divider]
+  ]) {
+    if (visible) panel.show();
+    else panel.hide();
+  }
+
+  panelWidths.chat = layout.chat.width;
+  panelWidths.status = layout.status.width;
+  panelWidths.logs = layout.logs.width;
   redrawPanel(chatPanel, chatLines, panelWidths.chat);
   redrawPanel(logPanel, logLines, panelWidths.logs);
   screen.render();
