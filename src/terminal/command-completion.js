@@ -7,6 +7,7 @@ const LOCAL_COMMANDS = [
   '.move ',
   'stop',
   '.players',
+  '.entities',
   '.follow ',
   '.unfollow',
   '.item ',

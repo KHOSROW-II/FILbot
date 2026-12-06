@@ -14,6 +14,7 @@ const commandCompletion = require('../terminal/command-completion');
 const vanillaClient = require('../behavior/vanilla-client');
 const SessionLogger = require('../diagnostics/session-logger');
 const { BotBridge } = require('../gtui/bot-bridge');
+const { wrapTerminalLine } = require('../terminal/text-layout');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -185,6 +186,9 @@ function observeAuthLifecycle(type, reason = '') {
 const chatLines = [];
 const logLines = [];
 const MAX_LINES = 500;
+const panelWidths = { chat: 36, logs: 36 };
+const pendingPanelUpdates = new Map();
+let panelRenderTimer = null;
 
 const screen = blessed.screen({
   smartCSR: true,
@@ -206,7 +210,7 @@ const chatPanel = blessed.box({
   scrollbar: { ch: ' ', inverse: true },
   keys: true,
   mouse: true,
-  wrap: true,
+  wrap: false,
   tags: false,
   style: {
     border: { fg: 'cyan' },
@@ -223,6 +227,11 @@ const statusPanel = blessed.box({
   height: 1,
   label: ' BOT / SERVER STATUS ',
   border: { type: 'line' },
+  scrollable: true,
+  alwaysScroll: true,
+  keys: true,
+  mouse: true,
+  scrollbar: { ch: ' ', inverse: true },
   tags: false,
   style: {
     border: { fg: 'green' },
@@ -360,6 +369,8 @@ function layoutPanels() {
   const leftWidth = Math.max(10, Math.floor((width - 1) / 2));
   const rightLeft = leftWidth + 1; // reserve one full cell for the divider
   const rightWidth = Math.max(10, width - rightLeft);
+  panelWidths.chat = Math.max(8, leftWidth - 4);
+  panelWidths.logs = Math.max(8, rightWidth - 4);
   const statusHeight = Math.max(4, Math.min(workHeight - 4, Math.floor(workHeight * 0.55)));
   const logTop = statusHeight + 1; // keep a blank row between the two right panels
   const logHeight = Math.max(3, workHeight - logTop);
@@ -369,6 +380,8 @@ function layoutPanels() {
   logPanel.position = { left: rightLeft, top: logTop, width: rightWidth, height: logHeight };
   divider.position = { left: leftWidth, top: 0, width: 1, height: workHeight };
   input.position = { left: 0, bottom: 0, width, height: inputHeight };
+  redrawPanel(chatPanel, chatLines, panelWidths.chat);
+  redrawPanel(logPanel, logLines, panelWidths.logs);
   screen.render();
 }
 
@@ -383,40 +396,34 @@ function cleanText(value) {
     .replace(/\r/g, '');
 }
 
-function wrapTerminalLine(value, width) {
-  const words = String(value).split(/\s+/).filter(Boolean);
-  const lines = [];
-  let line = '';
-  for (const word of words) {
-    let remaining = word;
-    while (Array.from(remaining).length > width) {
-      const chars = Array.from(remaining);
-      const chunk = chars.slice(0, width).join('');
-      remaining = chars.slice(width).join('');
-      if (line) { lines.push(line); line = ''; }
-      lines.push(chunk);
-    }
-    if (!remaining) continue;
-    const candidate = line ? `${line} ${remaining}` : remaining;
-    if (Array.from(candidate).length > width) {
-      if (line) lines.push(line);
-      line = remaining;
-    } else line = candidate;
-  }
-  if (line) lines.push(line);
-  return lines.length ? lines : [''];
-}
-
-function addLine(target, panel, prefix, message) {
-  const compact = cleanText(message).replace(/\s+/g, ' ').trim();
-  const line = `[${timestamp()}] ${prefix}${compact}`;
-  target.push(line);
-  if (target.length > MAX_LINES) target.splice(0, target.length - MAX_LINES);
-  const innerWidth = Math.max(12, (Number(panel.width) || 40) - 4);
+function redrawPanel(panel, target, innerWidth) {
   const rendered = target.flatMap(entry => wrapTerminalLine(entry, innerWidth));
   panel.setContent(rendered.join('\n'));
   panel.setScrollPerc(100);
+}
+
+function flushPanelUpdates() {
+  panelRenderTimer = null;
+  for (const [panel, update] of pendingPanelUpdates) {
+    redrawPanel(panel, update.target, update.innerWidth);
+  }
+  pendingPanelUpdates.clear();
   screen.render();
+}
+
+function addLine(target, panel, prefix, message) {
+  const compact = cleanText(message)
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/§[0-9a-fk-orx]/gi, '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  const line = `[${timestamp()}] ${prefix}${compact}`;
+  target.push(line);
+  if (target.length > MAX_LINES) target.splice(0, target.length - MAX_LINES);
+  const innerWidth = panel === chatPanel ? panelWidths.chat : panelWidths.logs;
+  pendingPanelUpdates.set(panel, { target, innerWidth });
+  if (!panelRenderTimer) panelRenderTimer = setTimeout(flushPanelUpdates, 35);
 }
 
 function log(level, message) {
@@ -428,13 +435,36 @@ function chat(message) {
   addLine(chatLines, chatPanel, '', message);
 }
 
+function entityPositionLabel(entity) {
+  const p = entity && entity.position;
+  return p && [p.x, p.y, p.z].every(Number.isFinite)
+    ? `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`
+    : '(not in view)';
+}
+
+function getNearbyEntityRows() {
+  if (!bot || !bot.entities) return [];
+  const ownId = bot.entity && bot.entity.id;
+  const origin = bot.entity && bot.entity.position;
+  return Object.values(bot.entities)
+    .filter(entity => entity && entity.id !== ownId && entity.position)
+    .map(entity => {
+      const p = entity.position;
+      const distance = origin ? p.distanceTo(origin) : Infinity;
+      const name = entity.username || entity.name || entity.type || 'entity';
+      return { distance, text: ` • [${entity.type || 'entity'}] ${name} ${entityPositionLabel(entity)}` };
+    })
+    .sort((a, b) => a.distance - b.distance);
+}
+
 function renderStatus() {
   const p = bot && bot.entity ? bot.entity.position : null;
-  const players = bot && bot.players ? Object.keys(bot.players).filter(name => name.toLowerCase() !== username.toLowerCase()) : [];
-  const playerCount = players.length;
+  const playerRecords = bot && bot.players
+    ? Object.values(bot.players).filter(player => player.username.toLowerCase() !== username.toLowerCase())
+    : [];
+  const playerCount = playerRecords.length;
   const ping = bot && bot.player && Number.isFinite(bot.player.ping)
-    ? `${bot.player.ping} ms`
-    : 'unknown';
+    ? `${bot.player.ping} ms` : 'unknown';
   const position = p
     ? `${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}`
     : 'not spawned';
@@ -446,33 +476,29 @@ function renderStatus() {
     persistAuthState();
   }
   const held = bot && bot.heldItem ? bot.heldItem.name : 'empty';
-  const moveState = movement ? movement : 'idle';
+  const moveState = movement || 'idle';
   const behavior = behaviorMonitor ? behaviorMonitor.getSnapshot() : null;
   const behaviorState = behavior ? behavior.lifecycleStage + '/' + behavior.protocolState : 'initializing';
   const physicsState = behavior ? behavior.physics.initialization : 'pending';
   const physicsTicks = behavior ? behavior.physics.ticks : 0;
+  const visibleEntities = getNearbyEntityRows();
 
-  statusPanel.setContent([
+  const content = [
     `Connection : ${ready ? 'CONNECTED' : 'CONNECTING / OFFLINE'}`,
     `Target     : ${host}:${port}`,
-    `Username   : ${username}`,
-    `Version    : ${version}`,
-    `Ping       : ${ping}`,
-    `Players    : ${playerCount}`,
-    `First join : ${authProfile.worldBehavior.population && authProfile.worldBehavior.population.initialSpawnCount !== null ? authProfile.worldBehavior.population.initialSpawnCount : 'not recorded'}`,
-    `Seen range : ${authProfile.worldBehavior.population && authProfile.worldBehavior.population.lowestObserved !== null ? authProfile.worldBehavior.population.lowestObserved + '–' + authProfile.worldBehavior.population.highestObserved : 'not recorded'}`,
-    `Health     : ${health}`,
-    `Food       : ${food}`,
+    `Bot        : ${username} | MC ${version} | Ping ${ping}`,
+    `Vitals     : HP ${health} | Food ${food} | ${dimension}`,
     `Position   : ${position}`,
-    `Dimension  : ${dimension}`,
-    `Held item  : ${held}`,
-    `Movement   : ${moveState}`,
-    `Client      : ${behaviorState} | physics: ${physicsState} | ticks: ${physicsTicks}`,
-    '',
-    'Online players:',
-    ...players.slice(0, 14).map(name => ` • ${name}`),
-    ...(playerCount > 14 ? [` • ... and ${playerCount - 14} more`] : [])
-  ].join('\n'));
+    `Held       : ${held} | Movement: ${moveState}`,
+    `Client     : ${behaviorState} | physics: ${physicsState} | ticks: ${physicsTicks}`,
+    `Players (${playerCount}):`,
+    ...playerRecords.map(player =>
+      ` • ${player.username} ${entityPositionLabel(player.entity)}`),
+    `Visible entities (${visibleEntities.length}):`,
+    ...visibleEntities.map(entry => entry.text)
+  ];
+  statusPanel.setContent(content.join('\n'));
+  statusPanel.setScrollPerc(0);
   screen.render();
 }
 
@@ -623,10 +649,18 @@ async function listPluginsHints() {
 
 function showPlayers() {
   if (!bot || !bot.players) return log('WARN', 'Player list is not available.');
-  const rows = Object.values(bot.players).map(p =>
-    `${p.username} | UUID: ${p.uuid || 'unknown'} | ping: ${p.ping ?? 'unknown'}`
+  const rows = Object.values(bot.players).map(player =>
+    `${player.username} | ${entityPositionLabel(player.entity)} | UUID: ${player.uuid || 'unknown'} | ping: ${player.ping ?? 'unknown'}`
   );
   log('DATA', rows.length ? rows.join(' || ') : 'No players currently listed.');
+}
+
+function showEntities() {
+  if (!bot || !bot.entities) return log('WARN', 'Entity map is not available.');
+  const rows = getNearbyEntityRows();
+  log('DATA', rows.length
+    ? rows.map(entry => entry.text.trim()).join(' || ')
+    : 'No visible entities near the bot.');
 }
 
 function showHelp() {
@@ -636,7 +670,8 @@ function showHelp() {
     '  cmd /cmd <command>    Send a server command (slash added automatically)',
     '  .move <direction>     Toggle forward/back/left/right/jump/sprint/sneak',
     '  stop                  Stop all movement',
-    '  .players              Print currently known players',
+    '  .players              Print players and positions (or not in view)',
+    '  .entities             Print nearby mobs, players and other entities',
     '  .follow <player>      Follow a currently visible player (simple steering)',
     '  .unfollow / stop      Stop following and release movement',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
@@ -692,6 +727,7 @@ async function executeCommand(raw) {
   }
 
   if (command === '.players') return showPlayers();
+  if (command === '.entities') return showEntities();
   if (command === '.follow') return followPlayer(rest.split(/\s+/)[0]);
   if (command === '.unfollow') { stopMovement(); log('INFO', 'Follow stopped.'); return; }
   if (command === '.item') {

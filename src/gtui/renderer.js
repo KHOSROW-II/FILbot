@@ -6,7 +6,9 @@ const MATERIALS = Object.freeze({
   grass: [91, 151, 70], dirt: [126, 87, 55], stone: [126, 129, 132],
   cobblestone: [105, 109, 112], wood: [135, 95, 55], leaves: [54, 117, 58],
   sand: [207, 190, 125], water: [49, 112, 184], brick: [151, 76, 62],
-  glowstone: [230, 190, 91]
+  glowstone: [230, 190, 91], lava: [224, 92, 32], ice: [153, 215, 235],
+  ore: [145, 153, 171], snow: [218, 228, 238], glass: [139, 199, 205],
+  obsidian: [59, 48, 82]
 });
 const LIGHT = normalize({ x: -0.45, y: 0.82, z: -0.35 });
 
@@ -73,7 +75,70 @@ class BrailleRenderer {
     return rays;
   }
 
-  render(world, camera, columns, rows) {
+  _entityOverlays(world, camera, width, height, entities, projectionAspect) {
+    const overlays = new Array(width * height).fill(null);
+    if (!Array.isArray(entities) || entities.length === 0) return overlays;
+
+    const yaw = camera.yaw || 0;
+    const pitch = clamp(camera.pitch || 0, -1.35, 1.35);
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    const sp = Math.sin(pitch), cp = Math.cos(pitch);
+    const forward = { x: -sy * cp, y: sp, z: -cy * cp };
+    const right = { x: cy, y: 0, z: sy };
+    const up = { x: sy * sp, y: cp, z: -cy * sp };
+    const halfFov = Math.tan((this.verticalFov * Math.PI / 180) / 2);
+    const origin = camera.position;
+
+    const put = (column, row, glyph, color) => {
+      if (column < 0 || column >= width || row < 0 || row >= height) return;
+      overlays[row * width + column] = { glyph, color };
+    };
+
+    for (const entity of entities.slice(0, 64)) {
+      if (!entity || ![entity.x, entity.y, entity.z].every(Number.isFinite)) continue;
+      const entityHeight = clamp(Number(entity.height) || 1, 0.6, 4);
+      const target = { x: entity.x, y: entity.y + entityHeight * 0.62, z: entity.z };
+      const dx = target.x - origin.x;
+      const dy = target.y - origin.y;
+      const dz = target.z - origin.z;
+      const depth = dx * forward.x + dy * forward.y + dz * forward.z;
+      if (depth < 0.45 || depth > this.maxDistance) continue;
+
+      const cameraX = (dx * right.x + dy * right.y + dz * right.z) / depth;
+      const cameraY = (dx * up.x + dy * up.y + dz * up.z) / depth;
+      const ndcX = cameraX / (halfFov * projectionAspect);
+      const ndcY = cameraY / halfFov;
+      if (Math.abs(ndcX) > 1.05 || Math.abs(ndcY) > 1.05) continue;
+
+      const column = Math.floor((ndcX + 1) * 0.5 * width);
+      const subRow = Math.floor((1 - ndcY) * 0.5 * height * 2);
+      const row = Math.floor(subRow / 2);
+      if (column < 0 || column >= width || row < 0 || row >= height) continue;
+
+      const direction = normalize({ x: dx, y: dy, z: dz });
+      const obstruction = world.raycastNormalized
+        ? world.raycastNormalized(origin, direction, depth)
+        : world.raycast(origin, direction, depth);
+      if (obstruction && obstruction.distance < depth - 0.30) continue;
+
+      const type = String(entity.type || 'entity');
+      const isPlayer = type === 'player' || Boolean(entity.username);
+      const glyph = isPlayer ? 'P' : (type === 'mob' ? 'M' : 'e');
+      const color = isPlayer ? [255, 230, 120] : (type === 'mob' ? [255, 160, 120] : [120, 225, 225]);
+      put(column, row, glyph, color);
+
+      const rawName = String(entity.name || entity.username || type)
+        .replace(/[^\x20-\x7e]/g, '?')
+        .replace(/\s+/g, '_')
+        .slice(0, 12);
+      for (let i = 0; i < rawName.length && column + i + 1 < width; i += 1) {
+        put(column + i + 1, row, rawName[i], color);
+      }
+    }
+    return overlays;
+  }
+
+  render(world, camera, columns, rows, entities = []) {
     const width = Math.max(1, Math.floor(columns));
     const height = Math.max(1, Math.floor(rows));
     const sampleScale = Math.min(1, Math.sqrt(
@@ -106,6 +171,9 @@ class BrailleRenderer {
       colors[i] = hit ? this._surfaceColor(hit, direction) : this._sky(direction);
     }
 
+    // Overlay nearby Mineflayer entities after checking whether blocks occlude them.
+    const overlays = this._entityOverlays(world, camera, width, height, entities, projectionAspect);
+
     // Expand the sampled image to every terminal cell. This gives a true
     // full-terminal viewport without multiplying ray cost on large displays.
     const lines = new Array(height);
@@ -119,6 +187,12 @@ class BrailleRenderer {
           Math.floor(((x + 0.5) * sampleWidth) / width));
         const top = colors[(sampleY * 2) * sampleWidth + sampleX];
         const bottom = colors[(sampleY * 2 + 1) * sampleWidth + sampleX];
+        const overlay = overlays[y * width + x];
+        if (overlay) {
+          line += colorCode(overlay.color, 38) + colorCode(bottom, 48) + overlay.glyph;
+          previous = '';
+          continue;
+        }
         const pair = top.join(',') + '/' + bottom.join(',');
         if (pair !== previous) {
           line += colorCode(top, 38) + colorCode(bottom, 48);

@@ -5,6 +5,7 @@ GTUI attaches to the already-running FILbot Mineflayer session over a local Unix
 ## Current prototype
 
 - Live voxel snapshots sampled from Mineflayer's loaded chunks around the bot, plus incremental block updates.
+- Nearby players, mobs and other entities are projected into the view with short name labels.
 - A perspective camera with yaw and pitch.
 - Per-subpixel ray casting through a voxel grid using 3D DDA traversal.
 - A depth-correct nearest-block result for every ray.
@@ -27,7 +28,7 @@ Then, from the same repository checkout, attach GTUI in a second terminal:
 
     ./GTUI.sh
 
-GTUI refuses to start when no live spawned FILbot session owns the local socket. Press X to stop movement immediately, or Q/Esc to detach (the bridge releases all controls). The terminal does not provide key-up events, so each movement key-repeat renews a 700 ms control lease; after repeats stop, movement expires automatically.
+GTUI refuses to start when no live spawned FILbot session owns the local socket. Press X to stop movement immediately, or Q/Esc to detach (the bridge releases all controls). The terminal does not provide key-up events, so each movement key-repeat renews a 1000 ms control lease; after repeats stop, movement expires automatically. Entity markers use P for players, M for mobs and e for other entities, followed by a short name label.
 
 Controls:
 
@@ -46,7 +47,8 @@ Controls:
 - src/gtui/renderer.js: perspective camera rays, adaptive sampling, shading,
   fog and Unicode half-block encoding.
 - src/gtui/test-scene.js: deterministic offline test world, retained for renderer unit tests.
-- src/gtui/index.js: live IPC client, TTY input and terminal frame loop.
+- src/gtui/index.js: live IPC client, key mapping, TTY input and terminal frame loop.
+- src/gtui/input-map.js: explicit WASD-to-Mineflayer movement mapping.
 - src/gtui/bot-bridge.js: local Unix socket server, Mineflayer block snapshots, state updates and validated controls.
 - GTUI.sh: launcher.
 
@@ -56,9 +58,7 @@ The bridge is local-only and mode-restricted to the current user. It exposes onl
 
 Each terminal cell uses two vertical camera-ray samples. The upper sample is
 written as the foreground color and the lower sample as the background color
-of the `▀` glyph. The renderer uses the real terminal aspect ratio; when the
-viewport is too large for the ray budget, it lowers the internal sampling
-resolution and expands the result to fill every terminal cell.
+of the `▀` glyph. The renderer uses the real terminal aspect ratio and an 8192-sample ray budget for more detail. It still reduces sampling on very large terminals to protect CPU frame time; terminal rendering is CPU-bound, not GPU accelerated.
 
 The 3D view is produced before any terminal glyph is chosen. Perspective
 projection and voxel ray traversal determine which 3D block is visible at each

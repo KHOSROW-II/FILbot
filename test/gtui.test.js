@@ -7,7 +7,9 @@ const { BrailleRenderer } = require('../src/gtui/renderer');
 const { generateTestScene } = require('../src/gtui/test-scene');
 const { SgrMouseLook } = require('../src/gtui/mouse-look');
 const { KeyboardControls } = require('../src/gtui/keyboard-controls');
-const { BotBridge, minecraftMaterial, wrapAngle } = require('../src/gtui/bot-bridge');
+const { BotBridge, minecraftMaterial, wrapAngle, mineflayerYawToViewYaw, viewYawToMineflayerYaw, snapshotEntities } = require('../src/gtui/bot-bridge');
+const { normalizeKeyName, mapMovementKey } = require('../src/gtui/input-map');
+const { terminalWidth, wrapTerminalLine } = require('../src/terminal/text-layout');
 
 test('3D DDA raycast finds the nearest voxel and returns its face normal', () => {
   const world = new VoxelWorld();
@@ -254,4 +256,56 @@ test('live bridge snapshots nearby blocks from Mineflayer blockAt', async () => 
   ));
   assert.equal(bridge.lastBlockCount, 1);
   bridge.client = null;
+});
+
+
+test('Mineflayer yaw is transferred to and from the GTUI camera without a 90-degree offset', () => {
+  assert.equal(mineflayerYawToViewYaw(0), 0);
+  assert.ok(Math.abs(mineflayerYawToViewYaw(Math.PI / 2) - Math.PI / 2) < 1e-9);
+  assert.equal(viewYawToMineflayerYaw(0), 0);
+  assert.ok(Math.abs(viewYawToMineflayerYaw(-Math.PI / 2) + Math.PI / 2) < 1e-9);
+});
+
+test('GTUI keyboard map assigns D to right strafe and prefers typed letter over key alias', () => {
+  assert.equal(mapMovementKey(normalizeKeyName('d', { name: 'right' })), 'right');
+  assert.equal(mapMovementKey(normalizeKeyName('w', { name: 'up' })), 'forward');
+  assert.equal(mapMovementKey('a'), 'left');
+  assert.equal(mapMovementKey('s'), 'back');
+});
+
+test('live entity snapshots include nearby player and mob names but exclude the bot', () => {
+  const botEntity = { id: 1, position: { x: 0, y: 64, z: 0 } };
+  const bot = {
+    entities: {
+      1: botEntity,
+      2: { id: 2, type: 'player', username: 'Alice', position: { x: 2, y: 64, z: -2 }, height: 1.8 },
+      3: { id: 3, type: 'mob', name: 'zombie', position: { x: 3, y: 64, z: -1 }, height: 1.95 },
+      4: { id: 4, type: 'mob', name: 'far', position: { x: 100, y: 64, z: 100 } }
+    }
+  };
+  const entities = snapshotEntities(bot, botEntity, 12);
+  assert.equal(entities.length, 2);
+  assert.equal(entities[0].name, 'Alice');
+  assert.equal(entities[0].type, 'player');
+  assert.equal(entities[1].name, 'zombie');
+});
+
+test('terminal entity overlay prints a nearby player name over the voxel view', () => {
+  const renderer = new BrailleRenderer({ maxDistance: 12, maxRaySamples: 256 });
+  const frame = renderer.render(new VoxelWorld(), {
+    position: { x: 0.5, y: 2.62, z: 0.5 }, yaw: 0, pitch: 0
+  }, 40, 16, [{
+    id: 2, type: 'player', name: 'Alice', x: 0.5, y: 0, z: -5, height: 1.8
+  }]);
+  assert.match(frame, /Alice/);
+  assert.match(frame, /255;230;120/);
+});
+
+test('terminal line wrapping respects wide and combining Unicode characters', () => {
+  assert.equal(terminalWidth('سلام'), 4);
+  assert.equal(terminalWidth('e\u0301'), 1);
+  assert.equal(terminalWidth('界'), 2);
+  const wrapped = wrapTerminalLine('hello 界世界 and سلام', 8);
+  assert.ok(wrapped.length > 1);
+  assert.ok(wrapped.every(line => terminalWidth(line) <= 8));
 });

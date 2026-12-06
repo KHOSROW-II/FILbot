@@ -22,12 +22,69 @@ function wrapAngle(angle) {
   return value;
 }
 
+function mineflayerYawToViewYaw(yaw) {
+  return wrapAngle(Number.isFinite(yaw) ? yaw : 0);
+}
+
+function viewYawToMineflayerYaw(yaw) {
+  return wrapAngle(Number.isFinite(yaw) ? yaw : 0);
+}
+
+function entityLabel(entity) {
+  if (!entity) return 'entity';
+  if (entity.username) return String(entity.username);
+  if (entity.name) return String(entity.name);
+  try {
+    if (entity.displayName && typeof entity.displayName.toString === 'function') {
+      const label = entity.displayName.toString();
+      if (label && label !== '[object Object]') return String(label);
+    }
+  } catch (_) {}
+  return String(entity.type || 'entity');
+}
+
+function snapshotEntities(bot, botEntity, radius = 20) {
+  const origin = botEntity && botEntity.position;
+  if (!origin || !bot || !bot.entities) return [];
+  const radiusSquared = radius * radius;
+  const entities = [];
+  for (const entity of Object.values(bot.entities)) {
+    if (!entity || entity.id === botEntity.id || !entity.position) continue;
+    const { x, y, z } = entity.position;
+    if (![x, y, z].every(Number.isFinite)) continue;
+    const dx = x - origin.x;
+    const dy = y - origin.y;
+    const dz = z - origin.z;
+    if (dx * dx + dy * dy + dz * dz > radiusSquared) continue;
+    entities.push({
+      id: Number.isFinite(entity.id) ? entity.id : null,
+      type: String(entity.type || 'entity'),
+      name: entityLabel(entity).slice(0, 32),
+      x, y, z,
+      height: Number.isFinite(entity.height) ? entity.height : (entity.type === 'player' ? 1.8 : 1.0)
+    });
+  }
+  entities.sort((a, b) => {
+    const da = (a.x - origin.x) ** 2 + (a.y - origin.y) ** 2 + (a.z - origin.z) ** 2;
+    const db = (b.x - origin.x) ** 2 + (b.y - origin.y) ** 2 + (b.z - origin.z) ** 2;
+    return da - db;
+  });
+  return entities.slice(0, 64);
+}
+
 function minecraftMaterial(name) {
   const block = String(name || '').toLowerCase();
   if (!block || block === 'air' || block === 'cave_air' || block === 'void_air') return null;
   if (block.includes('leaves') || block.includes('wart_block')) return 'leaves';
-  if (block.includes('water') || block.includes('lava') || block.includes('ice')) return 'water';
+  if (block.includes('water')) return 'water';
+  if (block.includes('lava') || block.includes('magma')) return 'lava';
+  if (block.includes('ice')) return 'ice';
+  if (block.includes('ore') || block.includes('ancient_debris')) return 'ore';
   if (block.includes('sand') || block.includes('gravel') || block.includes('terracotta')) return 'sand';
+  if (block.includes('snow')) return 'snow';
+  if (block.includes('glass')) return 'glass';
+  if (block.includes('obsidian')) return 'obsidian';
+  if (block.includes('cobblestone') || block.includes('deepslate') || block.includes('tuff') || block.includes('basalt')) return 'cobblestone';
   if (block.includes('grass_block') || block === 'grass' || block.includes('fern')) return 'grass';
   if (block.includes('dirt') || block.includes('mud') || block.includes('mycelium') || block.includes('podzol')) return 'dirt';
   if (block.includes('log') || block.includes('wood') || block.includes('planks') ||
@@ -49,7 +106,7 @@ class BotBridge {
     this.below = Number.isInteger(options.below) ? Math.max(2, Math.min(24, options.below)) : 8;
     this.above = Number.isInteger(options.above) ? Math.max(4, Math.min(32, options.above)) : 14;
     this.controlLeaseMs = Number.isInteger(options.controlLeaseMs)
-      ? Math.max(250, Math.min(1500, options.controlLeaseMs)) : 700;
+      ? Math.max(250, Math.min(1500, options.controlLeaseMs)) : 1000;
 
     this.server = null;
     this.client = null;
@@ -189,9 +246,9 @@ class BotBridge {
     const position = entity.position;
     if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) return;
 
-    // Mineflayer yaw is radians from due east counter-clockwise; GTUI uses -Z as yaw zero.
-    // Mineflayer pitch is positive upward, matching GTUI's camera pitch.
-    const viewerYaw = wrapAngle(Number(entity.yaw || 0) - Math.PI / 2);
+    // Mineflayer's internal entity yaw/pitch already use the same radian
+    // convention as the GTUI camera. Do not add a 90-degree offset.
+    const viewerYaw = mineflayerYawToViewYaw(Number(entity.yaw || 0));
     const viewerPitch = Math.max(-1.25, Math.min(1.25, Number(entity.pitch || 0)));
     const controls = {};
     for (const control of CONTROL_NAMES) {
@@ -210,6 +267,7 @@ class BotBridge {
       dimension: this.bot.game && this.bot.game.dimension || 'unknown',
       gameMode: this.bot.game && this.bot.game.gameMode || 'unknown',
       controls,
+      entities: snapshotEntities(this.bot, entity, this.radius + 6),
       blockCount: this.lastBlockCount || 0
     });
 
@@ -243,7 +301,7 @@ class BotBridge {
       const yaw = Number(command.yaw);
       const pitch = Number(command.pitch);
       if (!Number.isFinite(yaw) || !Number.isFinite(pitch)) return;
-      const mcYaw = wrapAngle(yaw + Math.PI / 2);
+      const mcYaw = viewYawToMineflayerYaw(yaw);
       const mcPitch = Math.max(-1.25, Math.min(1.25, pitch));
       try {
         const result = this.bot.look(mcYaw, mcPitch, true);
@@ -409,4 +467,4 @@ class BotBridge {
   }
 }
 
-module.exports = { BotBridge, getSocketPath, minecraftMaterial, wrapAngle, CONTROL_NAMES };
+module.exports = { BotBridge, getSocketPath, minecraftMaterial, wrapAngle, CONTROL_NAMES, mineflayerYawToViewYaw, viewYawToMineflayerYaw, snapshotEntities };

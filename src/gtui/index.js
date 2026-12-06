@@ -6,6 +6,7 @@ const { performance } = require('node:perf_hooks');
 const { VoxelWorld } = require('./voxel-world');
 const { BrailleRenderer } = require('./renderer');
 const { getSocketPath } = require('./bot-bridge');
+const { normalizeKeyName, mapMovementKey } = require('./input-map');
 
 const EYE_HEIGHT = 1.62;
 const MAX_INPUT_BUFFER = 8 * 1024 * 1024;
@@ -19,7 +20,7 @@ function printHelp() {
     'Then run in this terminal:',
     '  ./GTUI.sh',
     '',
-    'W/A/S/D move the live bot, X stop, SPACE jump, R sprint, F sneak',
+    'W/A/S/D move the live bot (D = strafe right), X stop, SPACE jump, R sprint, F sneak',
     'ARROWS look, Q/ESC detach the viewer and release all movement.',
     ''
   ].join('\n'));
@@ -41,7 +42,7 @@ const renderer = new BrailleRenderer({
   maxDistance: 18,
   verticalFov: 72,
   fogDistance: 15,
-  maxRaySamples: 4096
+  maxRaySamples: 8192
 });
 const camera = {
   position: { x: 0, y: EYE_HEIGHT, z: 0 },
@@ -57,6 +58,8 @@ let dimension = 'unknown';
 let health = null;
 let food = null;
 let blockCount = 0;
+let entities = [];
+let lastInput = '—';
 let fps = 0;
 let frames = 0;
 let fpsWindowStart = performance.now();
@@ -110,6 +113,7 @@ function applyState(state) {
   food = state.food;
   dimension = state.dimension || dimension;
   if (Number.isFinite(state.blockCount)) blockCount = state.blockCount;
+  entities = Array.isArray(state.entities) ? state.entities.slice(0, 64) : [];
 }
 
 function handleMessage(message) {
@@ -154,27 +158,22 @@ function handleMessage(message) {
 }
 
 function keypress(ch, key = {}) {
-  const name = key.name || String(ch || '').toLowerCase();
+  const name = normalizeKeyName(ch, key);
   if (key.ctrl && name === 'c') return shutdown();
   if (name === 'q' || name === 'escape') return shutdown();
 
   if (name === 'x') {
     send({ type: 'stop' });
-  } else if (name === 'w') {
-    send({ type: 'control', control: 'forward', state: true });
-  } else if (name === 's') {
-    send({ type: 'control', control: 'back', state: true });
-  } else if (name === 'a') {
-    send({ type: 'control', control: 'left', state: true });
-  } else if (name === 'd') {
-    send({ type: 'control', control: 'right', state: true });
-  } else if (name === 'space') {
-    send({ type: 'control', control: 'jump', state: true });
-  } else if (name === 'r') {
-    send({ type: 'control', control: 'sprint', state: true });
-  } else if (name === 'f') {
-    send({ type: 'control', control: 'sneak', state: true });
-  } else if (name === 'left' || name === 'right' || name === 'up' || name === 'down') {
+    lastInput = 'X → STOP';
+    return;
+  }
+  const control = mapMovementKey(name);
+  if (control) {
+    send({ type: 'control', control, state: true });
+    lastInput = name.toUpperCase() + ' → ' + control.toUpperCase();
+    return;
+  }
+  if (name === 'left' || name === 'right' || name === 'up' || name === 'down') {
     const yawStep = 0.075;
     const pitchStep = 0.06;
     if (name === 'left') camera.yaw -= yawStep;
@@ -182,6 +181,7 @@ function keypress(ch, key = {}) {
     else if (name === 'up') camera.pitch = Math.min(1.25, camera.pitch + pitchStep);
     else if (name === 'down') camera.pitch = Math.max(-1.25, camera.pitch - pitchStep);
     send({ type: 'look', yaw: camera.yaw, pitch: camera.pitch });
+    lastInput = 'LOOK ' + name.toUpperCase();
   }
 }
 
@@ -190,7 +190,7 @@ function draw() {
   const columns = Math.max(1, process.stdout.columns || 80);
   const terminalRows = Math.max(3, process.stdout.rows || 24);
   const viewRows = Math.max(1, terminalRows - 2);
-  const image = renderer.render(world, camera, columns, viewRows);
+  const image = renderer.render(world, camera, columns, viewRows, entities);
   const position = camera.position;
   const positionText = 'XYZ ' + position.x.toFixed(2) + ' / ' +
     (position.y - EYE_HEIGHT).toFixed(2) + ' / ' + position.z.toFixed(2);
@@ -199,6 +199,8 @@ function draw() {
     '  ' + dimension +
     '  ' + positionText +
     '  BLOCKS ' + blockCount +
+    '  ENTITIES ' + entities.length +
+    '  KEY ' + lastInput +
     '  HP ' + (health === null ? '?' : health) +
     '  FOOD ' + (food === null ? '?' : food) +
     '  ' + fps + ' FPS \u001b[0m';
