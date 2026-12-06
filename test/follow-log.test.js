@@ -62,8 +62,8 @@ test('follow log output throttles physics spam but preserves control and path tr
 
 test('follow log includes only heading-gate state transitions', () => {
   const records = [
-    { sequence: 1, timestamp: 't0', elapsedMs: 100, type: 'heading_gate', detail: { gated: true, errorDegrees: 24, maxErrorDegrees: 18 } },
-    { sequence: 2, timestamp: 't1', elapsedMs: 150, type: 'heading_gate', detail: { gated: false, errorDegrees: 10, maxErrorDegrees: 18 } }
+    { sequence: 1, timestamp: 't0', elapsedMs: 100, type: 'heading_gate', detail: { gated: true, errorDegrees: 24, maxErrorDegrees: 55, releaseErrorDegrees: 35 } },
+    { sequence: 2, timestamp: 't1', elapsedMs: 150, type: 'heading_gate', detail: { gated: false, errorDegrees: 10, maxErrorDegrees: 55, releaseErrorDegrees: 35 } }
   ];
   const output = formatFollowLog(records);
   assert.match(output, /HEADING_GATE .*"gated":true/);
@@ -111,11 +111,19 @@ test('flight decision output exposes whether mirroring is enabled', () => {
       flightMirroringEnabled: true,
       targetGameMode: 1,
       targetAirborne: false,
+      targetOnGround: true,
       targetFlying: false,
       verticalDelta: 0
     }
   }]);
   assert.match(output, /FLIGHT_DECISION .*mirrorEnabled=1/);
+  assert.match(output, /targetGround=1/);
+  const gateOutput = formatFollowLog([{
+    sequence: 2, timestamp: 't1', elapsedMs: 200,
+    type: 'heading_gate',
+    detail: { gated: true, errorDegrees: 50, maxErrorDegrees: 55, releaseErrorDegrees: 35 }
+  }]);
+  assert.match(gateOutput, /releaseErrorDegrees=35/);
 });
 
 test('follow log prints client flight-toggle requests separately from server updates', () => {
