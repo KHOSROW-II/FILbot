@@ -19,8 +19,10 @@ const commandCompletion = require('../terminal/command-completion');
 const vanillaClient = require('../behavior/vanilla-client');
 const {
   isCreativeFlightTarget,
-  isEntitySprinting
+  isEntitySprinting,
+  hasSustainedCreativeFlight
 } = require('../behavior/follow-movement');
+const { installMovementTickEnd } = require('../behavior/movement-tick-end');
 const {
   isCreativeFlightAllowed,
   getBotFlyingState,
@@ -844,7 +846,10 @@ function followPlayer(playerName) {
     // state. The bot itself only starts flying when the server has granted
     // mayFly and receives the vanilla abilities toggle; no coordinates are
     // changed locally and no gravity/velocity values are spoofed.
-    const targetFlying = targetAirborne && now - followAirborneSince >= 250;
+    // A normal Creative jump also leaves the support block for several ticks.
+    // Require a much longer uninterrupted airborne interval, and reject entities
+    // Mineflayer still reports as grounded, before switching away from A* routes.
+    const targetFlying = targetAirborne && hasSustainedCreativeFlight(followAirborneSince, now);
     if (targetFlying && isCreativeFlightAllowed(bot)) {
       if (!followFlightMode) {
         stopGroundFollowPath();
@@ -1308,6 +1313,13 @@ function connect() {
       username,
       version
     }));
+    installMovementTickEnd(bot._client, supported => {
+      if (supported) {
+        log('INFO', 'Enabled 1.21.2+ client tick-end compatibility for outgoing movement packets.');
+      } else {
+        log('INFO', 'This protocol does not expose tick_end; keeping legacy movement packet behavior.');
+      }
+    });
     bot.loadPlugin(pathfinderPlugin);
     bot.on('path_update', result => {
       if (!followUsername || !result) return;

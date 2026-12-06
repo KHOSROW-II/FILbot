@@ -6,7 +6,9 @@ const {
   isCreativeGameMode,
   getSharedFlags,
   isEntitySprinting,
-  isCreativeFlightTarget
+  isCreativeFlightTarget,
+  CREATIVE_FLIGHT_CONFIRM_MS,
+  hasSustainedCreativeFlight
 } = require('../src/behavior/follow-movement');
 const {
   isCreativeFlightAllowed,
@@ -49,10 +51,19 @@ test('Creative flight detection requires Creative mode and no solid support bloc
 
   assert.equal(isCreativeFlightTarget(botOverAir, { gamemode: 1 }, entity), true);
   assert.equal(isCreativeFlightTarget(botOverAir, { gamemode: 'creative' }, entity), true);
+  assert.equal(isCreativeFlightTarget(botOverAir, { gamemode: 1 }, { ...entity, onGround: true }), false);
   assert.equal(isCreativeFlightTarget(botOverStone, { gamemode: 1 }, entity), false);
   assert.equal(isCreativeFlightTarget(botOverWater, { gamemode: 1 }, entity), false);
   assert.equal(isCreativeFlightTarget(botOverAir, { gamemode: 0 }, entity), false);
   assert.equal(isCreativeFlightTarget({ blockAt: () => null }, { gamemode: 1 }, entity), false);
+});
+
+test('a short Creative jump is not mistaken for sustained Creative flight', () => {
+  assert.equal(CREATIVE_FLIGHT_CONFIRM_MS, 1200);
+  assert.equal(hasSustainedCreativeFlight(1000, 2199), false);
+  assert.equal(hasSustainedCreativeFlight(1000, 2200), true);
+  assert.equal(hasSustainedCreativeFlight(0, 5000), false);
+  assert.equal(hasSustainedCreativeFlight(1000, 900), false);
 });
 
 test('Creative flight requires both Creative game mode and the server-granted mayFly ability', () => {

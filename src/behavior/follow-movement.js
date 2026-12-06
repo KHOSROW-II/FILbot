@@ -1,6 +1,7 @@
 'use strict';
 
 const SPRINTING_FLAG = 0x08;
+const CREATIVE_FLIGHT_CONFIRM_MS = 1200;
 
 function isCreativeGameMode(gameMode) {
   return gameMode === 1 || String(gameMode ?? '').trim().toLowerCase() === 'creative';
@@ -32,8 +33,16 @@ function isEntitySprinting(entity) {
   return flags !== null && (flags & SPRINTING_FLAG) !== 0;
 }
 
+function hasSustainedCreativeFlight(airborneSince, now) {
+  return Number.isFinite(airborneSince) && Number.isFinite(now) &&
+    airborneSince > 0 && now - airborneSince >= CREATIVE_FLIGHT_CONFIRM_MS;
+}
+
 function isCreativeFlightTarget(bot, player, entity) {
   if (!isCreativeGameMode(player && player.gamemode)) return false;
+  // Mineflayer exposes onGround for tracked entities. Do not mistake a player
+  // standing on a slab/stair or another partial block for a flying player.
+  if (entity && entity.onGround === true) return false;
   const position = entity && entity.position;
   if (!position || ![position.x, position.y, position.z].every(Number.isFinite) ||
       !bot || typeof bot.blockAt !== 'function') {
@@ -68,5 +77,7 @@ module.exports = {
   isCreativeGameMode,
   getSharedFlags,
   isEntitySprinting,
-  isCreativeFlightTarget
+  isCreativeFlightTarget,
+  CREATIVE_FLIGHT_CONFIRM_MS,
+  hasSustainedCreativeFlight
 };
