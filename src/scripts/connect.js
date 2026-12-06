@@ -77,7 +77,6 @@ const spaces = process.argv[6] || '0';
 const autoAuthAttempts = Number.parseInt(process.argv[7] || '0', 10);
 const autoAuth = Number.isInteger(autoAuthAttempts) && autoAuthAttempts > 0;
 const forceAuthMode = String(process.argv[8] || '').toLowerCase();
-const creativeFollowFlightEnabled = process.env.FILBOT_ENABLE_CREATIVE_FOLLOW_FLIGHT !== '0';
 if (forceAuthMode && !['login', 'register'].includes(forceAuthMode)) {
   console.error('Invalid force-auth mode. Use login or register.');
   process.exit(2);
@@ -1515,8 +1514,7 @@ function followPlayer(playerName) {
     const alreadyFlyingOrPending = followFlightMode ||
       getBotFlyingState(bot) || followFlightPending === true;
     const useCreativeFlight = shouldMirrorCreativeFlight(
-      targetFlying,
-      creativeFollowFlightEnabled
+      targetFlying
     );
     const flightAllowed = isCreativeFlightAllowed(bot);
     const ownY = bot.entity && bot.entity.position && bot.entity.position.y;
@@ -1534,9 +1532,7 @@ function followPlayer(playerName) {
         ? 'server_abilities_unknown'
         : bot.abilities?.mayFly !== true
           ? 'server_mayFly_not_granted'
-          : !creativeFollowFlightEnabled
-            ? 'creative_follow_flight_disabled_by_config'
-            : targetFlying ? 'target_sustained_flight_confirmed' : 'target_not_sustained_flight';
+          : targetFlying ? 'target_sustained_flight_confirmed' : 'target_not_sustained_flight';
     const flightDecision = {
       action: useCreativeFlight && flightAllowed ? 'creative_flight' : 'ground_follow',
       reason: flightReason,
@@ -1551,7 +1547,7 @@ function followPlayer(playerName) {
       targetFlying,
       verticalDelta,
       flightHoldRemainingMs,
-      flightMirroringEnabled: creativeFollowFlightEnabled,
+      flightMirroringEnabled: true,
       elevationEligible: false,
       flightAllowed,
       useCreativeFlight
@@ -2178,7 +2174,7 @@ function connect() {
   loadAuthStore();
   log('INFO', `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
-  log('INFO', `Creative follow flight mirroring: ${creativeFollowFlightEnabled ? 'enabled by default; sustained target flight required' : 'disabled by FILBOT_ENABLE_CREATIVE_FOLLOW_FLIGHT=0'}.`);
+  log('INFO', 'Creative follow flight mirroring: enabled; sustained target flight confirmation and server-granted mayFly are required.');
   if (forceAuthMode) log('WARN', `Forced authentication mode: ${forceAuthMode.toUpperCase()} after 5 seconds from spawn.`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
   try {
