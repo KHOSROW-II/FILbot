@@ -90,7 +90,7 @@ test('safe movement configuration uses ordinary jumps but disables parkour, mini
     canOpenDoors: true,
     allow1by1towers: true,
     allowParkour: false,
-    allowFreeMotion: true,
+    allowFreeMotion: false,
     allowSprinting: false,
     scafoldingBlocks: [1, 2]
   };
@@ -100,7 +100,7 @@ test('safe movement configuration uses ordinary jumps but disables parkour, mini
   assert.equal(movements.canOpenDoors, false);
   assert.equal(movements.allow1by1towers, false);
   assert.equal(movements.allowParkour, false);
-  assert.equal(movements.allowFreeMotion, false);
+  assert.equal(movements.allowFreeMotion, true);
   assert.equal(movements.allowSprinting, true);
   assert.deepEqual(movements.scafoldingBlocks, []);
 

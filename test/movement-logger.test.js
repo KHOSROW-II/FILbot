@@ -96,3 +96,25 @@ test('records only the selected follow target head movement packets', async () =
   assert.equal(headRecords.length,1); assert.equal(headRecords[0].detail.packet.entityId,91);
   fs.rmSync(directory,{recursive:true,force:true});
 });
+
+test('movement logger records outbound flight ability requests without changing permission', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-flight-'));
+  const bot = makeBot();
+  bot.game = { gameMode: 'creative' };
+  bot.abilities = { mayFly: true, flying: false };
+  bot.entity.flying = true;
+  const logger = new MovementLogger({ bot, directory });
+  logger.start({ target: 'target' });
+  bot._client.write('abilities', { flags: 0x02 });
+  logger.stop('test');
+  await flush(logger);
+  const records = fs.readFileSync(logger.filePath, 'utf8').trim()
+    .split(/\r?\n/).map(line => JSON.parse(line));
+  const request = records.find(record => record.type === 'client_abilities_request');
+  assert.ok(request);
+  assert.deepEqual(request.detail.packet, { flags: 0x02 });
+  assert.equal(request.detail.localFlying, true);
+  assert.equal(request.detail.serverFlying, false);
+  assert.equal(request.detail.mayFly, true);
+  fs.rmSync(directory, { recursive: true, force: true });
+});

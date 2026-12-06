@@ -33,9 +33,10 @@ test('flight activation sends the vanilla double-jump abilities packet', () => {
     ok: true, changed: true, flying: true
   });
   assert.deepEqual(packets, [{ name: 'abilities', packet: { flags: 0x02 } }]);
+  assert.equal(bot.entity.flying, true, 'Mineflayer physics must switch to flight immediately');
+  assert.equal(bot.abilities.flying, false, 'the server-reported ability state must not be fabricated');
 
   bot.abilities.flying = true;
-  bot.entity.flying = true;
   assert.equal(getBotFlyingState(bot), true);
   assert.deepEqual(requestCreativeFlight(bot, true), {
     ok: true, changed: false, flying: true
@@ -84,4 +85,18 @@ test('server permission is never fabricated for survival or non-flying Creative 
     abilities: { mayFly: true }
   }, true).reason, 'protocol_client_unavailable');
   assert.equal(packets.length, 0);
+});
+
+test('effective flying state follows the physics entity while permission remains server-owned', () => {
+  const bot = {
+    game: { gameMode: 'creative' },
+    _filbotAbilitiesKnown: true,
+    abilities: { mayFly: true, flying: true },
+    entity: { flying: false }
+  };
+  assert.equal(getBotFlyingState(bot), false);
+  bot.entity.flying = true;
+  assert.equal(getBotFlyingState(bot), true);
+  bot.abilities.mayFly = false;
+  assert.equal(requestCreativeFlight(bot, false).reason, 'creative_flight_not_allowed');
 });

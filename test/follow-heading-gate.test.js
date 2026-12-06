@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const {
+  DEFAULT_MAX_HEADING_ERROR_DEGREES,
   shortestAngleDelta,
   isHeadingAligned,
   installFollowHeadingGate
@@ -20,10 +21,12 @@ class FakeBot extends EventEmitter {
   setControlState(name, value) { this.controls[name] = Boolean(value); }
 }
 
-test('heading comparison uses the shortest direction across yaw wrap', () => {
+test('heading comparison uses the shortest direction and the widened anti-stutter tolerance', () => {
+  assert.equal(DEFAULT_MAX_HEADING_ERROR_DEGREES, 55);
   assert.ok(Math.abs(shortestAngleDelta(Math.PI - 0.02, -Math.PI + 0.02) - 0.04) < 1e-10);
   assert.equal(isHeadingAligned(Math.PI - 0.02, -Math.PI + 0.02, 5), true);
-  assert.equal(isHeadingAligned(0, Math.PI / 2, 18), false);
+  assert.equal(isHeadingAligned(0, Math.PI / 4, DEFAULT_MAX_HEADING_ERROR_DEGREES), true);
+  assert.equal(isHeadingAligned(0, Math.PI / 2, DEFAULT_MAX_HEADING_ERROR_DEGREES), false);
 });
 
 test('follow heading gate stops forward and sprint until the view aligns with the path', () => {

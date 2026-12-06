@@ -191,6 +191,18 @@ class MovementLogger {
 
   _onOutboundPacket(name, packet) {
     if (!this.active) return;
+    if (name === 'abilities') {
+      this._write('client_abilities_request', {
+        packet: safePacket(packet, ['flags']),
+        localFlying: this.bot.entity && typeof this.bot.entity.flying === 'boolean'
+          ? this.bot.entity.flying : null,
+        serverFlying: this.bot.abilities && typeof this.bot.abilities.flying === 'boolean'
+          ? this.bot.abilities.flying : null,
+        mayFly: this.bot.abilities && typeof this.bot.abilities.mayFly === 'boolean'
+          ? this.bot.abilities.mayFly : null
+      });
+      return;
+    }
     if (name === 'teleport_confirm') {
       this._write('teleport_confirm', {
         packet: safePacket(packet, ['teleportId'])
