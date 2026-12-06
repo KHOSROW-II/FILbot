@@ -49,7 +49,6 @@ const {
 const SessionLogger = require('../diagnostics/session-logger');
 const { MovementLogger } = require('../diagnostics/movement-logger');
 const { installFollowLookSmoothing } = require('../behavior/smooth-look');
-const { installFollowHeadingGate } = require('../behavior/follow-heading-gate');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
 const { FollowIntent } = require('../behavior/follow-intent');
@@ -143,7 +142,6 @@ let followLookAtAt = 0;
 let behaviorMonitor = null;
 let movementTickEndCleanup = null;
 let followLookSmoothingCleanup = null;
-let followHeadingGate = null;
 let sessionLogger = null;
 let movementLogger = null;
 let gtuiBridge = null;
@@ -1909,23 +1907,14 @@ function initializePathfinding() {
       const lookSmoothing = installFollowLookSmoothing(bot, {
         isEnabled: () => Boolean(followUsername),
         onLook: details => {
-          if (followHeadingGate && !followFlightMode && details && details.requested) {
-            followHeadingGate.setDesiredYaw(details.requested.yaw);
-          }
           if (movementLogger && movementLogger.active) movementLogger.recordLook(details);
         }
       });
       followLookSmoothingCleanup = lookSmoothing.cleanup;
-      followHeadingGate = installFollowHeadingGate(bot, {
-        isEnabled: () => Boolean(followUsername),
-        isFlightMode: () => followFlightMode,
-        maxErrorDegrees: 55,
-        onGate: details => {
-          if (movementLogger && movementLogger.active) movementLogger.record('heading_gate', details);
-          if (details.gated) log('DEBUG', 'Follow paused forward movement until the view aligns with the path.');
-        }
-      });
-      log('INFO', 'Follow steering uses dynamic A* GoalFollow replanning with turn gating; significant server corrections trigger a throttled route rebuild.');
+      // Let mineflayer-pathfinder own forward/sprint state. An additional
+      // heading gate races its physicsTick and repeatedly emits START/STOP
+      // sprint actions during turns, which is not valid vanilla movement.
+      log('INFO', 'Follow steering uses dynamic A* GoalFollow replanning and Mineflayer-native turn control; significant server corrections trigger a throttled route rebuild.');
     }
     configureSafeFollowMovements(followMovements, false);
     bot.pathfinder.setMovements(followMovements);
@@ -2108,8 +2097,6 @@ function shutdown() {
   followTimer = null;
   if (movementTickEndCleanup) movementTickEndCleanup();
   movementTickEndCleanup = null;
-  if (followHeadingGate) followHeadingGate.cleanup();
-  followHeadingGate = null;
   if (followLookSmoothingCleanup) followLookSmoothingCleanup();
   followLookSmoothingCleanup = null;
   followUsername = null;
@@ -2243,8 +2230,6 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followTimer = null;
   if (movementTickEndCleanup) movementTickEndCleanup();
   movementTickEndCleanup = null;
-  if (followHeadingGate) followHeadingGate.cleanup();
-  followHeadingGate = null;
   if (followLookSmoothingCleanup) followLookSmoothingCleanup();
   followLookSmoothingCleanup = null;
 
