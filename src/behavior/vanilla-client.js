@@ -2,6 +2,7 @@
 
 const DEFAULT_MAX_EVENTS = 256;
 const DEFAULT_SAMPLE_INTERVAL_MS = 250;
+const MOVEMENT_PACKET_NAMES = new Set(['position', 'position_look', 'look', 'flying']);
 
 // Persist packet names and safe state metadata only. Packet payloads are never retained.
 
@@ -147,6 +148,8 @@ class VanillaClientRuntime {
     this.onPhysicsReady = typeof options.onPhysicsReady === 'function' ? options.onPhysicsReady : null;
     this.onEvent = typeof options.onEvent === 'function' ? options.onEvent : null;
     this.lastSample = null;
+    this.lastServerPositionCorrection = null;
+    this.lastOutboundMovement = null;
     this.physicsTicks = 0;
     this.movementEvents = 0;
     this.forcedMoves = 0;
@@ -198,6 +201,12 @@ class VanillaClientRuntime {
 
     // Record every packet name, not just a hand-picked subset. Never store raw params/payloads.
     const packetDetail = summarizePacket(name, params);
+    const packetElapsedMs = Math.max(0, this.now() - this.startedAt);
+    if (direction === 'inbound' && name === 'position') {
+      this.lastServerPositionCorrection = { elapsedMs: packetElapsedMs, detail: packetDetail };
+    } else if (direction === 'outbound' && MOVEMENT_PACKET_NAMES.has(name)) {
+      this.lastOutboundMovement = { elapsedMs: packetElapsedMs, name, detail: packetDetail };
+    }
     if (direction === 'inbound' && (name === 'disconnect' || name === 'kick_disconnect') &&
         params && Object.prototype.hasOwnProperty.call(params, 'reason')) {
       packetDetail.disconnectReason = summarizeDisconnectReason(params.reason);
@@ -328,7 +337,16 @@ class VanillaClientRuntime {
 
     this._listen(this.bot, 'forcedMove', () => {
       this.forcedMoves += 1;
-      this._record('movement', 'forced_move', this.client.state);
+      const entity = this.bot.entity || {};
+      this._record('movement', 'forced_move', this.client.state, {
+        position: finiteVector(entity.position),
+        velocity: finiteVector(entity.velocity),
+        yaw: Number.isFinite(entity.yaw) ? entity.yaw : null,
+        pitch: Number.isFinite(entity.pitch) ? entity.pitch : null,
+        onGround: typeof entity.onGround === 'boolean' ? entity.onGround : null,
+        serverPositionCorrection: this.lastServerPositionCorrection,
+        responseMovement: this.lastOutboundMovement
+      });
     });
 
     this._listen(this.bot, 'mount', () => {

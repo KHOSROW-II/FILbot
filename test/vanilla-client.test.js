@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { attach } = require('../src/behavior/vanilla-client');
+const { installMovementTickEnd } = require('../src/behavior/movement-tick-end');
 
 function createFakeBot() {
   const bot = new EventEmitter();
@@ -338,6 +339,57 @@ test('does not report a login username mismatch when only casing differs', () =>
 
   assert.equal(events.some(event =>
     event.kind === 'diagnostic' && event.name === 'login_username_mismatch'), false);
+
+  monitor.destroy();
+});
+
+
+test('records injected tick_end packets when the compatibility wrapper is installed after monitoring', () => {
+  const bot = createFakeBot();
+  bot.supportFeature = feature => feature === 'sendsClientTickEndPacket';
+  const events = [];
+  const monitor = attach(bot, { onEvent: event => events.push(event) });
+  const compatibility = installMovementTickEnd(bot);
+
+  bot._client.write('position', { x: 1, y: 64, z: 2 });
+
+  assert.deepEqual(bot._client.writes.map(packet => packet.name), ['position', 'tick_end']);
+  assert.deepEqual(
+    events.filter(event => event.kind === 'outbound').map(event => event.name),
+    ['position', 'tick_end']
+  );
+
+  compatibility.cleanup();
+  monitor.destroy();
+});
+
+test('correlates forced_move with the server correction and Mineflayer movement response', () => {
+  const bot = createFakeBot();
+  const events = [];
+  const monitor = attach(bot, { onEvent: event => events.push(event) });
+  bot._client.state = 'play';
+
+  bot._client.emit('packet', {
+    x: 8.25, y: 70, z: 8.5, yaw: 0, pitch: 0, flags: 24, teleportId: 44
+  }, { name: 'position', state: 'play' });
+  bot._client.write('position_look', {
+    x: 8.25, y: 70, z: 8.5, yaw: 1.2, pitch: 0, onGround: false
+  });
+
+  bot.entity.position = { x: 8.25, y: 70, z: 8.5 };
+  bot.entity.velocity = { x: 0.1, y: -0.08, z: 0 };
+  bot.entity.yaw = 1.2;
+  bot.entity.pitch = 0;
+  bot.entity.onGround = false;
+  bot.emit('forcedMove');
+
+  const forcedMove = events.find(event => event.kind === 'movement' && event.name === 'forced_move');
+  assert.ok(forcedMove);
+  assert.deepEqual(forcedMove.detail.position, { x: 8.25, y: 70, z: 8.5 });
+  assert.equal(forcedMove.detail.onGround, false);
+  assert.equal(forcedMove.detail.serverPositionCorrection.detail.shape.fields.teleportId, 44);
+  assert.equal(forcedMove.detail.responseMovement.name, 'position_look');
+  assert.equal(forcedMove.detail.responseMovement.detail.shape.fields.onGround, false);
 
   monitor.destroy();
 });
