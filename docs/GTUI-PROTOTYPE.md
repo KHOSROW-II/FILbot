@@ -84,3 +84,8 @@ The dashboard converts Persian/Arabic-script text to readable Finglish before re
 The chat panel uses Mineflayer's `ChatMessage.toAnsi()` output to preserve colors and text styles sent by the server, then romanizes text spans without removing SGR formatting. Only safe SGR color/style sequences are accepted; other terminal control sequences are discarded. The logs and status panels remain plain text.
 
 Dashboard panel updates are coalesced and only the recent render window is wrapped on each frame to reduce synchronous terminal work. The bot connection also records inbound packet/keep-alive timestamps and event-loop delay. When the protocol client reports a 30-second keep-alive timeout, the log now includes those measurements to distinguish a stalled local event loop from a stale server/network path; the timeout itself is not extended or suppressed.
+
+
+## Terminal-safe Mineflayer errors
+
+Mineflayer's built-in error logger is disabled with `hideErrors: true` and `logErrors: false`, because its default `console.log(error)` writes outside Blessed and corrupts the command-input row. The dashboard's own `bot.on('error')` handler remains enabled and reports network errors inside BOT EVENTS / LOGS. An `ECONNRESET` still means the TCP connection was reset; the UI fix does not claim to repair a remote/network reset.

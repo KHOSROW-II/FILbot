@@ -19,6 +19,7 @@ const { getPanelContentWidth, wrapPanelLines } = require('../terminal/panel-layo
 const { toFinglish } = require('../terminal/finglish');
 const { chatMessageToAnsi, toFinglishAnsi, wrapAnsiText } = require('../terminal/ansi-chat');
 const { monitorEventLoopDelay } = require('node:perf_hooks');
+const { buildMineflayerOptions } = require('../terminal/mineflayer-options');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -968,15 +969,12 @@ function connect() {
   if (forceAuthMode) log('WARN', `Forced authentication mode: ${forceAuthMode.toUpperCase()} after 5 seconds from spawn.`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
   try {
-    bot = mineflayer.createBot({
+    bot = mineflayer.createBot(buildMineflayerOptions({
       host,
       port,
       username,
-      version,
-      hideErrors: false,
-      physicsEnabled: true,
-      maxCatchupTicks: 4
-    });
+      version
+    }));
   } catch (error) {
     log('FATAL', error.stack || error.message);
     return;

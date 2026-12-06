@@ -13,6 +13,7 @@ const { terminalWidth, wrapTerminalLine } = require('../src/terminal/text-layout
 const { getPanelContentWidth, wrapPanelLines } = require('../src/terminal/panel-layout');
 const { toFinglish, transliterateWord, normalizePersianWord } = require('../src/terminal/finglish');
 const { chatMessageToAnsi, toFinglishAnsi, wrapAnsiText, sanitizeChatAnsi } = require('../src/terminal/ansi-chat');
+const { buildMineflayerOptions } = require('../src/terminal/mineflayer-options');
 const { TerminalInputParser } = require('../src/gtui/keyboard-input');
 const { TerminalMovementController } = require('../src/gtui/movement-controller');
 const { computeProjectionAspect, buildPerspectiveFrustum, interpolateFrustumRay } = require('../src/gtui/viewport');
@@ -524,4 +525,22 @@ test('chat ANSI sanitizer preserves SGR but strips terminal control sequences', 
 
 test('chat formatting falls back to plain text when no toAnsi method exists', () => {
   assert.equal(chatMessageToAnsi({ toString: () => 'plain server text' }), 'plain server text');
+});
+
+
+test('Mineflayer errors are delegated to the Blessed dashboard instead of raw console output', () => {
+  const options = buildMineflayerOptions({
+    host: 'mc.example.test',
+    port: 25565,
+    username: 'FILbot',
+    version: '1.20.4'
+  });
+  assert.equal(options.hideErrors, true);
+  assert.equal(options.logErrors, false);
+  assert.equal(options.host, 'mc.example.test');
+  assert.equal(options.port, 25565);
+  assert.equal(options.username, 'FILbot');
+  assert.equal(options.version, '1.20.4');
+  assert.equal(options.physicsEnabled, true);
+  assert.equal(options.maxCatchupTicks, 4);
 });
