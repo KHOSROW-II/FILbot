@@ -29,12 +29,10 @@ function computeDashboardLayout(rawWidth, rawHeight) {
     const logTop = statusHeight + 1;
     const logHeight = workHeight - logTop;
 
-    // Blessed draws the right border in the final column of the box. Make
-    // its right-border cell dividerLeft - 2, leaving dividerLeft - 1 blank;
-    // the dedicated divider remains at dividerLeft and never moves.
-    const chatRightBorder = dividerLeft - 2;
-    const chatWidth = chatRightBorder + 1;
-    result.chat = { left: 0, top: 0, width: Math.max(1, chatWidth), height: workHeight };
+    // Blessed draws a bordered box's right edge at left + width - 1.
+    // Put the chat border directly beside the dedicated divider: no overlap,
+    // and no stray blank column that makes the chat frame look disconnected.
+    result.chat = { left: 0, top: 0, width: dividerLeft, height: workHeight };
     result.divider = { left: dividerLeft, top: 0, width: 1, height: workHeight };
     result.status = { left: rightLeft, top: 0, width: rightWidth, height: statusHeight };
     result.logs = { left: rightLeft, top: logTop, width: rightWidth, height: logHeight };

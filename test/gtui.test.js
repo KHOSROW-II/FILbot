@@ -572,9 +572,8 @@ test('dashboard layout keeps wide terminal panels inside bounds with explicit ga
     assert.ok(box.left + box.width <= 160, key);
     assert.ok(box.top + box.height <= 45, key);
   }
-  // Blessed draws a box's right border at left + width - 1. Keep that
-  // border exactly one blank terminal column left of the fixed divider.
-  assert.equal(layout.chat.left + layout.chat.width - 1, layout.divider.left - 2);
+  // The chat panel's right border and fixed divider are adjacent cells.
+  assert.equal(layout.chat.left + layout.chat.width - 1, layout.divider.left - 1);
   assert.equal(layout.divider.left, Math.floor((160 - 1) / 2));
   assert.equal(layout.divider.left + layout.divider.width, layout.status.left);
   assert.ok(layout.status.top + layout.status.height < layout.logs.top);

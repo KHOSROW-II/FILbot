@@ -1,0 +1,74 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { parseMovementLog, formatFollowLog } = require('../tools/follow-log');
+
+function physics(sequence, elapsedMs, overrides = {}) {
+  return {
+    sequence,
+    timestamp: `2026-12-06T14:50:${String(Math.floor(elapsedMs / 1000)).padStart(2, '0')}.000Z`,
+    elapsedMs,
+    type: 'physics_tick',
+    detail: {
+      bot: {
+        position: { x: 10, y: 51, z: 20 },
+        horizontalSpeed: 0.08,
+        bodyYaw: { degrees: 31 },
+        onGround: true,
+        controls: { forward: true, back: false, left: false, right: false, jump: false, sprint: false }
+      },
+      target: {
+        position: { x: 14, y: 51, z: 25 },
+        distance: 5.2
+      },
+      pathfinder: {
+        status: 'success',
+        goal: { x: 14, y: 51, z: 25, rangeSq: 6.25 }
+      },
+      ...overrides
+    }
+  };
+}
+
+test('follow log parser ignores blank lines and counts malformed JSON', () => {
+  const parsed = parseMovementLog('{"type":"movement_session_start"}\n\nnot-json\n{"type":"physics_tick"}\n');
+  assert.equal(parsed.records.length, 2);
+  assert.equal(parsed.malformed, 1);
+});
+
+test('follow log output throttles physics spam but preserves control and path transitions', () => {
+  const records = [
+    physics(1, 0),
+    physics(2, 50),
+    physics(3, 100),
+    physics(4, 150, {
+      bot: {
+        position: { x: 10, y: 51, z: 20 },
+        horizontalSpeed: 0,
+        bodyYaw: { degrees: 31 },
+        onGround: true,
+        controls: { forward: false, back: false, left: false, right: false, jump: false, sprint: false }
+      }
+    })
+  ];
+  const output = formatFollowLog(records, { intervalMs: 250 });
+  assert.match(output, /\+0ms.*PHYS/);
+  assert.doesNotMatch(output, /\+50ms.*PHYS/);
+  assert.doesNotMatch(output, /\+100ms.*PHYS/);
+  assert.match(output, /\+150ms.*ctl=F0/);
+  assert.match(output, /SUMMARY physics=4/);
+});
+
+test('follow log aggregates repeated server corrections and keeps follow pause events', () => {
+  const records = [
+    { sequence: 1, timestamp: 't0', elapsedMs: 100, type: 'server_position_correction', detail: { packet: { x: 1, y: 2, z: 3 } } },
+    { sequence: 2, timestamp: 't1', elapsedMs: 200, type: 'server_position_correction', detail: { packet: { x: 1.1, y: 2, z: 3.1 } } },
+    { sequence: 3, timestamp: 't2', elapsedMs: 220, type: 'server_forced_move', detail: {} },
+    { sequence: 4, timestamp: 't3', elapsedMs: 300, type: 'follow_proximity', detail: { paused: true, distance: 3.1, stopDistance: 3.25, resumeDistance: 4 } }
+  ];
+  const output = formatFollowLog(records);
+  assert.match(output, /SERVER_CORRECTIONS count=2 first=\(1\.00,2\.00,3\.00\) last=\(1\.10,2\.00,3\.10\)/);
+  assert.match(output, /FOLLOW_PROXIMITY paused=yes distance=3\.10/);
+  assert.match(output, /SUMMARY .*corrections=2 forcedMoves=1 followChanges=1/);
+});

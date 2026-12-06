@@ -1,0 +1,225 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+function formatNumber(value, digits = 2) {
+  return Number.isFinite(value) ? value.toFixed(digits) : '?';
+}
+
+function formatPosition(value) {
+  if (!value || ![value.x, value.y, value.z].every(Number.isFinite)) return '?';
+  return `(${formatNumber(value.x)},${formatNumber(value.y)},${formatNumber(value.z)})`;
+}
+
+function compactPhysics(record) {
+  const detail = record.detail || {};
+  const context = detail.context || {};
+  const bot = detail.bot || {};
+  const target = detail.target || {};
+  const pathfinder = detail.pathfinder || context.pathfinder || {};
+  const controls = bot.controls || {};
+  const goal = pathfinder.goal || {};
+  const controlText = [
+    `F${controls.forward ? 1 : 0}`,
+    `B${controls.back ? 1 : 0}`,
+    `L${controls.left ? 1 : 0}`,
+    `R${controls.right ? 1 : 0}`,
+    `J${controls.jump ? 1 : 0}`,
+    `S${controls.sprint ? 1 : 0}`
+  ].join('');
+  const goalText = [goal.x, goal.y, goal.z].every(Number.isFinite)
+    ? `(${goal.x},${goal.y},${goal.z})/${formatNumber(goal.rangeSq)}`
+    : '?';
+
+  return `PHYS dist=${formatNumber(target.distance)} bot=${formatPosition(bot.position)} target=${formatPosition(target.position)} speed=${formatNumber(bot.horizontalSpeed, 3)} yaw=${formatNumber(bot.bodyYaw && bot.bodyYaw.degrees, 1)} ctl=${controlText} ground=${bot.onGround === true ? 1 : bot.onGround === false ? 0 : '?'} path=${pathfinder.status || '?'} goal=${goalText}`;
+}
+
+function parseMovementLog(content) {
+  const records = [];
+  let malformed = 0;
+  for (const line of String(content).split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const value = JSON.parse(line);
+      if (value && typeof value === 'object' && typeof value.type === 'string') records.push(value);
+      else malformed += 1;
+    } catch (_) {
+      malformed += 1;
+    }
+  }
+  return { records, malformed };
+}
+
+function formatFollowLog(records, options = {}) {
+  const intervalMs = Number.isFinite(options.intervalMs) && options.intervalMs >= 50
+    ? options.intervalMs : 250;
+  const output = [];
+  const counts = new Map();
+  const corrections = new Map();
+  let malformed = Number.isInteger(options.malformed) ? options.malformed : 0;
+  let previousControls = null;
+  let previousPath = null;
+  let previousDistanceBand = null;
+  let lastPhysicsAt = -Infinity;
+  let lastHeadingGateState = null;
+
+  const stamp = record => {
+    const time = record.timestamp || 'time?';
+    const elapsed = Number.isFinite(record.elapsedMs) ? ` +${record.elapsedMs}ms` : '';
+    return `[${time}${elapsed}]`;
+  };
+
+  for (const record of records) {
+    if (!record || typeof record.type !== 'string') {
+      malformed += 1;
+      continue;
+    }
+    counts.set(record.type, (counts.get(record.type) || 0) + 1);
+    const detail = record.detail || {};
+
+    if (record.type === 'movement_session_start' || record.type === 'movement_session_end') {
+      const label = record.type === 'movement_session_start' ? 'SESSION_START' : 'SESSION_END';
+      output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
+        line: `${stamp(record)} ${label} ${detail.reason ? `reason=${detail.reason}` : ''} ${detail.target ? `target=${detail.target}` : ''}`.trim() });
+      continue;
+    }
+
+    if (record.type === 'follow_proximity') {
+      output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
+        line: `${stamp(record)} FOLLOW_PROXIMITY paused=${detail.paused === true ? 'yes' : 'no'} distance=${formatNumber(detail.distance)} stop=${formatNumber(detail.stopDistance)} resume=${formatNumber(detail.resumeDistance)}` });
+      continue;
+    }
+
+    if (record.type === 'physics_tick') {
+      const bot = detail.bot || {};
+      const controls = bot.controls || {};
+      const context = detail.context || {};
+      const pathfinder = detail.pathfinder || context.pathfinder || {};
+      const distance = detail.target && detail.target.distance;
+      const controlsSignature = JSON.stringify(controls);
+      const pathSignature = JSON.stringify([
+        pathfinder.mode, pathfinder.status, pathfinder.movement,
+        pathfinder.goal && pathfinder.goal.x,
+        pathfinder.goal && pathfinder.goal.y,
+        pathfinder.goal && pathfinder.goal.z
+      ]);
+      const distanceBand = Number.isFinite(distance)
+        ? distance <= 3.25 ? 'hold' : distance >= 4 ? 'resume' : 'hysteresis'
+        : 'unknown';
+      const changed = controlsSignature !== previousControls ||
+        pathSignature !== previousPath || distanceBand !== previousDistanceBand;
+      const elapsed = Number.isFinite(record.elapsedMs) ? record.elapsedMs : lastPhysicsAt + intervalMs;
+      if (changed || elapsed - lastPhysicsAt >= intervalMs) {
+        output.push({ elapsed, order: record.sequence ?? 0,
+          line: `${stamp(record)} ${compactPhysics(record)}` });
+        lastPhysicsAt = elapsed;
+      }
+      previousControls = controlsSignature;
+      previousPath = pathSignature;
+      previousDistanceBand = distanceBand;
+      continue;
+    }
+
+    if (record.type === 'server_position_correction') {
+      const elapsed = Number.isFinite(record.elapsedMs) ? record.elapsedMs : 0;
+      const bucket = Math.floor(elapsed / 500);
+      const packet = detail.packet || {};
+      let group = corrections.get(bucket);
+      if (!group) {
+        group = { count: 0, first: packet, last: packet, firstRecord: record, lastRecord: record };
+        corrections.set(bucket, group);
+      }
+      group.count += 1;
+      group.last = packet;
+      group.lastRecord = record;
+      continue;
+    }
+
+    if (record.type === 'heading_gate') {
+      const signature = JSON.stringify([
+        detail.blocked, detail.allowed, detail.reason,
+        detail.deltaDegrees, detail.errorDegrees, detail.angleErrorDegrees
+      ]);
+      if (signature !== lastHeadingGateState) {
+        output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
+          line: `${stamp(record)} HEADING_GATE ${JSON.stringify(detail).slice(0, 360)}` });
+        lastHeadingGateState = signature;
+      }
+    }
+  }
+
+  for (const group of corrections.values()) {
+    const record = group.lastRecord;
+    output.push({
+      elapsed: record.elapsedMs ?? -1,
+      order: record.sequence ?? 0,
+      line: `${stamp(record)} SERVER_CORRECTIONS count=${group.count} first=${formatPosition(group.first)} last=${formatPosition(group.last)}`
+    });
+  }
+
+  output.sort((a, b) => a.elapsed - b.elapsed || a.order - b.order);
+  const lines = output.map(item => item.line);
+  const count = type => counts.get(type) || 0;
+  lines.push(
+    `SUMMARY physics=${count('physics_tick')} corrections=${count('server_position_correction')} forcedMoves=${count('server_forced_move')} followChanges=${count('follow_proximity')} headingGate=${count('heading_gate')} lookRequests=${count('look_request')} outboundPackets=${count('outbound_movement_packet')} targetPackets=${count('target_packet')} malformed=${malformed}`
+  );
+  return lines.join('\n');
+}
+
+function findLatestMovementLog(directory = path.resolve(process.cwd(), 'logs')) {
+  if (!fs.existsSync(directory)) return null;
+  const names = fs.readdirSync(directory)
+    .filter(name => /^movement-.+\.jsonl$/u.test(name))
+    .sort();
+  return names.length ? path.join(directory, names[names.length - 1]) : null;
+}
+
+function main(argv = process.argv.slice(2)) {
+  let fileArgument = null;
+  let intervalMs = 250;
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index];
+    if (argument === '--help' || argument === '-h') {
+      process.stdout.write('Usage: npm run logs:follow -- [movement-log.jsonl] [--interval 250]\n');
+      return 0;
+    }
+    if (argument === '--interval') {
+      const value = Number(argv[index + 1]);
+      if (!Number.isFinite(value) || value < 50 || value > 5000) {
+        process.stderr.write('--interval must be between 50 and 5000 milliseconds.\n');
+        return 2;
+      }
+      intervalMs = value;
+      index += 1;
+      continue;
+    }
+    if (argument.startsWith('--')) {
+      process.stderr.write(`Unknown option: ${argument}\n`);
+      return 2;
+    }
+    if (fileArgument) {
+      process.stderr.write('Only one movement log file may be supplied.\n');
+      return 2;
+    }
+    fileArgument = argument;
+  }
+
+  const filePath = fileArgument
+    ? path.resolve(process.cwd(), fileArgument)
+    : findLatestMovementLog();
+  if (!filePath || !fs.existsSync(filePath)) {
+    process.stderr.write('No movement log found. Supply a file path or check the logs/ directory.\n');
+    return 1;
+  }
+
+  const parsed = parseMovementLog(fs.readFileSync(filePath, 'utf8'));
+  process.stdout.write(`FILE ${filePath}\n`);
+  process.stdout.write(formatFollowLog(parsed.records, { intervalMs, malformed: parsed.malformed }) + '\n');
+  return 0;
+}
+
+if (require.main === module) process.exitCode = main();
+
+module.exports = { parseMovementLog, formatFollowLog, findLatestMovementLog, main };
