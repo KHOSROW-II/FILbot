@@ -49,6 +49,7 @@ const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { installFollowHeadingGate } = require('../behavior/follow-heading-gate');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
+const { FollowIntent } = require('../behavior/follow-intent');
 const { shouldRequestTargetTpa, shouldRequestInitialTargetTpa, isValidPlayerName, parseTpaCooldownMessage, DEFAULT_TARGET_LOST_TPA_DELAY_MS, DEFAULT_TARGET_TPA_COOLDOWN_MS, FollowTargetLifecycle } = require('../behavior/follow-recovery');
 const { FollowTrailTracker, DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS } = require('../behavior/follow-trail');
 const { flattenChatComponentText } = require('../behavior/chat-component-text');
@@ -102,6 +103,7 @@ let forceAuthTriggered = false;
 let movement = null;
 let followTimer = null;
 let followUsername = null;
+const followIntent = new FollowIntent();
 let followMovements = null;
 let followLastGoalPosition = null;
 let followLastGoalAt = 0;
@@ -886,8 +888,14 @@ function stopGroundFollowPath() {
   followLastPathStatus = null;
 }
 
-function stopMovement(reason = 'follow_stopped') {
+function stopMovement(reason = 'follow_stopped', options = {}) {
   const stoppedFollowTarget = followUsername;
+  if (options.preserveFollowIntent === true) {
+    const targetToPreserve = stoppedFollowTarget || followIntent.getTarget();
+    if (targetToPreserve) followIntent.remember(targetToPreserve);
+  } else {
+    followIntent.clear();
+  }
   if (movementLogger && movementLogger.active) movementLogger.stop(reason);
   if (stoppedFollowTarget && sessionLogger) {
     sessionLogger.write({
@@ -1268,6 +1276,7 @@ function followPlayer(playerName) {
 
   stopMovement();
   followUsername = playerName;
+  followIntent.remember(playerName);
   rememberFollowPhysicsPosition();
   if (movementLogger) {
     try {
@@ -1758,7 +1767,7 @@ function showHelp() {
     '  .follow <player>      Follow using fast A* routes, sprint, Creative flight and last-known trail recovery',
     '  Incoming TPA          Automatically accept clear incoming requests that instruct the bot to use /tpaccept',
     '  .unfollow / stop      Stop following and release movement',
-    '  reconnect / .reconnect Reconnect to the configured Minecraft server',
+    '  reconnect / .reconnect Reconnect; restore the saved follow target after spawn',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
     '  .behavior [trace [n]] Inspect protocol phases, packet flow and Mineflayer physics',
@@ -1988,6 +1997,7 @@ function shutdown() {
   if (followLookSmoothingCleanup) followLookSmoothingCleanup();
   followLookSmoothingCleanup = null;
   followUsername = null;
+  followIntent.clear();
   followAirborneSince = 0;
   stopGroundFollowPath();
   stopFollowFlight();
@@ -2097,6 +2107,7 @@ function networkTimeoutDiagnostics() {
 
 function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   ready = false;
+  if (followUsername) followIntent.remember(followUsername);
   closeMovementLogger(reason);
 
   if (statusTimer) clearInterval(statusTimer);
@@ -2176,6 +2187,7 @@ function connect() {
   log('INFO', `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
   log('INFO', 'Creative follow flight mirroring: enabled; sustained target flight confirmation and server-granted mayFly are required.');
+  log('INFO', 'Follow intent is retained across manual reconnects; kicks never trigger an automatic reconnect.');
   if (forceAuthMode) log('WARN', `Forced authentication mode: ${forceAuthMode.toUpperCase()} after 5 seconds from spawn.`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
   try {
@@ -2303,6 +2315,15 @@ function connect() {
     persistAuthState();
     scheduleForcedAuth();
     log('INFO', 'Spawn observed. Spawn alone does not establish account registration or authentication.');
+    const restoreFollowTarget = followIntent.getTarget();
+    if (restoreFollowTarget) {
+      setImmediate(() => {
+        if (!ready || !bot || shuttingDown || followUsername ||
+            followIntent.getTarget() !== restoreFollowTarget) return;
+        log('INFO', `Restoring saved follow target ${restoreFollowTarget} after reconnect.`);
+        followPlayer(restoreFollowTarget);
+      });
+    }
     startGtuiBridge();
     renderStatus();
   });
@@ -2357,7 +2378,7 @@ function connect() {
         }
       });
     }
-    stopMovement('kicked');
+    stopMovement('kicked', { preserveFollowIntent: true });
     log('KICKED', detail);
     renderStatus();
   });
@@ -2373,7 +2394,7 @@ function connect() {
     if (movementLogger && movementLogger.active) {
       movementLogger.record('connection_error', { reason: errorDetail });
     }
-    stopMovement('connection_error');
+    stopMovement('connection_error', { preserveFollowIntent: true });
     log('NETWORK/CLIENT ERROR', errorDetail);
     renderStatus();
   });
@@ -2392,7 +2413,7 @@ function connect() {
     ready = false;
     stopGtuiBridge(reason || 'Minecraft connection ended');
     observeAuthLifecycle('disconnect', reason || 'connection ended');
-    stopMovement();
+    stopMovement(reason || 'connection_ended', { preserveFollowIntent: true });
     log('DISCONNECTED', reason || 'Connection ended');
     renderStatus();
   });
