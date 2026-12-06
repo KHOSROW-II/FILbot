@@ -122,3 +122,47 @@ test('trail keeps enough samples for a full minute at the normal sampling cadenc
   assert.equal(trail.samples[0].at, 6000);
   assert.equal(trail.samples.at(-1).at, 66000);
 });
+
+test('recovery waypoints preserve the recorded route and its corners', () => {
+  const trail = new FollowTrailTracker({ sampleIntervalMs: 100 });
+  const route = [
+    { x: 0, y: 64, z: 0 },
+    { x: 1, y: 64, z: 0 },
+    { x: 2, y: 64, z: 0 },
+    { x: 2, y: 64, z: 1 },
+    { x: 2, y: 64, z: 2 },
+    { x: 2, y: 64, z: 3 }
+  ];
+  route.forEach((position, index) => trail.record(position, 1000 + index * 100));
+
+  const waypoints = trail.getRecoveryWaypoints({ x: 0, y: 64, z: 0 }, { tolerance: 0.1 });
+  assert.ok(waypoints.length >= 3);
+  assert.deepEqual(
+    waypoints.map(({ x, z }) => ({ x, z })),
+    [{ x: 1, z: 0 }, { x: 2, z: 0 }, { x: 2, z: 3 }]
+  );
+});
+
+test('recovery route starts at the nearest trail segment and never replays earlier samples', () => {
+  const trail = new FollowTrailTracker({ sampleIntervalMs: 100 });
+  [
+    { x: 0, y: 64, z: 0 },
+    { x: 1, y: 64, z: 0 },
+    { x: 2, y: 64, z: 0 },
+    { x: 3, y: 64, z: 0 },
+    { x: 4, y: 64, z: 0 }
+  ].forEach((position, index) => trail.record(position, 1000 + index * 100));
+
+  const waypoints = trail.getRecoveryWaypoints({ x: 2.4, y: 64, z: 0 });
+  assert.deepEqual(waypoints.map(point => point.x), [3, 4]);
+});
+
+test('recovery route handles one sample, empty history and invalid simplification tolerance', () => {
+  const trail = new FollowTrailTracker();
+  assert.deepEqual(trail.getRecoveryWaypoints(), []);
+  trail.record({ x: 4, y: 65, z: -7 }, 1000);
+  assert.deepEqual(trail.getRecoveryWaypoints({ x: 4, y: 65, z: -7 }), [
+    { x: 4, y: 65, z: -7, at: 1000 }
+  ]);
+  assert.throws(() => trail.getRecoveryWaypoints(null, { tolerance: -1 }), /tolerance/);
+});
