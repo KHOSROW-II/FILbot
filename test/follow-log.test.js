@@ -60,6 +60,16 @@ test('follow log output throttles physics spam but preserves control and path tr
   assert.match(output, /SUMMARY physics=4/);
 });
 
+test('follow log includes only heading-gate state transitions', () => {
+  const records = [
+    { sequence: 1, timestamp: 't0', elapsedMs: 100, type: 'heading_gate', detail: { gated: true, errorDegrees: 24, maxErrorDegrees: 18 } },
+    { sequence: 2, timestamp: 't1', elapsedMs: 150, type: 'heading_gate', detail: { gated: false, errorDegrees: 10, maxErrorDegrees: 18 } }
+  ];
+  const output = formatFollowLog(records);
+  assert.match(output, /HEADING_GATE .*"gated":true/);
+  assert.match(output, /HEADING_GATE .*"gated":false/);
+});
+
 test('follow log aggregates repeated server corrections and keeps follow pause events', () => {
   const records = [
     { sequence: 1, timestamp: 't0', elapsedMs: 100, type: 'server_position_correction', detail: { packet: { x: 1, y: 2, z: 3 } } },

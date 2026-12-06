@@ -138,8 +138,8 @@ function formatFollowLog(records, options = {}) {
 
     if (record.type === 'heading_gate') {
       const signature = JSON.stringify([
-        detail.blocked, detail.allowed, detail.reason,
-        detail.deltaDegrees, detail.errorDegrees, detail.angleErrorDegrees
+        detail.gated, detail.blocked, detail.allowed, detail.reason,
+        detail.errorDegrees, detail.deltaDegrees, detail.angleErrorDegrees
       ]);
       if (signature !== lastHeadingGateState) {
         output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
