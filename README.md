@@ -182,8 +182,8 @@ The terminal workflow remains the preferred route:
 - `./start --host HOST --port PORT --username NAME --version VERSION` opens
   the existing Mineflayer terminal dashboard for chat, status, commands and
   movement toggles without a desktop game window.
-- `./GTUI.sh` opens the standalone terminal 3D test scene. It is not yet a
-  live Minecraft world renderer. Connecting that terminal renderer to real
-  Mineflayer chunks and adding continuous keyboard gameplay controls is a
-  separate upcoming milestone.
+- `./GTUI.sh` opens the standalone terminal 3D test scene. Arrow keys already
+  rotate its camera and WASD moves within the test scene. Streaming live
+  Mineflayer chunks and routing movement to the connected bot are still future
+  integration work.
 
