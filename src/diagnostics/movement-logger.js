@@ -196,7 +196,7 @@ class MovementLogger {
         packet: safePacket(packet, ['flags']),
         localFlying: this.bot.entity && typeof this.bot.entity.flying === 'boolean'
           ? this.bot.entity.flying : null,
-        serverFlying: this.bot.abilities && typeof this.bot.abilities.flying === 'boolean'
+        serverReportedFlying: this.bot.abilities && typeof this.bot.abilities.flying === 'boolean'
           ? this.bot.abilities.flying : null,
         mayFly: this.bot.abilities && typeof this.bot.abilities.mayFly === 'boolean'
           ? this.bot.abilities.mayFly : null

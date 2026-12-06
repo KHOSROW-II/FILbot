@@ -36,10 +36,14 @@ function compactPhysics(record) {
   const gameMode = bot.gameMode === null || bot.gameMode === undefined ? '?' : String(bot.gameMode);
   const abilitiesKnown = abilities.known === true;
   const mayFly = !abilitiesKnown ? '?' : abilities.mayFly === true ? 1 : 0;
-  const serverFlying = !abilitiesKnown ? '?' : abilities.flying === true ? 1 : 0;
-  const flying = typeof bot.flying === 'boolean' ? (bot.flying ? 1 : 0) : serverFlying;
+  const lastServerFlying = !abilitiesKnown ? '?' : abilities.flying === true ? 1 : 0;
+  const flying = typeof bot.flying === 'boolean' ? (bot.flying ? 1 : 0) : lastServerFlying;
+  const verticalVelocity = bot.velocity && Number.isFinite(bot.velocity.y)
+    ? formatNumber(bot.velocity.y, 3) : '?';
+  const pitch = bot.pitch && Number.isFinite(bot.pitch.degrees)
+    ? formatNumber(bot.pitch.degrees, 1) : '?';
 
-  return `PHYS gm=${gameMode} mayFly=${mayFly} flying=${flying} serverFlying=${serverFlying} mode=${mode} dist=${formatNumber(target.distance)} bot=${formatPosition(bot.position)} target=${formatPosition(target.position)} speed=${formatNumber(bot.horizontalSpeed, 3)} yaw=${formatNumber(bot.bodyYaw && bot.bodyYaw.degrees, 1)} ctl=${controlText} ground=${bot.onGround === true ? 1 : bot.onGround === false ? 0 : '?'} path=${pathfinder.status || '?'} goal=${goalText}`;
+  return `PHYS gm=${gameMode} mayFly=${mayFly} flying=${flying} lastServerFlying=${lastServerFlying} vy=${verticalVelocity} pitch=${pitch} mode=${mode} dist=${formatNumber(target.distance)} bot=${formatPosition(bot.position)} target=${formatPosition(target.position)} speed=${formatNumber(bot.horizontalSpeed, 3)} yaw=${formatNumber(bot.bodyYaw && bot.bodyYaw.degrees, 1)} ctl=${controlText} ground=${bot.onGround === true ? 1 : bot.onGround === false ? 0 : '?'} path=${pathfinder.status || '?'} goal=${goalText}`;
 }
 
 function packetVelocityText(packet) {
@@ -108,10 +112,10 @@ function formatFollowLog(records, options = {}) {
       const abilitiesKnown = detail.abilitiesKnown === true;
       const mayFly = !abilitiesKnown ? '?' : detail.mayFly === true ? 1 : 0;
       const flying = typeof detail.flying === 'boolean' ? (detail.flying ? 1 : 0) : '?';
-      const serverFlying = !abilitiesKnown ? '?' :
-        detail.serverFlying === true ? 1 : detail.serverFlying === false ? 0 : '?';
+      const lastServerFlying = !abilitiesKnown ? '?' :
+        detail.serverReportedFlying === true ? 1 : detail.serverReportedFlying === false ? 0 : '?';
       output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
-        line: `${stamp(record)} FLIGHT_DECISION action=${detail.action || '?'} reason=${detail.reason || '?'} gm=${mode} abilitiesKnown=${abilitiesKnown ? 1 : 0} mayFly=${mayFly} flying=${flying} serverFlying=${serverFlying} targetGM=${detail.targetGameMode ?? '?'} airborne=${detail.targetAirborne ? 1 : 0} targetFlying=${detail.targetFlying ? 1 : 0} verticalDelta=${formatNumber(detail.verticalDelta)} threshold=${formatNumber(detail.elevationThreshold)}` });
+        line: `${stamp(record)} FLIGHT_DECISION action=${detail.action || '?'} reason=${detail.reason || '?'} gm=${mode} abilitiesKnown=${abilitiesKnown ? 1 : 0} mayFly=${mayFly} flying=${flying} lastServerFlying=${lastServerFlying} targetGM=${detail.targetGameMode ?? '?'} airborne=${detail.targetAirborne ? 1 : 0} targetFlying=${detail.targetFlying ? 1 : 0} verticalDelta=${formatNumber(detail.verticalDelta)} threshold=${formatNumber(detail.elevationThreshold)}` });
       continue;
     }
 
@@ -123,7 +127,43 @@ function formatFollowLog(records, options = {}) {
 
     if (record.type === 'client_abilities_request') {
       output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
-        line: `${stamp(record)} FLIGHT_REQUEST packet=${JSON.stringify(detail.packet || {})} localFlying=${detail.localFlying === null ? '?' : detail.localFlying ? 1 : 0} serverFlying=${detail.serverFlying === null ? '?' : detail.serverFlying ? 1 : 0} mayFly=${detail.mayFly === null ? '?' : detail.mayFly ? 1 : 0}` });
+        line: `${stamp(record)} FLIGHT_REQUEST packet=${JSON.stringify(detail.packet || {})} localFlying=${detail.localFlying === null ? '?' : detail.localFlying ? 1 : 0} lastServerFlying=${detail.serverReportedFlying === null ? '?' : detail.serverReportedFlying ? 1 : 0} mayFly=${detail.mayFly === null ? '?' : detail.mayFly ? 1 : 0}` });
+      continue;
+    }
+
+    if (record.type === 'follow_target_lost') {
+      output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
+        line: `${stamp(record)} TARGET_LOST target=${detail.target || '?'} reason=${detail.reason || '?'} tpaDelayMs=${detail.tpaDelayMs ?? '?'}` });
+      continue;
+    }
+
+    if (record.type === 'follow_target_visible') {
+      output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
+        line: `${stamp(record)} TARGET_VISIBLE target=${detail.target || '?'}` });
+      continue;
+    }
+
+    if (record.type === 'follow_tpa_request') {
+      output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
+        line: `${stamp(record)} TPA_REQUEST target=${detail.target || '?'} command=${detail.command || '?'}` });
+      continue;
+    }
+
+    if (record.type === 'connection_kicked') {
+      output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
+        line: `${stamp(record)} KICKED reason=${String(detail.reason || 'unknown').slice(0, 300)}` });
+      continue;
+    }
+
+    if (record.type === 'connection_error' || record.type === 'connection_end') {
+      output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
+        line: `${stamp(record)} ${record.type === 'connection_error' ? 'CONNECTION_ERROR' : 'CONNECTION_END'} reason=${String(detail.reason || 'unknown').slice(0, 240)}` });
+      continue;
+    }
+
+    if (record.type === 'flight_heading_gate') {
+      output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
+        line: `${stamp(record)} FLIGHT_HEADING_GATE gated=${detail.gated ? 1 : 0} errorDegrees=${formatNumber(detail.errorDegrees, 1)} maxErrorDegrees=${detail.maxErrorDegrees ?? '?'}` });
       continue;
     }
 
@@ -245,7 +285,7 @@ function formatFollowLog(records, options = {}) {
   const lines = output.map(item => item.line);
   const count = type => counts.get(type) || 0;
   lines.push(
-    `SUMMARY physics=${count('physics_tick')} corrections=${count('server_position_correction')} teleportAcks=${teleportAckRecords} unackedTeleports=${totalUnackedTeleports} untrackedCorrections=${totalUntrackedCorrections} forcedMoves=${count('server_forced_move')} followChanges=${count('follow_proximity')} headingGate=${count('heading_gate')} lookRequests=${count('look_request')} outboundPackets=${count('outbound_movement_packet')} targetPackets=${count('target_packet')} flightDecisions=${count('follow_flight_decision')} flightRequests=${count('client_abilities_request')} abilityUpdates=${count('server_abilities_packet')} malformed=${malformed}`
+    `SUMMARY physics=${count('physics_tick')} corrections=${count('server_position_correction')} teleportAcks=${teleportAckRecords} unackedTeleports=${totalUnackedTeleports} untrackedCorrections=${totalUntrackedCorrections} forcedMoves=${count('server_forced_move')} followChanges=${count('follow_proximity')} targetLosses=${count('follow_target_lost')} targetReturns=${count('follow_target_visible')} tpaRequests=${count('follow_tpa_request')} kicks=${count('connection_kicked')} headingGate=${count('heading_gate')} flightHeadingGate=${count('flight_heading_gate')} lookRequests=${count('look_request')} outboundPackets=${count('outbound_movement_packet')} targetPackets=${count('target_packet')} flightDecisions=${count('follow_flight_decision')} flightRequests=${count('client_abilities_request')} abilityUpdates=${count('server_abilities_packet')} malformed=${malformed}`
   );
   return lines.join('\n');
 }
