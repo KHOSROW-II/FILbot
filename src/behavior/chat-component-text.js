@@ -42,7 +42,7 @@ function flattenChatComponentText(component) {
   }
 
   visit(component);
-  return output.join('').replace(/\\s+/gu, ' ').trim();
+  return output.join('').replace(/\s+/gu, ' ').trim();
 }
 
 module.exports = { flattenChatComponentText };
