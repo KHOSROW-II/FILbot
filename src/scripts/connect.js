@@ -825,7 +825,7 @@ function updateGroundFollowPath(target, allowSprint, now) {
   if (followLastSprintState !== allowSprint) {
     configureSafeFollowMovements(followMovements, allowSprint);
     bot.pathfinder.setMovements(followMovements);
-    followLastSprintState = targetSprinting;
+    followLastSprintState = allowSprint;
     followLastGoalPosition = null;
     followLastGoalAt = 0;
   }
