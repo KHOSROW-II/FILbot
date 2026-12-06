@@ -9,7 +9,7 @@ const blessed = require('blessed');
 const {
   pathfinder: pathfinderPlugin,
   Movements: PathfinderMovements,
-  goals: { GoalFollow }
+  goals: { GoalFollow, GoalNear }
 } = require('mineflayer-pathfinder');
 const fs = require('fs');
 const path = require('path');
@@ -46,6 +46,8 @@ const { installFollowHeadingGate } = require('../behavior/follow-heading-gate');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
 const { shouldRequestTargetTpa, isValidPlayerName, parseTpaCooldownMessage } = require('../behavior/follow-recovery');
+const { FollowTrailTracker } = require('../behavior/follow-trail');
+const { parseIncomingTpaRequest, shouldAcceptIncomingTpa } = require('../behavior/tpa-requests');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine, terminalWidth } = require('../terminal/text-layout');
 const { getPanelContentWidth, getPanelVisibleRows, wrapPanelLines } = require('../terminal/panel-layout');
@@ -111,6 +113,12 @@ let followFlightDecisionSignature = null;
 let followAirborneSince = 0;
 let followTargetLostSince = 0;
 let followFlightHeadingGated = null;
+let followTrailTracker = new FollowTrailTracker();
+let followTrailLastGoal = null;
+let followTrailLastGoalAt = 0;
+let followTrailGoalActive = false;
+let followFlightSprintAllowed = false;
+let incomingTpaLastAcceptedAt = 0;
 const followTpaLastSentAtByTarget = new Map();
 const followTpaServerCooldownUntilByTarget = new Map();
 let followLookAtAt = 0;
@@ -264,6 +272,39 @@ function handleFollowTpaCooldownMessage(rawMessage) {
 
   const waitSeconds = Math.ceil(detail.retryAfterMs / 1000);
   log('WARN', `Server TPA cooldown detected for ${followUsername}; next request is blocked for about ${waitSeconds}s (${cooldown.durationSource}).`);
+}
+
+function handleIncomingTpaRequest(rawMessage) {
+  if (!bot || !ready || shuttingDown) return false;
+  const request = parseIncomingTpaRequest(cleanText(rawMessage));
+  if (!request) return false;
+
+  const now = Date.now();
+  if (!shouldAcceptIncomingTpa({ now, lastAcceptedAt: incomingTpaLastAcceptedAt })) {
+    return false;
+  }
+
+  try {
+    bot.chat(request.command);
+    incomingTpaLastAcceptedAt = now;
+    const detail = { command: request.command, message: request.message };
+    if (movementLogger && movementLogger.active) {
+      movementLogger.record('incoming_tpa_accepted', detail);
+    }
+    if (sessionLogger) {
+      sessionLogger.write({
+        kind: 'follow',
+        name: 'incoming_tpa_accepted',
+        state: bot._client && bot._client.state || 'unknown',
+        detail
+      });
+    }
+    log('INFO', 'Incoming teleport request detected; accepted with /tpaccept.');
+    return true;
+  } catch (error) {
+    log('WARN', 'Could not accept incoming teleport request: ' + error.message);
+    return false;
+  }
 }
 
 function observePlayerPopulation(initialSpawn = false) {
@@ -786,6 +827,8 @@ function updateCreativeFlightFollow(target, targetSprinting, now) {
   );
   const headingErrorDegrees = yawError * 180 / Math.PI;
   const headingAligned = Math.abs(headingErrorDegrees) <= 55;
+  const allowSprint = shouldAllowFollowSprint(totalDistance, followFlightSprintAllowed);
+  followFlightSprintAllowed = allowSprint;
   const headingGated = !headingAligned && horizontalDistance > 1.2;
   if (followFlightHeadingGated !== headingGated) {
     followFlightHeadingGated = headingGated;
@@ -806,13 +849,13 @@ function updateCreativeFlightFollow(target, targetSprinting, now) {
     bot.setControlState('back', false);
     bot.setControlState('left', false);
     bot.setControlState('right', false);
-    bot.setControlState('sprint', horizontalDistance > 1.2 && headingAligned && targetSprinting);
+    bot.setControlState('sprint', horizontalDistance > 1.2 && headingAligned && (allowSprint || targetSprinting));
     bot.setControlState('jump', dy > 0.85);
     bot.setControlState('sneak', dy < -0.85);
   } catch (_) {}
 
   followFlightMode = true;
-  movement = `following ${followUsername} [creative flight${headingGated ? '+turning' : targetSprinting ? '+sprint' : ''}]`;
+  movement = `following ${followUsername} [creative flight${headingGated ? '+turning' : allowSprint || targetSprinting ? '+sprint' : ''}]`;
   return true;
 }
 
@@ -932,7 +975,7 @@ function updateGroundFollowPath(target, allowSprint, now) {
         }
       });
     }
-  } else if (followLastPathStatus === 'noPath' && now - followLastGoalAt >= 2500) {
+  } else if (followLastPathStatus === 'noPath' && now - followLastGoalAt >= 900) {
     // Retry against the same live entity; never replace it with a stale XYZ.
     bot.pathfinder.setGoal(currentGoal, false);
     followLastGoalAt = now;
@@ -940,6 +983,93 @@ function updateGroundFollowPath(target, allowSprint, now) {
   }
 
   movement = `following ${followUsername} [route${allowSprint ? '+sprint' : ''}]`;
+}
+
+function updateFollowTrailRecovery(now) {
+  if (!bot || !bot.pathfinder || !followMovements || !bot.entity || !bot.entity.position) return;
+  const recovery = followTrailTracker.getRecoveryPosition(now);
+  if (!recovery || now - followTargetLostSince > 15000) {
+    if (followTrailGoalActive) {
+      stopGroundFollowPath();
+      followTrailGoalActive = false;
+      followTrailLastGoal = null;
+      followTrailLastGoalAt = 0;
+    }
+    releaseFollowFlightControls();
+    movement = `following ${followUsername} [waiting for target / TPA]`;
+    return;
+  }
+
+  const ownPosition = bot.entity.position;
+  const goal = {
+    x: Math.floor(recovery.x),
+    y: Math.floor(ownPosition.y),
+    z: Math.floor(recovery.z)
+  };
+  const distance = Math.hypot(
+    recovery.x - ownPosition.x,
+    recovery.z - ownPosition.z
+  );
+
+  if (distance <= FOLLOW_HOLD_DISTANCE) {
+    if (followTrailGoalActive) {
+      stopGroundFollowPath();
+      followTrailGoalActive = false;
+      followTrailLastGoal = null;
+      followTrailLastGoalAt = 0;
+    }
+    releaseFollowFlightControls();
+    movement = `following ${followUsername} [last trail reached]`;
+    return;
+  }
+
+  const allowSprint = shouldAllowFollowSprint(distance, followLastSprintState === true);
+  if (followLastSprintState !== allowSprint) {
+    configureSafeFollowMovements(followMovements, allowSprint);
+    bot.pathfinder.setMovements(followMovements);
+    followLastSprintState = allowSprint;
+  }
+
+  const previous = followTrailLastGoal;
+  const goalMoved = !previous || Math.hypot(goal.x - previous.x, goal.z - previous.z) >= 2;
+  const retryNoPath = followLastPathStatus === 'noPath' && now - followTrailLastGoalAt >= 900;
+  const refresh = now - followTrailLastGoalAt >= 1800;
+  if (!followTrailGoalActive || !bot.pathfinder.goal || goalMoved || retryNoPath || refresh) {
+    try {
+      bot.pathfinder.setGoal(new GoalNear(goal.x, goal.y, goal.z, 2.5), false);
+      followTrailGoalActive = true;
+      followTrailLastGoal = goal;
+      followTrailLastGoalAt = now;
+      followLastPathStatus = 'pending';
+
+      const detail = {
+        target: followUsername,
+        goal,
+        recoverySource: recovery.source,
+        recoveryAgeMs: recovery.ageMs,
+        projectedDistance: recovery.projectedDistance,
+        distance,
+        allowSprint
+      };
+      if (movementLogger && movementLogger.active) {
+        movementLogger.record('follow_trail_recovery', detail);
+      }
+      if (sessionLogger) {
+        sessionLogger.write({
+          kind: 'follow',
+          name: 'trail_recovery',
+          state: bot._client && bot._client.state || 'unknown',
+          detail
+        });
+      }
+      log('INFO', `Target unavailable; continuing along last known route toward ${goal.x}, ${goal.y}, ${goal.z}${allowSprint ? ' with sprint' : ''}.`);
+    } catch (error) {
+      log('WARN', 'Could not continue the last known follow route: ' + error.message);
+      releaseFollowFlightControls();
+    }
+  }
+
+  movement = `following ${followUsername} [last trail${allowSprint ? '+sprint' : ''}]`;
 }
 
 function followPlayer(playerName) {
@@ -978,6 +1108,11 @@ function followPlayer(playerName) {
   followFlightDecisionSignature = null;
   followFlightMode = false;
   followTargetLostSince = 0;
+  followTrailTracker.reset();
+  followTrailLastGoal = null;
+  followTrailLastGoalAt = 0;
+  followTrailGoalActive = false;
+  followFlightSprintAllowed = false;
   followFlightHeadingGated = null;
   followProximityPaused = false;
   followFlightRetryAt = 0;
@@ -1010,13 +1145,15 @@ function followPlayer(playerName) {
             tpaDelayMs: 5000
           });
         }
-        stopGroundFollowPath();
+        followTrailLastGoal = null;
+        followTrailLastGoalAt = 0;
+        followTrailGoalActive = false;
         stopFollowFlight();
         releaseFollowFlightControls();
         log('WARN', `Target ${followUsername} is no longer visible; keeping follow active and waiting for it to reappear.`);
       }
 
-      releaseFollowFlightControls();
+      updateFollowTrailRecovery(now);
       const lastTpaAt = followTpaLastSentAtByTarget.get(followUsername) || 0;
       if (!isValidPlayerName(followUsername)) {
         log('WARN', `Cannot send TPA for invalid Minecraft player name: ${followUsername}.`);
@@ -1051,11 +1188,14 @@ function followPlayer(playerName) {
         }
       }
 
-      movement = `following ${followUsername} [target not visible]`;
       return;
     }
 
+    followTrailTracker.record(target.position, now);
     if (followTargetLostSince) {
+      followTrailLastGoal = null;
+      followTrailLastGoalAt = 0;
+      followTrailGoalActive = false;
       if (movementLogger && movementLogger.active) {
         movementLogger.record('follow_target_visible', { target: followUsername });
       }
@@ -1214,7 +1354,7 @@ function followPlayer(playerName) {
       followLastSprintState === true
     );
     updateGroundFollowPath(target, allowSprint, now);
-  }, 100);
+  }, 50);
   renderStatus();
 }
 
@@ -1322,7 +1462,8 @@ function showHelp() {
     '  stop                  Stop all movement',
     '  .players              Print players and positions (or not in view)',
     '  .entities             Print nearby mobs, players and other entities',
-    '  .follow <player>      Follow using A* routes; avoid obstacles, jump, sprint and use server-approved Creative double-jump flight',
+    '  .follow <player>      Follow using fast A* routes, sprint, Creative flight and last-known trail recovery',
+    '  Incoming TPA          Automatically accept clear incoming requests that instruct the bot to use /tpaccept',
     '  .unfollow / stop      Stop following and release movement',
     '  reconnect / .reconnect Reconnect to the configured Minecraft server',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
@@ -1710,6 +1851,11 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followFlightMode = false;
   followFlightPending = null;
   followTargetLostSince = 0;
+  followTrailTracker.reset();
+  followTrailLastGoal = null;
+  followTrailLastGoalAt = 0;
+  followTrailGoalActive = false;
+  followFlightSprintAllowed = false;
   followFlightHeadingGated = null;
   followFlightRequestedAt = 0;
   followFlightRetryAt = 0;
@@ -1877,6 +2023,7 @@ function connect() {
     chat(message);
     handleAuthMessage(messageText);
     handleFollowTpaCooldownMessage(messageText);
+    handleIncomingTpaRequest(messageText);
   });
 
   // Player join/leave traffic belongs to the server/player feed, not bot logs.
