@@ -14,7 +14,7 @@ GTUI attaches to the already-running FILbot Mineflayer session over a local Unix
   half-block (`▀`) glyphs with truecolor foreground and background. Large
   terminal sizes use a reduced internal ray grid expanded to the full viewport.
 - Live camera position/yaw/pitch taken from the Mineflayer bot entity. Movement is sent to Mineflayer controls; server movement and physics determine the resulting position.
-- Renewable movement leases: each W/A/S/D key-repeat renews that bot control briefly; it releases automatically after key-repeat stops. X releases all controls immediately, and diagonal movement works when the terminal reports both keys.
+- On terminals with Kitty keyboard support, W/A/S/D are true held keys with independent press/release events, so simultaneous movement works. On legacy terminals, each W/A/S/D press produces a short single-direction pulse; diagonals are intentionally disabled there. X releases all controls immediately.
 - Keyboard-only camera control with the arrow keys, plus a viewport that fills the terminal dimensions. No mouse tracking or mouse capture is enabled.
 - Adaptive internal sampling on large terminals to preserve the full-screen layout without unbounded ray-count growth.
 
@@ -28,11 +28,11 @@ Then, from the same repository checkout, attach GTUI in a second terminal:
 
     ./GTUI.sh
 
-GTUI refuses to start when no live spawned FILbot session owns the local socket. Press X to stop movement immediately, or Q/Esc to detach (the bridge releases all controls). The terminal does not provide key-up events, so each movement key-repeat renews a 1000 ms control lease; after repeats stop, movement expires automatically. Entity markers use P for players, M for mobs and e for other entities, followed by a short name label.
+GTUI refuses to start when no live spawned FILbot session owns the local socket. Press X to stop movement immediately, or Q/Esc to detach (the bridge releases all controls). GTUI requests Kitty keyboard event reporting (press/repeat/release) where supported, and restores the terminal's previous keyboard mode on exit. On legacy terminals the renderer uses short movement pulses instead of pretending it can detect key-up events. Entity markers use P for players, M for mobs and e for other entities, followed by a short name label.
 
 Controls:
 
-- W/A/S/D: move the live bot; key-repeat renews a short control lease, allowing diagonals when both keys repeat.
+- W/A/S/D: hold simultaneously when Kitty keyboard support is available; otherwise each key sends a short single-direction pulse.
 - X: immediately release all movement controls
 - Space: jump
 - R: sprint
@@ -49,6 +49,9 @@ Controls:
 - src/gtui/test-scene.js: deterministic offline test world, retained for renderer unit tests.
 - src/gtui/index.js: live IPC client, key mapping, TTY input and terminal frame loop.
 - src/gtui/input-map.js: explicit WASD-to-Mineflayer movement mapping.
+- src/gtui/keyboard-input.js: Kitty keyboard event parser and legacy key pulse fallback.
+- src/gtui/movement-controller.js: multi-key hold mode and single-axis pulse fallback.
+- src/gtui/viewport.js: four-corner frustum interpolation and terminal-cell aspect correction.
 - src/gtui/bot-bridge.js: local Unix socket server, Mineflayer block snapshots, state updates and validated controls.
 - GTUI.sh: launcher.
 
@@ -58,7 +61,7 @@ The bridge is local-only and mode-restricted to the current user. It exposes onl
 
 Each terminal cell uses two vertical camera-ray samples. The upper sample is
 written as the foreground color and the lower sample as the background color
-of the `▀` glyph. The renderer uses the real terminal aspect ratio and an 8192-sample ray budget for more detail. It still reduces sampling on very large terminals to protect CPU frame time; terminal rendering is CPU-bound, not GPU accelerated.
+of the `▀` glyph. The renderer builds its view frustum from the four screen corners and interpolates a ray for each terminal pixel. It queries character-cell pixel dimensions via CSI 16 t to correct aspect ratio, with a 1:2 cell fallback when that query is unsupported. If a terminal does not answer, set `GTUI_CELL_ASPECT` to cell width divided by cell height (for example `GTUI_CELL_ASPECT=0.625 ./GTUI.sh`). It retains an 8192-sample ray budget for CPU frame-time control; terminal rendering is CPU-bound, not GPU accelerated.
 
 The 3D view is produced before any terminal glyph is chosen. Perspective
 projection and voxel ray traversal determine which 3D block is visible at each

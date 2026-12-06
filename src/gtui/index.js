@@ -1,12 +1,13 @@
 'use strict';
 
 const net = require('node:net');
-const readline = require('node:readline');
 const { performance } = require('node:perf_hooks');
 const { VoxelWorld } = require('./voxel-world');
 const { BrailleRenderer } = require('./renderer');
 const { getSocketPath } = require('./bot-bridge');
-const { normalizeKeyName, mapMovementKey } = require('./input-map');
+const { mapMovementKey } = require('./input-map');
+const { TerminalInputParser } = require('./keyboard-input');
+const { TerminalMovementController } = require('./movement-controller');
 
 const EYE_HEIGHT = 1.62;
 const MAX_INPUT_BUFFER = 8 * 1024 * 1024;
@@ -20,7 +21,9 @@ function printHelp() {
     'Then run in this terminal:',
     '  ./GTUI.sh',
     '',
-    'W/A/S/D move the live bot (D = strafe right), X stop, SPACE jump, R sprint, F sneak',
+    'W/A/S/D move; Kitty terminals support held combinations, older terminals use short single-key pulses',
+    'SPACE jump, R sprint, F sneak, X stop, arrows look, Q/ESC detach',
+    'Aspect override when needed: GTUI_CELL_ASPECT=0.625 ./GTUI.sh',
     'ARROWS look, Q/ESC detach the viewer and release all movement.',
     ''
   ].join('\n'));
@@ -38,11 +41,14 @@ if (!process.stdin.isTTY || !process.stdout.isTTY || typeof process.stdin.setRaw
 
 const socketPath = getSocketPath();
 const world = new VoxelWorld();
+const configuredCellAspect = Number(process.env.GTUI_CELL_ASPECT);
 const renderer = new BrailleRenderer({
   maxDistance: 18,
   verticalFov: 72,
   fogDistance: 15,
-  maxRaySamples: 8192
+  maxRaySamples: 8192,
+  cellAspect: Number.isFinite(configuredCellAspect) && configuredCellAspect > 0
+    ? configuredCellAspect : 0.5
 });
 const camera = {
   position: { x: 0, y: EYE_HEIGHT, z: 0 },
@@ -60,6 +66,9 @@ let food = null;
 let blockCount = 0;
 let entities = [];
 let lastInput = '—';
+let keyboardMode = 'PULSE';
+let cellSize = null;
+
 let fps = 0;
 let frames = 0;
 let fpsWindowStart = performance.now();
@@ -73,14 +82,90 @@ function send(payload) {
   socket.write(JSON.stringify(payload) + '\n');
 }
 
+const movementController = new TerminalMovementController(send);
+
+const inputParser = new TerminalInputParser({
+  onKey: handleKeyEvent,
+  onProtocol(info) {
+    if (info.supported) {
+      keyboardMode = 'KITTY';
+      lastInput = 'KITTY KEY EVENTS';
+    } else {
+      keyboardMode = 'PULSE';
+      lastInput = 'LEGACY KEY INPUT';
+    }
+    draw();
+  },
+  onCellSize(size) {
+    cellSize = size;
+    renderer.setCellSize(size.width, size.height);
+    lastInput = 'CELL ' + size.width + 'x' + size.height;
+    draw();
+  }
+});
+
+function handleKeyEvent(event) {
+  const name = event.key;
+  if (event.protocol) keyboardMode = 'KITTY';
+  if (event.ctrl && name === 'c') return shutdown();
+  if (name === 'q' || name === 'escape') {
+    if (event.event !== 'release') shutdown();
+    return;
+  }
+
+  if (name === 'x' && event.event !== 'release') {
+    movementController.stop();
+    lastInput = 'X → STOP';
+    draw();
+    return;
+  }
+
+  const control = mapMovementKey(name);
+  if (control) {
+    handleMovementKey(name, control, event);
+    return;
+  }
+
+  if (name === 'left' || name === 'right' || name === 'up' || name === 'down') {
+    if (event.event === 'release') return;
+    const yawStep = 0.075;
+    const pitchStep = 0.06;
+    if (name === 'left') camera.yaw -= yawStep;
+    else if (name === 'right') camera.yaw += yawStep;
+    else if (name === 'up') camera.pitch = Math.min(1.25, camera.pitch + pitchStep);
+    else if (name === 'down') camera.pitch = Math.max(-1.25, camera.pitch - pitchStep);
+    send({ type: 'look', yaw: camera.yaw, pitch: camera.pitch });
+    lastInput = 'LOOK ' + name.toUpperCase();
+  }
+}
+
+function handleMovementKey(name, control, event) {
+  movementController.handle(name, control, event, keyboardMode);
+  if (keyboardMode === 'KITTY' && event.protocol) {
+    lastInput = event.event === 'release'
+      ? 'UP ' + name.toUpperCase()
+      : 'HOLD ' + Array.from(movementController.heldControls)
+        .map(item => item.toUpperCase()).join('+');
+  } else {
+    lastInput = (control === 'jump' ? 'JUMP' : 'PULSE') +
+      ' ' + name.toUpperCase() + ' → ' + control.toUpperCase();
+  }
+}
+
+function onTerminalData(chunk) {
+  inputParser.push(chunk);
+}
+
 function enterTerminal() {
   if (terminalActive || stopped) return;
   terminalActive = true;
-  readline.emitKeypressEvents(process.stdin);
+  process.stdin.setEncoding('utf8');
   process.stdin.setRawMode(true);
   process.stdin.resume();
-  process.stdin.on('keypress', keypress);
-  process.stdout.write('\u001b[?1049h\u001b[?7l\u001b[?25l\u001b[2J\u001b[H');
+  process.stdin.on('data', onTerminalData);
+  process.stdout.write('\u001b[?1049h\u001b[?7l\u001b[?25l\u001b[2J\u001b[H' +
+    '\u001b[>11u' + // request key press/repeat/release events for printable keys
+    '\u001b[?u' + '\u001b[16t'); // query keyboard flags and terminal cell pixel size
   process.stdout.on('resize', draw);
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
@@ -157,33 +242,6 @@ function handleMessage(message) {
   }
 }
 
-function keypress(ch, key = {}) {
-  const name = normalizeKeyName(ch, key);
-  if (key.ctrl && name === 'c') return shutdown();
-  if (name === 'q' || name === 'escape') return shutdown();
-
-  if (name === 'x') {
-    send({ type: 'stop' });
-    lastInput = 'X → STOP';
-    return;
-  }
-  const control = mapMovementKey(name);
-  if (control) {
-    send({ type: 'control', control, state: true });
-    lastInput = name.toUpperCase() + ' → ' + control.toUpperCase();
-    return;
-  }
-  if (name === 'left' || name === 'right' || name === 'up' || name === 'down') {
-    const yawStep = 0.075;
-    const pitchStep = 0.06;
-    if (name === 'left') camera.yaw -= yawStep;
-    else if (name === 'right') camera.yaw += yawStep;
-    else if (name === 'up') camera.pitch = Math.min(1.25, camera.pitch + pitchStep);
-    else if (name === 'down') camera.pitch = Math.max(-1.25, camera.pitch - pitchStep);
-    send({ type: 'look', yaw: camera.yaw, pitch: camera.pitch });
-    lastInput = 'LOOK ' + name.toUpperCase();
-  }
-}
 
 function draw() {
   if (!terminalActive || stopped) return;
@@ -200,11 +258,17 @@ function draw() {
     '  ' + positionText +
     '  BLOCKS ' + blockCount +
     '  ENTITIES ' + entities.length +
+    '  INPUT ' + keyboardMode +
+    (cellSize ? ' CELL ' + cellSize.width + 'x' + cellSize.height : '') +
     '  KEY ' + lastInput +
     '  HP ' + (health === null ? '?' : health) +
     '  FOOD ' + (food === null ? '?' : food) +
     '  ' + fps + ' FPS \u001b[0m';
-  const controls = '\u001b[38;2;190;190;190mWASD move  X stop  SPACE jump  R sprint  F sneak  ARROWS look  Q detach\u001b[0m';
+  const controls = '\u001b[38;2;190;190;190m' +
+    (keyboardMode === 'KITTY'
+      ? 'HOLD W/A/S/D (combine freely)  RELEASE to stop  X all stop'
+      : 'W/A/S/D = short single-direction pulse  no diagonal  X stop') +
+    '  SPACE jump  R sprint  F sneak  ARROWS look  Q detach\u001b[0m';
   const waiting = world.size ? '' : '\n\u001b[38;2;220;190;110mWaiting for nearby loaded chunks...\u001b[0m';
   process.stdout.write('\u001b[H' + image + '\n' + status + controls + waiting + '\u001b[0m');
 }
@@ -215,13 +279,14 @@ function shutdown(release = true) {
   if (timer) clearInterval(timer);
   if (release && connected) send({ type: 'stop' });
   if (terminalActive) {
-    process.stdin.removeListener('keypress', keypress);
+    process.stdin.removeListener('data', onTerminalData);
     process.stdout.removeListener('resize', draw);
+    inputParser.destroy();
     try {
       process.stdin.setRawMode(false);
       process.stdin.pause();
     } catch (_) {}
-    process.stdout.write('\u001b[?7h\u001b[0m\u001b[?25h\u001b[?1049l\n');
+    process.stdout.write('\u001b[<u' + '\u001b[?7h\u001b[0m\u001b[?25h\u001b[?1049l\n');
   }
   if (socket && !socket.destroyed) socket.end();
 }

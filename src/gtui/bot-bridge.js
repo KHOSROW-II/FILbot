@@ -293,7 +293,7 @@ class BotBridge {
       if (command.state === false) {
         this._releaseControl(control);
       } else {
-        this._pressControl(control);
+        this._pressControl(control, command.leaseMs);
       }
       return;
     }
@@ -312,14 +312,16 @@ class BotBridge {
     }
   }
 
-  _pressControl(control) {
+  _pressControl(control, requestedLeaseMs = null) {
     const opposite = OPPOSITE[control];
     if (opposite) this._releaseControl(opposite);
     const previous = this.controlTimers.get(control);
     if (previous) clearTimeout(previous);
     try { this.bot.setControlState(control, true); } catch (_) { return; }
 
-    const lease = control === 'jump' ? 220 : this.controlLeaseMs;
+    const requested = Number(requestedLeaseMs);
+    const lease = control === 'jump' ? 220 :
+      (Number.isInteger(requested) ? Math.max(250, Math.min(8000, requested)) : this.controlLeaseMs);
     const timer = setTimeout(() => this._releaseControl(control), lease);
     if (timer.unref) timer.unref();
     this.controlTimers.set(control, timer);

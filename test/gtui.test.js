@@ -10,6 +10,9 @@ const { KeyboardControls } = require('../src/gtui/keyboard-controls');
 const { BotBridge, minecraftMaterial, wrapAngle, mineflayerYawToViewYaw, viewYawToMineflayerYaw, snapshotEntities } = require('../src/gtui/bot-bridge');
 const { normalizeKeyName, mapMovementKey } = require('../src/gtui/input-map');
 const { terminalWidth, wrapTerminalLine } = require('../src/terminal/text-layout');
+const { TerminalInputParser } = require('../src/gtui/keyboard-input');
+const { TerminalMovementController } = require('../src/gtui/movement-controller');
+const { computeProjectionAspect, buildPerspectiveFrustum, interpolateFrustumRay } = require('../src/gtui/viewport');
 
 test('3D DDA raycast finds the nearest voxel and returns its face normal', () => {
   const world = new VoxelWorld();
@@ -309,4 +312,118 @@ test('terminal line wrapping respects wide and combining Unicode characters', ()
   const wrapped = wrapTerminalLine('hello 界世界 and سلام', 8);
   assert.ok(wrapped.length > 1);
   assert.ok(wrapped.every(line => terminalWidth(line) <= 8));
+});
+
+ 
+test('Kitty keyboard parser reports W key press, repeat and release separately', () => {
+  const events = [];
+  const parser = new TerminalInputParser({ onKey: event => events.push(event) });
+  parser.push('\x1b[119;1:1u\x1b[119;1:2u\x1b[119;1:3u');
+  parser.destroy();
+  assert.deepEqual(events.map(event => [event.key, event.event, event.protocol]), [
+    ['w', 'press', true], ['w', 'repeat', true], ['w', 'release', true]
+  ]);
+});
+
+test('Kitty keyboard parser identifies simultaneous movement keys and arrow release', () => {
+  const events = [];
+  const parser = new TerminalInputParser({ onKey: event => events.push(event) });
+  parser.push('\x1b[119;1:1u\x1b[100;1:1u\x1b[100;1:3u\x1b[119;1:3u\x1b[1;1:3A');
+  parser.destroy();
+  assert.deepEqual(events.map(event => [event.key, event.event]), [
+    ['w', 'press'], ['d', 'press'], ['d', 'release'], ['w', 'release'], ['up', 'release']
+  ]);
+});
+
+test('Kitty keyboard parser detects Ctrl+C and keyboard capability reports', () => {
+  const events = [];
+  let capability = null;
+  const parser = new TerminalInputParser({
+    onKey: event => events.push(event),
+    onProtocol: info => { capability = info; }
+  });
+  parser.push('\x1b[99;5:1u\x1b[?11u');
+  parser.destroy();
+  assert.equal(events[0].key, 'c');
+  assert.equal(events[0].ctrl, true);
+  assert.equal(capability.supported, true);
+});
+
+test('legacy keyboard parser handles one key pulses and normal arrow sequences', () => {
+  const events = [];
+  const parser = new TerminalInputParser({ onKey: event => events.push(event) });
+  parser.push('d\x1b[A');
+  parser.destroy();
+  assert.deepEqual(events.map(event => event.key), ['d', 'up']);
+  assert.ok(events.every(event => event.protocol === false));
+});
+
+test('terminal geometry response is parsed and converts cell pixels to frustum aspect', () => {
+  let cell = null;
+  let protocol = null;
+  const parser = new TerminalInputParser({
+    onCellSize: size => { cell = size; },
+    onProtocol: info => { protocol = info; }
+  });
+  parser.push('\x1b[6;16;10t\x1b[?11u');
+  parser.destroy();
+  assert.deepEqual(cell, { width: 10, height: 16 });
+  assert.equal(protocol.supported, true);
+  assert.ok(Math.abs(computeProjectionAspect(100, 40, cell.width / cell.height) - 1.5625) < 1e-9);
+});
+
+test('frustum is defined by four corners and interpolates the center symmetrically', () => {
+  const frustum = buildPerspectiveFrustum(72, 1.5);
+  assert.ok(frustum.topLeft.x < 0 && frustum.topRight.x > 0);
+  assert.ok(frustum.topLeft.y > 0 && frustum.bottomLeft.y < 0);
+  const center = interpolateFrustumRay(frustum, 0.5, 0.5);
+  assert.ok(Math.abs(center.x) < 1e-9);
+  assert.ok(Math.abs(center.y) < 1e-9);
+  assert.equal(center.z, -1);
+});
+
+test('Kitty movement controller supports true simultaneous press and release', () => {
+  const commands = [];
+  const controller = new TerminalMovementController(command => commands.push(command));
+  controller.handle('w', 'forward', { event: 'press', protocol: true }, 'KITTY');
+  controller.handle('d', 'right', { event: 'press', protocol: true }, 'KITTY');
+  controller.handle('w', 'forward', { event: 'release', protocol: true }, 'KITTY');
+  controller.handle('d', 'right', { event: 'release', protocol: true }, 'KITTY');
+  assert.deepEqual(commands.map(command => [command.control, command.state]), [
+    ['forward', true], ['right', true], ['forward', false], ['right', false]
+  ]);
+  assert.equal(commands[0].leaseMs, 5000);
+});
+
+test('opposing Kitty directions release the previous direction and ignore its repeats until key-up', () => {
+  const commands = [];
+  const controller = new TerminalMovementController(command => commands.push(command));
+  controller.handle('w', 'forward', { event: 'press', protocol: true }, 'KITTY');
+  controller.handle('s', 'back', { event: 'press', protocol: true }, 'KITTY');
+  controller.handle('w', 'forward', { event: 'repeat', protocol: true }, 'KITTY');
+  controller.handle('w', 'forward', { event: 'release', protocol: true }, 'KITTY');
+  assert.deepEqual(commands.map(command => [command.control, command.state]), [
+    ['forward', true], ['forward', false], ['back', true]
+  ]);
+});
+
+test('legacy movement controller deliberately sends single-direction pulses', () => {
+  const commands = [];
+  const controller = new TerminalMovementController(command => commands.push(command));
+  controller.handle('w', 'forward', { event: 'press', protocol: false }, 'PULSE');
+  controller.handle('d', 'right', { event: 'press', protocol: false }, 'PULSE');
+  assert.deepEqual(commands.slice(-4).map(command => [command.control, command.state]), [
+    ['forward', false], ['back', false], ['left', false], ['right', true]
+  ]);
+  assert.equal(commands[3].leaseMs, 320);
+  assert.equal(commands[commands.length - 1].leaseMs, 320);
+});
+
+test('movement controller stop releases all controls through the bridge stop command', () => {
+  const commands = [];
+  const controller = new TerminalMovementController(command => commands.push(command));
+  controller.handle('w', 'forward', { event: 'press', protocol: true }, 'KITTY');
+  controller.stop();
+  assert.deepEqual(commands.at(-1), { type: 'stop' });
+  assert.equal(controller.heldControls.size, 0);
 });

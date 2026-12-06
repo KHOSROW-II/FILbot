@@ -138,7 +138,7 @@ FILbot includes a first-person 3D voxel renderer that attaches to the running Mi
 ./GTUI.sh
 ```
 
-GTUI now attaches to the already-running Mineflayer bot and renders its loaded server chunks in the terminal. Start `./start --host HOST` in one terminal, wait for the bot to spawn, then run `./GTUI.sh` from the same checkout in a second terminal. WASD controls the live bot (D is right strafe; key-repeat renews a 1000 ms movement lease), X stops immediately, arrows turn the bot's actual view, nearby player/mob markers and names are overlaid, Space jumps, R sprints, F sneaks, and Q/Esc detaches and releases all controls. The viewer refuses to run when no spawned FILbot session is active. See [docs/GTUI-PROTOTYPE.md](docs/GTUI-PROTOTYPE.md).
+GTUI attaches to the already-running Mineflayer bot and renders its loaded server chunks in the terminal. Start `./start --host HOST` in one terminal, wait for the bot to spawn, then run `./GTUI.sh` in a second terminal. Terminals supporting Kitty keyboard events get true simultaneous held-key controls; older terminals get predictable short single-direction pulses without diagonals. The view uses a four-corner perspective frustum and terminal-reported cell dimensions to correct stretching; set `GTUI_CELL_ASPECT=0.625` before launch if the terminal does not report its cell size. X stops immediately, arrows turn the bot's actual view, nearby player/mob markers and names are overlaid, Space jumps, R sprints, F sneaks, and Q/Esc detaches and releases all controls. The viewer refuses to run when no spawned FILbot session is active. See [docs/GTUI-PROTOTYPE.md](docs/GTUI-PROTOTYPE.md).
 
 Run its tests with `npm test`; `npm run check` also validates the GTUI source and launcher.
 ## Project structure

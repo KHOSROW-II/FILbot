@@ -1,6 +1,7 @@
 'use strict';
 
 const { normalize } = require('./voxel-world');
+const { computeProjectionAspect, buildPerspectiveFrustum, interpolateFrustumRay } = require('./viewport');
 
 const MATERIALS = Object.freeze({
   grass: [91, 151, 70], dirt: [126, 87, 55], stone: [126, 129, 132],
@@ -32,6 +33,17 @@ class BrailleRenderer {
     this.rayCache = new Map();
     this.maxRaySamples = Number.isFinite(options.maxRaySamples)
       ? Math.max(128, Math.floor(options.maxRaySamples)) : 4096;
+    this.cellAspect = Number.isFinite(options.cellAspect)
+      ? Math.max(0.25, Math.min(1.25, options.cellAspect)) : 0.5;
+  }
+
+  setCellSize(width, height) {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return false;
+    const aspect = width / height;
+    if (aspect < 0.25 || aspect > 1.25) return false;
+    this.cellAspect = aspect;
+    this.rayCache.clear();
+    return true;
   }
 
   _sky(direction) {
@@ -56,20 +68,26 @@ class BrailleRenderer {
     });
   }
 
-  _rays(width, height, projectionAspect = width / (height * 2)) {
-    const key = width + 'x' + height + ':' + this.verticalFov + ':' + projectionAspect.toFixed(5);
+  _rays(width, height, projectionAspect = width / height * this.cellAspect) {
+    const key = width + 'x' + height + ':' + this.verticalFov + ':' +
+      projectionAspect.toFixed(5);
     const cached = this.rayCache.get(key);
     if (cached) return cached;
-    const halfFov = Math.tan((this.verticalFov * Math.PI / 180) / 2);
-    const aspect = projectionAspect;
-    const rays = new Array(width * height * 2);
-    for (let y = 0; y < height * 2; y += 1) {
-      const screenY = (1 - ((y + 0.5) / (height * 2)) * 2) * halfFov;
+
+    // Build the view frustum from its four actual screen corners. Each
+    // terminal pixel ray is interpolated across those corners, instead of
+    // stretching a four-edge approximation across the viewport.
+    const frustum = buildPerspectiveFrustum(this.verticalFov, projectionAspect);
+    const pixelHeight = height * 2;
+    const rays = new Array(width * pixelHeight);
+    for (let y = 0; y < pixelHeight; y += 1) {
+      const vertical = (y + 0.5) / pixelHeight;
       for (let x = 0; x < width; x += 1) {
-        const screenX = (((x + 0.5) / width) * 2 - 1) * halfFov * aspect;
-        rays[y * width + x] = { x: screenX, y: screenY, z: -1 };
+        const horizontal = (x + 0.5) / width;
+        rays[y * width + x] = interpolateFrustumRay(frustum, horizontal, vertical);
       }
     }
+
     this.rayCache.set(key, rays);
     if (this.rayCache.size > 4) this.rayCache.delete(this.rayCache.keys().next().value);
     return rays;
@@ -156,7 +174,7 @@ class BrailleRenderer {
     const sy = Math.sin(yaw), cy = Math.cos(yaw);
     // Keep projection based on the real screen aspect ratio, even when the
     // internal ray grid is reduced to protect frame rate.
-    const projectionAspect = width / (height * 2);
+    const projectionAspect = computeProjectionAspect(width, height, this.cellAspect);
     const rays = this._rays(sampleWidth, sampleHeight, projectionAspect);
     const colors = new Array(rays.length);
     const origin = camera.position;
