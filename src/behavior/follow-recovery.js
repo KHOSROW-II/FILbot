@@ -115,6 +115,21 @@ class FollowTargetLifecycle {
   }
 }
 
+function shouldRequestInitialTargetTpa(options = {}) {
+  const {
+    now = Date.now(),
+    lastSentAt = 0,
+    cooldownMs = DEFAULT_TARGET_TPA_COOLDOWN_MS,
+    blockedUntil = 0
+  } = options;
+
+  if (![now, cooldownMs].every(Number.isFinite) || now <= 0 || cooldownMs < 0) {
+    return false;
+  }
+  if (Number.isFinite(blockedUntil) && now < blockedUntil) return false;
+  return !Number.isFinite(lastSentAt) || lastSentAt <= 0 || now - lastSentAt >= cooldownMs;
+}
+
 function shouldRequestTargetTpa(options = {}) {
   const {
     lostSince,
@@ -142,5 +157,6 @@ module.exports = {
   isValidPlayerName,
   parseTpaCooldownMessage,
   FollowTargetLifecycle,
+  shouldRequestInitialTargetTpa,
   shouldRequestTargetTpa
 };
