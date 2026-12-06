@@ -33,6 +33,17 @@ Build and launch:
 ./GTUI-GL.sh
 ```
 
+The launcher explicitly selects a native Linux C++ compiler. This prevents a
+global Android NDK `CXX` setting from accidentally making the desktop renderer
+a cross-compiled Android binary. To select a different native compiler:
+
+```bash
+GTUI_CXX_COMPILER=/usr/bin/clang++ ./GTUI-GL.sh --windowed
+```
+
+The launcher also clears an existing CMake build cache if its compiler differs
+from the selected native compiler.
+
 The desktop window opens fullscreen by default. Start windowed:
 
 ```bash

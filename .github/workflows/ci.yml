@@ -31,6 +31,8 @@ jobs:
         run: cmake --build build/native-gtui --parallel 2
       - name: Verify executable
         run: build/native-gtui/gtui-gl --version
+      - name: Verify desktop launcher ignores Android NDK CXX
+        run: CXX=/opt/android-ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang++ ./GTUI-GL.sh --version
       - name: Force and verify SDL3 and OpenGL pkg-config fallbacks
         run: |
           cmake -S native/gtui -B build/native-gtui-pkgconfig -DCMAKE_BUILD_TYPE=Release -DGTUI_FORCE_PKGCONFIG=ON
