@@ -43,11 +43,10 @@ function hasSustainedCreativeFlight(airborneSince, now) {
     airborneSince > 0 && now - airborneSince >= CREATIVE_FLIGHT_CONFIRM_MS;
 }
 
-function shouldMirrorCreativeFlight(targetFlying, enabled = true) {
-  // Flight mirroring is enabled by default, but only after sustained target
-  // flight has been confirmed. Setting FILBOT_ENABLE_CREATIVE_FOLLOW_FLIGHT=0
-  // disables it; server-granted mayFly remains mandatory.
-  return enabled !== false && targetFlying === true;
+function shouldMirrorCreativeFlight(targetFlying) {
+  // Flight mirroring is always enabled after sustained target flight is
+  // confirmed. Server-granted mayFly remains mandatory at the request layer.
+  return targetFlying === true;
 }
 
 function shouldUseCreativeFlightForElevation(bot, target, currentlyFlying = false, now = Date.now(), lastTransitionAt = 0) {
