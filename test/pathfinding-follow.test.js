@@ -12,7 +12,12 @@ const {
   setDynamicFollowGoal,
   shouldHoldFollowPosition,
   shouldAllowFollowSprint,
+  shouldRepathAfterFollowStall,
   shouldRepathAfterServerCorrection,
+  FOLLOW_STALL_WINDOW_MS,
+  FOLLOW_STALL_MIN_DISTANCE_GAIN,
+  FOLLOW_STALL_MAX_BOT_DISPLACEMENT,
+  FOLLOW_STALL_REPATH_COOLDOWN_MS,
   configureSafeFollowMovements,
   FOLLOW_HOLD_DISTANCE,
   FOLLOW_RESUME_DISTANCE,
@@ -96,13 +101,42 @@ test('follow proximity stop uses a hysteresis band and holds inside it', () => {
   assert.equal(shouldHoldFollowPosition(Infinity, false), true);
 });
 
-test('ground sprint is distance-driven with hysteresis, not copied from the target', () => {
+test('ground sprint follows the target sprint flag and keeps distance hysteresis as fallback', () => {
   assert.equal(shouldAllowFollowSprint(6), true);
   assert.equal(shouldAllowFollowSprint(5), false);
   assert.equal(shouldAllowFollowSprint(4.5, true), false);
   assert.equal(shouldAllowFollowSprint(5, true), true);
   assert.equal(shouldAllowFollowSprint(5, false), false);
+  assert.equal(shouldAllowFollowSprint(3.5, false, true), true);
+  assert.equal(shouldAllowFollowSprint(3.5, true, true), true);
   assert.equal(shouldAllowFollowSprint(Infinity, true), false);
+});
+
+test('follow stall recovery only repaths when target distance grows while bot barely moves', () => {
+  assert.equal(FOLLOW_STALL_WINDOW_MS, 1200);
+  assert.equal(FOLLOW_STALL_MIN_DISTANCE_GAIN, 1.5);
+  assert.equal(FOLLOW_STALL_MAX_BOT_DISPLACEMENT, 0.75);
+  assert.equal(FOLLOW_STALL_REPATH_COOLDOWN_MS, 2000);
+  const base = {
+    followActive: true,
+    flightMode: false,
+    targetVisible: true,
+    proximityPaused: false,
+    elapsedMs: 1300,
+    distanceGain: 2.4,
+    botDisplacement: 0.2,
+    now: 5000,
+    lastRepathAt: 2000
+  };
+
+  assert.equal(shouldRepathAfterFollowStall(base), true);
+  assert.equal(shouldRepathAfterFollowStall({ ...base, distanceGain: 1.49 }), false);
+  assert.equal(shouldRepathAfterFollowStall({ ...base, botDisplacement: 0.76 }), false);
+  assert.equal(shouldRepathAfterFollowStall({ ...base, elapsedMs: 1199 }), false);
+  assert.equal(shouldRepathAfterFollowStall({ ...base, proximityPaused: true }), false);
+  assert.equal(shouldRepathAfterFollowStall({ ...base, flightMode: true }), false);
+  assert.equal(shouldRepathAfterFollowStall({ ...base, now: 3999, lastRepathAt: 2000 }), false);
+  assert.equal(shouldRepathAfterFollowStall({ ...base, distanceGain: NaN }), false);
 });
 
 test('safe movement configuration uses ordinary jumps but disables parkour, mining and building', () => {
