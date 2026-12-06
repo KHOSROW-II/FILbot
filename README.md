@@ -130,7 +130,7 @@ npm install
 - **Permission denied for ./start:** run `chmod +x start` or rerun the installer with `bash ./install.sh`.
 - **Connection timeout/refused:** verify the hostname, port, server status, routing, and server-side network rules.
 
-## GTUI: 3D terminal prototype
+## GTUI: 3D terminal renderer (primary)
 
 FILbot includes an experimental first-person 3D voxel renderer that draws a procedural test world directly in the terminal:
 
@@ -138,7 +138,7 @@ FILbot includes an experimental first-person 3D voxel renderer that draws a proc
 ./GTUI.sh
 ```
 
-Controls: W/A/S/D move, Space jump, R sprint, F sneak, arrow keys look, H toggles the hint, and Q exits. The renderer uses perspective camera rays, 3D voxel traversal, depth, lighting, fog, and a Braille/truecolor terminal backend. This is a standalone renderer prototype; it is not connected to a live Minecraft world yet. See [docs/GTUI-PROTOTYPE.md](docs/GTUI-PROTOTYPE.md).
+Use the terminal renderer as the primary GTUI interface. It is keyboard-only: W/A/S/D move, the arrow keys rotate the camera (Left/Right turn, Up/Down look vertically), Space jumps, R sprints, F sneaks, H toggles the hint, and Q exits. No mouse capture or mouse tracking is enabled. The renderer uses perspective camera rays, 3D voxel traversal, depth, lighting, fog, and a Braille/truecolor terminal backend. This is a standalone renderer prototype; it is not connected to a live Minecraft world yet. See [docs/GTUI-PROTOTYPE.md](docs/GTUI-PROTOTYPE.md).
 
 Run its tests with `npm test`; `npm run check` also validates the GTUI source and launcher.
 ## Project structure
@@ -157,7 +157,7 @@ FILbot/
 
 ## GTUI: native OpenGL renderer
 
-A native desktop renderer is being developed alongside the terminal prototype.
+The SDL3/OpenGL native desktop renderer is an optional experiment; the recommended GTUI entry point remains the terminal renderer (`./GTUI.sh`).
 It uses SDL3 for the window and relative mouse input, and OpenGL 3.3 Core for
 GPU-side voxel rendering:
 
@@ -178,7 +178,7 @@ through its CMake package or the `sdl3` pkg-config module. See
 [docs/GTUI-OPENGL.md](docs/GTUI-OPENGL.md) for the architecture and current
 integration boundary.
 
-The terminal-only options remain important:
+The terminal workflow remains the preferred route:
 - `./start --host HOST --port PORT --username NAME --version VERSION` opens
   the existing Mineflayer terminal dashboard for chat, status, commands and
   movement toggles without a desktop game window.

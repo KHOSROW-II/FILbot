@@ -15,7 +15,7 @@ decorative ASCII mock-up.
   half-block (`▀`) glyphs with truecolor foreground and background. Large
   terminal sizes use a reduced internal ray grid expanded to the full viewport.
 - First-person movement, collision checks, gravity, jumping and camera controls.
-- SGR mouse look with wheel input ignored, plus a viewport that fills the terminal dimensions.
+- Keyboard-only camera control with the arrow keys, plus a viewport that fills the terminal dimensions. No mouse tracking or mouse capture is enabled.
 - Adaptive internal sampling on large terminals to preserve the full-screen layout without unbounded ray-count growth.
 
 ## Run
@@ -32,8 +32,8 @@ Controls:
 - Space: jump
 - R: sprint
 - F: sneak
-- Mouse movement: rotate the camera (in terminals supporting SGR mouse tracking)
-- Arrow keys: rotate the camera
+- Arrow keys: rotate the camera (Left/Right turn; Up/Down look vertically)
+- Mouse: not used; the terminal view is keyboard-controlled
 - Q or Escape: exit
 
 ## Architecture

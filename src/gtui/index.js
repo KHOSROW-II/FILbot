@@ -4,7 +4,6 @@ const readline = require('node:readline');
 const { performance } = require('node:perf_hooks');
 const { generateTestScene } = require('./test-scene');
 const { BrailleRenderer } = require('./renderer');
-const { SgrMouseLook } = require('./mouse-look');
 
 function printHelp() {
   process.stdout.write([
@@ -13,7 +12,7 @@ function printHelp() {
     'Run: ./GTUI.sh',
     '',
     'W/A/S/D  move   SPACE jump   R sprint   F sneak',
-    'MOUSE    look                 Q or ESC quit',
+    'ARROWS   look                 Q or ESC quit',
     '',
     'This prototype renders a procedural voxel scene. Minecraft world streaming',
     'and Mineflayer controls are the next integration stage.',
@@ -77,19 +76,6 @@ function keypress(ch, key = {}) {
   else if (name === 'left') camera.yaw -= 0.085;
   else if (name === 'right') camera.yaw += 0.085;
   else if (name === 'h') showHelp = !showHelp;
-}
-
-const mouseLook = new SgrMouseLook({
-  sensitivity: 0.018,
-  onLook: ({ deltaX, deltaY, sensitivity }) => {
-    camera.yaw += deltaX * sensitivity;
-    camera.pitch = Math.max(-1.25, Math.min(1.25,
-      camera.pitch - deltaY * sensitivity));
-  }
-});
-
-function handleMouseData(chunk) {
-  mouseLook.consume(chunk);
 }
 
 function update(deltaSeconds) {
@@ -185,20 +171,18 @@ function shutdown() {
   stopped = true;
   if (timer) clearInterval(timer);
   process.stdin.removeListener('keypress', keypress);
-  process.stdin.removeListener('data', handleMouseData);
   try {
     process.stdin.setRawMode(false);
     process.stdin.pause();
   } catch (_) {}
-  process.stdout.write('\u001b[?1003l\u001b[?1006l\u001b[?7h\u001b[0m\u001b[?25h\u001b[?1049l\n');
+  process.stdout.write('\u001b[?7h\u001b[0m\u001b[?25h\u001b[?1049l\n');
 }
 
 readline.emitKeypressEvents(process.stdin);
 process.stdin.setRawMode(true);
 process.stdin.resume();
 process.stdin.on('keypress', keypress);
-process.stdin.on('data', handleMouseData);
-process.stdout.write('\u001b[?1049h\u001b[?7l\u001b[?25l\u001b[?1003h\u001b[?1006h\u001b[2J\u001b[H');
+process.stdout.write('\u001b[?1049h\u001b[?7l\u001b[?25l\u001b[2J\u001b[H');
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
 process.stdout.on('resize', draw);
