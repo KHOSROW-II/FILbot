@@ -153,3 +153,26 @@ FILbot/
 ├── tools/diagnose.js
 └── files/
 ```
+
+
+## GTUI: native OpenGL renderer
+
+A native desktop renderer is being developed alongside the terminal prototype.
+It uses SDL3 for the window and relative mouse input, and OpenGL 3.3 Core for
+GPU-side voxel rendering:
+
+```bash
+sudo apt update
+sudo apt install build-essential cmake libsdl3-dev libgl-dev
+./GTUI-GL.sh
+```
+
+The native renderer opens fullscreen by default. Use `./GTUI-GL.sh --windowed`
+for a windowed start or press F11 to toggle fullscreen. WASD moves, the mouse
+looks around with relative input, Space jumps, Shift sprints, and Ctrl sneaks.
+Escape releases the mouse; press it again to exit. Left-click recaptures it.
+
+This first native milestone renders a procedural voxel scene and validates the
+GPU pipeline. It is not connected to live Mineflayer chunks yet. See
+[docs/GTUI-OPENGL.md](docs/GTUI-OPENGL.md) for the architecture and current
+integration boundary. The terminal version remains available via `./GTUI.sh`.
