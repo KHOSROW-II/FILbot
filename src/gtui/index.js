@@ -12,7 +12,7 @@ function printHelp() {
     'Run: ./GTUI.sh',
     '',
     'W/A/S/D  move   SPACE jump   R sprint   F sneak',
-    'ARROWS   turn/look           Q or ESC quit',
+    'MOUSE    look                 Q or ESC quit',
     '',
     'This prototype renders a procedural voxel scene. Minecraft world streaming',
     'and Mineflayer controls are the next integration stage.',
@@ -50,6 +50,9 @@ let fps = 0;
 let fpsWindowStart = performance.now();
 let showHelp = true;
 let timer = null;
+let lastMouseX = null;
+let lastMouseY = null;
+let mouseBuffer = '';
 
 const EYE_HEIGHT = 1.62;
 const PLAYER_RADIUS = 0.30;
@@ -76,6 +79,34 @@ function keypress(ch, key = {}) {
   else if (name === 'left') camera.yaw -= 0.085;
   else if (name === 'right') camera.yaw += 0.085;
   else if (name === 'h') showHelp = !showHelp;
+}
+
+function handleMouseData(chunk) {
+  mouseBuffer += chunk.toString('utf8');
+  if (mouseBuffer.length > 4096) mouseBuffer = mouseBuffer.slice(-1024);
+  const pattern = /\u001b\[<(\d+);(\d+);(\d+)([mM])/g;
+  let match;
+  while ((match = pattern.exec(mouseBuffer)) !== null) {
+    const button = Number(match[1]);
+    const x = Number(match[2]);
+    const y = Number(match[3]);
+    if ((button & 32) !== 0) {
+      if (lastMouseX !== null && lastMouseY !== null) {
+        camera.yaw += (x - lastMouseX) * 0.012;
+        camera.pitch = Math.max(-1.25, Math.min(1.25,
+          camera.pitch - (y - lastMouseY) * 0.012));
+      }
+      lastMouseX = x;
+      lastMouseY = y;
+    } else if (match[4] === 'm') {
+      lastMouseX = null;
+      lastMouseY = null;
+    }
+  }
+  const lastEnd = mouseBuffer.lastIndexOf('M');
+  const lastLowerEnd = mouseBuffer.lastIndexOf('m');
+  const consumed = Math.max(lastEnd, lastLowerEnd);
+  if (consumed >= 0) mouseBuffer = mouseBuffer.slice(consumed + 1);
 }
 
 function update(deltaSeconds) {
@@ -146,9 +177,11 @@ function update(deltaSeconds) {
 }
 
 function draw() {
-  const columns = Math.max(24, process.stdout.columns || 100);
+  // Bound ray count independently of terminal size; very wide terminals
+  // otherwise multiply the CPU cost with little perceptual gain.
+  const columns = Math.min(80, Math.max(24, process.stdout.columns || 100));
   const terminalRows = Math.max(12, process.stdout.rows || 34);
-  const viewRows = Math.max(8, terminalRows - 2);
+  const viewRows = Math.min(24, Math.max(8, terminalRows - 2));
   const image = renderer.render(world, camera, columns, viewRows);
   const position = camera.position;
   const positionText = 'XYZ ' + position.x.toFixed(2) + ' / ' +
@@ -169,18 +202,20 @@ function shutdown() {
   stopped = true;
   if (timer) clearInterval(timer);
   process.stdin.removeListener('keypress', keypress);
+  process.stdin.removeListener('data', handleMouseData);
   try {
     process.stdin.setRawMode(false);
     process.stdin.pause();
   } catch (_) {}
-  process.stdout.write('\u001b[0m\u001b[?25h\u001b[?1049l\n');
+  process.stdout.write('\u001b[?1003l\u001b[?1006l\u001b[0m\u001b[?25h\u001b[?1049l\n');
 }
 
 readline.emitKeypressEvents(process.stdin);
 process.stdin.setRawMode(true);
 process.stdin.resume();
 process.stdin.on('keypress', keypress);
-process.stdout.write('\u001b[?1049h\u001b[?25l\u001b[2J\u001b[H');
+process.stdin.on('data', handleMouseData);
+process.stdout.write('\u001b[?1049h\u001b[?25l\u001b[?1003h\u001b[?1006h\u001b[2J\u001b[H');
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
 process.stdout.on('resize', draw);
@@ -197,7 +232,7 @@ timer = setInterval(() => {
     fpsWindowStart = now;
   }
 
-  if (now - lastRender >= 85) {
+  if (now - lastRender >= 50) {
     draw();
     lastRender = now;
     frames += 1;

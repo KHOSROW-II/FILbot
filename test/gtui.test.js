@@ -57,7 +57,7 @@ test('Braille renderer creates a perspective terminal frame', () => {
   }, 12, 6);
 
   assert.equal(frame.split('\n').length, 6);
-  assert.match(frame, /[\u2800-\u28ff]/);
+  assert.match(frame, /▀/);
   assert.match(frame, /\u001b\[38;2;/);
   assert.match(frame, /\u001b\[48;2;/);
 });
