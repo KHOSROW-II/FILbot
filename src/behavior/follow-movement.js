@@ -43,6 +43,12 @@ function hasSustainedCreativeFlight(airborneSince, now) {
     airborneSince > 0 && now - airborneSince >= CREATIVE_FLIGHT_CONFIRM_MS;
 }
 
+function shouldMirrorCreativeFlight(targetFlying, explicitlyEnabled = false) {
+  // Flight mirroring is opt-in. Elevated positions and ordinary jumps must
+  // never cause the bot to enable flight on its own.
+  return explicitlyEnabled === true && targetFlying === true;
+}
+
 function shouldUseCreativeFlightForElevation(bot, target, currentlyFlying = false, now = Date.now(), lastTransitionAt = 0) {
   if (!bot || !isCreativeGameMode(bot.game && bot.game.gameMode) ||
       bot._filbotAbilitiesKnown !== true ||
@@ -154,5 +160,6 @@ module.exports = {
   CREATIVE_FLIGHT_MIN_LOOK_HORIZONTAL_DISTANCE,
   getCreativeFlightLookAngles,
   CREATIVE_FLIGHT_CONFIRM_MS,
-  hasSustainedCreativeFlight
+  hasSustainedCreativeFlight,
+  shouldMirrorCreativeFlight
 };
