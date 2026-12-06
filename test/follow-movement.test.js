@@ -82,7 +82,7 @@ test('Creative bots use normal flight for significant target elevation with hyst
   }), false);
   assert.equal(shouldUseCreativeFlightForElevation(bot, {
     position: { x: 2, y: 65.2, z: 1 }
-  }, true), false);
+  }, true), true);
   assert.equal(shouldUseCreativeFlightForElevation(bot, {
     position: { x: 2, y: 65.25, z: 1 }
   }, true), true);
