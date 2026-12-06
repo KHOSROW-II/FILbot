@@ -40,6 +40,7 @@ const {
   shouldAllowFollowSprint,
   shouldRepathAfterServerCorrection,
   FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
+  FOLLOW_CORRECTION_REPATH_MIN_DISTANCE,
   PATHFINDER_TICK_TIMEOUT_MS
 } = require('../behavior/pathfinding-follow');
 const SessionLogger = require('../diagnostics/session-logger');
@@ -110,6 +111,7 @@ let followProximityPaused = false;
 let followLastPathStatus = null;
 let followLastNoPathLogAt = 0;
 let followLastCorrectionRepathAt = 0;
+let followLastPhysicsPosition = null;
 let followFlightMode = false;
 let followFlightPending = null;
 let followFlightRequestedAt = 0;
@@ -911,6 +913,7 @@ function stopMovement(reason = 'follow_stopped') {
   followFlightHeadingGated = null;
   followFlightDecisionSignature = null;
   followLastCorrectionRepathAt = 0;
+  followLastPhysicsPosition = null;
   followLookAtAt = 0;
   followProximityPaused = false;
   stopGroundFollowPath();
@@ -1150,8 +1153,32 @@ function updateFollowTrailRecovery(now) {
     : `following ${followUsername} [last heading${allowSprint ? '+sprint' : ''}]`;
 }
 
+function getCurrentBotPositionSnapshot() {
+  const position = bot && bot.entity && bot.entity.position;
+  if (!position || ![position.x, position.y, position.z].every(Number.isFinite)) return null;
+  return { x: position.x, y: position.y, z: position.z };
+}
+
+function rememberFollowPhysicsPosition() {
+  const position = getCurrentBotPositionSnapshot();
+  if (position) followLastPhysicsPosition = position;
+}
+
 function handleFollowServerCorrection() {
   if (!bot || !followUsername || !bot.pathfinder || shuttingDown) return;
+
+  const previousPosition = followLastPhysicsPosition;
+  const currentPosition = getCurrentBotPositionSnapshot();
+  const correctionDistance = previousPosition && currentPosition
+    ? Math.hypot(
+        currentPosition.x - previousPosition.x,
+        currentPosition.y - previousPosition.y,
+        currentPosition.z - previousPosition.z
+      )
+    : null;
+  // Advance the baseline for every server sync. Tiny corrections are normal
+  // synchronization and must not restart an in-progress A* search.
+  if (currentPosition) followLastPhysicsPosition = currentPosition;
 
   const goal = bot.pathfinder.goal;
   const targetPlayer = bot.players && bot.players[followUsername];
@@ -1166,9 +1193,11 @@ function handleFollowServerCorrection() {
     flightMode: inFlightMode,
     targetVisible: Boolean(target && target.position),
     goalMatchesTarget: Boolean(goal && target && goal.entity === target),
+    correctionDistance,
     now,
     lastRepathAt: followLastCorrectionRepathAt,
-    cooldownMs: FOLLOW_CORRECTION_REPATH_COOLDOWN_MS
+    cooldownMs: FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
+    minCorrectionDistance: FOLLOW_CORRECTION_REPATH_MIN_DISTANCE
   })) {
     return;
   }
@@ -1177,9 +1206,12 @@ function handleFollowServerCorrection() {
   const ownPosition = bot.entity && bot.entity.position;
   const targetPosition = target.position;
   const detail = {
-    reason: 'server_forced_position_update',
+    reason: 'significant_server_position_correction',
     target: followUsername,
+    correctionDistance,
+    minCorrectionDistance: FOLLOW_CORRECTION_REPATH_MIN_DISTANCE,
     cooldownMs: FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
+    previousPosition,
     botPosition: ownPosition
       ? { x: ownPosition.x, y: ownPosition.y, z: ownPosition.z }
       : null,
@@ -1237,6 +1269,7 @@ function followPlayer(playerName) {
 
   stopMovement();
   followUsername = playerName;
+  rememberFollowPhysicsPosition();
   if (movementLogger) {
     try {
       const movementPath = movementLogger.start({ target: playerName, targetEntityId: initialTarget && Number.isInteger(initialTarget.id) ? initialTarget.id : null });
@@ -1417,6 +1450,9 @@ function followPlayer(playerName) {
     const targetVisibility = followTargetLifecycle.observe(true, now);
     followTrailTracker.record(target.position, now);
     if (targetVisibility === 'acquired') {
+      if (movementLogger && Number.isInteger(target.id)) {
+        movementLogger.setTargetEntityId(target.id);
+      }
       const detail = {
         target: followUsername,
         entityId: Number.isInteger(target.id) ? target.id : null,
@@ -1439,6 +1475,9 @@ function followPlayer(playerName) {
       }
       log('INFO', `Target ${followUsername} acquired; follow tracking and trail recording have started.`);
     } else if (targetVisibility === 'returned') {
+      if (movementLogger && Number.isInteger(target.id)) {
+        movementLogger.setTargetEntityId(target.id);
+      }
       followTrailLastGoal = null;
       followTrailLastGoalAt = 0;
       followTrailGoalActive = false;
@@ -2139,6 +2178,7 @@ function connect() {
   loadAuthStore();
   log('INFO', `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
+  log('INFO', `Creative follow flight mirroring: ${creativeFollowFlightEnabled ? 'enabled by default; sustained target flight required' : 'disabled by FILBOT_ENABLE_CREATIVE_FOLLOW_FLIGHT=0'}.`);
   if (forceAuthMode) log('WARN', `Forced authentication mode: ${forceAuthMode.toUpperCase()} after 5 seconds from spawn.`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
   try {
@@ -2152,6 +2192,7 @@ function connect() {
     // ability packet directly so Creative flight follows server-granted state.
     installServerAbilities(bot);
     bot.loadPlugin(pathfinderPlugin);
+    bot.on('physicsTick', rememberFollowPhysicsPosition);
     bot.on('forcedMove', handleFollowServerCorrection);
     bot.on('path_update', result => {
       if (!followUsername || !result) return;
