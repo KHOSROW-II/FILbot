@@ -18,6 +18,15 @@ const {
 } = require('../src/behavior/pathfinding-follow');
 const { buildMineflayerOptions } = require('../src/terminal/mineflayer-options');
 
+function vector(x, y, z) {
+  return {
+    x, y, z,
+    floored() {
+      return { x: Math.floor(this.x), y: Math.floor(this.y), z: Math.floor(this.z) };
+    }
+  };
+}
+
 test('installed Mineflayer pathfinder exposes native entity-follow goal', () => {
   assert.equal(typeof pathfinderPlugin, 'function');
   assert.equal(typeof PathfinderMovements, 'function');
@@ -34,14 +43,14 @@ test('installed Mineflayer pathfinder exposes native entity-follow goal', () => 
 });
 
 test('native GoalFollow tracks the live entity and updates its anchor when it moves', () => {
-  const entity = { position: { x: 10.2, y: 64, z: 10.2 } };
+  const entity = { position: vector(10.2, 64, 10.2) };
   const goal = createFollowGoal(GoalFollow, entity, 2.5);
 
-  entity.position = { x: 11.2, y: 64, z: 10.2 };
+  entity.position = vector(11.2, 64, 10.2);
   assert.equal(goal.hasChanged(), false);
   assert.deepEqual({ x: goal.x, y: goal.y, z: goal.z }, { x: 10, y: 64, z: 10 });
 
-  entity.position = { x: 14.2, y: 64, z: 10.2 };
+  entity.position = vector(14.2, 64, 10.2);
   assert.equal(goal.hasChanged(), true);
   assert.deepEqual({ x: goal.x, y: goal.y, z: goal.z }, { x: 14, y: 64, z: 10 });
 });
