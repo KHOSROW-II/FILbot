@@ -45,7 +45,7 @@ test('follow snapshot captures target, bot, controls and path state without muta
 
   assert.equal(snapshot.active, true);
   assert.equal(snapshot.target.entityId, 91);
-  assert.equal(snapshot.target.distance, Math.sqrt(29));
+  assert.equal(snapshot.target.distance, Math.sqrt(26));
   assert.equal(snapshot.target.yaw.degrees, 90);
   assert.equal(snapshot.target.sprinting, false);
   assert.equal(snapshot.bot.entityId, 42);

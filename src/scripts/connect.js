@@ -858,7 +858,7 @@ function updateGroundFollowPath(target, targetSprinting, now) {
           goal: { x: goal.x, y: goal.y, z: goal.z, rangeSq: goal.rangeSq },
           targetPosition,
           targetSprinting,
-          pathStatusBeforeReplan: followLastPathStatus
+          pathStatusAtGoalUpdate: followLastPathStatus
         }
       });
     }
