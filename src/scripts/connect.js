@@ -1236,8 +1236,9 @@ function handleFollowServerCorrection() {
 
   try {
     // Mineflayer has already applied the server's authoritative position.
-    // Rebuild A* from that position instead of continuing the pre-correction path.
-    bot.pathfinder.setGoal(goal, false);
+    // Rebuild A* from that position while retaining the live entity-follow
+    // update behavior for subsequent target movement.
+    setDynamicFollowGoal(bot.pathfinder, goal);
     followLastGoalPosition = {
       x: Math.floor(targetPosition.x),
       y: Math.floor(targetPosition.y),
