@@ -8,13 +8,49 @@ const {
   DEFAULT_SERVER_TPA_COOLDOWN_FALLBACK_MS,
   isValidPlayerName,
   parseTpaCooldownMessage,
-  shouldRequestTargetTpa
+  shouldRequestTargetTpa,
+  FollowTargetLifecycle
 } = require('../src/behavior/follow-recovery');
 
 test('TPA fallback waits until a target has been missing for one minute', () => {
   assert.equal(DEFAULT_TARGET_LOST_TPA_DELAY_MS, 60000);
   assert.equal(shouldRequestTargetTpa({ lostSince: 1000, now: 60999 }), false);
   assert.equal(shouldRequestTargetTpa({ lostSince: 1000, now: 61000 }), true);
+});
+
+test('initial target search does not start the lost-target or TPA timer', () => {
+  const lifecycle = new FollowTargetLifecycle();
+
+  assert.equal(lifecycle.observe(false, 1000), 'searching');
+  assert.equal(lifecycle.acquired, false);
+  assert.equal(lifecycle.lostSince, 0);
+  assert.equal(shouldRequestTargetTpa({ lostSince: lifecycle.lostSince, now: 61000 }), false);
+
+  assert.equal(lifecycle.observe(true, 62000), 'acquired');
+  assert.equal(lifecycle.acquired, true);
+  assert.equal(lifecycle.lostSince, 0);
+
+  assert.equal(lifecycle.observe(false, 63000), 'lost_started');
+  assert.equal(lifecycle.lostSince, 63000);
+  assert.equal(shouldRequestTargetTpa({ lostSince: lifecycle.lostSince, now: 122999 }), false);
+  assert.equal(shouldRequestTargetTpa({ lostSince: lifecycle.lostSince, now: 123000 }), true);
+
+  assert.equal(lifecycle.observe(true, 123500), 'returned');
+  assert.equal(lifecycle.lostSince, 0);
+  assert.equal(lifecycle.observe(false, 124000), 'lost_started');
+  assert.equal(lifecycle.lostSince, 124000);
+});
+
+test('target lifecycle can be reset and rejects invalid observations', () => {
+  const lifecycle = new FollowTargetLifecycle();
+  assert.throws(() => lifecycle.observe('visible', 1000), /boolean/);
+  assert.throws(() => lifecycle.observe(false, 0), /timestamp/);
+  lifecycle.observe(true, 1000);
+  lifecycle.observe(false, 2000);
+  lifecycle.reset();
+  assert.equal(lifecycle.acquired, false);
+  assert.equal(lifecycle.lostSince, 0);
+  assert.equal(lifecycle.observe(false, 3000), 'searching');
 });
 
 test('TPA fallback is throttled per target for one minute', () => {
