@@ -90,7 +90,7 @@ class BrailleRenderer {
       const direction = normalize({
         x: (-sy * cp) + (cy * lx) + (sy * sp * ly),
         y: sp + cp * ly,
-        z: (-cy * cp) + (sy * lx) + (cy * sp * ly)
+        z: (-cy * cp) + (sy * lx) - (cy * sp * ly)
       });
       const hit = world.raycastNormalized
         ? world.raycastNormalized(origin, direction, this.maxDistance)
