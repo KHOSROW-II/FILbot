@@ -45,13 +45,20 @@ test('follow look wrapper uses physics tick limits and disables forced rotation 
   };
 
   const originalLook = bot.look;
-  const installed = installFollowLookSmoothing(bot, { isEnabled: () => active });
+  const lookEvents = [];
+  const installed = installFollowLookSmoothing(bot, {
+    isEnabled: () => active, onLook: details => lookEvents.push(details)
+  });
   assert.equal(installed.enabled, true);
 
   await bot.look(Math.PI, -1, true);
   assert.ok(Math.abs(calls[0].yaw - (4 * PHYSICS_TICK_SECONDS)) < 1e-12);
   assert.ok(Math.abs(calls[0].pitch - (-2 * PHYSICS_TICK_SECONDS)) < 1e-12);
   assert.equal(calls[0].force, false);
+  assert.equal(lookEvents[0].limited, true);
+  assert.equal(lookEvents[0].forceRequested, true);
+  assert.equal(lookEvents[0].forceApplied, false);
+  assert.ok(Math.abs(lookEvents[0].actual.yaw - calls[0].yaw) < 1e-12);
 
   active = false;
   await bot.look(-1, 0.5, true);

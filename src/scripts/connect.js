@@ -35,6 +35,7 @@ const {
   PATHFINDER_TICK_TIMEOUT_MS
 } = require('../behavior/pathfinding-follow');
 const SessionLogger = require('../diagnostics/session-logger');
+const MovementLogger = require('../diagnostics/movement-logger');
 const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
@@ -104,6 +105,7 @@ let behaviorMonitor = null;
 let movementTickEndCleanup = null;
 let followLookSmoothingCleanup = null;
 let sessionLogger = null;
+let movementLogger = null;
 let gtuiBridge = null;
 let reconnectController = null;
 let networkDiagnosticsTimer = null;
@@ -760,6 +762,7 @@ function stopGroundFollowPath() {
 
 function stopMovement() {
   const stoppedFollowTarget = followUsername;
+  if (movementLogger && movementLogger.active) movementLogger.stop('follow_stopped');
   if (stoppedFollowTarget && sessionLogger) {
     sessionLogger.write({
       kind: 'follow',
@@ -878,6 +881,14 @@ function followPlayer(playerName) {
 
   stopMovement();
   followUsername = playerName;
+  if (movementLogger) {
+    try {
+      const movementPath = movementLogger.start({ target: playerName, targetEntityId: player.entity.id ?? null });
+      log('INFO', 'Detailed follow movement trace is being written to ' + path.relative(process.cwd(), movementPath));
+    } catch (error) {
+      log('WARN', 'Could not start the dedicated movement log: ' + error.message);
+    }
+  }
   if (sessionLogger) {
     sessionLogger.write({
       kind: 'follow',
@@ -1093,7 +1104,10 @@ function initializePathfinding() {
     followMovements = new PathfinderMovements(bot);
     if (!followLookSmoothingCleanup) {
       const lookSmoothing = installFollowLookSmoothing(bot, {
-        isEnabled: () => Boolean(followUsername)
+        isEnabled: () => Boolean(followUsername),
+        onLook: details => {
+          if (movementLogger && movementLogger.active) movementLogger.recordLook(details);
+        }
       });
       followLookSmoothingCleanup = lookSmoothing.cleanup;
       log('INFO', 'Follow look steering is bounded to Mineflayer physics turn rates; local movement and sent rotation stay synchronized.');
@@ -1256,6 +1270,7 @@ function stopGtuiBridge(reason) {
 function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  closeMovementLogger('dashboard_shutdown');
   if (reconnectController) reconnectController.cancel();
   ready = false;
   if (statusTimer) clearInterval(statusTimer);
@@ -1371,6 +1386,14 @@ function attachNetworkDiagnostics() {
   }
 }
 
+function closeMovementLogger(reason = 'connection_cleanup') {
+  if (!movementLogger) return;
+  try { movementLogger.stop(reason); movementLogger.destroy(); } catch (error) {
+    log('WARN', 'Could not close the movement log cleanly: ' + error.message);
+  }
+  movementLogger = null;
+}
+
 function networkTimeoutDiagnostics() {
   const now = Date.now();
   const age = value => value ? `${((now - value) / 1000).toFixed(1)}s ago` : 'not observed yet';
@@ -1382,6 +1405,7 @@ function networkTimeoutDiagnostics() {
 
 function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   ready = false;
+  closeMovementLogger(reason);
 
   if (statusTimer) clearInterval(statusTimer);
   statusTimer = null;
@@ -1462,6 +1486,16 @@ function connect() {
     bot.on('path_update', result => {
       if (!followUsername || !result) return;
       followLastPathStatus = result.status || 'unknown';
+      if (movementLogger && movementLogger.active) {
+        movementLogger.record('path_update', {
+          followTarget: followUsername,
+          status: result.status || 'unknown',
+          pathLength: Array.isArray(result.path) ? result.path.length : null,
+          visitedNodes: Number.isFinite(result.visitedNodes) ? result.visitedNodes : null,
+          generatedNodes: Number.isFinite(result.generatedNodes) ? result.generatedNodes : null,
+          time: Number.isFinite(result.time) ? result.time : null
+        });
+      }
       if (sessionLogger) {
         const goal = bot.pathfinder && bot.pathfinder.goal;
         sessionLogger.write({
@@ -1488,6 +1522,9 @@ function connect() {
     });
     bot.on('goal_reached', () => {
       if (followUsername) followLastPathStatus = 'reached';
+      if (movementLogger && movementLogger.active && followUsername) {
+        movementLogger.record('goal_reached', { followTarget: followUsername });
+      }
       if (sessionLogger && followUsername) {
         sessionLogger.write({
           kind: 'pathfinder',
@@ -1526,6 +1563,7 @@ function connect() {
     }
   });
   const runtimeSnapshot = behaviorMonitor.getSnapshot();
+  movementLogger = new MovementLogger({ bot, getContext: getFollowDiagnosticsSnapshot });
   log('INFO', 'Vanilla behavior monitor attached; Mineflayer protocol plugins are ' +
     runtimeSnapshot.physics.initialization + '.');
 
@@ -1607,6 +1645,7 @@ function connect() {
   });
 
   bot.on('end', reason => {
+    closeMovementLogger(reason || 'connection_ended');
     if (movementTickEndCleanup) movementTickEndCleanup();
     movementTickEndCleanup = null;
     if (followLookSmoothingCleanup) followLookSmoothingCleanup();

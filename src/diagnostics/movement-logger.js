@@ -1,0 +1,244 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const OUTBOUND_MOVEMENT_PACKETS = new Set(['position', 'position_look', 'look', 'flying', 'entity_action']);
+const TARGET_MOVEMENT_PACKETS = new Set(['entity_move_look', 'rel_entity_move', 'entity_teleport', 'entity_head_rotation', 'entity_look']);
+
+function finiteVector(value) {
+  if (!value || ![value.x, value.y, value.z].every(Number.isFinite)) return null;
+  return { x: value.x, y: value.y, z: value.z };
+}
+function finiteNumber(value) { return Number.isFinite(value) ? value : null; }
+function wrapRadians(value) { return Math.atan2(Math.sin(value), Math.cos(value)); }
+function radiansToDegrees(value) { return Number.isFinite(value) ? value * (180 / Math.PI) : null; }
+function angleSnapshot(value) {
+  if (!Number.isFinite(value)) return null;
+  const degrees = radiansToDegrees(value);
+  return { radians: value, degrees, normalizedDegrees: ((degrees % 360) + 360) % 360 };
+}
+function viewForward(yaw, pitch) {
+  if (!Number.isFinite(yaw) || !Number.isFinite(pitch)) return null;
+  const horizontal = Math.cos(pitch);
+  return { x: -Math.sin(yaw) * horizontal, y: Math.sin(pitch), z: -Math.cos(yaw) * horizontal };
+}
+function movementHeading(velocity) {
+  if (!velocity || ![velocity.x, velocity.z].every(Number.isFinite) || Math.hypot(velocity.x, velocity.z) < 0.015) return null;
+  return Math.atan2(-velocity.x, -velocity.z);
+}
+function safePacket(packet, fields) {
+  if (!packet || typeof packet !== 'object') return null;
+  const result = {};
+  for (const field of fields) {
+    const value = packet[field];
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || value === null) {
+      result[field] = value;
+    } else if (value && typeof value === 'object' && !Buffer.isBuffer(value)) {
+      const nested = {};
+      for (const [key, nestedValue] of Object.entries(value)) {
+        if (typeof nestedValue === 'string' || typeof nestedValue === 'number' || typeof nestedValue === 'boolean' || nestedValue === null) nested[key] = nestedValue;
+      }
+      result[field] = nested;
+    }
+  }
+  return result;
+}
+
+class MovementLogger {
+  constructor(options = {}) {
+    if (!options.bot || !options.bot._client) throw new TypeError('MovementLogger requires a Mineflayer bot with a protocol client');
+    this.bot = options.bot;
+    this.client = options.bot._client;
+    this.getContext = typeof options.getContext === 'function' ? options.getContext : () => null;
+    this.directory = path.resolve(options.directory || path.join(process.cwd(), 'logs'));
+    this.now = typeof options.now === 'function' ? options.now : Date.now;
+    this.stream = null; this.filePath = null; this.active = false; this.closed = false; this.writeFailed = false;
+    this.sequence = 0; this.startedAt = 0; this.target = null; this.targetEntityId = null; this.lastSample = null;
+    this.originalClientWrite = null; this.wrappedClientWrite = null;
+    this.physicsListener = null; this.packetListener = null; this.forcedMoveListener = null;
+  }
+
+  _write(type, detail = {}) {
+    if (!this.active || this.writeFailed || !this.stream || this.stream.destroyed) return false;
+    const record = { timestamp: new Date().toISOString(), sequence: ++this.sequence,
+      elapsedMs: Math.max(0, this.now() - this.startedAt), type, detail };
+    try { return this.stream.write(JSON.stringify(record) + '\n'); }
+    catch (_) { this.writeFailed = true; return false; }
+  }
+
+  _getContext() {
+    try { return this.getContext() || null; }
+    catch (error) { return { active: Boolean(this.target), error: String(error && error.message ? error.message : error).slice(0, 160) }; }
+  }
+
+  _capturePhysicsSample() {
+    if (!this.active) return;
+    const context = this._getContext();
+    const entity = this.bot.entity || {};
+    const targetPlayer = this.target && this.bot.players ? this.bot.players[this.target] : null;
+    const target = targetPlayer && targetPlayer.entity;
+    const position = finiteVector(entity.position);
+    const velocity = finiteVector(entity.velocity);
+    const targetPosition = finiteVector(target && target.position);
+    const yaw = finiteNumber(entity.yaw);
+    const pitch = finiteNumber(entity.pitch);
+    const headYaw = finiteNumber(entity.headYaw);
+    const heading = movementHeading(velocity);
+    const horizontalSpeed = velocity ? Math.hypot(velocity.x, velocity.z) : null;
+    let targetBearing = null; let targetDistance = null;
+    if (position && targetPosition) {
+      const dx = targetPosition.x - position.x, dy = targetPosition.y - position.y, dz = targetPosition.z - position.z;
+      targetBearing = Math.atan2(-dx, -dz); targetDistance = Math.hypot(dx, dy, dz);
+    }
+
+    const now = this.now();
+    let delta = null;
+    if (this.lastSample && position) {
+      const dtMs = Math.max(0, now - this.lastSample.at);
+      const dx = position.x - this.lastSample.position.x, dy = position.y - this.lastSample.position.y, dz = position.z - this.lastSample.position.z;
+      const yawDelta = Number.isFinite(yaw) && Number.isFinite(this.lastSample.yaw) ? wrapRadians(yaw - this.lastSample.yaw) : null;
+      const pitchDelta = Number.isFinite(pitch) && Number.isFinite(this.lastSample.pitch) ? pitch - this.lastSample.pitch : null;
+      const headYawDelta = Number.isFinite(headYaw) && Number.isFinite(this.lastSample.headYaw) ? wrapRadians(headYaw - this.lastSample.headYaw) : null;
+      delta = {
+        intervalMs: dtMs, position: { x: dx, y: dy, z: dz },
+        displacementSpeed: dtMs > 0 ? Math.hypot(dx, dy, dz) / (dtMs / 1000) : null,
+        yawRadians: yawDelta, yawDegrees: radiansToDegrees(yawDelta),
+        yawRateDegreesPerSecond: dtMs > 0 && yawDelta !== null ? radiansToDegrees(yawDelta) * 1000 / dtMs : null,
+        pitchDegrees: radiansToDegrees(pitchDelta), headYawDegrees: radiansToDegrees(headYawDelta)
+      };
+    }
+
+    const getControl = name => { try { return Boolean(this.bot.getControlState(name)); } catch (_) { return null; } };
+    const controls = Object.fromEntries(['forward','back','left','right','jump','sprint','sneak'].map(name => [name, getControl(name)]));
+    const bodyToMovementDelta = yaw !== null && heading !== null ? wrapRadians(heading - yaw) : null;
+    const bodyToTargetDelta = yaw !== null && targetBearing !== null ? wrapRadians(targetBearing - yaw) : null;
+    const physics = this.bot.physics || {};
+
+    this._write('physics_tick', {
+      context,
+      bot: {
+        entityId: Number.isInteger(entity.id) ? entity.id : null, position, velocity, horizontalSpeed,
+        bodyYaw: angleSnapshot(yaw), pitch: { radians: pitch, degrees: radiansToDegrees(pitch) },
+        headYaw: angleSnapshot(headYaw), headYawAvailable: headYaw !== null, viewForward: viewForward(yaw, pitch),
+        onGround: typeof entity.onGround === 'boolean' ? entity.onGround : null,
+        flying: typeof entity.flying === 'boolean' ? entity.flying : null,
+        isInWater: Boolean(entity.isInWater), isInLava: Boolean(entity.isInLava), isInWeb: Boolean(entity.isInWeb),
+        isCollidedHorizontally: typeof entity.isCollidedHorizontally === 'boolean' ? entity.isCollidedHorizontally : null,
+        isCollidedVertically: typeof entity.isCollidedVertically === 'boolean' ? entity.isCollidedVertically : null,
+        controls,
+        physicsTurnRates: { yawSpeed: finiteNumber(physics.yawSpeed), pitchSpeed: finiteNumber(physics.pitchSpeed) }
+      },
+      target: target ? {
+        username: this.target, entityId: Number.isInteger(target.id) ? target.id : this.targetEntityId,
+        position: targetPosition, velocity: finiteVector(target.velocity), bodyYaw: angleSnapshot(target.yaw),
+        headYaw: angleSnapshot(target.headYaw), onGround: typeof target.onGround === 'boolean' ? target.onGround : null,
+        sprinting: context && context.target ? context.target.sprinting : null,
+        gameMode: targetPlayer.gamemode ?? null, distance: targetDistance
+      } : { username: this.target, entityId: this.targetEntityId, unavailable: true },
+      geometry: {
+        velocityHeading: angleSnapshot(heading),
+        bodyToMovementDeltaDegrees: radiansToDegrees(bodyToMovementDelta),
+        targetBearing: angleSnapshot(targetBearing),
+        bodyToTargetDeltaDegrees: radiansToDegrees(bodyToTargetDelta),
+        displacementSincePreviousTick: delta
+      },
+      pathfinder: context && context.pathfinder ? context.pathfinder : null
+    });
+    if (position) this.lastSample = { at: now, position, yaw, pitch, headYaw };
+  }
+
+  _onPhysicsTick() {
+    if (!this.active) return;
+    queueMicrotask(() => this._capturePhysicsSample());
+  }
+
+  _onInboundPacket(packet, metadata) {
+    if (!this.active || !metadata || !metadata.name) return;
+    const name = metadata.name;
+    if (name === 'position') {
+      this._write('server_position_correction', {
+        state: metadata.state || null,
+        packet: safePacket(packet, ['x','y','z','yaw','pitch','flags','teleportId'])
+      });
+      return;
+    }
+    if (!TARGET_MOVEMENT_PACKETS.has(name) || !packet || packet.entityId !== this.targetEntityId) return;
+    const fields = name === 'entity_head_rotation' ? ['entityId','headYaw'] :
+      ['entityId','dX','dY','dZ','yaw','pitch','x','y','z','onGround'];
+    const values = safePacket(packet, fields) || {};
+    if (name === 'entity_head_rotation' && Number.isFinite(packet.headYaw)) values.headYawDegrees = packet.headYaw * (360 / 256);
+    this._write('target_packet', { name, state: metadata.state || null, packet: values });
+  }
+
+  _onOutboundPacket(name, packet) {
+    if (this.active && OUTBOUND_MOVEMENT_PACKETS.has(name)) {
+      this._write('outbound_movement_packet', {
+        name, packet: safePacket(packet, ['x','y','z','yaw','pitch','onGround','time','flags','entityId','actionId','jumpBoost'])
+      });
+    }
+  }
+
+  start(options = {}) {
+    if (this.active) this.stop('restarted');
+    fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    this.filePath = path.join(this.directory, 'movement-' + stamp + '.jsonl');
+    this.stream = fs.createWriteStream(this.filePath, { flags: 'wx', mode: 0o600 });
+    this.stream.on('error', () => { this.writeFailed = true; });
+    this.sequence = 0; this.startedAt = this.now(); this.target = typeof options.target === 'string' ? options.target : null;
+    this.targetEntityId = Number.isInteger(options.targetEntityId) ? options.targetEntityId : null;
+    this.lastSample = null; this.closed = false; this.writeFailed = false; this.active = true;
+    this._write('movement_session_start', { target: this.target, targetEntityId: this.targetEntityId,
+      protocolState: this.client.state || 'unknown', gameMode: this.bot.game ? this.bot.game.gameMode ?? null : null });
+
+    this.physicsListener = () => this._onPhysicsTick();
+    this.packetListener = (packet, metadata) => this._onInboundPacket(packet, metadata);
+    this.forcedMoveListener = () => this._write('server_forced_move', { context: this._getContext() });
+    this.bot.on('physicsTick', this.physicsListener);
+    this.bot.on('forcedMove', this.forcedMoveListener);
+    this.client.on('packet', this.packetListener);
+
+    this.originalClientWrite = this.client.write;
+    const logger = this;
+    this.wrappedClientWrite = function movementLoggedWrite(name, packet) {
+      logger._onOutboundPacket(name, packet);
+      return logger.originalClientWrite.call(this, name, packet);
+    };
+    this.client.write = this.wrappedClientWrite;
+    return this.filePath;
+  }
+
+  record(type, detail = {}) { return this._write(type, detail); }
+
+  recordLook(details) {
+    if (!this.active) return false;
+    const angleDegrees = angle => angle && Number.isFinite(angle.yaw) ? radiansToDegrees(angle.yaw) : null;
+    return this._write('look_request', {
+      ...details, requestedDegrees: angleDegrees(details && details.requested),
+      actualDegrees: angleDegrees(details && details.actual), context: this._getContext()
+    });
+  }
+
+  _detach() {
+    if (this.physicsListener) this.bot.removeListener('physicsTick', this.physicsListener);
+    if (this.forcedMoveListener) this.bot.removeListener('forcedMove', this.forcedMoveListener);
+    if (this.packetListener) this.client.removeListener('packet', this.packetListener);
+    if (this.wrappedClientWrite && this.client.write === this.wrappedClientWrite) this.client.write = this.originalClientWrite;
+    this.physicsListener = null; this.forcedMoveListener = null; this.packetListener = null;
+    this.wrappedClientWrite = null; this.originalClientWrite = null;
+  }
+
+  stop(reason = 'follow_stopped') {
+    if (!this.active) return this.filePath;
+    this._write('movement_session_end', { reason });
+    this.active = false; this._detach();
+    if (this.stream && !this.stream.destroyed) this.stream.end();
+    this.closed = true;
+    return this.filePath;
+  }
+
+  destroy() { this.stop('destroyed'); this._detach(); }
+}
+
+module.exports = { MovementLogger, OUTBOUND_MOVEMENT_PACKETS, TARGET_MOVEMENT_PACKETS, finiteVector, angleSnapshot, viewForward, movementHeading };

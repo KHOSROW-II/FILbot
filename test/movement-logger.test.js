@@ -1,0 +1,80 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const { MovementLogger } = require('../src/diagnostics/movement-logger');
+
+function makeBot() {
+  const bot = new EventEmitter(), client = new EventEmitter();
+  client.state = 'play'; client.writes = [];
+  client.write = function(name, packet) { this.writes.push({ name, packet }); return 'write-result'; };
+  const controls = new Set(['forward']);
+  const target = { id:91, position:{x:0,y:64,z:0}, velocity:{x:0.1,y:0,z:0}, yaw:0.5, headYaw:0.6, onGround:true };
+  bot._client = client;
+  bot.entity = {
+    id:42, position:{x:10,y:64,z:10}, velocity:{x:-0.1,y:0,z:-0.05},
+    yaw:Math.atan2(0.1,0.05), pitch:0.02, headYaw:Math.atan2(0.1,0.05)+0.1,
+    onGround:true, flying:false, isInWater:false, isInLava:false, isInWeb:false,
+    isCollidedHorizontally:false, isCollidedVertically:true
+  };
+  bot.physics = { yawSpeed:4, pitchSpeed:2 };
+  bot.players = { target:{ username:'target', gamemode:0, entity:target } };
+  bot.game = { gameMode:'survival' };
+  bot.pathfinder = { goal:{x:0,y:64,z:0,rangeSq:6.25} };
+  bot.getControlState = name => controls.has(name);
+  return bot;
+}
+async function flush(logger) {
+  if (logger.stream && !logger.stream.destroyed) await new Promise(resolve => logger.stream.on('finish', resolve));
+}
+
+test('creates a private movement JSONL with physics, look, packet and head-rotation detail', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(),'filbot-movement-'));
+  const bot = makeBot();
+  const logger = new MovementLogger({ bot, directory, getContext: () => ({
+    active:true, target:{username:'target',entityId:91,sprinting:false},
+    pathfinder:{mode:'ground_pathfinding',status:'success'}
+  }) });
+  const filePath = logger.start({target:'target',targetEntityId:91}), originalWrite = bot._client.write;
+  bot.emit('physicsTick'); await Promise.resolve();
+  logger.recordLook({
+    requested:{yaw:1,pitch:0.1}, current:{yaw:0.9,pitch:0}, actual:{yaw:0.95,pitch:0.05},
+    limited:true, forceRequested:true, forceApplied:false, maxYawStep:0.2, maxPitchStep:0.1
+  });
+  bot._client.emit('packet',{x:10.1,y:64,z:10.05,yaw:0,pitch:0,flags:24,teleportId:7},{name:'position',state:'play'});
+  bot._client.emit('packet',{entityId:91,headYaw:64},{name:'entity_head_rotation',state:'play'});
+  assert.equal(bot._client.write('position_look',{x:10,y:64,z:10,yaw:121,pitch:-1,onGround:true}),'write-result');
+  bot.emit('forcedMove'); logger.record('path_update',{status:'success',pathLength:4});
+  logger.stop('test_complete'); await flush(logger);
+
+  const records = fs.readFileSync(filePath,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
+  const types = records.map(record=>record.type);
+  for (const type of ['movement_session_start','physics_tick','look_request','server_position_correction','target_packet','outbound_movement_packet','server_forced_move','path_update','movement_session_end']) assert.ok(types.includes(type),type);
+  assert.equal(records.at(-1).detail.reason,'test_complete');
+  assert.equal(fs.statSync(filePath).mode & 0o777,0o600);
+  const physics = records.find(record=>record.type==='physics_tick').detail;
+  assert.equal(physics.bot.headYawAvailable,true);
+  assert.ok(Math.abs(physics.geometry.bodyToMovementDeltaDegrees)<1e-9);
+  assert.ok(Math.abs(physics.geometry.targetBearing.degrees-45)<1e-9);
+  const head = records.find(record=>record.type==='target_packet').detail.packet;
+  assert.equal(head.headYaw,64); assert.equal(head.headYawDegrees,90);
+  assert.equal(bot._client.write,originalWrite);
+  fs.rmSync(directory,{recursive:true,force:true});
+});
+
+test('records only the selected follow target head movement packets', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(),'filbot-target-head-'));
+  const bot = makeBot(), logger = new MovementLogger({bot,directory,getContext:()=>({active:true})});
+  logger.start({target:'target',targetEntityId:91});
+  bot._client.emit('packet',{entityId:92,headYaw:10},{name:'entity_head_rotation',state:'play'});
+  bot._client.emit('packet',{entityId:91,headYaw:20},{name:'entity_head_rotation',state:'play'});
+  logger.stop(); await flush(logger);
+  const records = fs.readFileSync(logger.filePath,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
+  const headRecords = records.filter(record=>record.type==='target_packet');
+  assert.equal(headRecords.length,1); assert.equal(headRecords[0].detail.packet.entityId,91);
+  fs.rmSync(directory,{recursive:true,force:true});
+});

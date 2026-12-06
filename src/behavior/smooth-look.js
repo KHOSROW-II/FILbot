@@ -34,6 +34,7 @@ function installFollowLookSmoothing(bot, options = {}) {
 
   const isEnabled = typeof options.isEnabled === 'function'
     ? options.isEnabled : () => true;
+  const onLook = typeof options.onLook === 'function' ? options.onLook : null;
   const originalLook = bot.look;
   let installed = true;
 
@@ -45,6 +46,19 @@ function installFollowLookSmoothing(bot, options = {}) {
 
     const entity = bot.entity;
     const physics = bot.physics;
+    const current = entity && Number.isFinite(entity.yaw) && Number.isFinite(entity.pitch)
+      ? { yaw: entity.yaw, pitch: entity.pitch }
+      : null;
+    const reportLook = details => {
+      if (!enabled || !onLook) return;
+      try {
+        onLook({
+          requested: { yaw, pitch }, current, ...details,
+          actual: entity && Number.isFinite(entity.yaw) && Number.isFinite(entity.pitch)
+            ? { yaw: entity.yaw, pitch: entity.pitch } : null
+        });
+      } catch (_) {}
+    };
     const yawSpeed = physics && Number(physics.yawSpeed);
     const pitchSpeed = physics && Number(physics.pitchSpeed);
     if (!enabled || !entity ||
@@ -52,7 +66,10 @@ function installFollowLookSmoothing(bot, options = {}) {
         !Number.isFinite(yaw) || !Number.isFinite(pitch) ||
         !Number.isFinite(yawSpeed) || yawSpeed <= 0 ||
         !Number.isFinite(pitchSpeed) || pitchSpeed <= 0) {
-      return originalLook.call(this, yaw, pitch, force);
+      const result = originalLook.call(this, yaw, pitch, force);
+      reportLook({ limited: false, fallback: true, forceRequested: Boolean(force),
+        forceApplied: Boolean(force), maxYawStep: null, maxPitchStep: null });
+      return result;
     }
 
     // Match Mineflayer physics.updatePosition(): it can advance the networked
@@ -70,7 +87,12 @@ function installFollowLookSmoothing(bot, options = {}) {
 
     // A forced look would bypass Mineflayer's normal tick-based rotation
     // handling. During follow, always use the normal physics-driven path.
-    return originalLook.call(this, limited.yaw, limited.pitch, false);
+    const result = originalLook.call(this, limited.yaw, limited.pitch, false);
+    reportLook({ limited: true, fallback: false, proposed: limited,
+      forceRequested: Boolean(force), forceApplied: false,
+      maxYawStep: yawSpeed * PHYSICS_TICK_SECONDS,
+      maxPitchStep: pitchSpeed * PHYSICS_TICK_SECONDS });
+    return result;
   };
 
   bot.look = wrappedLook;
