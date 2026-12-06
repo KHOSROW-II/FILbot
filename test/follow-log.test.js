@@ -96,6 +96,28 @@ test('follow log distinguishes predicted local flight from last server-reported 
   assert.match(output, /flying=1 lastServerFlying=0/);
 });
 
+test('flight decision output exposes whether mirroring is enabled', () => {
+  const output = formatFollowLog([{
+    sequence: 1, timestamp: 't0', elapsedMs: 100,
+    type: 'follow_flight_decision',
+    detail: {
+      action: 'ground_follow',
+      reason: 'target_not_sustained_flight',
+      botGameMode: 1,
+      abilitiesKnown: true,
+      mayFly: true,
+      flying: false,
+      serverReportedFlying: false,
+      flightMirroringEnabled: true,
+      targetGameMode: 1,
+      targetAirborne: false,
+      targetFlying: false,
+      verticalDelta: 0
+    }
+  }]);
+  assert.match(output, /FLIGHT_DECISION .*mirrorEnabled=1/);
+});
+
 test('follow log prints client flight-toggle requests separately from server updates', () => {
   const output = formatFollowLog([{
     sequence: 1, timestamp: 't0', elapsedMs: 100,
