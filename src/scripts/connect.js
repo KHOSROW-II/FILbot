@@ -110,6 +110,7 @@ let followFlightWarningShown = false;
 let followFlightDecisionSignature = null;
 let followAirborneSince = 0;
 let followTargetLostSince = 0;
+let followFlightHeadingGated = null;
 const followTpaLastSentAtByTarget = new Map();
 let followLookAtAt = 0;
 let behaviorMonitor = null;
@@ -688,6 +689,7 @@ function requestFollowFlight(enabled, now = Date.now()) {
 function stopFollowFlight() {
   const wasFlyingOrPending = getBotFlyingState(bot) || followFlightPending === true;
   followFlightMode = false;
+  followFlightHeadingGated = null;
   if (!wasFlyingOrPending || !bot || !isCreativeFlightAllowed(bot)) return false;
 
   // If an enable request is still in flight, write the off flag after it.
@@ -721,27 +723,52 @@ function updateCreativeFlightFollow(target, targetSprinting, now) {
   const totalDistance = Math.hypot(horizontalDistance, dy);
   const chasing = totalDistance > 2.5;
 
-  if (chasing && now - followLookAtAt >= 200) {
+  // Update look each follow tick. The smoothing layer limits each call to one
+  // physics-tick rotation step, so the former 200 ms cadence halved turn speed.
+  if (chasing && now - followLookAtAt >= 90) {
     followLookAtAt = now;
     try {
       Promise.resolve(bot.lookAt(goal.offset(0, 1, 0), true)).catch(() => {});
     } catch (_) {}
   }
 
-  // Mineflayer's physics maps jump/sneak to vertical Creative-flight movement.
-  // requestFollowFlight applies the same local flying prediction as vanilla.
+  // Forward motion is projected along body yaw. During a sharp turn, pause
+  // horizontal travel instead of continuing along the stale heading. Keep
+  // jump/sneak active so the bot can climb or descend while it turns.
+  const desiredYaw = Math.atan2(-dx, -dz);
+  const yawError = Math.atan2(
+    Math.sin(desiredYaw - bot.entity.yaw),
+    Math.cos(desiredYaw - bot.entity.yaw)
+  );
+  const headingErrorDegrees = yawError * 180 / Math.PI;
+  const headingAligned = Math.abs(headingErrorDegrees) <= 55;
+  const headingGated = !headingAligned && horizontalDistance > 1.2;
+  if (followFlightHeadingGated !== headingGated) {
+    followFlightHeadingGated = headingGated;
+    if (movementLogger && movementLogger.active) {
+      movementLogger.record('flight_heading_gate', {
+        gated: headingGated,
+        errorDegrees: headingErrorDegrees,
+        desiredYaw,
+        maxErrorDegrees: 55
+      });
+    }
+  }
+
+  // The pinned prismarine-physics commit handles creative flight speed,
+  // gravity suppression, and jump/sneak altitude changes using entity.flying.
   try {
-    bot.setControlState('forward', horizontalDistance > 1.2);
+    bot.setControlState('forward', horizontalDistance > 1.2 && headingAligned);
     bot.setControlState('back', false);
     bot.setControlState('left', false);
     bot.setControlState('right', false);
-    bot.setControlState('sprint', horizontalDistance > 1.2 && targetSprinting);
+    bot.setControlState('sprint', horizontalDistance > 1.2 && headingAligned && targetSprinting);
     bot.setControlState('jump', dy > 0.85);
     bot.setControlState('sneak', dy < -0.85);
   } catch (_) {}
 
   followFlightMode = true;
-  movement = `following ${followUsername} [creative flight${targetSprinting ? '+sprint' : ''}]`;
+  movement = `following ${followUsername} [creative flight${headingGated ? '+turning' : targetSprinting ? '+sprint' : ''}]`;
   return true;
 }
 
@@ -759,15 +786,15 @@ function stopGroundFollowPath() {
   followLastPathStatus = null;
 }
 
-function stopMovement() {
+function stopMovement(reason = 'follow_stopped') {
   const stoppedFollowTarget = followUsername;
-  if (movementLogger && movementLogger.active) movementLogger.stop('follow_stopped');
+  if (movementLogger && movementLogger.active) movementLogger.stop(reason);
   if (stoppedFollowTarget && sessionLogger) {
     sessionLogger.write({
       kind: 'follow',
       name: 'stopped',
       state: bot && bot._client && bot._client.state || 'unknown',
-      detail: { target: stoppedFollowTarget, movement }
+      detail: { target: stoppedFollowTarget, movement, reason }
     });
   }
   if (followTimer) clearInterval(followTimer);
@@ -775,6 +802,7 @@ function stopMovement() {
   followUsername = null;
   followAirborneSince = 0;
   followTargetLostSince = 0;
+  followFlightHeadingGated = null;
   followFlightDecisionSignature = null;
   followLookAtAt = 0;
   followProximityPaused = false;
@@ -906,6 +934,7 @@ function followPlayer(playerName) {
   followFlightDecisionSignature = null;
   followFlightMode = false;
   followTargetLostSince = 0;
+  followFlightHeadingGated = null;
   followProximityPaused = false;
   followFlightRetryAt = 0;
   followAirborneSince = 0;
@@ -930,6 +959,13 @@ function followPlayer(playerName) {
       if (!followTargetLostSince) {
         followTargetLostSince = now;
         followProximityPaused = false;
+        if (movementLogger && movementLogger.active) {
+          movementLogger.record('follow_target_lost', {
+            target: followUsername,
+            reason: 'target_entity_unavailable',
+            tpaDelayMs: 5000
+          });
+        }
         stopGroundFollowPath();
         stopFollowFlight();
         releaseFollowFlightControls();
@@ -971,6 +1007,9 @@ function followPlayer(playerName) {
     }
 
     if (followTargetLostSince) {
+      if (movementLogger && movementLogger.active) {
+        movementLogger.record('follow_target_visible', { target: followUsername });
+      }
       log('INFO', `Target ${followUsername} is visible again; resuming follow.`);
       followTargetLostSince = 0;
     }
@@ -1021,7 +1060,7 @@ function followPlayer(playerName) {
       abilitiesKnown,
       mayFly: bot.abilities && typeof bot.abilities.mayFly === 'boolean' ? bot.abilities.mayFly : null,
       flying: getBotFlyingState(bot),
-      serverFlying: bot.abilities && typeof bot.abilities.flying === 'boolean'
+      serverReportedFlying: bot.abilities && typeof bot.abilities.flying === 'boolean'
         ? bot.abilities.flying : null,
       targetGameMode: targetPlayer.gamemode ?? null,
       targetAirborne,
@@ -1035,7 +1074,7 @@ function followPlayer(playerName) {
     const flightSignature = JSON.stringify([
       flightDecision.action, flightDecision.reason, flightDecision.botGameMode,
       flightDecision.abilitiesKnown, flightDecision.mayFly, flightDecision.flying,
-      flightDecision.serverFlying, flightDecision.targetGameMode,
+      flightDecision.serverReportedFlying, flightDecision.targetGameMode,
       flightDecision.targetAirborne, flightDecision.targetFlying,
       flightDecision.elevationEligible, flightDecision.useCreativeFlight
     ]);
@@ -1622,6 +1661,7 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followFlightMode = false;
   followFlightPending = null;
   followTargetLostSince = 0;
+  followFlightHeadingGated = null;
   followFlightRequestedAt = 0;
   followFlightRetryAt = 0;
   followFlightWarningShown = false;
@@ -1798,13 +1838,24 @@ function connect() {
     ready = false;
     stopGtuiBridge('Bot was kicked from the server');
     observeAuthLifecycle('kick', typeof reason === 'string' ? reason : 'server kick');
-    stopMovement();
     let detail;
     try {
       detail = typeof reason === 'string' ? reason : JSON.stringify(reason);
     } catch (_) {
       detail = String(reason);
     }
+    if (movementLogger && movementLogger.active) {
+      movementLogger.record('connection_kicked', { reason: detail });
+    }
+    if (sessionLogger) {
+      sessionLogger.write({
+        kind: 'connection',
+        name: 'kicked',
+        state: bot._client && bot._client.state || 'unknown',
+        detail: { reason: detail }
+      });
+    }
+    stopMovement('kicked');
     log('KICKED', detail);
     renderStatus();
   });
@@ -1816,12 +1867,19 @@ function connect() {
     ready = false;
     stopGtuiBridge('Bot network/client error');
     observeAuthLifecycle('error', error && error.message ? error.message : 'network/client error');
-    stopMovement();
-    log('NETWORK/CLIENT ERROR', `${error.code || error.name || 'Error'}: ${error.message || error}`);
+    const errorDetail = `${error.code || error.name || 'Error'}: ${error.message || error}`;
+    if (movementLogger && movementLogger.active) {
+      movementLogger.record('connection_error', { reason: errorDetail });
+    }
+    stopMovement('connection_error');
+    log('NETWORK/CLIENT ERROR', errorDetail);
     renderStatus();
   });
 
   bot.on('end', reason => {
+    if (movementLogger && movementLogger.active) {
+      movementLogger.record('connection_end', { reason: reason || 'connection_ended' });
+    }
     closeMovementLogger(reason || 'connection_ended');
     if (movementTickEndCleanup) movementTickEndCleanup();
     movementTickEndCleanup = null;

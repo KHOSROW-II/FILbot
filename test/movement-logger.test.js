@@ -114,7 +114,7 @@ test('movement logger records outbound flight ability requests without changing 
   assert.ok(request);
   assert.deepEqual(request.detail.packet, { flags: 0x02 });
   assert.equal(request.detail.localFlying, true);
-  assert.equal(request.detail.serverFlying, false);
+  assert.equal(request.detail.serverReportedFlying, false);
   assert.equal(request.detail.mayFly, true);
   fs.rmSync(directory, { recursive: true, force: true });
 });

@@ -93,7 +93,7 @@ test('follow log distinguishes predicted local flight from last server-reported 
     }
   });
   const output = formatFollowLog([record]);
-  assert.match(output, /flying=1 serverFlying=0/);
+  assert.match(output, /flying=1 lastServerFlying=0/);
 });
 
 test('follow log prints client flight-toggle requests separately from server updates', () => {
@@ -102,5 +102,23 @@ test('follow log prints client flight-toggle requests separately from server upd
     type: 'client_abilities_request',
     detail: { packet: { flags: 2 }, localFlying: true, serverFlying: false, mayFly: true }
   }]);
-  assert.ok(output.includes('FLIGHT_REQUEST packet={"flags":2} localFlying=1 serverFlying=0 mayFly=1'));
+  assert.ok(output.includes('FLIGHT_REQUEST packet={"flags":2} localFlying=1 lastServerFlying=0 mayFly=1'));
+});
+
+test('follow log exposes target loss, TPA requests and kick reasons', () => {
+  const output = formatFollowLog([
+    { sequence: 1, timestamp: 't0', elapsedMs: 100, type: 'follow_target_lost',
+      detail: { target: 'WahramV', reason: 'target_entity_unavailable', tpaDelayMs: 5000 } },
+    { sequence: 2, timestamp: 't1', elapsedMs: 5100, type: 'follow_tpa_request',
+      detail: { target: 'WahramV', command: '/tpa WahramV' } },
+    { sequence: 3, timestamp: 't2', elapsedMs: 8000, type: 'connection_kicked',
+      detail: { reason: 'multiplayer.disconnect.flying' } },
+    { sequence: 4, timestamp: 't3', elapsedMs: 8100, type: 'movement_session_end',
+      detail: { reason: 'kicked' } }
+  ]);
+  assert.match(output, /TARGET_LOST target=WahramV/);
+  assert.match(output, /TPA_REQUEST target=WahramV command=\/tpa WahramV/);
+  assert.match(output, /KICKED reason=multiplayer\.disconnect\.flying/);
+  assert.match(output, /SESSION_END reason=kicked/);
+  assert.match(output, /targetLosses=1 .*tpaRequests=1 kicks=1/);
 });
