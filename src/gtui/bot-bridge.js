@@ -45,7 +45,7 @@ class BotBridge {
     this.onViewerConnected = typeof options.onViewerConnected === 'function' ? options.onViewerConnected : () => {};
     this.onViewerDisconnected = typeof options.onViewerDisconnected === 'function' ? options.onViewerDisconnected : () => {};
     this.socketPath = options.socketPath || getSocketPath();
-    this.radius = Number.isInteger(options.radius) ? Math.max(4, Math.min(24, options.radius)) : 14;
+    this.radius = Number.isInteger(options.radius) ? Math.max(4, Math.min(24, options.radius)) : 16;
     this.below = Number.isInteger(options.below) ? Math.max(2, Math.min(24, options.below)) : 8;
     this.above = Number.isInteger(options.above) ? Math.max(4, Math.min(32, options.above)) : 14;
     this.controlLeaseMs = Number.isInteger(options.controlLeaseMs)
@@ -216,7 +216,8 @@ class BotBridge {
     if (this.lastScanCenter) {
       const dx = Math.abs(Math.floor(position.x) - this.lastScanCenter.x);
       const dz = Math.abs(Math.floor(position.z) - this.lastScanCenter.z);
-      if (dx >= Math.floor(this.radius / 2) || dz >= Math.floor(this.radius / 2)) {
+      if ((dx >= Math.floor(this.radius / 2) || dz >= Math.floor(this.radius / 2)) &&
+          !this.worldRefreshTimer && !this.scanRunning) {
         this.scheduleWorldRefresh(100);
       }
     }

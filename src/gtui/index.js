@@ -38,9 +38,9 @@ if (!process.stdin.isTTY || !process.stdout.isTTY || typeof process.stdin.setRaw
 const socketPath = getSocketPath();
 const world = new VoxelWorld();
 const renderer = new BrailleRenderer({
-  maxDistance: 24,
+  maxDistance: 18,
   verticalFov: 72,
-  fogDistance: 20,
+  fogDistance: 15,
   maxRaySamples: 4096
 });
 const camera = {
