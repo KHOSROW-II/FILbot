@@ -14,7 +14,8 @@ const {
   CREATIVE_FLIGHT_MAX_LOOK_PITCH_DEGREES,
   getCreativeFlightLookAngles,
   CREATIVE_FLIGHT_CONFIRM_MS,
-  hasSustainedCreativeFlight
+  hasSustainedCreativeFlight,
+  shouldMirrorCreativeFlight
 } = require('../src/behavior/follow-movement');
 const {
   isCreativeFlightAllowed,
@@ -110,6 +111,12 @@ test('a short Creative jump is not mistaken for sustained Creative flight', () =
   assert.equal(hasSustainedCreativeFlight(1000, 2200), true);
   assert.equal(hasSustainedCreativeFlight(0, 5000), false);
   assert.equal(hasSustainedCreativeFlight(1000, 900), false);
+});
+
+test('Creative flight mirroring is disabled unless explicitly enabled and target flight is confirmed', () => {
+  assert.equal(shouldMirrorCreativeFlight(true), false);
+  assert.equal(shouldMirrorCreativeFlight(false, true), false);
+  assert.equal(shouldMirrorCreativeFlight(true, true), true);
 });
 
 test('Creative flight requires both Creative game mode and the server-granted mayFly ability', () => {
