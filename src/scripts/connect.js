@@ -1544,6 +1544,7 @@ function followPlayer(playerName) {
         ? bot.abilities.flying : null,
       targetGameMode: targetPlayer.gamemode ?? null,
       targetAirborne,
+      targetOnGround: typeof target.onGround === 'boolean' ? target.onGround : null,
       targetFlying,
       verticalDelta,
       flightHoldRemainingMs,
@@ -1556,7 +1557,7 @@ function followPlayer(playerName) {
       flightDecision.action, flightDecision.reason, flightDecision.botGameMode,
       flightDecision.abilitiesKnown, flightDecision.mayFly, flightDecision.flying,
       flightDecision.serverReportedFlying, flightDecision.targetGameMode,
-      flightDecision.targetAirborne, flightDecision.targetFlying,
+      flightDecision.targetAirborne, flightDecision.targetOnGround, flightDecision.targetFlying,
       flightDecision.flightMirroringEnabled, flightDecision.useCreativeFlight
     ]);
     if (flightSignature !== followFlightDecisionSignature) {
