@@ -31,7 +31,7 @@ jobs:
         run: cmake --build build/native-gtui --parallel 2
       - name: Verify executable
         run: build/native-gtui/gtui-gl --version
-      - name: Force and verify pkg-config fallback
+      - name: Force and verify SDL3 and OpenGL pkg-config fallbacks
         run: |
           cmake -S native/gtui -B build/native-gtui-pkgconfig -DCMAKE_BUILD_TYPE=Release -DGTUI_FORCE_PKGCONFIG=ON
           cmake --build build/native-gtui-pkgconfig --parallel 2
