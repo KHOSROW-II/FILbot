@@ -17,6 +17,7 @@ const crypto = require('crypto');
 const authEngine = require('../auth/auth-engine');
 const commandCompletion = require('../terminal/command-completion');
 const vanillaClient = require('../behavior/vanilla-client');
+const { installServerAbilities } = require('../behavior/server-abilities');
 const {
   isCreativeFlightTarget,
   isEntitySprinting,
@@ -968,15 +969,19 @@ function followPlayer(playerName) {
     const elevationThreshold = alreadyFlyingOrPending ? 1.25 : 2.25;
     const botIsCreative = Boolean(bot.game &&
       (bot.game.gameMode === 1 || String(bot.game.gameMode).trim().toLowerCase() === 'creative'));
+    const abilitiesKnown = bot._filbotAbilitiesKnown === true;
     const flightReason = !botIsCreative
       ? 'bot_not_creative'
-      : bot.abilities?.mayFly !== true
-        ? 'server_mayFly_not_granted'
-        : useCreativeFlight ? 'flight_required' : 'elevation_below_threshold';
+      : !abilitiesKnown
+        ? 'server_abilities_unknown'
+        : bot.abilities?.mayFly !== true
+          ? 'server_mayFly_not_granted'
+          : useCreativeFlight ? 'flight_required' : 'elevation_below_threshold';
     const flightDecision = {
       action: useCreativeFlight && flightAllowed ? 'creative_flight' : 'ground_follow',
       reason: flightReason,
       botGameMode: bot.game ? bot.game.gameMode ?? null : null,
+      abilitiesKnown,
       mayFly: bot.abilities && typeof bot.abilities.mayFly === 'boolean' ? bot.abilities.mayFly : null,
       flying: getBotFlyingState(bot),
       targetGameMode: targetPlayer.gamemode ?? null,
@@ -990,7 +995,7 @@ function followPlayer(playerName) {
     };
     const flightSignature = JSON.stringify([
       flightDecision.action, flightDecision.reason, flightDecision.botGameMode,
-      flightDecision.mayFly, flightDecision.flying, flightDecision.targetGameMode,
+      flightDecision.abilitiesKnown, flightDecision.mayFly, flightDecision.flying, flightDecision.targetGameMode,
       flightDecision.targetAirborne, flightDecision.targetFlying,
       flightDecision.elevationEligible, flightDecision.useCreativeFlight
     ]);
@@ -1610,6 +1615,9 @@ function connect() {
       username,
       version
     }));
+    // Mineflayer 4.39.0 does not expose bot.abilities. Read the protocol
+    // ability packet directly so Creative flight follows server-granted state.
+    installServerAbilities(bot);
     bot.loadPlugin(pathfinderPlugin);
     bot.on('path_update', result => {
       if (!followUsername || !result) return;

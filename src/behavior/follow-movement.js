@@ -42,6 +42,7 @@ function hasSustainedCreativeFlight(airborneSince, now) {
 
 function shouldUseCreativeFlightForElevation(bot, target, currentlyFlying = false) {
   if (!bot || !isCreativeGameMode(bot.game && bot.game.gameMode) ||
+      bot._filbotAbilitiesKnown !== true ||
       !bot.abilities || bot.abilities.mayFly !== true) {
     return false;
   }

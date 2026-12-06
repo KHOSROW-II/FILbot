@@ -8,6 +8,7 @@ function isCreativeFlightAllowed(bot) {
   return Boolean(
     bot &&
     isCreativeGameMode(bot.game && bot.game.gameMode) &&
+    bot._filbotAbilitiesKnown === true &&
     bot.abilities &&
     bot.abilities.mayFly === true
   );

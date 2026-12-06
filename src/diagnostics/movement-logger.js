@@ -11,9 +11,9 @@ function finiteVector(value) {
   return { x: value.x, y: value.y, z: value.z };
 }
 function finiteNumber(value) { return Number.isFinite(value) ? value : null; }
-function snapshotAbilities(value) {
-  if (!value || typeof value !== 'object') return null;
-  const snapshot = {};
+function snapshotAbilities(value, known = false) {
+  if (!value || typeof value !== 'object') return { known: Boolean(known), mayFly: null, flying: null, invulnerable: null, instantBuild: null };
+  const snapshot = { known: Boolean(known) };
   for (const key of ['mayFly', 'flying', 'invulnerable', 'instantBuild']) {
     snapshot[key] = typeof value[key] === 'boolean' ? value[key] : null;
   }
@@ -128,7 +128,7 @@ class MovementLogger {
       bot: {
         entityId: Number.isInteger(entity.id) ? entity.id : null,
         gameMode: this.bot.game ? this.bot.game.gameMode ?? null : null,
-        abilities: snapshotAbilities(this.bot.abilities),
+        abilities: snapshotAbilities(this.bot.abilities, this.bot._filbotAbilitiesKnown === true),
         position, velocity, horizontalSpeed,
         bodyYaw: angleSnapshot(yaw), pitch: { radians: pitch, degrees: radiansToDegrees(pitch) },
         headYaw: angleSnapshot(headYaw), headYawAvailable: headYaw !== null, viewForward: viewForward(yaw, pitch),
@@ -217,7 +217,7 @@ class MovementLogger {
     this._write('movement_session_start', { target: this.target, targetEntityId: this.targetEntityId,
       protocolState: this.client.state || 'unknown',
       gameMode: this.bot.game ? this.bot.game.gameMode ?? null : null,
-      abilities: snapshotAbilities(this.bot.abilities) });
+      abilities: snapshotAbilities(this.bot.abilities, this.bot._filbotAbilitiesKnown === true) });
 
     this.physicsListener = () => this._onPhysicsTick();
     this.packetListener = (packet, metadata) => this._onInboundPacket(packet, metadata);

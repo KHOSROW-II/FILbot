@@ -34,8 +34,9 @@ function compactPhysics(record) {
   const abilities = bot.abilities || {};
   const mode = pathfinder.mode || '?';
   const gameMode = bot.gameMode === null || bot.gameMode === undefined ? '?' : String(bot.gameMode);
-  const mayFly = abilities.mayFly === true ? 1 : abilities.mayFly === false ? 0 : '?';
-  const flying = abilities.flying === true ? 1 : abilities.flying === false ? 0 : '?';
+  const abilitiesKnown = abilities.known === true;
+  const mayFly = !abilitiesKnown ? '?' : abilities.mayFly === true ? 1 : 0;
+  const flying = !abilitiesKnown ? '?' : abilities.flying === true ? 1 : 0;
 
   return `PHYS gm=${gameMode} mayFly=${mayFly} flying=${flying} mode=${mode} dist=${formatNumber(target.distance)} bot=${formatPosition(bot.position)} target=${formatPosition(target.position)} speed=${formatNumber(bot.horizontalSpeed, 3)} yaw=${formatNumber(bot.bodyYaw && bot.bodyYaw.degrees, 1)} ctl=${controlText} ground=${bot.onGround === true ? 1 : bot.onGround === false ? 0 : '?'} path=${pathfinder.status || '?'} goal=${goalText}`;
 }
@@ -103,10 +104,11 @@ function formatFollowLog(records, options = {}) {
 
     if (record.type === 'follow_flight_decision') {
       const mode = detail.botGameMode === null || detail.botGameMode === undefined ? '?' : String(detail.botGameMode);
-      const mayFly = detail.mayFly === true ? 1 : detail.mayFly === false ? 0 : '?';
-      const flying = detail.flying === true ? 1 : detail.flying === false ? 0 : '?';
+      const abilitiesKnown = detail.abilitiesKnown === true;
+      const mayFly = !abilitiesKnown ? '?' : detail.mayFly === true ? 1 : 0;
+      const flying = !abilitiesKnown ? '?' : detail.flying === true ? 1 : 0;
       output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
-        line: `${stamp(record)} FLIGHT_DECISION action=${detail.action || '?'} reason=${detail.reason || '?'} gm=${mode} mayFly=${mayFly} flying=${flying} targetGM=${detail.targetGameMode ?? '?'} airborne=${detail.targetAirborne ? 1 : 0} targetFlying=${detail.targetFlying ? 1 : 0} verticalDelta=${formatNumber(detail.verticalDelta)} threshold=${formatNumber(detail.elevationThreshold)}` });
+        line: `${stamp(record)} FLIGHT_DECISION action=${detail.action || '?'} reason=${detail.reason || '?'} gm=${mode} abilitiesKnown=${abilitiesKnown ? 1 : 0} mayFly=${mayFly} flying=${flying} targetGM=${detail.targetGameMode ?? '?'} airborne=${detail.targetAirborne ? 1 : 0} targetFlying=${detail.targetFlying ? 1 : 0} verticalDelta=${formatNumber(detail.verticalDelta)} threshold=${formatNumber(detail.elevationThreshold)}` });
       continue;
     }
 

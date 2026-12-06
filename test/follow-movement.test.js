@@ -102,10 +102,10 @@ test('a short Creative jump is not mistaken for sustained Creative flight', () =
 });
 
 test('Creative flight requires both Creative game mode and the server-granted mayFly ability', () => {
-  assert.equal(isCreativeFlightAllowed({ game: { gameMode: 1 }, abilities: { mayFly: true } }), true);
-  assert.equal(isCreativeFlightAllowed({ game: { gameMode: 'creative' }, abilities: { mayFly: true } }), true);
-  assert.equal(isCreativeFlightAllowed({ game: { gameMode: 1 }, abilities: { mayFly: false } }), false);
-  assert.equal(isCreativeFlightAllowed({ game: { gameMode: 0 }, abilities: { mayFly: true } }), false);
+  assert.equal(isCreativeFlightAllowed({ game: { gameMode: 1 }, _filbotAbilitiesKnown: true, abilities: { mayFly: true } }), true);
+  assert.equal(isCreativeFlightAllowed({ game: { gameMode: 'creative' }, _filbotAbilitiesKnown: true, abilities: { mayFly: true } }), true);
+  assert.equal(isCreativeFlightAllowed({ game: { gameMode: 1 }, _filbotAbilitiesKnown: true, abilities: { mayFly: false } }), false);
+  assert.equal(isCreativeFlightAllowed({ game: { gameMode: 0 }, _filbotAbilitiesKnown: true, abilities: { mayFly: true } }), false);
   assert.equal(isCreativeFlightAllowed({ game: { gameMode: 'survival' }, abilities: { mayFly: true } }), false);
 });
 
@@ -113,6 +113,7 @@ test('serverbound Creative double-tap flight request sends only the flying flag'
   const packets = [];
   const bot = {
     game: { gameMode: 'creative' },
+    _filbotAbilitiesKnown: true,
     abilities: { mayFly: true, flying: false },
     entity: { flying: false },
     _client: { write(name, packet) { packets.push({ name, packet }); } }
@@ -142,18 +143,20 @@ test('Creative flight request refuses to bypass missing server permission', () =
   const packets = [];
   const survivalBot = {
     game: { gameMode: 'survival' },
+    _filbotAbilitiesKnown: true,
     abilities: { mayFly: true, flying: false },
     _client: { write(name, packet) { packets.push({ name, packet }); } }
   };
   const creativeWithoutPermission = {
     game: { gameMode: 'creative' },
+    _filbotAbilitiesKnown: true,
     abilities: { mayFly: false, flying: false },
     _client: { write(name, packet) { packets.push({ name, packet }); } }
   };
 
   assert.equal(requestCreativeFlight(survivalBot, true).reason, 'creative_flight_not_allowed');
   assert.equal(requestCreativeFlight(creativeWithoutPermission, true).reason, 'creative_flight_not_allowed');
-  assert.equal(requestCreativeFlight({ game: { gameMode: 'creative' }, abilities: { mayFly: true } }, true).reason, 'protocol_client_unavailable');
+  assert.equal(requestCreativeFlight({ game: { gameMode: 'creative' }, _filbotAbilitiesKnown: true, abilities: { mayFly: true } }, true).reason, 'protocol_client_unavailable');
   assert.equal(packets.length, 0);
 });
 
@@ -161,6 +164,7 @@ test('forced flight release sends the vanilla off flag even while awaiting an ea
   const packets = [];
   const bot = {
     game: { gameMode: 'creative' },
+    _filbotAbilitiesKnown: true,
     abilities: { mayFly: true, flying: false },
     _client: { write(name, packet) { packets.push({ name, packet }); } }
   };

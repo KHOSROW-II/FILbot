@@ -25,6 +25,7 @@ function makeBot() {
   bot.players = { target:{ username:'target', gamemode:0, entity:target } };
   bot.game = { gameMode:'survival' };
   bot.abilities = { mayFly:false, flying:false, invulnerable:false, instantBuild:false };
+  bot._filbotAbilitiesKnown = true;
   bot.pathfinder = { goal:{x:0,y:64,z:0,rangeSq:6.25} };
   bot.getControlState = name => controls.has(name);
   return bot;
