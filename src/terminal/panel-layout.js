@@ -22,6 +22,16 @@ function getPanelContentWidth(panel, fallbackWidth, safetyColumns = 1) {
   return Math.max(1, Math.min(fallback, available));
 }
 
+function getPanelVisibleRows(panel, fallbackHeight = 1) {
+  const height = Number(panel && panel.height);
+  const insets = Number(panel && panel.iheight);
+  const outerHeight = Number.isFinite(height) && height > 0
+    ? Math.floor(height)
+    : Math.max(1, Math.floor(Number(fallbackHeight) || 1));
+  const reservedRows = Number.isFinite(insets) && insets >= 0 ? insets : 0;
+  return Math.max(1, outerHeight - reservedRows);
+}
+
 function wrapPanelLines(entries, panel, fallbackWidth, safetyColumns = 1) {
   const width = getPanelContentWidth(panel, fallbackWidth, safetyColumns);
   const measure = panel && typeof panel.strWidth === 'function'
@@ -33,4 +43,4 @@ function wrapPanelLines(entries, panel, fallbackWidth, safetyColumns = 1) {
   );
 }
 
-module.exports = { getPanelContentWidth, wrapPanelLines };
+module.exports = { getPanelContentWidth, getPanelVisibleRows, wrapPanelLines };

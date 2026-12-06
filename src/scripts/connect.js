@@ -15,13 +15,13 @@ const vanillaClient = require('../behavior/vanilla-client');
 const SessionLogger = require('../diagnostics/session-logger');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine } = require('../terminal/text-layout');
-const { getPanelContentWidth, wrapPanelLines } = require('../terminal/panel-layout');
+const { getPanelContentWidth, getPanelVisibleRows, wrapPanelLines } = require('../terminal/panel-layout');
 const { toFinglish } = require('../terminal/finglish');
 const { chatMessageToAnsi, toFinglishAnsi, wrapAnsiText } = require('../terminal/ansi-chat');
 const { monitorEventLoopDelay } = require('node:perf_hooks');
 const { buildMineflayerOptions } = require('../terminal/mineflayer-options');
 const { computeDashboardLayout } = require('../terminal/dashboard-layout');
-const { isCtrlCKey, getPanelViewportOptions } = require('../terminal/dashboard-input');
+const { isCtrlCKey } = require('../terminal/dashboard-input');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -266,23 +266,6 @@ const logPanel = blessed.box({
 });
 
 
-function createPanelContent(parent) {
-  return blessed.box({
-    parent,
-    // Blessed autoPadding already offsets a child by its parent's border.
-    // Zero margins therefore place this viewport exactly inside the frame.
-    ...getPanelViewportOptions(),
-    style: { fg: 'white' }
-  });
-}
-
-// These inner viewports are clipped by their own bordered parent. Unlike
-// noOverflow on a top-level screen child, this prevents text from crossing
-// into an adjacent sibling panel even if a line-width estimate is wrong.
-const chatContent = createPanelContent(chatPanel);
-const statusContent = createPanelContent(statusPanel);
-const logsContent = createPanelContent(logPanel);
-
 const divider = blessed.box({
   parent: screen,
   top: 0,
@@ -290,7 +273,7 @@ const divider = blessed.box({
   width: 1,
   height: 1,
   content: '',
-  border: { left: { ch: '│', fg: 'gray' } },
+  border: { type: 'line', left: true, right: false, top: false, bottom: false },
   style: { fg: 'gray', border: { fg: 'gray' } },
   tags: false
 });
@@ -381,16 +364,28 @@ async function completeInput() {
   screen.render();
 }
 
-// Compute integer cell coordinates instead of percentage dimensions. Blessed's
-// percentage sizing plus borders can overlap by one cell at panel boundaries.
+// Clear each previous rectangle before replacing Blessed's position object.
+// This also removes stale edge cells when the terminal is resized.
+function applyPanelPosition(element, rectangle) {
+  element.clearPos();
+  element.position = {
+    left: rectangle.left,
+    top: rectangle.top,
+    width: rectangle.width,
+    height: rectangle.height
+  };
+}
+
+// Each frame owns its content directly. Blessed clips content within the
+// bordered element itself; there is no second child viewport to drift or leak.
 function layoutPanels() {
   const layout = computeDashboardLayout(screen.width, screen.height);
 
-  chatPanel.position = layout.chat;
-  statusPanel.position = layout.status;
-  logPanel.position = layout.logs;
-  divider.position = layout.divider;
-  input.position = layout.input;
+  applyPanelPosition(chatPanel, layout.chat);
+  applyPanelPosition(statusPanel, layout.status);
+  applyPanelPosition(logPanel, layout.logs);
+  applyPanelPosition(divider, layout.divider);
+  applyPanelPosition(input, layout.input);
 
   for (const [panel, visible] of [
     [chatPanel, layout.visibility.chat],
@@ -405,8 +400,8 @@ function layoutPanels() {
   panelWidths.chat = layout.chat.width;
   panelWidths.status = layout.status.width;
   panelWidths.logs = layout.logs.width;
-  redrawPanel(chatContent, chatLines, panelWidths.chat);
-  redrawPanel(logsContent, logLines, panelWidths.logs);
+  redrawPanel(chatPanel, chatLines, panelWidths.chat);
+  redrawPanel(logPanel, logLines, panelWidths.logs);
   renderStatus();
 }
 
@@ -427,15 +422,10 @@ function getPanelRenderLimit(panel) {
   return Math.max(12, Math.min(110, Math.ceil(height * 2)));
 }
 
-function getPanelVisibleRows(panel) {
-  return Math.max(1, Math.floor(Number(panel && panel.height) || 1) -
-    Math.max(0, Number(panel && panel.iheight) || 0));
-}
-
 function redrawPanel(panel, target, outerWidth) {
   const recentEntries = target.slice(-getPanelRenderLimit(panel));
   let rendered;
-  if (panel === chatContent) {
+  if (panel === chatPanel) {
     const contentWidth = getPanelContentWidth(panel, outerWidth, 1);
     const measure = typeof panel.strWidth === 'function'
       ? value => panel.strWidth(value)
@@ -478,13 +468,13 @@ function addLine(target, panel, prefix, message) {
   const line = `[${timestamp()}] ${prefix}${displayText}`;
   target.push(line);
   if (target.length > MAX_LINES) target.splice(0, target.length - MAX_LINES);
-  const outerWidth = panel === chatContent ? panelWidths.chat : panelWidths.logs;
+  const outerWidth = panel === chatPanel ? panelWidths.chat : panelWidths.logs;
   queuePanelRender(target, panel, outerWidth);
 }
 
 function log(level, message) {
   const shortLevel = ({ CONNECTED: 'UP', DISCONNECTED: 'DOWN', 'NETWORK/CLIENT ERROR': 'ERR' })[level] || level;
-  addLine(logLines, logsContent, `[${shortLevel}] `, message);
+  addLine(logLines, logPanel, `[${shortLevel}] `, message);
 }
 
 function chat(message) {
@@ -494,7 +484,7 @@ function chat(message) {
   const formatted = toFinglishAnsi(chatMessageToAnsi(message), toFinglish);
   chatLines.push(`[${timestamp()}] ${formatted}`);
   if (chatLines.length > MAX_LINES) chatLines.splice(0, chatLines.length - MAX_LINES);
-  queuePanelRender(chatLines, chatContent, panelWidths.chat);
+  queuePanelRender(chatLines, chatPanel, panelWidths.chat);
 }
 
 function entityPositionLabel(entity) {
@@ -559,8 +549,8 @@ function renderStatus() {
     `Visible entities (${visibleEntities.length}):`,
     ...visibleEntities.map(entry => entry.text)
   ];
-  const statusRows = wrapPanelLines(content.map(toFinglish), statusContent, panelWidths.status, 1);
-  statusContent.setContent(statusRows.slice(0, getPanelVisibleRows(statusContent)).join('\n'));
+  const statusRows = wrapPanelLines(content.map(toFinglish), statusPanel, panelWidths.status, 1);
+  statusPanel.setContent(statusRows.slice(0, getPanelVisibleRows(statusPanel)).join('\n'));
   screen.render();
 }
 
@@ -771,8 +761,8 @@ function cleanDashboard() {
   completionState = null;
   completionRequest += 1;
 
-  chatContent.setContent('');
-  logsContent.setContent('');
+  chatPanel.setContent('');
+  logPanel.setContent('');
   input.clearValue();
 
   // Clear the backing screen buffer too, then draw every border and live panel

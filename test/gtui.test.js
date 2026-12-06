@@ -10,12 +10,12 @@ const { KeyboardControls } = require('../src/gtui/keyboard-controls');
 const { BotBridge, minecraftMaterial, wrapAngle, mineflayerYawToViewYaw, viewYawToMineflayerYaw, snapshotEntities } = require('../src/gtui/bot-bridge');
 const { normalizeKeyName, mapMovementKey, cameraYawDelta } = require('../src/gtui/input-map');
 const { terminalWidth, wrapTerminalLine } = require('../src/terminal/text-layout');
-const { getPanelContentWidth, wrapPanelLines } = require('../src/terminal/panel-layout');
+const { getPanelContentWidth, getPanelVisibleRows, wrapPanelLines } = require('../src/terminal/panel-layout');
 const { toFinglish, transliterateWord, normalizePersianWord } = require('../src/terminal/finglish');
 const { chatMessageToAnsi, toFinglishAnsi, wrapAnsiText, sanitizeChatAnsi } = require('../src/terminal/ansi-chat');
 const { buildMineflayerOptions } = require('../src/terminal/mineflayer-options');
 const { computeDashboardLayout } = require('../src/terminal/dashboard-layout');
-const { isCtrlCKey, getPanelViewportOptions } = require('../src/terminal/dashboard-input');
+const { isCtrlCKey } = require('../src/terminal/dashboard-input');
 const { TerminalInputParser } = require('../src/gtui/keyboard-input');
 const { TerminalMovementController } = require('../src/gtui/movement-controller');
 const { computeProjectionAspect, buildPerspectiveFrustum, interpolateFrustumRay } = require('../src/gtui/viewport');
@@ -450,10 +450,17 @@ test('manual dashboard panel wrapping never emits a line wider than its cell bud
 });
 
 
-test('panel layout uses Blessed inner width, scrollbar and a safety column', () => {
+test('panel layout reserves the border interior and one safety column', () => {
+  const panel = { width: 80, iwidth: 2, height: 24, iheight: 2, scrollbar: null };
+  assert.equal(getPanelContentWidth(panel, 80, 1), 77);
+  assert.equal(getPanelContentWidth(panel, 80, 2), 76);
+  assert.equal(getPanelVisibleRows(panel), 22);
+  assert.equal(getPanelVisibleRows({ height: 10, iheight: 4 }), 6);
+});
+
+test('panel width calculation also reserves an enabled scrollbar', () => {
   const panel = { width: 80, iwidth: 2, scrollbar: { ch: ' ' } };
   assert.equal(getPanelContentWidth(panel, 80, 1), 76);
-  assert.equal(getPanelContentWidth(panel, 80, 2), 75);
 });
 
 test('panel wrapping uses Blessed strWidth instead of the generic Unicode guess', () => {
@@ -635,11 +642,12 @@ test('Ctrl+C is recognized across Blessed key names and raw terminal input', () 
   assert.equal(isCtrlCKey('x', { name: 'x', ctrl: false }), false);
 });
 
-test('dashboard input viewports are static and cannot capture typing or create scrollbars', () => {
-  const options = getPanelViewportOptions();
-  assert.equal(options.scrollable, false);
-  assert.equal(options.keys, false);
-  assert.equal(options.mouse, false);
-  assert.equal(options.noOverflow, true);
-  assert.deepEqual([options.left, options.top, options.right, options.bottom], [0, 0, 0, 0]);
+test('panel content bounds stop before the frame border in both dimensions', () => {
+  const panel = { width: 61, iwidth: 2, height: 19, iheight: 2, scrollbar: null };
+  const contentWidth = getPanelContentWidth(panel, 61, 1);
+  const contentRows = getPanelVisibleRows(panel);
+  assert.equal(contentWidth, 58);
+  assert.equal(contentRows, 17);
+  const lines = wrapPanelLines(['x'.repeat(100)], panel, 61, 1);
+  assert.ok(lines.every(line => line.length <= contentWidth));
 });
