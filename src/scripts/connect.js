@@ -38,6 +38,8 @@ const {
   FOLLOW_HOLD_DISTANCE,
   FOLLOW_RESUME_DISTANCE,
   shouldAllowFollowSprint,
+  shouldRepathAfterServerCorrection,
+  FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
   PATHFINDER_TICK_TIMEOUT_MS
 } = require('../behavior/pathfinding-follow');
 const SessionLogger = require('../diagnostics/session-logger');
@@ -107,6 +109,7 @@ let followLastSprintState = null;
 let followProximityPaused = false;
 let followLastPathStatus = null;
 let followLastNoPathLogAt = 0;
+let followLastCorrectionRepathAt = 0;
 let followFlightMode = false;
 let followFlightPending = null;
 let followFlightRequestedAt = 0;
@@ -907,6 +910,7 @@ function stopMovement(reason = 'follow_stopped') {
   followFlightSprintAllowed = false;
   followFlightHeadingGated = null;
   followFlightDecisionSignature = null;
+  followLastCorrectionRepathAt = 0;
   followLookAtAt = 0;
   followProximityPaused = false;
   stopGroundFollowPath();
@@ -1146,6 +1150,83 @@ function updateFollowTrailRecovery(now) {
     : `following ${followUsername} [last heading${allowSprint ? '+sprint' : ''}]`;
 }
 
+function handleFollowServerCorrection() {
+  if (!bot || !followUsername || !bot.pathfinder || shuttingDown) return;
+
+  const goal = bot.pathfinder.goal;
+  const targetPlayer = bot.players && bot.players[followUsername];
+  const target = targetPlayer && targetPlayer.entity;
+  const now = Date.now();
+  const inFlightMode = followFlightMode ||
+    followFlightPending === true ||
+    getBotFlyingState(bot);
+
+  if (!shouldRepathAfterServerCorrection({
+    followActive: Boolean(followUsername),
+    flightMode: inFlightMode,
+    targetVisible: Boolean(target && target.position),
+    goalMatchesTarget: Boolean(goal && target && goal.entity === target),
+    now,
+    lastRepathAt: followLastCorrectionRepathAt,
+    cooldownMs: FOLLOW_CORRECTION_REPATH_COOLDOWN_MS
+  })) {
+    return;
+  }
+
+  followLastCorrectionRepathAt = now;
+  const ownPosition = bot.entity && bot.entity.position;
+  const targetPosition = target.position;
+  const detail = {
+    reason: 'server_forced_position_update',
+    target: followUsername,
+    cooldownMs: FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
+    botPosition: ownPosition
+      ? { x: ownPosition.x, y: ownPosition.y, z: ownPosition.z }
+      : null,
+    targetPosition: {
+      x: targetPosition.x, y: targetPosition.y, z: targetPosition.z
+    },
+    goal: {
+      x: Number.isFinite(goal.x) ? goal.x : null,
+      y: Number.isFinite(goal.y) ? goal.y : null,
+      z: Number.isFinite(goal.z) ? goal.z : null
+    }
+  };
+
+  try {
+    // Mineflayer has already applied the server's authoritative position.
+    // Rebuild A* from that position instead of continuing the pre-correction path.
+    bot.pathfinder.setGoal(goal, false);
+    followLastGoalPosition = {
+      x: Math.floor(targetPosition.x),
+      y: Math.floor(targetPosition.y),
+      z: Math.floor(targetPosition.z)
+    };
+    followLastGoalAt = now;
+    followLastPathStatus = 'pending';
+
+    if (movementLogger && movementLogger.active) {
+      movementLogger.record('follow_server_correction_repath', detail);
+    }
+    if (sessionLogger) {
+      sessionLogger.write({
+        kind: 'pathfinder',
+        name: 'server_correction_repath',
+        state: bot._client && bot._client.state || 'unknown',
+        detail
+      });
+    }
+  } catch (error) {
+    if (movementLogger && movementLogger.active) {
+      movementLogger.record('follow_server_correction_repath_failed', {
+        ...detail,
+        error: String(error && error.message ? error.message : error).slice(0, 200)
+      });
+    }
+    log('WARN', 'Could not rebuild the follow path after a server position correction: ' + error.message);
+  }
+}
+
 function followPlayer(playerName) {
   if (!ready || !bot) return log('WARN', 'Bot is not connected yet.');
   if (!isValidPlayerName(playerName)) return log('WARN', 'Usage: .follow <valid Minecraft player name>');
@@ -1181,6 +1262,7 @@ function followPlayer(playerName) {
   followFlightWarningShown = false;
   followFlightDecisionSignature = null;
   followFlightMode = false;
+  followLastCorrectionRepathAt = 0;
   followTargetLifecycle.reset();
   followTrailTracker.reset();
   followTrailLastGoal = null;
@@ -2070,6 +2152,7 @@ function connect() {
     // ability packet directly so Creative flight follows server-granted state.
     installServerAbilities(bot);
     bot.loadPlugin(pathfinderPlugin);
+    bot.on('forcedMove', handleFollowServerCorrection);
     bot.on('path_update', result => {
       if (!followUsername || !result) return;
       followLastPathStatus = result.status || 'unknown';
