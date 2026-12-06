@@ -132,7 +132,7 @@ npm install
 
 ## GTUI: 3D terminal renderer (primary)
 
-FILbot includes an experimental first-person 3D voxel renderer that draws a procedural test world directly in the terminal:
+FILbot includes a first-person 3D voxel renderer that attaches to the running Mineflayer bot and draws nearby loaded server blocks directly in the terminal:
 
 ```bash
 ./GTUI.sh

@@ -204,3 +204,54 @@ test('VoxelWorld clear removes the previous live chunk snapshot', () => {
   assert.equal(world.size, 0);
   assert.equal(world.getBlock(1, 2, 3), null);
 });
+
+
+test('live bridge snapshots nearby blocks from Mineflayer blockAt', async () => {
+  const { EventEmitter } = require('node:events');
+  const messages = [];
+  const position = {
+    x: 0.5, y: 64, z: 0.5,
+    offset(dx, dy, dz) {
+      return { x: this.x + dx, y: this.y + dy, z: this.z + dz };
+    }
+  };
+  const fakeBot = {
+    username: 'testbot',
+    entity: { position, yaw: Math.PI / 2, pitch: 0 },
+    world: new EventEmitter(),
+    game: { dimension: 'overworld', minY: 0, height: 256 },
+    blockAt(point) {
+      if (Math.floor(point.x) === 0 && Math.floor(point.y) === 64 && Math.floor(point.z) === 0) {
+        return { name: 'grass_block' };
+      }
+      return null;
+    },
+    setControlState() {},
+    getControlState() { return false; },
+    look() { return Promise.resolve(); }
+  };
+  const bridge = new BotBridge(fakeBot, {
+    isReady: () => true,
+    radius: 4,
+    below: 2,
+    above: 2
+  });
+  bridge.client = {
+    destroyed: false,
+    writable: true,
+    writableLength: 0,
+    write(line) {
+      messages.push(JSON.parse(line));
+      return true;
+    }
+  };
+
+  await bridge.refreshWorld();
+  const snapshot = messages.find(message => message.type === 'world');
+  assert.ok(snapshot);
+  assert.ok(snapshot.blocks.some(block =>
+    block[0] === 0 && block[1] === 64 && block[2] === 0 && block[3] === 'grass'
+  ));
+  assert.equal(bridge.lastBlockCount, 1);
+  bridge.client = null;
+});

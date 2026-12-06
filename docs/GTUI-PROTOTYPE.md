@@ -13,7 +13,7 @@ GTUI attaches to the already-running FILbot Mineflayer session over a local Unix
   half-block (`▀`) glyphs with truecolor foreground and background. Large
   terminal sizes use a reduced internal ray grid expanded to the full viewport.
 - Live camera position/yaw/pitch taken from the Mineflayer bot entity. Movement is sent to Mineflayer controls; server movement and physics determine the resulting position.
-- Latched keyboard movement (W/S set the forward axis, A/D set the strafe axis, X stops), so diagonal directions work even in terminals without key-release events.
+- Renewable movement leases: each W/A/S/D key-repeat renews that bot control briefly; it releases automatically after key-repeat stops. X releases all controls immediately, and diagonal movement works when the terminal reports both keys.
 - Keyboard-only camera control with the arrow keys, plus a viewport that fills the terminal dimensions. No mouse tracking or mouse capture is enabled.
 - Adaptive internal sampling on large terminals to preserve the full-screen layout without unbounded ray-count growth.
 
@@ -27,12 +27,12 @@ Then, from the same repository checkout, attach GTUI in a second terminal:
 
     ./GTUI.sh
 
-GTUI refuses to start when no live spawned FILbot session owns the local socket. Press X to stop movement, or Q/Esc to detach (the bridge releases all controls). Movement is intentionally latched because ordinary terminal input does not report physical key-release events: tap W and then A to keep moving diagonally, and press X to stop.
+GTUI refuses to start when no live spawned FILbot session owns the local socket. Press X to stop movement immediately, or Q/Esc to detach (the bridge releases all controls). The terminal does not provide key-up events, so each movement key-repeat renews a 700 ms control lease; after repeats stop, movement expires automatically.
 
 Controls:
 
-- W: set forward; S: set backward; A: set left strafe; D: set right strafe. These directions stay active until changed; W then A produces a diagonal.
-- X: stop all horizontal movement
+- W/A/S/D: move the live bot; key-repeat renews a short control lease, allowing diagonals when both keys repeat.
+- X: immediately release all movement controls
 - Space: jump
 - R: sprint
 - F: sneak
@@ -45,8 +45,9 @@ Controls:
 - src/gtui/voxel-world.js: voxel storage, 3D DDA ray traversal and player collision.
 - src/gtui/renderer.js: perspective camera rays, adaptive sampling, shading,
   fog and Unicode half-block encoding.
-- src/gtui/test-scene.js: deterministic procedural test world.
-- src/gtui/index.js: TTY input, movement update and terminal frame loop.
+- src/gtui/test-scene.js: deterministic offline test world, retained for renderer unit tests.
+- src/gtui/index.js: live IPC client, TTY input and terminal frame loop.
+- src/gtui/bot-bridge.js: local Unix socket server, Mineflayer block snapshots, state updates and validated controls.
 - GTUI.sh: launcher.
 
 The bridge is local-only and mode-restricted to the current user. It exposes only bot pose, health/food, a bounded block snapshot, block updates, and validated movement/look commands. It never exposes authentication passwords or server credentials. The world snapshot is bounded around the bot and refreshed after chunk changes or when the bot moves toward the edge of the current view.
