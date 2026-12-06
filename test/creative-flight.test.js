@@ -47,6 +47,7 @@ test('flight release sends flags zero and can cancel a pending double-jump reque
   const packets = [];
   const bot = {
     game: { gameMode: 1 },
+    _filbotAbilitiesKnown: true,
     abilities: { mayFly: true, flying: false },
     _client: { write(name, packet) { packets.push({ name, packet }); } }
   };

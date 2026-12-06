@@ -64,6 +64,7 @@ test('Creative flight detection requires Creative mode and no solid support bloc
 test('Creative bots use normal flight for significant target elevation with hysteresis', () => {
   const bot = {
     game: { gameMode: 1 },
+    _filbotAbilitiesKnown: true,
     abilities: { mayFly: true },
     entity: { position: { x: 0, y: 64, z: 0 } }
   };
