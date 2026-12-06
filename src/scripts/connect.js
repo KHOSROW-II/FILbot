@@ -21,6 +21,7 @@ const { chatMessageToAnsi, toFinglishAnsi, wrapAnsiText } = require('../terminal
 const { monitorEventLoopDelay } = require('node:perf_hooks');
 const { buildMineflayerOptions } = require('../terminal/mineflayer-options');
 const { computeDashboardLayout } = require('../terminal/dashboard-layout');
+const { isCtrlCKey, getPanelViewportOptions } = require('../terminal/dashboard-input');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -268,18 +269,9 @@ const logPanel = blessed.box({
 function createPanelContent(parent) {
   return blessed.box({
     parent,
-    left: 1,
-    top: 1,
-    right: 1,
-    bottom: 1,
-    noOverflow: true,
-    scrollable: true,
-    alwaysScroll: true,
-    scrollbar: { ch: ' ', inverse: true },
-    keys: true,
-    mouse: true,
-    wrap: false,
-    tags: false,
+    // Blessed autoPadding already offsets a child by its parent's border.
+    // Zero margins therefore place this viewport exactly inside the frame.
+    ...getPanelViewportOptions(),
     style: { fg: 'white' }
   });
 }
@@ -430,10 +422,14 @@ function cleanText(value) {
 }
 
 function getPanelRenderLimit(panel) {
-  const height = Math.max(8, Number(panel && panel.height) || 20);
-  // Keep history in memory, but do not synchronously re-wrap hundreds of old
-  // messages on every new packet. This protects the network/keepalive loop.
-  return Math.max(28, Math.min(110, Math.ceil(height * 1.6)));
+  const height = Math.max(1, Number(panel && panel.height) || 20);
+  // Retain a modest working set, then clip to the exact visible row count.
+  return Math.max(12, Math.min(110, Math.ceil(height * 2)));
+}
+
+function getPanelVisibleRows(panel) {
+  return Math.max(1, Math.floor(Number(panel && panel.height) || 1) -
+    Math.max(0, Number(panel && panel.iheight) || 0));
 }
 
 function redrawPanel(panel, target, outerWidth) {
@@ -448,8 +444,8 @@ function redrawPanel(panel, target, outerWidth) {
   } else {
     rendered = wrapPanelLines(recentEntries, panel, outerWidth, 1);
   }
-  panel.setContent(rendered.join('\n'));
-  panel.setScrollPerc(100);
+  const visibleRows = getPanelVisibleRows(panel);
+  panel.setContent(rendered.slice(-visibleRows).join('\n'));
 }
 
 function queuePanelRender(target, panel, outerWidth) {
@@ -563,8 +559,8 @@ function renderStatus() {
     `Visible entities (${visibleEntities.length}):`,
     ...visibleEntities.map(entry => entry.text)
   ];
-  statusContent.setContent(wrapPanelLines(content.map(toFinglish), statusContent, panelWidths.status, 1).join('\n'));
-  statusContent.setScrollPerc(0);
+  const statusRows = wrapPanelLines(content.map(toFinglish), statusContent, panelWidths.status, 1);
+  statusContent.setContent(statusRows.slice(0, getPanelVisibleRows(statusContent)).join('\n'));
   screen.render();
 }
 
@@ -778,7 +774,6 @@ function cleanDashboard() {
   chatContent.setContent('');
   logsContent.setContent('');
   input.clearValue();
-  input.focus();
 
   // Clear the backing screen buffer too, then draw every border and live panel
   // from current geometry. Do not disconnect the bot or erase session files.
@@ -891,6 +886,8 @@ function shutdown() {
   shuttingDown = true;
   ready = false;
   if (statusTimer) clearInterval(statusTimer);
+  if (screen && screen.program) screen.program.removeListener('keypress', handleGlobalCtrlC);
+  process.stdin.removeListener('data', handleRawStdinForCtrlC);
   if (panelRenderTimer) clearTimeout(panelRenderTimer);
   panelRenderTimer = null;
   pendingPanelUpdates.clear();
@@ -948,9 +945,20 @@ input.on('submit', value => {
 });
 
 screen.key(['C-c'], () => shutdown());
+function handleGlobalCtrlC(ch, key) {
+  if (isCtrlCKey(ch, key)) shutdown();
+}
+screen.program.on('keypress', handleGlobalCtrlC);
 input.on('keypress', (ch, key) => {
-  if (key && key.ctrl && key.name === 'c') return shutdown();
+  if (isCtrlCKey(ch, key)) shutdown();
 });
+function handleRawStdinForCtrlC(chunk) {
+  const hasCtrlC = Buffer.isBuffer(chunk)
+    ? chunk.includes(0x03)
+    : String(chunk || '').includes('\u0003');
+  if (hasCtrlC) shutdown();
+}
+process.stdin.on('data', handleRawStdinForCtrlC);
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 // Tab is intercepted by the textbox listener below; a screen-level binding

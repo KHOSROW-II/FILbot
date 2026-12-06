@@ -196,3 +196,6 @@ The chat panel displays server-provided Minecraft color and formatting via Minef
 
 
 Use `clean` (or `.clean`) in the dashboard command input to clear the visible chat/events and reset the display without disconnecting the bot.
+
+
+Dashboard cleanup now avoids duplicate input focus entries. Panel content viewports are static and non-scrollable, and Ctrl+C is handled both through Blessed's key events and raw stdin for reliable shutdown.

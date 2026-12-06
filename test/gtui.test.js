@@ -15,6 +15,7 @@ const { toFinglish, transliterateWord, normalizePersianWord } = require('../src/
 const { chatMessageToAnsi, toFinglishAnsi, wrapAnsiText, sanitizeChatAnsi } = require('../src/terminal/ansi-chat');
 const { buildMineflayerOptions } = require('../src/terminal/mineflayer-options');
 const { computeDashboardLayout } = require('../src/terminal/dashboard-layout');
+const { isCtrlCKey, getPanelViewportOptions } = require('../src/terminal/dashboard-input');
 const { TerminalInputParser } = require('../src/gtui/keyboard-input');
 const { TerminalMovementController } = require('../src/gtui/movement-controller');
 const { computeProjectionAspect, buildPerspectiveFrustum, interpolateFrustumRay } = require('../src/gtui/viewport');
@@ -623,4 +624,22 @@ test('clean command is recognized as a local dashboard action and not a server c
   const cleanCommands = new Set(['clean', '.clean', 'clear', '.clear']);
   for (const command of cleanCommands) assert.equal(cleanCommands.has(command), true);
   assert.equal(cleanCommands.has('/clean'), false);
+});
+
+
+test('Ctrl+C is recognized across Blessed key names and raw terminal input', () => {
+  assert.equal(isCtrlCKey('\x03', {}), true);
+  assert.equal(isCtrlCKey('c', { name: 'c', ctrl: true }), true);
+  assert.equal(isCtrlCKey(undefined, { name: 'C-c' }), true);
+  assert.equal(isCtrlCKey(undefined, { full: 'C-c' }), true);
+  assert.equal(isCtrlCKey('x', { name: 'x', ctrl: false }), false);
+});
+
+test('dashboard input viewports are static and cannot capture typing or create scrollbars', () => {
+  const options = getPanelViewportOptions();
+  assert.equal(options.scrollable, false);
+  assert.equal(options.keys, false);
+  assert.equal(options.mouse, false);
+  assert.equal(options.noOverflow, true);
+  assert.deepEqual([options.left, options.top, options.right, options.bottom], [0, 0, 0, 0]);
 });

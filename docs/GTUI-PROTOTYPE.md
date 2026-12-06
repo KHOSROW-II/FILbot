@@ -94,3 +94,12 @@ Mineflayer's built-in error logger is disabled with `hideErrors: true` and `logE
 ## Dashboard clean command
 
 Type `clean`, `.clean`, `clear` or `.clear` in COMMAND INPUT to clear the visible chat and BOT EVENTS / LOGS panels, reset command history, clear pending panel redraws, clear the terminal backing buffer and redraw all panel borders and live status. It does not disconnect the bot, reset authentication, delete session logs from disk, or erase world/server state.
+
+
+## Clean, focus and panel rendering fix
+
+The `clean` command no longer calls `input.focus()`: the submit handler has already restored input focus, and calling it again pushes the same textbox onto Blessed's focus history a second time. This could leave repeated focus entries and duplicate input reads on later submissions.
+
+Panel content viewports are now plain non-scrollable boxes with no keyboard or mouse capture and no scrollbar. Their zero offsets rely on Blessed's own automatic border padding, so the content viewport starts exactly at the parent frame's inner edge. The command history and visible panels are cleared without creating a second focus entry.
+
+Ctrl+C is handled at the Program keypress level, the focused input listener, raw stdin byte `0x03`, and SIGINT/SIGTERM. The shutdown guard makes multiple detections idempotent.
