@@ -8,6 +8,10 @@ const FOLLOW_SPRINT_STOP_DISTANCE = 4.5;
 const FOLLOW_CORRECTION_REPATH_COOLDOWN_MS = 1000;
 const FOLLOW_CORRECTION_REPATH_MIN_DISTANCE = 0.75;
 const PATHFINDER_TICK_TIMEOUT_MS = 10;
+const FOLLOW_STALL_WINDOW_MS = 1200;
+const FOLLOW_STALL_MIN_DISTANCE_GAIN = 1.5;
+const FOLLOW_STALL_MAX_BOT_DISPLACEMENT = 0.75;
+const FOLLOW_STALL_REPATH_COOLDOWN_MS = 2000;
 
 function createFollowGoal(GoalFollow, entity, range = DEFAULT_FOLLOW_RANGE) {
   if (typeof GoalFollow !== 'function') throw new TypeError('GoalFollow must be a constructor');
@@ -47,11 +51,39 @@ function shouldHoldFollowPosition(distance, currentlyHolding = false) {
     : distance <= FOLLOW_HOLD_DISTANCE;
 }
 
-function shouldAllowFollowSprint(distance, currentlyAllowed = false) {
+function shouldAllowFollowSprint(distance, currentlyAllowed = false, targetSprinting = false) {
+  if (targetSprinting) return true;
   if (!Number.isFinite(distance) || distance < 0) return false;
   return currentlyAllowed
     ? distance > FOLLOW_SPRINT_STOP_DISTANCE
     : distance >= FOLLOW_SPRINT_START_DISTANCE;
+}
+
+function shouldRepathAfterFollowStall(options = {}) {
+  const {
+    followActive = false,
+    flightMode = false,
+    targetVisible = false,
+    proximityPaused = false,
+    elapsedMs,
+    distanceGain,
+    botDisplacement,
+    now,
+    lastRepathAt = 0,
+    windowMs = FOLLOW_STALL_WINDOW_MS,
+    minDistanceGain = FOLLOW_STALL_MIN_DISTANCE_GAIN,
+    maxBotDisplacement = FOLLOW_STALL_MAX_BOT_DISPLACEMENT,
+    cooldownMs = FOLLOW_STALL_REPATH_COOLDOWN_MS
+  } = options;
+
+  if (!followActive || flightMode || !targetVisible || proximityPaused) return false;
+  if (![elapsedMs, distanceGain, botDisplacement, now, lastRepathAt,
+    windowMs, minDistanceGain, maxBotDisplacement, cooldownMs].every(Number.isFinite)) return false;
+  if (elapsedMs < windowMs || distanceGain < minDistanceGain ||
+      botDisplacement > maxBotDisplacement || now < lastRepathAt ||
+      lastRepathAt < 0 || windowMs < 0 || minDistanceGain < 0 ||
+      maxBotDisplacement < 0 || cooldownMs < 0) return false;
+  return now - lastRepathAt >= cooldownMs;
 }
 
 function shouldRepathAfterServerCorrection(options = {}) {
@@ -104,10 +136,15 @@ module.exports = {
   FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
   FOLLOW_CORRECTION_REPATH_MIN_DISTANCE,
   PATHFINDER_TICK_TIMEOUT_MS,
+  FOLLOW_STALL_WINDOW_MS,
+  FOLLOW_STALL_MIN_DISTANCE_GAIN,
+  FOLLOW_STALL_MAX_BOT_DISPLACEMENT,
+  FOLLOW_STALL_REPATH_COOLDOWN_MS,
   createFollowGoal,
   setDynamicFollowGoal,
   shouldHoldFollowPosition,
   shouldAllowFollowSprint,
+  shouldRepathAfterFollowStall,
   shouldRepathAfterServerCorrection,
   configureSafeFollowMovements
 };
