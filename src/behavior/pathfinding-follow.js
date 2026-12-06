@@ -1,45 +1,66 @@
 'use strict';
 
 const DEFAULT_FOLLOW_RANGE = 2.5;
-const DEFAULT_REPLAN_DISTANCE = 1.5;
-const DEFAULT_REPLAN_INTERVAL_MS = 450;
+const DEFAULT_DYNAMIC_REPLAN_DISTANCE = 4.5;
 const PATHFINDER_TICK_TIMEOUT_MS = 10;
 
-function createFollowGoal(GoalNear, position, range = DEFAULT_FOLLOW_RANGE) {
-  if (typeof GoalNear !== 'function') throw new TypeError('GoalNear must be a constructor');
+function getFlooredPosition(position) {
   if (!position || ![position.x, position.y, position.z].every(Number.isFinite)) {
     throw new TypeError('Follow target position must contain finite x/y/z coordinates');
   }
-  if (!Number.isFinite(range) || range < 0) throw new RangeError('Follow range must be a non-negative number');
-
-  return new GoalNear(
-    Math.floor(position.x),
-    Math.floor(position.y),
-    Math.floor(position.z),
-    range
-  );
+  return {
+    x: Math.floor(position.x),
+    y: Math.floor(position.y),
+    z: Math.floor(position.z)
+  };
 }
 
-function shouldRefreshFollowGoal(previousPosition, currentPosition, lastGoalAt, now, options = {}) {
-  if (!previousPosition) return true;
-  if (!currentPosition ||
-      ![previousPosition.x, previousPosition.y, previousPosition.z,
-        currentPosition.x, currentPosition.y, currentPosition.z].every(Number.isFinite)) {
-    return false;
+function createDynamicFollowGoal(
+  GoalFollow,
+  entity,
+  range = DEFAULT_FOLLOW_RANGE,
+  replanDistance = DEFAULT_DYNAMIC_REPLAN_DISTANCE
+) {
+  if (typeof GoalFollow !== 'function') throw new TypeError('GoalFollow must be a constructor');
+  if (!entity || !entity.position) {
+    throw new TypeError('Follow target entity with a position is required');
+  }
+  const position = getFlooredPosition(entity.position);
+  if (!Number.isFinite(range) || range < 0) {
+    throw new RangeError('Follow range must be a non-negative number');
+  }
+  if (!Number.isFinite(replanDistance) || replanDistance < range) {
+    throw new RangeError('Dynamic replan distance must be finite and at least the follow range');
   }
 
-  const minIntervalMs = Number.isFinite(options.minIntervalMs)
-    ? Math.max(0, options.minIntervalMs)
-    : DEFAULT_REPLAN_INTERVAL_MS;
-  if (now - (Number(lastGoalAt) || 0) < minIntervalMs) return false;
+  const goal = new GoalFollow(entity, range);
+  // GoalFollow's default hasChanged() threshold is its stop range. That is too
+  // sensitive for a moving target: it can restart a long A* search every few
+  // blocks. Keep the 2.5-block stop radius, but refresh the route only after
+  // the target has moved a larger, configurable distance from the last anchor.
+  goal.x = position.x;
+  goal.y = position.y;
+  goal.z = position.z;
+  const replanDistanceSq = replanDistance * replanDistance;
+  goal.hasChanged = function hasChanged() {
+    const current = this.entity && this.entity.position;
+    if (!current || ![current.x, current.y, current.z].every(Number.isFinite)) return false;
+    const next = {
+      x: Math.floor(current.x),
+      y: Math.floor(current.y),
+      z: Math.floor(current.z)
+    };
+    const dx = next.x - this.x;
+    const dy = next.y - this.y;
+    const dz = next.z - this.z;
+    if (dx * dx + dy * dy + dz * dz <= replanDistanceSq) return false;
+    this.x = next.x;
+    this.y = next.y;
+    this.z = next.z;
+    return true;
+  };
 
-  const minDistance = Number.isFinite(options.minDistance)
-    ? Math.max(0, options.minDistance)
-    : DEFAULT_REPLAN_DISTANCE;
-  const dx = currentPosition.x - previousPosition.x;
-  const dy = currentPosition.y - previousPosition.y;
-  const dz = currentPosition.z - previousPosition.z;
-  return dx * dx + dy * dy + dz * dz >= minDistance * minDistance;
+  return goal;
 }
 
 function configureSafeFollowMovements(movements, targetSprinting = false) {
@@ -61,10 +82,9 @@ function configureSafeFollowMovements(movements, targetSprinting = false) {
 
 module.exports = {
   DEFAULT_FOLLOW_RANGE,
-  DEFAULT_REPLAN_DISTANCE,
-  DEFAULT_REPLAN_INTERVAL_MS,
+  DEFAULT_DYNAMIC_REPLAN_DISTANCE,
   PATHFINDER_TICK_TIMEOUT_MS,
-  createFollowGoal,
-  shouldRefreshFollowGoal,
+  getFlooredPosition,
+  createDynamicFollowGoal,
   configureSafeFollowMovements
 };

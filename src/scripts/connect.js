@@ -9,7 +9,7 @@ const blessed = require('blessed');
 const {
   pathfinder: pathfinderPlugin,
   Movements: PathfinderMovements,
-  goals: { GoalNear }
+  goals: { GoalFollow }
 } = require('mineflayer-pathfinder');
 const fs = require('fs');
 const path = require('path');
@@ -30,8 +30,7 @@ const {
 } = require('../behavior/creative-flight');
 const {
   configureSafeFollowMovements,
-  createFollowGoal,
-  shouldRefreshFollowGoal,
+  createDynamicFollowGoal,
   PATHFINDER_TICK_TIMEOUT_MS
 } = require('../behavior/pathfinding-follow');
 const SessionLogger = require('../diagnostics/session-logger');
@@ -830,27 +829,18 @@ function updateGroundFollowPath(target, targetSprinting, now) {
     followLastGoalAt = 0;
   }
 
-  const targetPosition = {
-    x: Math.floor(target.position.x),
-    y: Math.floor(target.position.y),
-    z: Math.floor(target.position.z)
-  };
-  const pathCalculationInProgress =
-    followLastPathStatus === 'pending' || followLastPathStatus === 'partial';
-  const goalMoved = !pathCalculationInProgress && shouldRefreshFollowGoal(
-    followLastGoalPosition,
-    targetPosition,
-    followLastGoalAt,
-    now,
-    { minDistance: 2.5, minIntervalMs: 850 }
-  );
-  const retryNoPath = followLastPathStatus === 'noPath' &&
-    now - followLastGoalAt >= 2500;
-
-  if (goalMoved || retryNoPath) {
-    const goal = createFollowGoal(GoalNear, target.position, 2.5);
-    bot.pathfinder.setGoal(goal);
-    followLastGoalPosition = targetPosition;
+  // Bind the pathfinder goal to the live entity, not a one-time XYZ snapshot.
+  // GoalFollow updates its internal target anchor when the entity moves far
+  // enough, and setGoal(..., true) keeps following after entering stop range.
+  const currentGoal = bot.pathfinder.goal;
+  if (!currentGoal || currentGoal.entity !== target) {
+    const goal = createDynamicFollowGoal(GoalFollow, target, 2.5, 4.5);
+    bot.pathfinder.setGoal(goal, true);
+    followLastGoalPosition = {
+      x: Math.floor(target.position.x),
+      y: Math.floor(target.position.y),
+      z: Math.floor(target.position.z)
+    };
     followLastGoalAt = now;
     followLastPathStatus = 'pending';
     if (sessionLogger) {
@@ -861,12 +851,19 @@ function updateGroundFollowPath(target, targetSprinting, now) {
         detail: {
           target: followUsername,
           goal: { x: goal.x, y: goal.y, z: goal.z, rangeSq: goal.rangeSq },
-          targetPosition,
+          targetPosition: followLastGoalPosition,
           targetSprinting,
-          pathStatusAtGoalUpdate: followLastPathStatus
+          dynamic: true,
+          replanDistance: 4.5
         }
       });
     }
+  } else if (followLastPathStatus === 'noPath' && now - followLastGoalAt >= 2500) {
+    // Retry an unreachable route without replacing the live entity goal with
+    // a stale static position.
+    bot.pathfinder.setGoal(currentGoal, true);
+    followLastGoalAt = now;
+    followLastPathStatus = 'pending';
   }
 
   movement = `following ${followUsername} [route${targetSprinting ? '+sprint' : ''}]`;

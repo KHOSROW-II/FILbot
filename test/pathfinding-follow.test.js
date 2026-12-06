@@ -5,47 +5,67 @@ const assert = require('node:assert/strict');
 const {
   pathfinder: pathfinderPlugin,
   Movements: PathfinderMovements,
-  goals: { GoalNear }
+  goals: { GoalFollow }
 } = require('mineflayer-pathfinder');
 const {
-  createFollowGoal,
-  shouldRefreshFollowGoal,
+  createDynamicFollowGoal,
   configureSafeFollowMovements,
+  DEFAULT_DYNAMIC_REPLAN_DISTANCE,
   PATHFINDER_TICK_TIMEOUT_MS
 } = require('../src/behavior/pathfinding-follow');
 const { buildMineflayerOptions } = require('../src/terminal/mineflayer-options');
 
-test('installed Mineflayer pathfinder exposes the APIs used by FILbot', () => {
+test('installed Mineflayer pathfinder exposes dynamic entity-follow APIs', () => {
   assert.equal(typeof pathfinderPlugin, 'function');
   assert.equal(typeof PathfinderMovements, 'function');
-  assert.equal(typeof GoalNear, 'function');
+  assert.equal(typeof GoalFollow, 'function');
 
-  const goal = createFollowGoal(GoalNear, { x: 3.8, y: 64.2, z: -7.1 }, 2.5);
+  const entity = { position: { x: 3.8, y: 64.2, z: -7.1 } };
+  const goal = createDynamicFollowGoal(GoalFollow, entity, 2.5);
+  assert.equal(goal.entity, entity);
   assert.equal(goal.x, 3);
   assert.equal(goal.y, 64);
   assert.equal(goal.z, -8);
   assert.equal(goal.rangeSq, 6.25);
+  assert.equal(DEFAULT_DYNAMIC_REPLAN_DISTANCE, 4.5);
 });
 
-test('follow goals use floored target block coordinates and preserve the stop radius', () => {
-  class FakeGoalNear {
-    constructor(x, y, z, range) { Object.assign(this, { x, y, z, range }); }
+test('dynamic follow tracks the entity without restarting A* for every small step', () => {
+  class FakeGoalFollow {
+    constructor(entity, range) {
+      this.entity = entity;
+      this.x = Math.floor(entity.position.x);
+      this.y = Math.floor(entity.position.y);
+      this.z = Math.floor(entity.position.z);
+      this.rangeSq = range * range;
+    }
   }
 
-  const goal = createFollowGoal(FakeGoalNear, { x: -2.2, y: 64.9, z: 5.01 }, 2.5);
-  assert.deepEqual(
-    { x: goal.x, y: goal.y, z: goal.z, range: goal.range },
-    { x: -3, y: 64, z: 5, range: 2.5 }
-  );
+  const entity = { position: { x: 10.2, y: 64, z: 10.2 } };
+  const goal = createDynamicFollowGoal(FakeGoalFollow, entity, 2.5, 4.5);
+
+  entity.position = { x: 13.2, y: 64, z: 10.2 };
+  assert.equal(goal.hasChanged(), false);
+  assert.deepEqual({ x: goal.x, y: goal.y, z: goal.z }, { x: 10, y: 64, z: 10 });
+
+  entity.position = { x: 15.1, y: 64, z: 10.2 };
+  assert.equal(goal.hasChanged(), true);
+  assert.deepEqual({ x: goal.x, y: goal.y, z: goal.z }, { x: 15, y: 64, z: 10 });
+
+  entity.position = { x: 16.4, y: 64, z: 10.2 };
+  assert.equal(goal.hasChanged(), false);
+  entity.position = { x: 16.4, y: 64, z: 15.2 };
+  assert.equal(goal.hasChanged(), true);
+  assert.deepEqual({ x: goal.x, y: goal.y, z: goal.z }, { x: 16, y: 64, z: 15 });
 });
 
-test('follow goal refresh waits for target movement and the minimum interval', () => {
-  const previous = { x: 10, y: 64, z: 10 };
-  assert.equal(shouldRefreshFollowGoal(null, previous, 0, 1000), true);
-  assert.equal(shouldRefreshFollowGoal(previous, { x: 11, y: 64, z: 10 }, 1000, 1200), false);
-  assert.equal(shouldRefreshFollowGoal(previous, { x: 11, y: 64, z: 10 }, 1000, 1500), false);
-  assert.equal(shouldRefreshFollowGoal(previous, { x: 12, y: 64, z: 10 }, 1000, 1500), true);
-  assert.equal(shouldRefreshFollowGoal(previous, { x: 10, y: 66, z: 10 }, 1000, 1500), true);
+test('dynamic follow goal rejects invalid entities, coordinates, and ranges', () => {
+  class FakeGoalFollow {}
+  assert.throws(() => createDynamicFollowGoal(FakeGoalFollow, null), /entity/);
+  assert.throws(() => createDynamicFollowGoal(FakeGoalFollow, { position: { x: 0, y: 0, z: Infinity } }), /finite/);
+  assert.throws(() => createDynamicFollowGoal(null, { position: { x: 0, y: 0, z: 0 } }), /constructor/);
+  assert.throws(() => createDynamicFollowGoal(FakeGoalFollow, { position: { x: 0, y: 0, z: 0 } }, -1), /range/);
+  assert.throws(() => createDynamicFollowGoal(FakeGoalFollow, { position: { x: 0, y: 0, z: 0 } }, 2.5, 2), /replan distance/);
 });
 
 test('safe movement configuration uses ordinary jumps but disables parkour, mining and building', () => {
@@ -85,10 +105,6 @@ test('movement timing prevents multi-tick catch-up bursts and bounds A* work', (
   assert.equal(PATHFINDER_TICK_TIMEOUT_MS, 10);
 });
 
-test('path helper rejects malformed coordinates and movement objects', () => {
-  class FakeGoalNear {}
-  assert.throws(() => createFollowGoal(FakeGoalNear, null), /finite/);
-  assert.throws(() => createFollowGoal(FakeGoalNear, { x: 0, y: 0, z: Infinity }), /finite/);
-  assert.throws(() => createFollowGoal(null, { x: 0, y: 0, z: 0 }), /constructor/);
+test('movement configuration rejects malformed input', () => {
   assert.throws(() => configureSafeFollowMovements(null), /Movements/);
 });
