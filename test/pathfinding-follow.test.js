@@ -1,0 +1,59 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  createFollowGoal,
+  shouldRefreshFollowGoal,
+  configureSafeFollowMovements
+} = require('../src/behavior/pathfinding-follow');
+
+test('follow goals use floored target block coordinates and preserve the stop radius', () => {
+  class FakeGoalNear {
+    constructor(x, y, z, range) { Object.assign(this, { x, y, z, range }); }
+  }
+
+  const goal = createFollowGoal(FakeGoalNear, { x: -2.2, y: 64.9, z: 5.01 }, 2.5);
+  assert.deepEqual(goal, { x: -3, y: 64, z: 5, range: 2.5 });
+});
+
+test('follow goal refresh waits for target movement and the minimum interval', () => {
+  const previous = { x: 10, y: 64, z: 10 };
+  assert.equal(shouldRefreshFollowGoal(null, previous, 0, 1000), true);
+  assert.equal(shouldRefreshFollowGoal(previous, { x: 11, y: 64, z: 10 }, 1000, 1200), false);
+  assert.equal(shouldRefreshFollowGoal(previous, { x: 11, y: 64, z: 10 }, 1000, 1500), false);
+  assert.equal(shouldRefreshFollowGoal(previous, { x: 12, y: 64, z: 10 }, 1000, 1500), true);
+  assert.equal(shouldRefreshFollowGoal(previous, { x: 10, y: 66, z: 10 }, 1000, 1500), true);
+});
+
+test('safe movement configuration permits route jumps but never mines or builds', () => {
+  const movements = {
+    canDig: true,
+    canOpenDoors: true,
+    allow1by1towers: true,
+    allowParkour: false,
+    allowFreeMotion: true,
+    allowSprinting: false,
+    scafoldingBlocks: [1, 2]
+  };
+
+  assert.equal(configureSafeFollowMovements(movements, true), movements);
+  assert.equal(movements.canDig, false);
+  assert.equal(movements.canOpenDoors, false);
+  assert.equal(movements.allow1by1towers, false);
+  assert.equal(movements.allowParkour, true);
+  assert.equal(movements.allowFreeMotion, false);
+  assert.equal(movements.allowSprinting, true);
+  assert.deepEqual(movements.scafoldingBlocks, []);
+
+  configureSafeFollowMovements(movements, false);
+  assert.equal(movements.allowSprinting, false);
+});
+
+test('path helper rejects malformed coordinates and movement objects', () => {
+  class FakeGoalNear {}
+  assert.throws(() => createFollowGoal(FakeGoalNear, null), /finite/);
+  assert.throws(() => createFollowGoal(FakeGoalNear, { x: 0, y: 0, z: Infinity }), /finite/);
+  assert.throws(() => createFollowGoal(null, { x: 0, y: 0, z: 0 }), /constructor/);
+  assert.throws(() => configureSafeFollowMovements(null), /Movements/);
+});

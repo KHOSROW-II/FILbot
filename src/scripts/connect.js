@@ -6,6 +6,11 @@
 
 const mineflayer = require('mineflayer');
 const blessed = require('blessed');
+const {
+  pathfinder: pathfinderPlugin,
+  Movements: PathfinderMovements,
+  goals: { GoalNear }
+} = require('mineflayer-pathfinder');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -19,6 +24,11 @@ const {
   getFollowStep,
   canOccupyFollowStep
 } = require('../behavior/follow-movement');
+const {
+  configureSafeFollowMovements,
+  createFollowGoal,
+  shouldRefreshFollowGoal
+} = require('../behavior/pathfinding-follow');
 const SessionLogger = require('../diagnostics/session-logger');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine } = require('../terminal/text-layout');
@@ -68,6 +78,12 @@ let forceAuthTriggered = false;
 let movement = null;
 let followTimer = null;
 let followUsername = null;
+let followMovements = null;
+let followLastGoalPosition = null;
+let followLastGoalAt = 0;
+let followLastSprintState = null;
+let followLastPathStatus = null;
+let followLastNoPathLogAt = 0;
 let followFlightActive = false;
 let followFlightWarningShown = false;
 let followAirborneSince = 0;
@@ -599,12 +615,27 @@ function startFollowFlight() {
   }
 }
 
+function stopGroundFollowPath() {
+  try {
+    if (bot && bot.pathfinder && bot.pathfinder.goal) {
+      bot.pathfinder.setGoal(null);
+    }
+  } catch (error) {
+    log('WARN', 'Could not stop the ground pathfinder: ' + error.message);
+  }
+  followLastGoalPosition = null;
+  followLastGoalAt = 0;
+  followLastSprintState = null;
+  followLastPathStatus = null;
+}
+
 function stopMovement() {
   if (followTimer) clearInterval(followTimer);
   followTimer = null;
   followUsername = null;
   followAirborneSince = 0;
   followLookAtAt = 0;
+  stopGroundFollowPath();
   stopFollowFlight();
   if (!bot) {
     movement = null;
@@ -641,6 +672,49 @@ function setMovement(control) {
   renderStatus();
 }
 
+function updateGroundFollowPath(target, targetSprinting, now) {
+  if (!bot || !bot.pathfinder || !followMovements) {
+    if (!followFlightWarningShown) {
+      log('ERROR', 'Ground pathfinding is unavailable; check mineflayer-pathfinder installation.');
+      followFlightWarningShown = true;
+    }
+    return;
+  }
+
+  if (followLastSprintState !== targetSprinting) {
+    configureSafeFollowMovements(followMovements, targetSprinting);
+    bot.pathfinder.setMovements(followMovements);
+    followLastSprintState = targetSprinting;
+    followLastGoalPosition = null;
+    followLastGoalAt = 0;
+  }
+
+  const targetPosition = {
+    x: Math.floor(target.position.x),
+    y: Math.floor(target.position.y),
+    z: Math.floor(target.position.z)
+  };
+  const goalMoved = shouldRefreshFollowGoal(
+    followLastGoalPosition,
+    targetPosition,
+    followLastGoalAt,
+    now,
+    { minDistance: 1.5, minIntervalMs: 450 }
+  );
+  const retryNoPath = followLastPathStatus === 'noPath' &&
+    now - followLastGoalAt >= 2500;
+
+  if (goalMoved || retryNoPath) {
+    const goal = createFollowGoal(GoalNear, target.position, 2.5);
+    bot.pathfinder.setGoal(goal);
+    followLastGoalPosition = targetPosition;
+    followLastGoalAt = now;
+    followLastPathStatus = 'pending';
+  }
+
+  movement = `following ${followUsername} [route${targetSprinting ? '+sprint' : ''}]`;
+}
+
 function followPlayer(playerName) {
   if (!ready || !bot) return log('WARN', 'Bot is not connected yet.');
   if (!playerName) return log('WARN', 'Usage: .follow <player>');
@@ -648,6 +722,7 @@ function followPlayer(playerName) {
   if (!player) return log('WARN', `Player ${playerName} is not currently known to the bot.`);
   if (!player.entity) return log('WARN', `Player ${playerName} is online but has not spawned nearby.`);
   if (!bot.entity) return log('WARN', 'Bot has not spawned into the world yet.');
+  if (!bot.pathfinder || !followMovements) return log('ERROR', 'Pathfinding is not initialized; wait for the bot to finish spawning.');
 
   stopMovement();
   followUsername = playerName;
@@ -655,7 +730,7 @@ function followPlayer(playerName) {
   followAirborneSince = 0;
   followLookAtAt = 0;
   movement = `following ${playerName}`;
-  log('INFO', `Following ${playerName}. Ground sprint and permitted Creative flight are mirrored automatically; use stop or .unfollow to stop.`);
+  log('INFO', `Following ${playerName} with A* route planning. The bot will navigate around obstacles, use safe jumps, and mirror sprint/Creative flight when allowed. Use stop or .unfollow to stop.`);
 
   followTimer = setInterval(() => {
     if (!ready || !bot || !followUsername) {
@@ -680,11 +755,16 @@ function followPlayer(playerName) {
       followAirborneSince = 0;
     }
 
-    // Remote player entities do not expose a definitive creative-flight flag.
-    // Requiring a short airborne window avoids treating one transient position
-    // update as flight; the target must also be in Creative mode.
+    // Remote player entities do not expose a definitive Creative-flight flag.
+    // Require a sustained airborne state before switching from A* ground
+    // navigation to the existing bounded 3D Creative-flight follower.
     const targetFlying = targetAirborne && now - followAirborneSince >= 250;
     if (targetFlying) {
+      if (bot.pathfinder.goal) bot.pathfinder.setGoal(null);
+      followLastGoalPosition = null;
+      followLastGoalAt = 0;
+      followLastPathStatus = null;
+
       const flightReady = startFollowFlight();
       if (flightReady) {
         for (const control of ['forward', 'back', 'left', 'right', 'jump', 'sneak']) {
@@ -694,9 +774,6 @@ function followPlayer(playerName) {
         const chasing = distance > 2.5;
         try { bot.setControlState('sprint', chasing && targetSprinting); } catch (_) {}
 
-        // Match the target's height and direction in short, cancellable steps.
-        // The native Mineflayer creative API disables gravity; we keep each
-        // position update bounded and reject steps that intersect solid blocks.
         const step = getFollowStep(
           bot.entity.position,
           target.position,
@@ -724,31 +801,19 @@ function followPlayer(playerName) {
         const reason = canBotUseCreativeFlight(bot)
           ? 'Mineflayer Creative flight API is unavailable'
           : 'the bot is not in Creative mode and has no mayFly permission';
-        log('WARN', `Cannot mirror ${followUsername}'s Creative flight: ${reason}. Continuing ground follow.`);
+        log('WARN', `Cannot mirror ${followUsername}'s Creative flight: ${reason}. Continuing with ground route planning.`);
         followFlightWarningShown = true;
       }
     }
 
     if (stopFollowFlight()) {
-      log('INFO', 'Follow target landed; returning to ground movement.');
+      followLastGoalPosition = null;
+      followLastGoalAt = 0;
+      followLastPathStatus = null;
+      log('INFO', 'Follow target landed; returning to ground pathfinding.');
     }
 
-    const distance = bot.entity.position.distanceTo(target.position);
-    const chasing = distance > 2.5;
-    try {
-      bot.setControlState('forward', chasing);
-      bot.setControlState('sprint', chasing && targetSprinting);
-      bot.setControlState('jump', false);
-      bot.setControlState('sneak', false);
-    } catch (_) {}
-    movement = `following ${followUsername}${chasing && targetSprinting ? ' [sprint]' : ''}`;
-
-    if (chasing && now - followLookAtAt >= 250) {
-      followLookAtAt = now;
-      try {
-        Promise.resolve(bot.lookAt(target.position.offset(0, 1, 0), true)).catch(() => {});
-      } catch (_) {}
-    }
+    updateGroundFollowPath(target, targetSprinting, now);
   }, 100);
   renderStatus();
 }
@@ -857,7 +922,7 @@ function showHelp() {
     '  stop                  Stop all movement',
     '  .players              Print players and positions (or not in view)',
     '  .entities             Print nearby mobs, players and other entities',
-    '  .follow <player>      Follow a visible player; mirror sprint and permitted Creative flight',
+    '  .follow <player>      Follow using A* routes; avoid obstacles, jump, sprint and use permitted Creative flight',
     '  .unfollow / stop      Stop following and release movement',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
@@ -869,6 +934,32 @@ function showHelp() {
     '  .exit                 Disconnect and close dashboard',
     '  Plain text            Also sends a chat message'
   ].forEach(line => log('HELP', line));
+}
+
+function initializePathfinding() {
+  if (!bot || !bot.pathfinder || typeof PathfinderMovements !== 'function') {
+    log('ERROR', 'mineflayer-pathfinder did not initialize correctly.');
+    followMovements = null;
+    return false;
+  }
+
+  try {
+    followMovements = new PathfinderMovements(bot);
+    configureSafeFollowMovements(followMovements, false);
+    bot.pathfinder.setMovements(followMovements);
+    bot.pathfinder.thinkTimeout = 5000;
+    bot.pathfinder.tickTimeout = 40;
+    followLastGoalPosition = null;
+    followLastGoalAt = 0;
+    followLastSprintState = null;
+    followLastPathStatus = null;
+    log('INFO', 'A* pathfinding ready: block breaking/building disabled; safe jumping and parkour enabled.');
+    return true;
+  } catch (error) {
+    followMovements = null;
+    log('ERROR', 'Could not initialize pathfinding: ' + error.message);
+    return false;
+  }
 }
 
 function showBehaviorReport(traceLimit = 12) {
@@ -1026,6 +1117,7 @@ function shutdown() {
   followTimer = null;
   followUsername = null;
   followAirborneSince = 0;
+  stopGroundFollowPath();
   stopFollowFlight();
   stopGtuiBridge('FILbot dashboard is shutting down');
 
@@ -1157,6 +1249,15 @@ function connect() {
       username,
       version
     }));
+    bot.loadPlugin(pathfinderPlugin);
+    bot.on('path_update', result => {
+      if (!followUsername || !result) return;
+      followLastPathStatus = result.status || 'unknown';
+      if (result.status === 'noPath' && Date.now() - followLastNoPathLogAt >= 8000) {
+        followLastNoPathLogAt = Date.now();
+        log('WARN', `No safe route to ${followUsername} was found in the loaded world. The route will be retried as the target moves.`);
+      }
+    });
   } catch (error) {
     log('FATAL', error.stack || error.message);
     return;
@@ -1189,6 +1290,7 @@ function connect() {
 
   bot.on('spawn', () => {
     ready = true;
+    initializePathfinding();
     authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'spawn', dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
     observePlayerPopulation(true);
     persistAuthState();
