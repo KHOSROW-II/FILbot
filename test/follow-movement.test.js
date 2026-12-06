@@ -53,16 +53,21 @@ test('bot flight requires Creative mode or the explicit mayFly ability', () => {
 
 test('3D follow steps stop at the follow distance and respect the speed cap', () => {
   const current = { x: 0, y: 64, z: 0 };
-  const target = { x: 10, y: 70, z: 0 };
+  const distantTarget = { x: 10, y: 70, z: 0 };
 
-  const step = getFollowStep(current, target, 0.5, 2.5);
+  const step = getFollowStep(current, distantTarget, 0.5, 2.5);
   assert.ok(step);
   const moved = Math.hypot(step.x - current.x, step.y - current.y, step.z - current.z);
   assert.ok(moved <= 0.5 + 1e-9);
-  assert.ok(Math.abs(Math.hypot(target.x - step.x, target.y - step.y, target.z - step.z) - 2.5) < 1e-9);
+  assert.ok(Math.hypot(distantTarget.x - step.x, distantTarget.y - step.y, distantTarget.z - step.z) > 2.5);
+
+  const nearbyTarget = { x: 2.8, y: 64, z: 0 };
+  const finalStep = getFollowStep(current, nearbyTarget, 0.5, 2.5);
+  assert.ok(finalStep);
+  assert.ok(Math.abs(Math.hypot(nearbyTarget.x - finalStep.x, nearbyTarget.y - finalStep.y, nearbyTarget.z - finalStep.z) - 2.5) < 1e-9);
 
   assert.equal(getFollowStep(current, { x: 2, y: 64, z: 0 }, 0.5, 2.5), null);
-  assert.equal(getFollowStep(current, target, 0, 2.5), null);
+  assert.equal(getFollowStep(current, distantTarget, 0, 2.5), null);
 });
 
 test('flight follow steps refuse unloaded and solid collision cells', () => {
