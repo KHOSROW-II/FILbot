@@ -5,7 +5,7 @@ const { performance } = require('node:perf_hooks');
 const { VoxelWorld } = require('./voxel-world');
 const { BrailleRenderer } = require('./renderer');
 const { getSocketPath } = require('./bot-bridge');
-const { mapMovementKey } = require('./input-map');
+const { mapMovementKey, cameraYawDelta } = require('./input-map');
 const { TerminalInputParser } = require('./keyboard-input');
 const { TerminalMovementController } = require('./movement-controller');
 
@@ -130,8 +130,7 @@ function handleKeyEvent(event) {
     if (event.event === 'release') return;
     const yawStep = 0.075;
     const pitchStep = 0.06;
-    if (name === 'left') camera.yaw -= yawStep;
-    else if (name === 'right') camera.yaw += yawStep;
+    camera.yaw += cameraYawDelta(name, yawStep);
     else if (name === 'up') camera.pitch = Math.min(1.25, camera.pitch + pitchStep);
     else if (name === 'down') camera.pitch = Math.max(-1.25, camera.pitch - pitchStep);
     send({ type: 'look', yaw: camera.yaw, pitch: camera.pitch });

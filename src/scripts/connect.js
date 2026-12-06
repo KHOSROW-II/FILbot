@@ -186,7 +186,7 @@ function observeAuthLifecycle(type, reason = '') {
 const chatLines = [];
 const logLines = [];
 const MAX_LINES = 500;
-const panelWidths = { chat: 36, logs: 36 };
+const panelWidths = { chat: 36, status: 36, logs: 36 };
 const pendingPanelUpdates = new Map();
 let panelRenderTimer = null;
 
@@ -227,6 +227,7 @@ const statusPanel = blessed.box({
   height: 1,
   label: ' BOT / SERVER STATUS ',
   border: { type: 'line' },
+  wrap: false,
   scrollable: true,
   alwaysScroll: true,
   keys: true,
@@ -252,7 +253,7 @@ const logPanel = blessed.box({
   alwaysScroll: true,
   keys: true,
   mouse: true,
-  wrap: true,
+  wrap: false,
   tags: false,
   style: {
     border: { fg: 'yellow' },
@@ -370,6 +371,7 @@ function layoutPanels() {
   const rightLeft = leftWidth + 1; // reserve one full cell for the divider
   const rightWidth = Math.max(10, width - rightLeft);
   panelWidths.chat = Math.max(8, leftWidth - 4);
+  panelWidths.status = Math.max(8, rightWidth - 4);
   panelWidths.logs = Math.max(8, rightWidth - 4);
   const statusHeight = Math.max(4, Math.min(workHeight - 4, Math.floor(workHeight * 0.55)));
   const logTop = statusHeight + 1; // keep a blank row between the two right panels
@@ -497,7 +499,7 @@ function renderStatus() {
     `Visible entities (${visibleEntities.length}):`,
     ...visibleEntities.map(entry => entry.text)
   ];
-  statusPanel.setContent(content.join('\n'));
+  statusPanel.setContent(content.flatMap(line => wrapTerminalLine(line, panelWidths.status)).join('\n'));
   statusPanel.setScrollPerc(0);
   screen.render();
 }

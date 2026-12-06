@@ -15,6 +15,7 @@ GTUI attaches to the already-running FILbot Mineflayer session over a local Unix
   terminal sizes use a reduced internal ray grid expanded to the full viewport.
 - Live camera position/yaw/pitch taken from the Mineflayer bot entity. Movement is sent to Mineflayer controls; server movement and physics determine the resulting position.
 - On terminals with Kitty keyboard support, W/A/S/D are true held keys with independent press/release events, so simultaneous movement works. On legacy terminals, each W/A/S/D press produces a short single-direction pulse; diagonals are intentionally disabled there. X releases all controls immediately.
+- Log and status widgets disable Blessed's automatic wrapping; each panel is wrapped manually against its own measured inner width, including wide Unicode characters.
 - Keyboard-only camera control with the arrow keys, plus a viewport that fills the terminal dimensions. No mouse tracking or mouse capture is enabled.
 - Adaptive internal sampling on large terminals to preserve the full-screen layout without unbounded ray-count growth.
 
@@ -61,7 +62,9 @@ The bridge is local-only and mode-restricted to the current user. It exposes onl
 
 Each terminal cell uses two vertical camera-ray samples. The upper sample is
 written as the foreground color and the lower sample as the background color
-of the `▀` glyph. The renderer builds its view frustum from the four screen corners and interpolates a ray for each terminal pixel. It queries character-cell pixel dimensions via CSI 16 t to correct aspect ratio, with a 1:2 cell fallback when that query is unsupported. If a terminal does not answer, set `GTUI_CELL_ASPECT` to cell width divided by cell height (for example `GTUI_CELL_ASPECT=0.625 ./GTUI.sh`). It retains an 8192-sample ray budget for CPU frame-time control; terminal rendering is CPU-bound, not GPU accelerated.
+of the `▀` glyph. Standard terminal cells share one font size across the whole terminal; Blessed cannot change the font size for only one box. GTUI therefore uses compact labels and strict per-panel wrapping rather than fake smaller glyphs.
+
+The renderer builds its view frustum from the four screen corners and interpolates a ray for each terminal pixel. It queries character-cell pixel dimensions via CSI 16 t to correct aspect ratio, with a 1:2 cell fallback when that query is unsupported. If a terminal does not answer, set `GTUI_CELL_ASPECT` to cell width divided by cell height (for example `GTUI_CELL_ASPECT=0.625 ./GTUI.sh`). It retains an 8192-sample ray budget for CPU frame-time control; terminal rendering is CPU-bound, not GPU accelerated.
 
 The 3D view is produced before any terminal glyph is chosen. Perspective
 projection and voxel ray traversal determine which 3D block is visible at each

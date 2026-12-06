@@ -21,4 +21,11 @@ function mapMovementKey(name) {
   return MOVEMENT_KEYS[String(name || '').toLowerCase()] || null;
 }
 
-module.exports = { MOVEMENT_KEYS, normalizeKeyName, mapMovementKey };
+// Terminal arrows are opposite to the current Mineflayer-facing camera convention.
+function cameraYawDelta(name, step = 0.075) {
+  if (name === 'left') return Math.abs(step);
+  if (name === 'right') return -Math.abs(step);
+  return 0;
+}
+
+module.exports = { MOVEMENT_KEYS, normalizeKeyName, mapMovementKey, cameraYawDelta };

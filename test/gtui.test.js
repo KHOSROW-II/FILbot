@@ -8,7 +8,7 @@ const { generateTestScene } = require('../src/gtui/test-scene');
 const { SgrMouseLook } = require('../src/gtui/mouse-look');
 const { KeyboardControls } = require('../src/gtui/keyboard-controls');
 const { BotBridge, minecraftMaterial, wrapAngle, mineflayerYawToViewYaw, viewYawToMineflayerYaw, snapshotEntities } = require('../src/gtui/bot-bridge');
-const { normalizeKeyName, mapMovementKey } = require('../src/gtui/input-map');
+const { normalizeKeyName, mapMovementKey, cameraYawDelta } = require('../src/gtui/input-map');
 const { terminalWidth, wrapTerminalLine } = require('../src/terminal/text-layout');
 const { TerminalInputParser } = require('../src/gtui/keyboard-input');
 const { TerminalMovementController } = require('../src/gtui/movement-controller');
@@ -426,4 +426,19 @@ test('movement controller stop releases all controls through the bridge stop com
   controller.stop();
   assert.deepEqual(commands.at(-1), { type: 'stop' });
   assert.equal(controller.heldControls.size, 0);
+});
+
+
+test('camera left and right arrow yaw directions are intuitive and opposite', () => {
+  assert.ok(cameraYawDelta('left') > 0);
+  assert.ok(cameraYawDelta('right') < 0);
+  assert.equal(cameraYawDelta('left'), -cameraYawDelta('right'));
+  assert.equal(cameraYawDelta('up'), 0);
+});
+
+test('manual dashboard panel wrapping never emits a line wider than its cell budget', () => {
+  const longLog = '[10:55:38] [INFO] If the network edge blocks this source IP, a client-side plugins are pending.';
+  const lines = wrapTerminalLine(longLog, 48);
+  assert.ok(lines.length > 1);
+  assert.ok(lines.every(line => terminalWidth(line) <= 48));
 });
