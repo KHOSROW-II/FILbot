@@ -36,6 +36,7 @@ const {
 } = require('../behavior/pathfinding-follow');
 const SessionLogger = require('../diagnostics/session-logger');
 const { installFollowLookSmoothing } = require('../behavior/smooth-look');
+const { createReconnectController } = require('../behavior/reconnect-controller');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine, terminalWidth } = require('../terminal/text-layout');
 const { getPanelContentWidth, getPanelVisibleRows, wrapPanelLines } = require('../terminal/panel-layout');
@@ -103,6 +104,7 @@ let movementTickEndCleanup = null;
 let followLookSmoothingCleanup = null;
 let sessionLogger = null;
 let gtuiBridge = null;
+let reconnectController = null;
 let networkDiagnosticsTimer = null;
 let networkDiagnosticsClient = null;
 let networkPacketListener = null;
@@ -1009,6 +1011,7 @@ function showHelp() {
     '  .entities             Print nearby mobs, players and other entities',
     '  .follow <player>      Follow using A* routes; avoid obstacles, jump, sprint and use server-approved Creative double-jump flight',
     '  .unfollow / stop      Stop following and release movement',
+    '  reconnect / .reconnect Reconnect to the configured Minecraft server',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
     '  .behavior [trace [n]] Inspect protocol phases, packet flow and Mineflayer physics',
@@ -1105,6 +1108,12 @@ async function executeCommand(raw) {
 
   if (command === '.help' || command === 'help') return showHelp();
   if (command === '.exit' || command === 'exit' || command === 'quit') return shutdown();
+  if (command.toLowerCase() === 'reconnect' || command.toLowerCase() === '.reconnect') {
+    if (!reconnectController || !reconnectController.request()) {
+      log('WARN', 'A reconnect request is already in progress or could not be started.');
+    }
+    return;
+  }
 
   if (command === 'chat') {
     if (!rest) return log('WARN', 'Usage: chat <message>');
@@ -1189,6 +1198,7 @@ function stopGtuiBridge(reason) {
 function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (reconnectController) reconnectController.cancel();
   ready = false;
   if (statusTimer) clearInterval(statusTimer);
   if (screen && screen.program) screen.program.removeListener('keypress', handleGlobalCtrlC);
@@ -1309,6 +1319,66 @@ function networkTimeoutDiagnostics() {
   const p99 = eventLoopDelay.percentile(99) / 1e6;
   const maximum = eventLoopDelay.max / 1e6;
   return `Keepalive diagnosis: last inbound packet ${age(lastInboundPacketAt)}; last keep_alive ${age(lastKeepAlivePacketAt)}; event-loop p99 ${p99.toFixed(0)}ms / max ${maximum.toFixed(0)}ms. High delay points to local CPU/render blocking; low delay with stale packets points to the server or network path.`;
+}
+
+
+function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
+  ready = false;
+
+  if (statusTimer) clearInterval(statusTimer);
+  statusTimer = null;
+  if (networkDiagnosticsTimer) clearInterval(networkDiagnosticsTimer);
+  networkDiagnosticsTimer = null;
+  if (networkDiagnosticsClient && networkPacketListener) {
+    try { networkDiagnosticsClient.removeListener('packet', networkPacketListener); } catch (_) {}
+  }
+  networkDiagnosticsClient = null;
+  networkPacketListener = null;
+  try { eventLoopDelay.disable(); } catch (_) {}
+
+  if (forceAuthTimer) clearTimeout(forceAuthTimer);
+  forceAuthTimer = null;
+  if (followTimer) clearInterval(followTimer);
+  followTimer = null;
+  if (movementTickEndCleanup) movementTickEndCleanup();
+  movementTickEndCleanup = null;
+  if (followLookSmoothingCleanup) followLookSmoothingCleanup();
+  followLookSmoothingCleanup = null;
+
+  stopGtuiBridge('Minecraft connection is being restarted');
+  if (behaviorMonitor) {
+    try { behaviorMonitor.destroy(); } catch (_) {}
+  }
+  behaviorMonitor = null;
+  if (sessionLogger) {
+    try { sessionLogger.close(reason); } catch (error) {
+      log('WARN', 'Could not close the previous session log cleanly: ' + error.message);
+    }
+  }
+  sessionLogger = null;
+
+  followUsername = null;
+  followMovements = null;
+  followLastGoalPosition = null;
+  followLastGoalAt = 0;
+  followLastSprintState = null;
+  followLastPathStatus = null;
+  followLastNoPathLogAt = 0;
+  followFlightMode = false;
+  followFlightPending = null;
+  followFlightRequestedAt = 0;
+  followFlightRetryAt = 0;
+  followFlightWarningShown = false;
+  followAirborneSince = 0;
+  followLookAtAt = 0;
+  movement = null;
+
+  lastInboundPacketAt = 0;
+  lastKeepAlivePacketAt = 0;
+  lastEventLoopWarningAt = 0;
+  forceAuthTriggered = false;
+  authSession = authEngine.createSession();
+  bot = null;
 }
 
 function connect() {
@@ -1458,6 +1528,18 @@ function connect() {
   statusTimer = setInterval(renderStatus, 1000);
   renderStatus();
 }
+
+reconnectController = createReconnectController({
+  getBot: () => bot,
+  cleanup: cleanupConnectionForReconnect,
+  connect: () => {
+    if (!shuttingDown) connect();
+  },
+  isActive: () => !shuttingDown,
+  log: (message, level = 'INFO') => log(level === 'WARN' ? 'WARN' : 'RECONNECT', message),
+  delayMs: 1000,
+  disconnectTimeoutMs: 3000
+});
 
 screen.on('resize', layoutPanels);
 layoutPanels();

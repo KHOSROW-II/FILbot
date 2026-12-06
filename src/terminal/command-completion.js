@@ -18,6 +18,8 @@ const LOCAL_COMMANDS = [
   '.plugins',
   '.file ',
   '.help',
+  'reconnect',
+  '.reconnect',
   '.exit'
 ];
 
