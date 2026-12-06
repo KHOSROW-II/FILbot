@@ -2,7 +2,7 @@
   "name": "filbot",
   "version": "1.1.0",
   "private": true,
-  "description": "Mineflayer Minecraft bot with a 3D Braille terminal renderer prototype",
+  "description": "Mineflayer Minecraft bot with a 3D voxel terminal renderer prototype",
   "main": "src/scripts/connect.js",
   "scripts": {
     "start": "bash ./start",

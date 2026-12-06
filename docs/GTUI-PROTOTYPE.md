@@ -11,8 +11,9 @@ decorative ASCII mock-up.
 - Per-subpixel ray casting through a voxel grid using 3D DDA traversal.
 - A depth-correct nearest-block result for every ray.
 - Face lighting, a sky gradient and distance fog.
-- A virtual framebuffer sampled at two horizontal by four vertical pixels for
-  each terminal cell, then encoded as Unicode half-block (`▀`) glyphs with truecolor foreground and background. Two vertical ray samples are used per terminal cell for a fourfold reduction in ray count compared with the initial eight-sample renderer.
+- Two vertical perspective samples per terminal cell, encoded as Unicode
+  half-block (`▀`) glyphs with truecolor foreground and background. Large
+  terminal sizes use a reduced internal ray grid expanded to the full viewport.
 - First-person movement, collision checks, gravity, jumping and camera controls.
 - SGR mouse look with wheel input ignored, plus a viewport that fills the terminal dimensions.
 - Adaptive internal sampling on large terminals to preserve the full-screen layout without unbounded ray-count growth.
@@ -38,7 +39,8 @@ Controls:
 ## Architecture
 
 - src/gtui/voxel-world.js: voxel storage, 3D DDA ray traversal and player collision.
-- src/gtui/renderer.js: perspective camera rays, shading, fog and Braille encoding.
+- src/gtui/renderer.js: perspective camera rays, adaptive sampling, shading,
+  fog and Unicode half-block encoding.
 - src/gtui/test-scene.js: deterministic procedural test world.
 - src/gtui/index.js: TTY input, movement update and terminal frame loop.
 - GTUI.sh: launcher.
@@ -50,8 +52,11 @@ procedural scene remains useful as a renderer regression test.
 
 ## Rendering model
 
-A terminal cell is treated as an 8-sample virtual pixel group. Eight camera rays
-are cast for each cell. The two vertically sampled colors are mapped directly to the foreground and background of a Unicode half-block glyph. On large terminals, the internal ray grid is reduced and expanded to the full output size.
+Each terminal cell uses two vertical camera-ray samples. The upper sample is
+written as the foreground color and the lower sample as the background color
+of the `▀` glyph. The renderer uses the real terminal aspect ratio; when the
+viewport is too large for the ray budget, it lowers the internal sampling
+resolution and expands the result to fill every terminal cell.
 
 The 3D view is produced before any terminal glyph is chosen. Perspective
 projection and voxel ray traversal determine which 3D block is visible at each

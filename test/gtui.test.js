@@ -43,7 +43,7 @@ test('procedural test scene contains a substantial voxel world', () => {
   assert.equal(world.getBlock(-12, 1, -9), 'wood');
 });
 
-test('Braille renderer creates a perspective terminal frame', () => {
+test('half-block renderer creates a perspective terminal frame', () => {
   const world = new VoxelWorld();
   for (let x = -4; x <= 4; x += 1) {
     for (let z = -8; z <= 0; z += 1) world.setBlock(x, 0, z, 'grass');
