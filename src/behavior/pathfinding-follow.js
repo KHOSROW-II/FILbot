@@ -25,6 +25,20 @@ function createFollowGoal(GoalFollow, entity, range = DEFAULT_FOLLOW_RANGE) {
   return new GoalFollow(entity, range);
 }
 
+function setDynamicFollowGoal(pathfinder, goal) {
+  if (!pathfinder || typeof pathfinder.setGoal !== 'function') {
+    throw new TypeError('A Mineflayer pathfinder with setGoal() is required');
+  }
+  if (!goal || !goal.entity) {
+    throw new TypeError('A live GoalFollow instance is required');
+  }
+
+  // GoalFollow.hasChanged() tracks the referenced entity. The pathfinder only
+  // polls that change signal when setGoal(..., true) is used.
+  pathfinder.setGoal(goal, true);
+  return goal;
+}
+
 function shouldHoldFollowPosition(distance, currentlyHolding = false) {
   // Unknown distance is unsafe: never keep walking when target geometry is invalid.
   if (!Number.isFinite(distance) || distance < 0) return true;
@@ -91,6 +105,7 @@ module.exports = {
   FOLLOW_CORRECTION_REPATH_MIN_DISTANCE,
   PATHFINDER_TICK_TIMEOUT_MS,
   createFollowGoal,
+  setDynamicFollowGoal,
   shouldHoldFollowPosition,
   shouldAllowFollowSprint,
   shouldRepathAfterServerCorrection,
