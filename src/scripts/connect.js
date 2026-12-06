@@ -16,6 +16,7 @@ const SessionLogger = require('../diagnostics/session-logger');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine } = require('../terminal/text-layout');
 const { wrapPanelLines } = require('../terminal/panel-layout');
+const { toFinglish } = require('../terminal/finglish');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -425,7 +426,10 @@ function addLine(target, panel, prefix, message) {
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\s+/gu, ' ')
     .trim();
-  const line = `[${timestamp()}] ${prefix}${compact}`;
+  // Only the rendered dashboard copy is romanized. Raw Mineflayer chat
+  // remains untouched for authentication parsing and protocol handling.
+  const displayText = toFinglish(compact);
+  const line = `[${timestamp()}] ${prefix}${displayText}`;
   target.push(line);
   if (target.length > MAX_LINES) target.splice(0, target.length - MAX_LINES);
   const innerWidth = panel === chatPanel ? panelWidths.chat : panelWidths.logs;
@@ -504,7 +508,7 @@ function renderStatus() {
     `Visible entities (${visibleEntities.length}):`,
     ...visibleEntities.map(entry => entry.text)
   ];
-  statusPanel.setContent(wrapPanelLines(content, statusPanel, panelWidths.status, 1).join('\n'));
+  statusPanel.setContent(wrapPanelLines(content.map(toFinglish), statusPanel, panelWidths.status, 1).join('\n'));
   statusPanel.setScrollPerc(0);
   screen.render();
 }

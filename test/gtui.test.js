@@ -11,6 +11,7 @@ const { BotBridge, minecraftMaterial, wrapAngle, mineflayerYawToViewYaw, viewYaw
 const { normalizeKeyName, mapMovementKey, cameraYawDelta } = require('../src/gtui/input-map');
 const { terminalWidth, wrapTerminalLine } = require('../src/terminal/text-layout');
 const { getPanelContentWidth, wrapPanelLines } = require('../src/terminal/panel-layout');
+const { toFinglish, transliterateWord, normalizePersianWord } = require('../src/terminal/finglish');
 const { TerminalInputParser } = require('../src/gtui/keyboard-input');
 const { TerminalMovementController } = require('../src/gtui/movement-controller');
 const { computeProjectionAspect, buildPerspectiveFrustum, interpolateFrustumRay } = require('../src/gtui/viewport');
@@ -464,4 +465,29 @@ test('panel wrapping uses Blessed strWidth instead of the generic Unicode guess'
   const lines = wrapPanelLines(['WWWWWWWWWWWWWWWWWWWW'], panel, 20, 1);
   assert.ok(lines.length > 1);
   assert.ok(lines.every(line => panel.strWidth(line) <= 17));
+});
+
+
+test('Persian chat transliterates common phrases into readable Finglish', () => {
+  assert.equal(toFinglish('سلام خوبی؟'), 'salam khoobi?');
+  assert.equal(toFinglish('می‌خوام برم، خواهش می‌کنم'), 'mikham beram, khahesh mikonam');
+  assert.equal(toFinglish('من نمی‌دونم'), 'man nemidunam');
+});
+
+test('Persian transliteration handles contextual consonant combinations', () => {
+  assert.equal(toFinglish('ا ب پ ت ث ج چ ژ خ غ ق'), 'a b p t s j ch zh kh gh gh');
+  assert.equal(transliterateWord('خواهر'), 'khahar');
+  assert.equal(transliterateWord('خواب'), 'khab');
+  assert.equal(transliterateWord('روز'), 'rooz');
+  assert.equal(transliterateWord('فارسی'), 'farsi');
+});
+
+test('Arabic keyboard variants, Arabic numerals and punctuation normalize for display', () => {
+  assert.equal(toFinglish('كی؟ ۱۲۳، ي'), 'ki? 123, i');
+  assert.equal(normalizePersianWord('كِتاب'), 'کتاب');
+});
+
+test('Finglish conversion preserves Latin names, commands, IDs and spacing', () => {
+  assert.equal(toFinglish('Player Alex_42 used /home at 19:30'), 'Player Alex_42 used /home at 19:30');
+  assert.equal(toFinglish('سلام Alex_42 #19'), 'salam Alex_42 #19');
 });

@@ -187,3 +187,6 @@ The terminal workflow remains the preferred route:
   Mineflayer chunks and routing movement to the connected bot are still future
   integration work.
 
+
+
+Persian/Arabic-script chat, log and status text is automatically rendered as Finglish to keep terminal cell widths predictable. English usernames, commands and IDs remain unchanged; the original server message is not modified internally.

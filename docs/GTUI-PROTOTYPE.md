@@ -73,3 +73,7 @@ sample. The half-block glyph is only the final display encoding.
 This first live milestone renders loaded blocks and follows the real bot. It does not yet render other entities, player skins, animated block-breaking, inventories, or all Minecraft UI elements. The terminal
 window itself must be maximized by the desktop environment; GTUI uses all cells
 reported by the active terminal and switches to its alternate screen buffer.
+
+## Persian chat display
+
+The dashboard converts Persian/Arabic-script text to readable Finglish before rendering chat, logs and status rows. It uses common-word pronunciation overrides (for example `khoobi`, `mikham`, `khahesh`), contextual rules for `و`, `ی`, final `ه`, and the common `خوا` sequence, plus Arabic/Persian keyboard normalization. Latin usernames, commands, IDs and server text remain unchanged. This is a practical display romanizer rather than a formal linguistic transliteration; the raw Mineflayer message remains unchanged for authentication and protocol handling.
