@@ -86,6 +86,20 @@ test('follow log correlates server position syncs with teleport acknowledgements
   assert.match(output, /SUMMARY .*corrections=2 teleportAcks=1 unackedTeleports=1/);
 });
 
+test('follow log summarizes observed server forced-move sample deltas', () => {
+  const output = formatFollowLog([
+    { sequence: 1, timestamp: 't0', elapsedMs: 100, type: 'server_forced_move',
+      detail: { correctionDistance: 0.1 } },
+    { sequence: 2, timestamp: 't1', elapsedMs: 200, type: 'server_forced_move',
+      detail: { correctionDistance: 0.9 } },
+    { sequence: 3, timestamp: 't2', elapsedMs: 250, type: 'server_forced_move',
+      detail: { correctionDistance: null } }
+  ]);
+  assert.match(output, /FORCED_MOVE_DELTA count=3 measured=2 min=0\\.10 p95=0\\.90 max=0\\.90 over0\\.25=1 over0\\.75=1/);
+  assert.match(output, /not packet-only displacement/);
+  assert.match(output, /forcedMoves=3/);
+});
+
 test('follow log distinguishes predicted local flight from last server-reported state', () => {
   const record = physics(1, 0, {
     bot: {
