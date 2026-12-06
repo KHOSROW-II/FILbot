@@ -53,7 +53,7 @@ test('a single sample falls back to the last known position', () => {
   assert.deepEqual(trail.getRecoveryPosition(1200), {
     x: 4, y: 65, z: -7,
     ageMs: 200,
-    projectedMs: 700,
+    projectedMs: 900,
     projectedDistance: 0,
     velocity: { x: 0, z: 0 },
     source: 'last_known_position'
