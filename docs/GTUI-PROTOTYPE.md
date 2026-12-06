@@ -14,6 +14,8 @@ decorative ASCII mock-up.
 - A virtual framebuffer sampled at two horizontal by four vertical pixels for
   each terminal cell, then encoded as Unicode half-block (`▀`) glyphs with truecolor foreground and background. Two vertical ray samples are used per terminal cell for a fourfold reduction in ray count compared with the initial eight-sample renderer.
 - First-person movement, collision checks, gravity, jumping and camera controls.
+- SGR mouse look with wheel input ignored, plus a viewport that fills the terminal dimensions.
+- Adaptive internal sampling on large terminals to preserve the full-screen layout without unbounded ray-count growth.
 
 ## Run
 
@@ -29,6 +31,7 @@ Controls:
 - Space: jump
 - R: sprint
 - F: sneak
+- Mouse movement: rotate the camera (in terminals supporting SGR mouse tracking)
 - Arrow keys: rotate the camera
 - Q or Escape: exit
 
@@ -48,13 +51,13 @@ procedural scene remains useful as a renderer regression test.
 ## Rendering model
 
 A terminal cell is treated as an 8-sample virtual pixel group. Eight camera rays
-are cast for each cell. The two vertically sampled colors are mapped directly to the foreground and background:
-the background color and the Braille dot color. The upper half-block glyph displays the foreground sample and the cell background displays the lower sample.
+are cast for each cell. The two vertically sampled colors are mapped directly to the foreground and background of a Unicode half-block glyph. On large terminals, the internal ray grid is reduced and expanded to the full output size.
 
 The 3D view is produced before any terminal glyph is chosen. Perspective
 projection and voxel ray traversal determine which 3D block is visible at each
 sample. The half-block glyph is only the final display encoding.
 
-This first version intentionally favors correctness and visible 3D depth cues
-over performance. It does not yet stream real server chunks, render entities,
-animate block breaking, or reproduce the complete Minecraft client.
+This first version still does not stream real server chunks, render entities,
+animate block breaking, or reproduce the complete Minecraft client. The terminal
+window itself must be maximized by the desktop environment; GTUI uses all cells
+reported by the active terminal and switches to its alternate screen buffer.

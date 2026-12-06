@@ -28,6 +28,8 @@ class BrailleRenderer {
     this.skyTop = options.skyTop || [29, 43, 67];
     this.skyBottom = options.skyBottom || [126, 151, 170];
     this.rayCache = new Map();
+    this.maxRaySamples = Number.isFinite(options.maxRaySamples)
+      ? Math.max(128, Math.floor(options.maxRaySamples)) : 4096;
   }
 
   _sky(direction) {
@@ -52,12 +54,12 @@ class BrailleRenderer {
     });
   }
 
-  _rays(width, height) {
-    const key = width + 'x' + height + ':' + this.verticalFov;
+  _rays(width, height, projectionAspect = width / (height * 2)) {
+    const key = width + 'x' + height + ':' + this.verticalFov + ':' + projectionAspect.toFixed(5);
     const cached = this.rayCache.get(key);
     if (cached) return cached;
     const halfFov = Math.tan((this.verticalFov * Math.PI / 180) / 2);
-    const aspect = width / (height * 2);
+    const aspect = projectionAspect;
     const rays = new Array(width * height * 2);
     for (let y = 0; y < height * 2; y += 1) {
       const screenY = (1 - ((y + 0.5) / (height * 2)) * 2) * halfFov;
@@ -74,16 +76,22 @@ class BrailleRenderer {
   render(world, camera, columns, rows) {
     const width = Math.max(1, Math.floor(columns));
     const height = Math.max(1, Math.floor(rows));
+    const sampleScale = Math.min(1, Math.sqrt(
+      this.maxRaySamples / Math.max(1, width * height * 2)
+    ));
+    const sampleWidth = Math.max(1, Math.min(width, Math.floor(width * sampleScale)));
+    const sampleHeight = Math.max(1, Math.min(height, Math.floor(height * sampleScale)));
     const yaw = camera.yaw || 0;
     const pitch = clamp(camera.pitch || 0, -1.35, 1.35);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const sy = Math.sin(yaw), cy = Math.cos(yaw);
-    const rays = this._rays(width, height);
+    // Keep projection based on the real screen aspect ratio, even when the
+    // internal ray grid is reduced to protect frame rate.
+    const projectionAspect = width / (height * 2);
+    const rays = this._rays(sampleWidth, sampleHeight, projectionAspect);
     const colors = new Array(rays.length);
     const origin = camera.position;
 
-    // Two vertical samples per terminal cell: 4x fewer rays than the initial
-    // eight-sample Braille path. A half-block glyph preserves vertical detail.
     for (let i = 0; i < rays.length; i += 1) {
       const ray = rays[i];
       const lx = ray.x, ly = ray.y;
@@ -98,13 +106,19 @@ class BrailleRenderer {
       colors[i] = hit ? this._surfaceColor(hit, direction) : this._sky(direction);
     }
 
+    // Expand the sampled image to every terminal cell. This gives a true
+    // full-terminal viewport without multiplying ray cost on large displays.
     const lines = new Array(height);
     for (let y = 0; y < height; y += 1) {
+      const sampleY = Math.min(sampleHeight - 1,
+        Math.floor(((y + 0.5) * sampleHeight) / height));
       let line = '';
       let previous = '';
       for (let x = 0; x < width; x += 1) {
-        const top = colors[(y * 2) * width + x];
-        const bottom = colors[(y * 2 + 1) * width + x];
+        const sampleX = Math.min(sampleWidth - 1,
+          Math.floor(((x + 0.5) * sampleWidth) / width));
+        const top = colors[(sampleY * 2) * sampleWidth + sampleX];
+        const bottom = colors[(sampleY * 2 + 1) * sampleWidth + sampleX];
         const pair = top.join(',') + '/' + bottom.join(',');
         if (pair !== previous) {
           line += colorCode(top, 38) + colorCode(bottom, 48);
