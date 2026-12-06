@@ -85,6 +85,8 @@ function formatFollowLog(records, options = {}) {
   let previousDistanceBand = null;
   let lastPhysicsAt = -Infinity;
   let lastHeadingGateState = null;
+  const forcedMoveSampleDeltas = [];
+  let lastForcedMoveRecord = null;
 
   const stamp = record => {
     const time = record.timestamp || 'time?';
@@ -166,6 +168,15 @@ function formatFollowLog(records, options = {}) {
     if (record.type === 'flight_heading_gate') {
       output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
         line: `${stamp(record)} FLIGHT_HEADING_GATE gated=${detail.gated ? 1 : 0} errorDegrees=${formatNumber(detail.errorDegrees, 1)} maxErrorDegrees=${detail.maxErrorDegrees ?? '?'} releaseErrorDegrees=${detail.releaseErrorDegrees ?? '?'}` });
+      continue;
+    }
+
+    if (record.type === 'server_forced_move') {
+      lastForcedMoveRecord = record;
+      const sampleDelta = detail.correctionDistance;
+      if (Number.isFinite(sampleDelta) && sampleDelta >= 0) {
+        forcedMoveSampleDeltas.push(sampleDelta);
+      }
       continue;
     }
 
@@ -281,6 +292,28 @@ function formatFollowLog(records, options = {}) {
       order: record.sequence ?? 0,
       line: `${stamp(record)} SERVER_SYNC count=${group.count} acked=${acknowledged} unacked=${unacked} untracked=${untracked} flags=${Number.isInteger(flags) ? flags : '?'} relative=${relative} ids=[${ids}]${velocity ? ` velocity=${velocity}` : ''} first=${formatPosition(group.first)} last=${formatPosition(group.last)}`
     });
+  }
+
+  if (lastForcedMoveRecord) {
+    const orderedDeltas = [...forcedMoveSampleDeltas].sort((a, b) => a - b);
+    if (orderedDeltas.length > 0) {
+      const percentile95 = orderedDeltas[Math.max(0, Math.ceil(orderedDeltas.length * 0.95) - 1)];
+      const min = orderedDeltas[0];
+      const max = orderedDeltas[orderedDeltas.length - 1];
+      const over025 = orderedDeltas.filter(value => value > 0.25).length;
+      const over075 = orderedDeltas.filter(value => value > 0.75).length;
+      output.push({
+        elapsed: lastForcedMoveRecord.elapsedMs ?? -1,
+        order: lastForcedMoveRecord.sequence ?? 0,
+        line: `${stamp(lastForcedMoveRecord)} FORCED_MOVE_DELTA count=${counts.get('server_forced_move') || 0} measured=${orderedDeltas.length} min=${formatNumber(min)} p95=${formatNumber(percentile95)} max=${formatNumber(max)} over0.25=${over025} over0.75=${over075} (sample-to-post-event delta; not packet-only displacement)`
+      });
+    } else {
+      output.push({
+        elapsed: lastForcedMoveRecord.elapsedMs ?? -1,
+        order: lastForcedMoveRecord.sequence ?? 0,
+        line: `${stamp(lastForcedMoveRecord)} FORCED_MOVE_DELTA count=${counts.get('server_forced_move') || 0} measured=0 (no finite physics-sample deltas)`
+      });
+    }
   }
 
   output.sort((a, b) => a.elapsed - b.elapsed || a.order - b.order);
