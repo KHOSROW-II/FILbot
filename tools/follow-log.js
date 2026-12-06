@@ -36,9 +36,10 @@ function compactPhysics(record) {
   const gameMode = bot.gameMode === null || bot.gameMode === undefined ? '?' : String(bot.gameMode);
   const abilitiesKnown = abilities.known === true;
   const mayFly = !abilitiesKnown ? '?' : abilities.mayFly === true ? 1 : 0;
-  const flying = !abilitiesKnown ? '?' : abilities.flying === true ? 1 : 0;
+  const serverFlying = !abilitiesKnown ? '?' : abilities.flying === true ? 1 : 0;
+  const flying = typeof bot.flying === 'boolean' ? (bot.flying ? 1 : 0) : serverFlying;
 
-  return `PHYS gm=${gameMode} mayFly=${mayFly} flying=${flying} mode=${mode} dist=${formatNumber(target.distance)} bot=${formatPosition(bot.position)} target=${formatPosition(target.position)} speed=${formatNumber(bot.horizontalSpeed, 3)} yaw=${formatNumber(bot.bodyYaw && bot.bodyYaw.degrees, 1)} ctl=${controlText} ground=${bot.onGround === true ? 1 : bot.onGround === false ? 0 : '?'} path=${pathfinder.status || '?'} goal=${goalText}`;
+  return `PHYS gm=${gameMode} mayFly=${mayFly} flying=${flying} serverFlying=${serverFlying} mode=${mode} dist=${formatNumber(target.distance)} bot=${formatPosition(bot.position)} target=${formatPosition(target.position)} speed=${formatNumber(bot.horizontalSpeed, 3)} yaw=${formatNumber(bot.bodyYaw && bot.bodyYaw.degrees, 1)} ctl=${controlText} ground=${bot.onGround === true ? 1 : bot.onGround === false ? 0 : '?'} path=${pathfinder.status || '?'} goal=${goalText}`;
 }
 
 function packetVelocityText(packet) {
@@ -106,15 +107,23 @@ function formatFollowLog(records, options = {}) {
       const mode = detail.botGameMode === null || detail.botGameMode === undefined ? '?' : String(detail.botGameMode);
       const abilitiesKnown = detail.abilitiesKnown === true;
       const mayFly = !abilitiesKnown ? '?' : detail.mayFly === true ? 1 : 0;
-      const flying = !abilitiesKnown ? '?' : detail.flying === true ? 1 : 0;
+      const flying = typeof detail.flying === 'boolean' ? (detail.flying ? 1 : 0) : '?';
+      const serverFlying = !abilitiesKnown ? '?' :
+        detail.serverFlying === true ? 1 : detail.serverFlying === false ? 0 : '?';
       output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
-        line: `${stamp(record)} FLIGHT_DECISION action=${detail.action || '?'} reason=${detail.reason || '?'} gm=${mode} abilitiesKnown=${abilitiesKnown ? 1 : 0} mayFly=${mayFly} flying=${flying} targetGM=${detail.targetGameMode ?? '?'} airborne=${detail.targetAirborne ? 1 : 0} targetFlying=${detail.targetFlying ? 1 : 0} verticalDelta=${formatNumber(detail.verticalDelta)} threshold=${formatNumber(detail.elevationThreshold)}` });
+        line: `${stamp(record)} FLIGHT_DECISION action=${detail.action || '?'} reason=${detail.reason || '?'} gm=${mode} abilitiesKnown=${abilitiesKnown ? 1 : 0} mayFly=${mayFly} flying=${flying} serverFlying=${serverFlying} targetGM=${detail.targetGameMode ?? '?'} airborne=${detail.targetAirborne ? 1 : 0} targetFlying=${detail.targetFlying ? 1 : 0} verticalDelta=${formatNumber(detail.verticalDelta)} threshold=${formatNumber(detail.elevationThreshold)}` });
       continue;
     }
 
     if (record.type === 'server_abilities_packet') {
       output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
         line: `${stamp(record)} SERVER_ABILITIES ${JSON.stringify(detail.packet || {})}` });
+      continue;
+    }
+
+    if (record.type === 'client_abilities_request') {
+      output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
+        line: `${stamp(record)} FLIGHT_REQUEST packet=${JSON.stringify(detail.packet || {})} localFlying=${detail.localFlying === null ? '?' : detail.localFlying ? 1 : 0} serverFlying=${detail.serverFlying === null ? '?' : detail.serverFlying ? 1 : 0} mayFly=${detail.mayFly === null ? '?' : detail.mayFly ? 1 : 0}` });
       continue;
     }
 
@@ -236,7 +245,7 @@ function formatFollowLog(records, options = {}) {
   const lines = output.map(item => item.line);
   const count = type => counts.get(type) || 0;
   lines.push(
-    `SUMMARY physics=${count('physics_tick')} corrections=${count('server_position_correction')} teleportAcks=${teleportAckRecords} unackedTeleports=${totalUnackedTeleports} untrackedCorrections=${totalUntrackedCorrections} forcedMoves=${count('server_forced_move')} followChanges=${count('follow_proximity')} headingGate=${count('heading_gate')} lookRequests=${count('look_request')} outboundPackets=${count('outbound_movement_packet')} targetPackets=${count('target_packet')} flightDecisions=${count('follow_flight_decision')} abilityUpdates=${count('server_abilities_packet')} malformed=${malformed}`
+    `SUMMARY physics=${count('physics_tick')} corrections=${count('server_position_correction')} teleportAcks=${teleportAckRecords} unackedTeleports=${totalUnackedTeleports} untrackedCorrections=${totalUntrackedCorrections} forcedMoves=${count('server_forced_move')} followChanges=${count('follow_proximity')} headingGate=${count('heading_gate')} lookRequests=${count('look_request')} outboundPackets=${count('outbound_movement_packet')} targetPackets=${count('target_packet')} flightDecisions=${count('follow_flight_decision')} flightRequests=${count('client_abilities_request')} abilityUpdates=${count('server_abilities_packet')} malformed=${malformed}`
   );
   return lines.join('\n');
 }

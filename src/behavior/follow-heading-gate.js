@@ -1,6 +1,6 @@
 'use strict';
 
-const DEFAULT_MAX_HEADING_ERROR_DEGREES = 18;
+const DEFAULT_MAX_HEADING_ERROR_DEGREES = 55;
 const DEFAULT_LOOK_FRESHNESS_MS = 300;
 
 function shortestAngleDelta(from, to) {

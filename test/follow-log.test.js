@@ -83,3 +83,24 @@ test('follow log correlates server position syncs with teleport acknowledgements
   assert.match(output, /FOLLOW_PROXIMITY paused=yes distance=3\.10/);
   assert.match(output, /SUMMARY .*corrections=2 teleportAcks=1 unackedTeleports=1/);
 });
+
+test('follow log distinguishes predicted local flight from last server-reported state', () => {
+  const record = physics(1, 0, {
+    bot: {
+      gameMode: 'creative',
+      flying: true,
+      abilities: { known: true, mayFly: true, flying: false }
+    }
+  });
+  const output = formatFollowLog([record]);
+  assert.match(output, /flying=1 serverFlying=0/);
+});
+
+test('follow log prints client flight-toggle requests separately from server updates', () => {
+  const output = formatFollowLog([{
+    sequence: 1, timestamp: 't0', elapsedMs: 100,
+    type: 'client_abilities_request',
+    detail: { packet: { flags: 2 }, localFlying: true, serverFlying: false, mayFly: true }
+  }]);
+  assert.ok(output.includes('FLIGHT_REQUEST packet={"flags":2} localFlying=1 serverFlying=0 mayFly=1'));
+});

@@ -36,6 +36,8 @@ function installServerAbilities(bot) {
         flyingSpeed: 0.05, walkingSpeed: 0.1
       };
   bot._filbotAbilitiesKnown = false;
+  bot._filbotLastAbilitiesAt = 0;
+  bot._filbotFlightPrediction = null;
 
   const syncEntity = () => {
     if (!bot.entity || !bot.abilities || !bot._filbotAbilitiesKnown) return;
@@ -49,6 +51,8 @@ function installServerAbilities(bot) {
     if (!abilities) return;
     bot.abilities = abilities;
     bot._filbotAbilitiesKnown = true;
+    bot._filbotLastAbilitiesAt = Date.now();
+    bot._filbotFlightPrediction = null;
     syncEntity();
     bot.emit('abilities', abilities);
   };

@@ -46,10 +46,11 @@ function configureSafeFollowMovements(movements, allowSprint = false) {
   movements.canDig = false;
   movements.canOpenDoors = false;
   movements.allow1by1towers = false;
-  // Use only ordinary step/jump routes for follow movement. Long gap jumps
-  // are intentionally excluded from this conservative movement profile.
+  // Keep A* step/jump routes when a direct line is blocked. For GoalFollow's
+  // live entity, allowFreeMotion uses physics.canStraightLine() before moving
+  // directly toward the player, avoiding needless block-center waypointing.
   movements.allowParkour = false;
-  movements.allowFreeMotion = false;
+  movements.allowFreeMotion = true;
   movements.allowSprinting = Boolean(allowSprint);
   movements.scafoldingBlocks = [];
   return movements;

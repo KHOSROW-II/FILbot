@@ -45,6 +45,7 @@ const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { installFollowHeadingGate } = require('../behavior/follow-heading-gate');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
+const { shouldRequestTargetTpa, isValidPlayerName } = require('../behavior/follow-recovery');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine, terminalWidth } = require('../terminal/text-layout');
 const { getPanelContentWidth, getPanelVisibleRows, wrapPanelLines } = require('../terminal/panel-layout');
@@ -108,6 +109,8 @@ let followFlightRetryAt = 0;
 let followFlightWarningShown = false;
 let followFlightDecisionSignature = null;
 let followAirborneSince = 0;
+let followTargetLostSince = 0;
+const followTpaLastSentAtByTarget = new Map();
 let followLookAtAt = 0;
 let behaviorMonitor = null;
 let movementTickEndCleanup = null;
@@ -654,29 +657,15 @@ function requestFollowFlight(enabled, now = Date.now()) {
   const desired = Boolean(enabled);
   const current = getBotFlyingState(bot);
 
-  // Wait for the authoritative abilities packet after each request. Do not
-  // start ground routing while an earlier Creative-flight toggle is in flight.
-  if (followFlightPending !== null) {
-    if (current === followFlightPending) {
-      log('INFO', `Server confirmed Creative flight ${followFlightPending ? 'enabled' : 'disabled'}.`);
-      followFlightPending = null;
-      followFlightRetryAt = 0;
-    } else if (now - followFlightRequestedAt < 2500) {
-      return false;
-    } else {
-      log('WARN', `No server confirmation for Creative flight ${followFlightPending ? 'enable' : 'disable'}; leaving the server-reported state unchanged.`);
-      followFlightPending = null;
-      followFlightRetryAt = now + 2000;
-      return false;
-    }
-  }
-
+  // A Player Abilities request is not guaranteed to be echoed by the server.
+  // Mirror the vanilla client's local prediction instead of waiting for an ACK.
   if (current === desired) return true;
   if (!isCreativeFlightAllowed(bot)) return false;
   if (now < followFlightRetryAt) return false;
 
   const request = requestCreativeFlight(bot, desired, { force: true });
   if (!request.ok) {
+    followFlightRetryAt = now + 2000;
     if (!followFlightWarningShown) {
       const reason = request.reason === 'creative_flight_not_allowed'
         ? 'the server has not granted Creative flight to this bot'
@@ -689,10 +678,11 @@ function requestFollowFlight(enabled, now = Date.now()) {
     return false;
   }
 
-  followFlightPending = desired;
+  followFlightPending = null;
   followFlightRequestedAt = now;
-  log('INFO', `Requested Creative flight ${desired ? 'on' : 'off'} using the vanilla double-jump ability packet; waiting for server confirmation.`);
-  return false;
+  followFlightRetryAt = 0;
+  log('INFO', `Requested Creative flight ${desired ? 'on' : 'off'}; local physics toggled immediately while server permissions remain authoritative.`);
+  return true;
 }
 
 function stopFollowFlight() {
@@ -704,7 +694,7 @@ function stopFollowFlight() {
   // Minecraft processes packets in order, so the final server state is off.
   const result = requestCreativeFlight(bot, false, { force: true });
   if (result.ok && result.changed) {
-    followFlightPending = false;
+    followFlightPending = null;
     followFlightRequestedAt = Date.now();
     followFlightRetryAt = 0;
     log('INFO', 'Requested Creative flight off while stopping follow.');
@@ -738,8 +728,8 @@ function updateCreativeFlightFollow(target, targetSprinting, now) {
     } catch (_) {}
   }
 
-  // Mineflayer's normal physics maps jump/sneak to vertical Creative-flight
-  // movement once the server's abilities packet sets entity.flying=true.
+  // Mineflayer's physics maps jump/sneak to vertical Creative-flight movement.
+  // requestFollowFlight applies the same local flying prediction as vanilla.
   try {
     bot.setControlState('forward', horizontalDistance > 1.2);
     bot.setControlState('back', false);
@@ -784,6 +774,7 @@ function stopMovement() {
   followTimer = null;
   followUsername = null;
   followAirborneSince = 0;
+  followTargetLostSince = 0;
   followFlightDecisionSignature = null;
   followLookAtAt = 0;
   followProximityPaused = false;
@@ -881,10 +872,9 @@ function updateGroundFollowPath(target, allowSprint, now) {
 
 function followPlayer(playerName) {
   if (!ready || !bot) return log('WARN', 'Bot is not connected yet.');
-  if (!playerName) return log('WARN', 'Usage: .follow <player>');
-  const player = bot.players[playerName];
-  if (!player) return log('WARN', `Player ${playerName} is not currently known to the bot.`);
-  if (!player.entity) return log('WARN', `Player ${playerName} is online but has not spawned nearby.`);
+  if (!isValidPlayerName(playerName)) return log('WARN', 'Usage: .follow <valid Minecraft player name>');
+  const player = bot.players && bot.players[playerName];
+  const initialTarget = player && player.entity;
   if (!bot.entity) return log('WARN', 'Bot has not spawned into the world yet.');
   if (!bot.pathfinder || !followMovements) return log('ERROR', 'Pathfinding is not initialized; wait for the bot to finish spawning.');
 
@@ -892,7 +882,7 @@ function followPlayer(playerName) {
   followUsername = playerName;
   if (movementLogger) {
     try {
-      const movementPath = movementLogger.start({ target: playerName, targetEntityId: player.entity.id ?? null });
+      const movementPath = movementLogger.start({ target: playerName, targetEntityId: initialTarget && Number.isInteger(initialTarget.id) ? initialTarget.id : null });
       log('INFO', 'Detailed follow movement trace is being written to ' + path.relative(process.cwd(), movementPath));
     } catch (error) {
       log('WARN', 'Could not start the dedicated movement log: ' + error.message);
@@ -905,9 +895,9 @@ function followPlayer(playerName) {
       state: bot._client && bot._client.state || 'unknown',
       detail: {
         target: playerName,
-        targetEntityId: player.entity.id ?? null,
-        initialTargetPosition: player.entity.position
-          ? { x: player.entity.position.x, y: player.entity.position.y, z: player.entity.position.z }
+        targetEntityId: initialTarget && Number.isInteger(initialTarget.id) ? initialTarget.id : null,
+        initialTargetPosition: initialTarget && initialTarget.position
+          ? { x: initialTarget.position.x, y: initialTarget.position.y, z: initialTarget.position.z }
           : null
       }
     });
@@ -915,12 +905,13 @@ function followPlayer(playerName) {
   followFlightWarningShown = false;
   followFlightDecisionSignature = null;
   followFlightMode = false;
+  followTargetLostSince = 0;
   followProximityPaused = false;
   followFlightRetryAt = 0;
   followAirborneSince = 0;
   followLookAtAt = 0;
   movement = `following ${playerName}`;
-  log('INFO', `Following ${playerName} with A* route planning. The bot will navigate around obstacles with A*, use safe jumps, and regulate ground sprint by follow distance. Use stop or .unfollow to stop.`);
+  log('INFO', `Following ${playerName}. If the player is not currently visible, follow stays active and requests /tpa after 5 seconds; use stop or .unfollow to cancel.`);
 
   followTimer = setInterval(() => {
     if (!ready || !bot || !followUsername) {
@@ -930,13 +921,59 @@ function followPlayer(playerName) {
 
     const targetPlayer = bot.players[followUsername];
     const target = targetPlayer && targetPlayer.entity;
-    if (!target || !target.position) {
-      log('WARN', `Lost sight of ${followUsername}; follow stopped.`);
-      stopMovement();
+    const now = Date.now();
+    const targetPosition = target && target.position;
+    const targetPositionValid = targetPosition &&
+      [targetPosition.x, targetPosition.y, targetPosition.z].every(Number.isFinite);
+
+    if (!targetPositionValid) {
+      if (!followTargetLostSince) {
+        followTargetLostSince = now;
+        followProximityPaused = false;
+        stopGroundFollowPath();
+        stopFollowFlight();
+        releaseFollowFlightControls();
+        log('WARN', `Target ${followUsername} is no longer visible; keeping follow active and waiting for it to reappear.`);
+      }
+
+      releaseFollowFlightControls();
+      const lastTpaAt = followTpaLastSentAtByTarget.get(followUsername) || 0;
+      if (!isValidPlayerName(followUsername)) {
+        log('WARN', `Cannot send TPA for invalid Minecraft player name: ${followUsername}.`);
+      } else if (shouldRequestTargetTpa({ lostSince: followTargetLostSince, now, lastSentAt: lastTpaAt })) {
+        try {
+          const command = `/tpa ${followUsername}`;
+          bot.chat(command);
+          followTpaLastSentAtByTarget.set(followUsername, now);
+          if (followTpaLastSentAtByTarget.size > 128) {
+            const oldestTarget = followTpaLastSentAtByTarget.keys().next().value;
+            followTpaLastSentAtByTarget.delete(oldestTarget);
+          }
+          if (movementLogger && movementLogger.active) {
+            movementLogger.record('follow_tpa_request', { target: followUsername, command });
+          }
+          if (sessionLogger) {
+            sessionLogger.write({
+              kind: 'follow',
+              name: 'tpa_request',
+              state: bot._client && bot._client.state || 'unknown',
+              detail: { target: followUsername, command }
+            });
+          }
+          log('INFO', `Target ${followUsername} has been missing for at least 5 seconds; sent ${command}.`);
+        } catch (error) {
+          log('WARN', `Could not send TPA request for ${followUsername}: ${error.message}`);
+        }
+      }
+
+      movement = `following ${followUsername} [target not visible]`;
       return;
     }
 
-    const now = Date.now();
+    if (followTargetLostSince) {
+      log('INFO', `Target ${followUsername} is visible again; resuming follow.`);
+      followTargetLostSince = 0;
+    }
     const targetSprinting = isEntitySprinting(target);
     const targetAirborne = isCreativeFlightTarget(bot, targetPlayer, target);
     if (targetAirborne) {
@@ -984,6 +1021,8 @@ function followPlayer(playerName) {
       abilitiesKnown,
       mayFly: bot.abilities && typeof bot.abilities.mayFly === 'boolean' ? bot.abilities.mayFly : null,
       flying: getBotFlyingState(bot),
+      serverFlying: bot.abilities && typeof bot.abilities.flying === 'boolean'
+        ? bot.abilities.flying : null,
       targetGameMode: targetPlayer.gamemode ?? null,
       targetAirborne,
       targetFlying,
@@ -995,7 +1034,8 @@ function followPlayer(playerName) {
     };
     const flightSignature = JSON.stringify([
       flightDecision.action, flightDecision.reason, flightDecision.botGameMode,
-      flightDecision.abilitiesKnown, flightDecision.mayFly, flightDecision.flying, flightDecision.targetGameMode,
+      flightDecision.abilitiesKnown, flightDecision.mayFly, flightDecision.flying,
+      flightDecision.serverFlying, flightDecision.targetGameMode,
       flightDecision.targetAirborne, flightDecision.targetFlying,
       flightDecision.elevationEligible, flightDecision.useCreativeFlight
     ]);
@@ -1232,13 +1272,13 @@ function initializePathfinding() {
       followHeadingGate = installFollowHeadingGate(bot, {
         isEnabled: () => Boolean(followUsername),
         isFlightMode: () => followFlightMode,
-        maxErrorDegrees: 18,
+        maxErrorDegrees: 55,
         onGate: details => {
           if (movementLogger && movementLogger.active) movementLogger.record('heading_gate', details);
           if (details.gated) log('DEBUG', 'Follow paused forward movement until the view aligns with the path.');
         }
       });
-      log('INFO', 'Follow steering now waits for heading alignment before accelerating; flight controls are unaffected.');
+      log('INFO', 'Follow steering uses a wider turn tolerance; collision-checked free-motion follows the live target directly when safe.');
     }
     configureSafeFollowMovements(followMovements, false);
     bot.pathfinder.setMovements(followMovements);
@@ -1581,6 +1621,7 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followLastNoPathLogAt = 0;
   followFlightMode = false;
   followFlightPending = null;
+  followTargetLostSince = 0;
   followFlightRequestedAt = 0;
   followFlightRetryAt = 0;
   followFlightWarningShown = false;

@@ -53,6 +53,8 @@ test('server abilities packet populates permissions and syncs the physics entity
   }, { name: 'abilities', state: 'play' });
 
   assert.equal(bot._filbotAbilitiesKnown, true);
+  assert.equal(bot._filbotLastAbilitiesAt > 0, true);
+  assert.equal(bot._filbotFlightPrediction, null);
   assert.equal(bot.abilities.mayFly, true);
   assert.equal(bot.abilities.flying, true);
   assert.equal(bot.entity.flying, true);
