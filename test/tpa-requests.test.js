@@ -13,6 +13,11 @@ test('accepts an incoming English TPA request only with an explicit tpaccept ins
   assert.equal(result.command, '/tpaccept');
 });
 
+test('accepts a received teleport notice addressed to the bot', () => {
+  const result = parseIncomingTpaRequest('You have received a teleport request from Alex. Type /tpaccept to accept.');
+  assert.equal(result.command, '/tpaccept');
+});
+
 test('accepts a Persian incoming teleport request with explicit tpaccept instruction', () => {
   const result = parseIncomingTpaRequest('یک درخواست تلپورت برای شما ارسال شد؛ برای قبول /tpaccept را وارد کنید.');
   assert.equal(result.command, '/tpaccept');
