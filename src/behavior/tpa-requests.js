@@ -16,9 +16,9 @@ function parseIncomingTpaRequest(rawMessage) {
   const message = normalizeMessage(rawMessage);
   if (!message || !/\/\s*tpaccept\b/iu.test(message)) return null;
 
-  const hasTeleport = /\btpa\b|\bteleport(?:ation)?\b|تلپورت|تلپورت|انتقال/iu.test(message);
+  const hasTeleport = /\\btpa\\b|\\bteleport(?:ation)?\\b|تلپورت|تله[‌ ]?پورت|انتقال/iu.test(message);
   const hasRequest = /\brequest(?:ed|ing)?\b|\bhas sent you\b|\bwants? to\b|درخواست|ارسال کرد|فرستاد/iu.test(message);
-  const addressedToBot = /\bto you\b|\byou can accept\b|\baccept (?:the )?(?:tpa|teleport)\b|\btype\b.{0,30}\/\s*tpaccept|برای شما|به شما|به تو|برای قبول|برای پذیرفتن|قبول کنید|بپذیرید/iu.test(message);
+  const addressedToBot = /\\bto you\\b|\\byou can accept\\b|\\byou have received\\b|\\breceived (?:a )?(?:tpa|teleport) request\\b|\\bincoming (?:tpa|teleport) request\\b|\\baccept (?:the )?(?:tpa|teleport)\\b|\\btype\\b.{0,30}\\/\\s*tpaccept|برای شما|به شما|به تو|برای قبول|برای پذیرفتن|قبول کنید|بپذیرید/iu.test(message);
 
   if (!hasTeleport || !hasRequest || !addressedToBot) return null;
   return {
