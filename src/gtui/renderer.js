@@ -110,7 +110,7 @@ class BrailleRenderer {
 
       // Transform relative coordinates into the camera's right/up basis.
       const cameraX = horizontal;
-      const cameraY = relativeY * cosPitch - groundDepth * sinPitch;
+      const cameraY = relativeY * cosPitch + groundDepth * sinPitch;
       const depth = groundDepth * cosPitch + relativeY * sinPitch;
       if (depth < 0.45 || depth > this.maxDistance) continue;
 
@@ -175,7 +175,7 @@ class BrailleRenderer {
       colors[i] = hit ? this._surfaceColor(hit, direction) : this._sky(direction);
     }
 
-    // Overlay nearby Mineflayer entities after checking whether blocks occlude them.
+    // Overlay nearby Mineflayer entities using the live camera projection.
     const overlays = this._entityOverlays(world, camera, width, height, entities, projectionAspect);
 
     // Expand the sampled image to every terminal cell. This gives a true

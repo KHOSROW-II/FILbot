@@ -297,7 +297,8 @@ test('terminal entity overlay prints a nearby player name over the voxel view', 
   }, 40, 16, [{
     id: 2, type: 'player', name: 'Alice', x: 0.5, y: 0, z: -5, height: 1.8
   }]);
-  assert.match(frame, /Alice/);
+  const plainFrame = frame.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
+  assert.match(plainFrame, /PAlice/);
   assert.match(frame, /255;230;120/);
 });
 
