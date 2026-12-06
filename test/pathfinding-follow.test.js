@@ -3,10 +3,27 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  pathfinder: pathfinderPlugin,
+  Movements: PathfinderMovements,
+  goals: { GoalNear }
+} = require('mineflayer-pathfinder');
+const {
   createFollowGoal,
   shouldRefreshFollowGoal,
   configureSafeFollowMovements
 } = require('../src/behavior/pathfinding-follow');
+
+test('installed Mineflayer pathfinder exposes the APIs used by FILbot', () => {
+  assert.equal(typeof pathfinderPlugin, 'function');
+  assert.equal(typeof PathfinderMovements, 'function');
+  assert.equal(typeof GoalNear, 'function');
+
+  const goal = createFollowGoal(GoalNear, { x: 3.8, y: 64.2, z: -7.1 }, 2.5);
+  assert.equal(goal.x, 3);
+  assert.equal(goal.y, 64);
+  assert.equal(goal.z, -8);
+  assert.equal(goal.rangeSq, 6.25);
+});
 
 test('follow goals use floored target block coordinates and preserve the stop radius', () => {
   class FakeGoalNear {
