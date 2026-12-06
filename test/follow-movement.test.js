@@ -7,6 +7,9 @@ const {
   getSharedFlags,
   isEntitySprinting,
   isCreativeFlightTarget,
+  shouldUseCreativeFlightForElevation,
+  CREATIVE_FLIGHT_ELEVATION_ENTER,
+  CREATIVE_FLIGHT_ELEVATION_EXIT,
   CREATIVE_FLIGHT_CONFIRM_MS,
   hasSustainedCreativeFlight
 } = require('../src/behavior/follow-movement');
@@ -56,6 +59,38 @@ test('Creative flight detection requires Creative mode and no solid support bloc
   assert.equal(isCreativeFlightTarget(botOverWater, { gamemode: 1 }, entity), false);
   assert.equal(isCreativeFlightTarget(botOverAir, { gamemode: 0 }, entity), false);
   assert.equal(isCreativeFlightTarget({ blockAt: () => null }, { gamemode: 1 }, entity), false);
+});
+
+test('Creative bots use normal flight for significant target elevation with hysteresis', () => {
+  const bot = {
+    game: { gameMode: 1 },
+    abilities: { mayFly: true },
+    entity: { position: { x: 0, y: 64, z: 0 } }
+  };
+  const target = { position: { x: 2, y: 66.25, z: 1 } };
+
+  assert.equal(CREATIVE_FLIGHT_ELEVATION_ENTER, 2.25);
+  assert.equal(CREATIVE_FLIGHT_ELEVATION_EXIT, 1.25);
+  assert.equal(shouldUseCreativeFlightForElevation(bot, target), true);
+  assert.equal(shouldUseCreativeFlightForElevation(bot, {
+    position: { x: 2, y: 66.2, z: 1 }
+  }), false);
+  assert.equal(shouldUseCreativeFlightForElevation(bot, {
+    position: { x: 2, y: 65.2, z: 1 }
+  }, true), false);
+  assert.equal(shouldUseCreativeFlightForElevation(bot, {
+    position: { x: 2, y: 65.25, z: 1 }
+  }, true), true);
+
+  bot.abilities.mayFly = false;
+  assert.equal(shouldUseCreativeFlightForElevation(bot, target), false);
+  bot.abilities.mayFly = true;
+  bot.game.gameMode = 0;
+  assert.equal(shouldUseCreativeFlightForElevation(bot, target), false);
+  bot.game.gameMode = 1;
+  assert.equal(shouldUseCreativeFlightForElevation(bot, {
+    position: { x: 2, y: Infinity, z: 1 }
+  }), false);
 });
 
 test('a short Creative jump is not mistaken for sustained Creative flight', () => {

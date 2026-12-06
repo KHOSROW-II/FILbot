@@ -2,6 +2,8 @@
 
 const SPRINTING_FLAG = 0x08;
 const CREATIVE_FLIGHT_CONFIRM_MS = 1200;
+const CREATIVE_FLIGHT_ELEVATION_ENTER = 2.25;
+const CREATIVE_FLIGHT_ELEVATION_EXIT = 1.25;
 
 function isCreativeGameMode(gameMode) {
   return gameMode === 1 || String(gameMode ?? '').trim().toLowerCase() === 'creative';
@@ -36,6 +38,28 @@ function isEntitySprinting(entity) {
 function hasSustainedCreativeFlight(airborneSince, now) {
   return Number.isFinite(airborneSince) && Number.isFinite(now) &&
     airborneSince > 0 && now - airborneSince >= CREATIVE_FLIGHT_CONFIRM_MS;
+}
+
+function shouldUseCreativeFlightForElevation(bot, target, currentlyFlying = false) {
+  if (!bot || !isCreativeGameMode(bot.game && bot.game.gameMode) ||
+      !bot.abilities || bot.abilities.mayFly !== true) {
+    return false;
+  }
+
+  const ownPosition = bot.entity && bot.entity.position;
+  const targetPosition = target && target.position;
+  if (!ownPosition || !targetPosition ||
+      ![ownPosition.x, ownPosition.y, ownPosition.z,
+        targetPosition.x, targetPosition.y, targetPosition.z].every(Number.isFinite)) {
+    return false;
+  }
+
+  // Enter flight only for a meaningful vertical gap. Once flying, use a lower
+  // exit threshold so small tracking fluctuations cannot toggle flight rapidly.
+  const threshold = currentlyFlying
+    ? CREATIVE_FLIGHT_ELEVATION_EXIT
+    : CREATIVE_FLIGHT_ELEVATION_ENTER;
+  return Math.abs(targetPosition.y - ownPosition.y) >= threshold;
 }
 
 function isCreativeFlightTarget(bot, player, entity) {
@@ -78,6 +102,9 @@ module.exports = {
   getSharedFlags,
   isEntitySprinting,
   isCreativeFlightTarget,
+  shouldUseCreativeFlightForElevation,
+  CREATIVE_FLIGHT_ELEVATION_ENTER,
+  CREATIVE_FLIGHT_ELEVATION_EXIT,
   CREATIVE_FLIGHT_CONFIRM_MS,
   hasSustainedCreativeFlight
 };

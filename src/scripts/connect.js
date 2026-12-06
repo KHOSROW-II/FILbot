@@ -20,6 +20,7 @@ const vanillaClient = require('../behavior/vanilla-client');
 const {
   isCreativeFlightTarget,
   isEntitySprinting,
+  shouldUseCreativeFlightForElevation,
   hasSustainedCreativeFlight
 } = require('../behavior/follow-movement');
 const { installMovementTickEnd } = require('../behavior/movement-tick-end');
@@ -948,7 +949,16 @@ function followPlayer(playerName) {
     // Require a much longer uninterrupted airborne interval, and reject entities
     // Mineflayer still reports as grounded, before switching away from A* routes.
     const targetFlying = targetAirborne && hasSustainedCreativeFlight(followAirborneSince, now);
-    if (targetFlying && isCreativeFlightAllowed(bot)) {
+    const alreadyFlyingOrPending = followFlightMode ||
+      getBotFlyingState(bot) || followFlightPending === true;
+    const targetElevationRequiresFlight = shouldUseCreativeFlightForElevation(
+      bot,
+      target,
+      alreadyFlyingOrPending
+    );
+    const useCreativeFlight = targetFlying || targetElevationRequiresFlight;
+
+    if (useCreativeFlight && isCreativeFlightAllowed(bot)) {
       if (!followFlightMode) {
         stopGroundFollowPath();
         followFlightMode = true;
