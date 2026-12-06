@@ -39,7 +39,8 @@ test('creates a private movement JSONL with physics, look, packet and head-rotat
     active:true, target:{username:'target',entityId:91,sprinting:false},
     pathfinder:{mode:'ground_pathfinding',status:'success'}
   }) });
-  const filePath = logger.start({target:'target',targetEntityId:91}), originalWrite = bot._client.write;
+  const originalWrite = bot._client.write;
+  const filePath = logger.start({target:'target',targetEntityId:91});
   bot.emit('physicsTick'); await Promise.resolve();
   logger.recordLook({
     requested:{yaw:1,pitch:0.1}, current:{yaw:0.9,pitch:0}, actual:{yaw:0.95,pitch:0.05},
