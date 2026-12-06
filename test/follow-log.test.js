@@ -95,7 +95,7 @@ test('follow log summarizes observed server forced-move sample deltas', () => {
     { sequence: 3, timestamp: 't2', elapsedMs: 250, type: 'server_forced_move',
       detail: { correctionDistance: null } }
   ]);
-  assert.match(output, /FORCED_MOVE_DELTA count=3 measured=2 min=0\\.10 p95=0\\.90 max=0\\.90 over0\\.25=1 over0\\.75=1/);
+  assert.match(output, /FORCED_MOVE_DELTA count=3 measured=2 min=0\.10 p95=0\.90 max=0\.90 over0\.25=1 over0\.75=1/);
   assert.match(output, /not packet-only displacement/);
   assert.match(output, /forcedMoves=3/);
 });
