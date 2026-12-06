@@ -114,8 +114,10 @@ function formatFollowLog(records, options = {}) {
       const flying = typeof detail.flying === 'boolean' ? (detail.flying ? 1 : 0) : '?';
       const lastServerFlying = !abilitiesKnown ? '?' :
         detail.serverReportedFlying === true ? 1 : detail.serverReportedFlying === false ? 0 : '?';
+      const mirrorEnabled = typeof detail.flightMirroringEnabled === 'boolean'
+        ? (detail.flightMirroringEnabled ? 1 : 0) : '?';
       output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
-        line: `${stamp(record)} FLIGHT_DECISION action=${detail.action || '?'} reason=${detail.reason || '?'} gm=${mode} abilitiesKnown=${abilitiesKnown ? 1 : 0} mayFly=${mayFly} flying=${flying} lastServerFlying=${lastServerFlying} targetGM=${detail.targetGameMode ?? '?'} airborne=${detail.targetAirborne ? 1 : 0} targetFlying=${detail.targetFlying ? 1 : 0} verticalDelta=${formatNumber(detail.verticalDelta)} threshold=${formatNumber(detail.elevationThreshold)}` });
+        line: `${stamp(record)} FLIGHT_DECISION action=${detail.action || '?'} reason=${detail.reason || '?'} gm=${mode} abilitiesKnown=${abilitiesKnown ? 1 : 0} mayFly=${mayFly} flying=${flying} lastServerFlying=${lastServerFlying} mirrorEnabled=${mirrorEnabled} targetGM=${detail.targetGameMode ?? '?'} airborne=${detail.targetAirborne ? 1 : 0} targetFlying=${detail.targetFlying ? 1 : 0} verticalDelta=${formatNumber(detail.verticalDelta)} threshold=${formatNumber(detail.elevationThreshold)}` });
       continue;
     }
 
