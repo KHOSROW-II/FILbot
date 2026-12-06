@@ -8,6 +8,7 @@ const {
   goals: { GoalFollow, GoalNear }
 } = require('mineflayer-pathfinder');
 const {
+  DEFAULT_FOLLOW_RANGE,
   createFollowGoal,
   setDynamicFollowGoal,
   shouldHoldFollowPosition,
@@ -68,6 +69,13 @@ test('follow goals are registered as dynamic so entity movement triggers A* repl
   assert.throws(() => setDynamicFollowGoal(pathfinder, {}), /GoalFollow/);
 });
 
+test('default GoalFollow radius matches the proximity stop distance', () => {
+  assert.equal(DEFAULT_FOLLOW_RANGE, FOLLOW_HOLD_DISTANCE);
+  const entity = { position: vector(0, 64, 0) };
+  const goal = createFollowGoal(GoalFollow, entity);
+  assert.equal(goal.rangeSq, FOLLOW_HOLD_DISTANCE ** 2);
+});
+
 test('native GoalFollow tracks the live entity and updates its anchor when it moves', () => {
   const entity = { position: vector(10.2, 64, 10.2) };
   const goal = createFollowGoal(GoalFollow, entity, 2.5);
@@ -91,24 +99,25 @@ test('native follow goal rejects invalid entities, coordinates, and ranges', () 
 
 test('follow proximity stop uses a hysteresis band and holds inside it', () => {
   assert.equal(FOLLOW_HOLD_DISTANCE, 3.25);
-  assert.equal(FOLLOW_RESUME_DISTANCE, 4);
+  assert.equal(FOLLOW_RESUME_DISTANCE, 4.75);
   assert.equal(shouldHoldFollowPosition(3.25, false), true);
   assert.equal(shouldHoldFollowPosition(3.1, false), true);
   assert.equal(shouldHoldFollowPosition(3.5, false), false);
-  assert.equal(shouldHoldFollowPosition(3.99, true), true);
-  assert.equal(shouldHoldFollowPosition(4, true), false);
+  assert.equal(shouldHoldFollowPosition(4.74, true), true);
+  assert.equal(shouldHoldFollowPosition(4.75, true), false);
   assert.equal(shouldHoldFollowPosition(1.5, true), true);
   assert.equal(shouldHoldFollowPosition(Infinity, false), true);
 });
 
-test('ground sprint follows the target sprint flag and keeps distance hysteresis as fallback', () => {
+test('ground sprint is distance-gated and never mirrors target sprint at close range', () => {
   assert.equal(shouldAllowFollowSprint(6), true);
   assert.equal(shouldAllowFollowSprint(5), false);
   assert.equal(shouldAllowFollowSprint(4.5, true), false);
   assert.equal(shouldAllowFollowSprint(5, true), true);
   assert.equal(shouldAllowFollowSprint(5, false), false);
-  assert.equal(shouldAllowFollowSprint(3.5, false, true), true);
-  assert.equal(shouldAllowFollowSprint(3.5, true, true), true);
+  // A sprinting target does not override the close-range safety threshold.
+  assert.equal(shouldAllowFollowSprint(3.5, false), false);
+  assert.equal(shouldAllowFollowSprint(3.5, true), false);
   assert.equal(shouldAllowFollowSprint(Infinity, true), false);
 });
 

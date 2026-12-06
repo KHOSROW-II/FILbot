@@ -32,6 +32,7 @@ const {
   requestCreativeFlight
 } = require('../behavior/creative-flight');
 const {
+  DEFAULT_FOLLOW_RANGE,
   configureSafeFollowMovements,
   createFollowGoal,
   setDynamicFollowGoal,
@@ -986,7 +987,7 @@ function updateGroundFollowPath(target, allowSprint, now, targetSprinting = fals
   // stop/resume deadband.
   const currentGoal = bot.pathfinder.goal;
   if (!currentGoal || currentGoal.entity !== target) {
-    const goal = createFollowGoal(GoalFollow, target, 2.5);
+    const goal = createFollowGoal(GoalFollow, target, DEFAULT_FOLLOW_RANGE);
     setDynamicFollowGoal(bot.pathfinder, goal);
     followLastGoalPosition = {
       x: Math.floor(target.position.x),
@@ -1006,7 +1007,7 @@ function updateGroundFollowPath(target, allowSprint, now, targetSprinting = fals
           targetPosition: followLastGoalPosition,
           allowSprint,
           targetSprinting,
-          sprintPolicy: 'target_sprint_or_distance_hysteresis',
+          sprintPolicy: 'distance_hysteresis_only',
           dynamic: true,
           liveEntityGoal: true
         }
@@ -1765,8 +1766,7 @@ function followPlayer(playerName) {
 
     const allowSprint = shouldAllowFollowSprint(
       targetDistance,
-      followLastSprintState === true,
-      targetSprinting
+      followLastSprintState === true
     );
     updateGroundFollowPath(target, allowSprint, now, targetSprinting);
     recoverStalledGroundFollow(target, targetDistance, now, targetSprinting);

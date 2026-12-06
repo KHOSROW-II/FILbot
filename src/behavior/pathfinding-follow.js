@@ -1,8 +1,9 @@
 'use strict';
 
-const DEFAULT_FOLLOW_RANGE = 2.5;
 const FOLLOW_HOLD_DISTANCE = 3.25;
-const FOLLOW_RESUME_DISTANCE = 4;
+const FOLLOW_RESUME_DISTANCE = 4.75;
+// Keep A*'s completion radius identical to the proximity controller's stop radius.
+const DEFAULT_FOLLOW_RANGE = FOLLOW_HOLD_DISTANCE;
 const FOLLOW_SPRINT_START_DISTANCE = 6;
 const FOLLOW_SPRINT_STOP_DISTANCE = 4.5;
 const FOLLOW_CORRECTION_REPATH_COOLDOWN_MS = 1000;
@@ -51,9 +52,11 @@ function shouldHoldFollowPosition(distance, currentlyHolding = false) {
     : distance <= FOLLOW_HOLD_DISTANCE;
 }
 
-function shouldAllowFollowSprint(distance, currentlyAllowed = false, targetSprinting = false) {
-  if (targetSprinting) return true;
+function shouldAllowFollowSprint(distance, currentlyAllowed = false) {
   if (!Number.isFinite(distance) || distance < 0) return false;
+  // Ground follow must not mirror the target's sprint flag: doing so starts
+  // sprinting at close range and causes avoidable overshoot/stop-start cycles.
+  // Sprint is enabled only when the measured gap crosses the distance hysteresis.
   return currentlyAllowed
     ? distance > FOLLOW_SPRINT_STOP_DISTANCE
     : distance >= FOLLOW_SPRINT_START_DISTANCE;
