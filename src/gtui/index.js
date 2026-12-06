@@ -126,6 +126,20 @@ function update(deltaSeconds) {
   if (!world.collidesPlayer(candidateY, PLAYER_RADIUS, PLAYER_HEIGHT, EYE_HEIGHT)) {
     camera.position.y = candidateY.y;
   } else {
+    // Resolve the vertical collision boundary instead of leaving the camera
+    // at its previous position (which can cause a small floating gap).
+    let freeY = camera.position.y;
+    let blockedY = candidateY.y;
+    for (let iteration = 0; iteration < 10; iteration += 1) {
+      const middleY = (freeY + blockedY) / 2;
+      const probe = { x: camera.position.x, y: middleY, z: camera.position.z };
+      if (world.collidesPlayer(probe, PLAYER_RADIUS, PLAYER_HEIGHT, EYE_HEIGHT)) {
+        blockedY = middleY;
+      } else {
+        freeY = middleY;
+      }
+    }
+    camera.position.y = freeY;
     if (verticalVelocity < 0) grounded = true;
     verticalVelocity = 0;
   }
