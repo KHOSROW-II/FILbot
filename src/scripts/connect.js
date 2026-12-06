@@ -1038,8 +1038,7 @@ function updateFollowTrailRecovery(now) {
   const previous = followTrailLastGoal;
   const goalMoved = !previous || Math.hypot(goal.x - previous.x, goal.z - previous.z) >= 2;
   const retryNoPath = followLastPathStatus === 'noPath' && now - followTrailLastGoalAt >= 900;
-  const refresh = now - followTrailLastGoalAt >= 1800;
-  if (!followTrailGoalActive || !bot.pathfinder.goal || goalMoved || retryNoPath || refresh) {
+  if (!followTrailGoalActive || !bot.pathfinder.goal || goalMoved || retryNoPath) {
     try {
       bot.pathfinder.setGoal(new GoalNear(goal.x, goal.y, goal.z, 2.5), false);
       followTrailGoalActive = true;
@@ -1347,7 +1346,7 @@ function followPlayer(playerName) {
     }
 
     if (followProximityPaused) {
-      // Enforce the hold on every 100 ms follow update, even if another
+      // Enforce the hold on every 50 ms follow update, even if another
       // subsystem accidentally toggles a movement control between ticks.
       releaseFollowFlightControls();
       movement = `following ${followUsername} [holding distance]`;
