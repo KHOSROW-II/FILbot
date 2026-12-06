@@ -11,7 +11,10 @@ function buildMineflayerOptions({ host, port, username, version }) {
     hideErrors: true,
     logErrors: false,
     physicsEnabled: true,
-    maxCatchupTicks: 4
+    // Never replay several missed movement ticks in one event-loop turn.
+    // Under local stalls Mineflayer drops elapsed whole ticks instead of
+    // emitting a burst of catch-up movement packets.
+    maxCatchupTicks: 1
   };
 }
 

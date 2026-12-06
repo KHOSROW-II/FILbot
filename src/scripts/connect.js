@@ -31,7 +31,8 @@ const {
 const {
   configureSafeFollowMovements,
   createFollowGoal,
-  shouldRefreshFollowGoal
+  shouldRefreshFollowGoal,
+  PATHFINDER_TICK_TIMEOUT_MS
 } = require('../behavior/pathfinding-follow');
 const SessionLogger = require('../diagnostics/session-logger');
 const { BotBridge } = require('../gtui/bot-bridge');
@@ -1013,12 +1014,14 @@ function initializePathfinding() {
     configureSafeFollowMovements(followMovements, false);
     bot.pathfinder.setMovements(followMovements);
     bot.pathfinder.thinkTimeout = 5000;
-    bot.pathfinder.tickTimeout = 40;
+    // Keep synchronous A* work below the 50 ms physics cadence so it is less
+    // likely to stall packet handling and the Mineflayer movement loop.
+    bot.pathfinder.tickTimeout = PATHFINDER_TICK_TIMEOUT_MS;
     followLastGoalPosition = null;
     followLastGoalAt = 0;
     followLastSprintState = null;
     followLastPathStatus = null;
-    log('INFO', 'A* pathfinding ready: block breaking/building disabled; safe jumping and parkour enabled.');
+    log('INFO', 'A* pathfinding ready: block breaking/building and parkour disabled; ordinary step/jump routes enabled.');
     return true;
   } catch (error) {
     followMovements = null;

@@ -3,6 +3,7 @@
 const DEFAULT_FOLLOW_RANGE = 2.5;
 const DEFAULT_REPLAN_DISTANCE = 1.5;
 const DEFAULT_REPLAN_INTERVAL_MS = 450;
+const PATHFINDER_TICK_TIMEOUT_MS = 10;
 
 function createFollowGoal(GoalNear, position, range = DEFAULT_FOLLOW_RANGE) {
   if (typeof GoalNear !== 'function') throw new TypeError('GoalNear must be a constructor');
@@ -49,7 +50,9 @@ function configureSafeFollowMovements(movements, targetSprinting = false) {
   movements.canDig = false;
   movements.canOpenDoors = false;
   movements.allow1by1towers = false;
-  movements.allowParkour = true;
+  // Use only ordinary step/jump routes for follow movement. Long gap jumps
+  // are intentionally excluded from this conservative movement profile.
+  movements.allowParkour = false;
   movements.allowFreeMotion = false;
   movements.allowSprinting = Boolean(targetSprinting);
   movements.scafoldingBlocks = [];
@@ -60,6 +63,7 @@ module.exports = {
   DEFAULT_FOLLOW_RANGE,
   DEFAULT_REPLAN_DISTANCE,
   DEFAULT_REPLAN_INTERVAL_MS,
+  PATHFINDER_TICK_TIMEOUT_MS,
   createFollowGoal,
   shouldRefreshFollowGoal,
   configureSafeFollowMovements

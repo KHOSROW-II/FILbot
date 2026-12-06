@@ -10,8 +10,10 @@ const {
 const {
   createFollowGoal,
   shouldRefreshFollowGoal,
-  configureSafeFollowMovements
+  configureSafeFollowMovements,
+  PATHFINDER_TICK_TIMEOUT_MS
 } = require('../src/behavior/pathfinding-follow');
+const { buildMineflayerOptions } = require('../src/terminal/mineflayer-options');
 
 test('installed Mineflayer pathfinder exposes the APIs used by FILbot', () => {
   assert.equal(typeof pathfinderPlugin, 'function');
@@ -46,7 +48,7 @@ test('follow goal refresh waits for target movement and the minimum interval', (
   assert.equal(shouldRefreshFollowGoal(previous, { x: 10, y: 66, z: 10 }, 1000, 1500), true);
 });
 
-test('safe movement configuration permits route jumps but never mines or builds', () => {
+test('safe movement configuration uses ordinary jumps but disables parkour, mining and building', () => {
   const movements = {
     canDig: true,
     canOpenDoors: true,
@@ -61,13 +63,26 @@ test('safe movement configuration permits route jumps but never mines or builds'
   assert.equal(movements.canDig, false);
   assert.equal(movements.canOpenDoors, false);
   assert.equal(movements.allow1by1towers, false);
-  assert.equal(movements.allowParkour, true);
+  assert.equal(movements.allowParkour, false);
   assert.equal(movements.allowFreeMotion, false);
   assert.equal(movements.allowSprinting, true);
   assert.deepEqual(movements.scafoldingBlocks, []);
 
   configureSafeFollowMovements(movements, false);
   assert.equal(movements.allowSprinting, false);
+});
+
+test('movement timing prevents multi-tick catch-up bursts and bounds A* work', () => {
+  const options = buildMineflayerOptions({
+    host: 'localhost',
+    port: 25565,
+    username: 'test',
+    version: '1.20.4'
+  });
+
+  assert.equal(options.physicsEnabled, true);
+  assert.equal(options.maxCatchupTicks, 1);
+  assert.equal(PATHFINDER_TICK_TIMEOUT_MS, 10);
 });
 
 test('path helper rejects malformed coordinates and movement objects', () => {
