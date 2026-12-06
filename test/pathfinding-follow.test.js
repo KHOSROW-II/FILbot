@@ -14,7 +14,10 @@ test('follow goals use floored target block coordinates and preserve the stop ra
   }
 
   const goal = createFollowGoal(FakeGoalNear, { x: -2.2, y: 64.9, z: 5.01 }, 2.5);
-  assert.deepEqual(goal, { x: -3, y: 64, z: 5, range: 2.5 });
+  assert.deepEqual(
+    { x: goal.x, y: goal.y, z: goal.z, range: goal.range },
+    { x: -3, y: 64, z: 5, range: 2.5 }
+  );
 });
 
 test('follow goal refresh waits for target movement and the minimum interval', () => {

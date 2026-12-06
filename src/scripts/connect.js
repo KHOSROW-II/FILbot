@@ -694,12 +694,14 @@ function updateGroundFollowPath(target, targetSprinting, now) {
     y: Math.floor(target.position.y),
     z: Math.floor(target.position.z)
   };
-  const goalMoved = shouldRefreshFollowGoal(
+  const pathCalculationInProgress =
+    followLastPathStatus === 'pending' || followLastPathStatus === 'partial';
+  const goalMoved = !pathCalculationInProgress && shouldRefreshFollowGoal(
     followLastGoalPosition,
     targetPosition,
     followLastGoalAt,
     now,
-    { minDistance: 1.5, minIntervalMs: 450 }
+    { minDistance: 2.5, minIntervalMs: 850 }
   );
   const retryNoPath = followLastPathStatus === 'noPath' &&
     now - followLastGoalAt >= 2500;
@@ -1257,6 +1259,9 @@ function connect() {
         followLastNoPathLogAt = Date.now();
         log('WARN', `No safe route to ${followUsername} was found in the loaded world. The route will be retried as the target moves.`);
       }
+    });
+    bot.on('goal_reached', () => {
+      if (followUsername) followLastPathStatus = 'reached';
     });
   } catch (error) {
     log('FATAL', error.stack || error.message);
