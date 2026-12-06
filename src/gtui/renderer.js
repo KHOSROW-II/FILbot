@@ -81,13 +81,14 @@ class BrailleRenderer {
 
     const yaw = camera.yaw || 0;
     const pitch = clamp(camera.pitch || 0, -1.35, 1.35);
-    const sy = Math.sin(yaw), cy = Math.cos(yaw);
-    const sp = Math.sin(pitch), cp = Math.cos(pitch);
-    const forward = { x: -sy * cp, y: sp, z: -cy * cp };
-    const right = { x: cy, y: 0, z: sy };
-    const up = { x: sy * sp, y: cp, z: -cy * sp };
+    const sinYaw = Math.sin(yaw), cosYaw = Math.cos(yaw);
+    const sinPitch = Math.sin(pitch), cosPitch = Math.cos(pitch);
     const halfFov = Math.tan((this.verticalFov * Math.PI / 180) / 2);
     const origin = camera.position;
+    const forwardX = -sinYaw;
+    const forwardZ = -cosYaw;
+    const rightX = cosYaw;
+    const rightZ = sinYaw;
 
     const put = (column, row, glyph, color) => {
       if (column < 0 || column >= width || row < 0 || row >= height) return;
@@ -96,31 +97,34 @@ class BrailleRenderer {
 
     for (const entity of entities.slice(0, 64)) {
       if (!entity || ![entity.x, entity.y, entity.z].every(Number.isFinite)) continue;
+
+      const dx = entity.x - origin.x;
+      const dz = entity.z - origin.z;
+      const groundDepth = dx * forwardX + dz * forwardZ;
+      if (groundDepth < 0.45 || groundDepth > this.maxDistance) continue;
+
+      const horizontal = dx * rightX + dz * rightZ;
       const entityHeight = clamp(Number(entity.height) || 1, 0.6, 4);
-      const target = { x: entity.x, y: entity.y + entityHeight * 0.62, z: entity.z };
-      const dx = target.x - origin.x;
-      const dy = target.y - origin.y;
-      const dz = target.z - origin.z;
-      const depth = dx * forward.x + dy * forward.y + dz * forward.z;
+      const targetY = entity.y + entityHeight * 0.62;
+      const relativeY = targetY - origin.y;
+
+      // Transform relative coordinates into the camera's right/up basis.
+      const cameraX = horizontal;
+      const cameraY = relativeY * cosPitch - groundDepth * sinPitch;
+      const depth = groundDepth * cosPitch + relativeY * sinPitch;
       if (depth < 0.45 || depth > this.maxDistance) continue;
 
-      const cameraX = (dx * right.x + dy * right.y + dz * right.z) / depth;
-      const cameraY = (dx * up.x + dy * up.y + dz * up.z) / depth;
-      const ndcX = cameraX / (halfFov * projectionAspect);
-      const ndcY = cameraY / halfFov;
-      if (Math.abs(ndcX) > 1.05 || Math.abs(ndcY) > 1.05) continue;
+      const ndcX = cameraX / (depth * halfFov * projectionAspect);
+      const ndcY = cameraY / (depth * halfFov);
+      if (Math.abs(ndcX) > 1.0 || Math.abs(ndcY) > 1.0) continue;
 
       const column = Math.floor((ndcX + 1) * 0.5 * width);
-      const subRow = Math.floor((1 - ndcY) * 0.5 * height * 2);
-      const row = Math.floor(subRow / 2);
+      const row = Math.floor((1 - ndcY) * 0.5 * height);
       if (column < 0 || column >= width || row < 0 || row >= height) continue;
 
-      const direction = normalize({ x: dx, y: dy, z: dz });
-      const obstruction = world.raycastNormalized
-        ? world.raycastNormalized(origin, direction, depth)
-        : world.raycast(origin, direction, depth);
-      if (obstruction && obstruction.distance < depth - 0.30) continue;
-
+      // Entity data arrives from Mineflayer's nearby-entity map. Draw markers
+      // consistently here; the current block-only renderer has no entity hitbox
+      // depth buffer with which to perform exact per-pixel occlusion.
       const type = String(entity.type || 'entity');
       const isPlayer = type === 'player' || Boolean(entity.username);
       const glyph = isPlayer ? 'P' : (type === 'mob' ? 'M' : 'e');
@@ -130,8 +134,8 @@ class BrailleRenderer {
       const rawName = String(entity.name || entity.username || type)
         .replace(/[^\x20-\x7e]/g, '?')
         .replace(/\s+/g, '_')
-        .slice(0, 12);
-      for (let i = 0; i < rawName.length && column + i + 1 < width; i += 1) {
+        .slice(0, Math.min(12, width - column - 1));
+      for (let i = 0; i < rawName.length; i += 1) {
         put(column + i + 1, row, rawName[i], color);
       }
     }

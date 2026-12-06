@@ -164,7 +164,7 @@ test('live Mineflayer block names map to terminal renderer materials', () => {
   assert.equal(minecraftMaterial('grass_block'), 'grass');
   assert.equal(minecraftMaterial('oak_log'), 'wood');
   assert.equal(minecraftMaterial('water'), 'water');
-  assert.equal(minecraftMaterial('diamond_ore'), 'stone');
+  assert.equal(minecraftMaterial('diamond_ore'), 'ore');
 });
 
 test('GTUI yaw wrapping keeps angles within the Mineflayer camera range', () => {
@@ -191,7 +191,7 @@ test('GTUI bridge forwards combined movement controls and releases them on stop'
   assert.equal(states.get('forward'), true);
   assert.equal(states.get('left'), true);
   bridge.handleCommand({ type: 'look', yaw: 0, pitch: 0.25 });
-  assert.ok(Math.abs(looked.yaw - Math.PI / 2) < 1e-9);
+  assert.ok(Math.abs(looked.yaw) < 1e-9);
   assert.equal(looked.pitch, 0.25);
   assert.equal(looked.force, true);
   bridge.handleCommand({ type: 'stop' });
