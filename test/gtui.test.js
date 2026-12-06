@@ -10,6 +10,7 @@ const { KeyboardControls } = require('../src/gtui/keyboard-controls');
 const { BotBridge, minecraftMaterial, wrapAngle, mineflayerYawToViewYaw, viewYawToMineflayerYaw, snapshotEntities } = require('../src/gtui/bot-bridge');
 const { normalizeKeyName, mapMovementKey, cameraYawDelta } = require('../src/gtui/input-map');
 const { terminalWidth, wrapTerminalLine } = require('../src/terminal/text-layout');
+const { getPanelContentWidth, wrapPanelLines } = require('../src/terminal/panel-layout');
 const { TerminalInputParser } = require('../src/gtui/keyboard-input');
 const { TerminalMovementController } = require('../src/gtui/movement-controller');
 const { computeProjectionAspect, buildPerspectiveFrustum, interpolateFrustumRay } = require('../src/gtui/viewport');
@@ -441,4 +442,26 @@ test('manual dashboard panel wrapping never emits a line wider than its cell bud
   const lines = wrapTerminalLine(longLog, 48);
   assert.ok(lines.length > 1);
   assert.ok(lines.every(line => terminalWidth(line) <= 48));
+});
+
+
+test('panel layout uses Blessed inner width, scrollbar and a safety column', () => {
+  const panel = { width: 80, iwidth: 2, scrollbar: { ch: ' ' } };
+  assert.equal(getPanelContentWidth(panel, 80, 1), 76);
+  assert.equal(getPanelContentWidth(panel, 80, 2), 75);
+});
+
+test('panel wrapping uses Blessed strWidth instead of the generic Unicode guess', () => {
+  const panel = {
+    width: 20,
+    iwidth: 2,
+    scrollbar: null,
+    strWidth(value) {
+      return Array.from(String(value)).reduce((sum, char) =>
+        sum + (char === 'W' ? 2 : terminalWidth(char)), 0);
+    }
+  };
+  const lines = wrapPanelLines(['WWWWWWWWWWWWWWWWWWWW'], panel, 20, 1);
+  assert.ok(lines.length > 1);
+  assert.ok(lines.every(line => panel.strWidth(line) <= 17));
 });

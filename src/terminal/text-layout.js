@@ -46,7 +46,7 @@ function terminalWidth(value) {
   return graphemes(value).reduce((total, part) => total + graphemeWidth(part), 0);
 }
 
-function wrapTerminalLine(value, maxWidth) {
+function wrapTerminalLine(value, maxWidth, measure = terminalWidth) {
   const limit = Math.max(1, Math.floor(Number(maxWidth) || 1));
   const parts = String(value).match(/\s+|\S+/gu) || [];
   const lines = [];
@@ -62,7 +62,7 @@ function wrapTerminalLine(value, maxWidth) {
   for (const part of parts) {
     if (/^\s+$/u.test(part)) {
       if (!line) continue;
-      const spaceWidth = terminalWidth(part);
+      const spaceWidth = Math.max(0, measure(part));
       if (lineWidth + spaceWidth <= limit) {
         line += part;
         lineWidth += spaceWidth;
@@ -73,7 +73,7 @@ function wrapTerminalLine(value, maxWidth) {
     }
 
     for (const item of graphemes(part)) {
-      const itemWidth = graphemeWidth(item);
+      const itemWidth = Math.max(0, measure(item));
       if (lineWidth > 0 && lineWidth + itemWidth > limit) flush();
       line += item;
       lineWidth += itemWidth;

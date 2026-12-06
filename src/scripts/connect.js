@@ -15,6 +15,7 @@ const vanillaClient = require('../behavior/vanilla-client');
 const SessionLogger = require('../diagnostics/session-logger');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine } = require('../terminal/text-layout');
+const { wrapPanelLines } = require('../terminal/panel-layout');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -205,6 +206,7 @@ const chatPanel = blessed.box({
   height: 1,
   label: ' SERVER CHAT ',
   border: { type: 'line' },
+  noOverflow: true,
   scrollable: true,
   alwaysScroll: true,
   scrollbar: { ch: ' ', inverse: true },
@@ -227,6 +229,7 @@ const statusPanel = blessed.box({
   height: 1,
   label: ' BOT / SERVER STATUS ',
   border: { type: 'line' },
+  noOverflow: true,
   wrap: false,
   scrollable: true,
   alwaysScroll: true,
@@ -249,6 +252,7 @@ const logPanel = blessed.box({
   height: 1,
   label: ' BOT EVENTS / LOGS ',
   border: { type: 'line' },
+  noOverflow: true,
   scrollable: true,
   alwaysScroll: true,
   keys: true,
@@ -370,9 +374,9 @@ function layoutPanels() {
   const leftWidth = Math.max(10, Math.floor((width - 1) / 2));
   const rightLeft = leftWidth + 1; // reserve one full cell for the divider
   const rightWidth = Math.max(10, width - rightLeft);
-  panelWidths.chat = Math.max(8, leftWidth - 4);
-  panelWidths.status = Math.max(8, rightWidth - 4);
-  panelWidths.logs = Math.max(8, rightWidth - 4);
+  panelWidths.chat = Math.max(8, leftWidth);
+  panelWidths.status = Math.max(8, rightWidth);
+  panelWidths.logs = Math.max(8, rightWidth);
   const statusHeight = Math.max(4, Math.min(workHeight - 4, Math.floor(workHeight * 0.55)));
   const logTop = statusHeight + 1; // keep a blank row between the two right panels
   const logHeight = Math.max(3, workHeight - logTop);
@@ -398,8 +402,9 @@ function cleanText(value) {
     .replace(/\r/g, '');
 }
 
-function redrawPanel(panel, target, innerWidth) {
-  const rendered = target.flatMap(entry => wrapTerminalLine(entry, innerWidth));
+function redrawPanel(panel, target, outerWidth) {
+  // Match Blessed's own width calculation, including Unicode rendering.
+  const rendered = wrapPanelLines(target, panel, outerWidth, 1);
   panel.setContent(rendered.join('\n'));
   panel.setScrollPerc(100);
 }
@@ -499,7 +504,7 @@ function renderStatus() {
     `Visible entities (${visibleEntities.length}):`,
     ...visibleEntities.map(entry => entry.text)
   ];
-  statusPanel.setContent(content.flatMap(line => wrapTerminalLine(line, panelWidths.status)).join('\n'));
+  statusPanel.setContent(wrapPanelLines(content, statusPanel, panelWidths.status, 1).join('\n'));
   statusPanel.setScrollPerc(0);
   screen.render();
 }
