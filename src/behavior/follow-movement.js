@@ -44,11 +44,10 @@ function isCreativeFlightTarget(bot, player, entity) {
   try {
     // Entity position is at the player's feet; a small downward offset samples
     // the block that would physically support a grounded player.
-    supportBlock = bot.blockAt({
-      x: position.x,
-      y: position.y - 0.1,
-      z: position.z
-    });
+    const supportPosition = typeof position.offset === 'function'
+      ? position.offset(0, -0.1, 0)
+      : { x: position.x, y: position.y - 0.1, z: position.z };
+    supportBlock = bot.blockAt(supportPosition);
   } catch (_) {
     return false;
   }
@@ -98,14 +97,14 @@ function getFollowStep(current, target, maxStep, stopDistance = 2.5) {
 function canOccupyFollowStep(bot, position) {
   if (!bot || typeof bot.blockAt !== 'function' || !position) return false;
 
+  const origin = bot.entity && bot.entity.position;
   for (const height of [0.1, 1.5]) {
     let block;
     try {
-      block = bot.blockAt({
-        x: position.x,
-        y: position.y + height,
-        z: position.z
-      });
+      const samplePosition = origin && typeof origin.offset === 'function'
+        ? origin.offset(position.x - origin.x, position.y - origin.y + height, position.z - origin.z)
+        : { x: position.x, y: position.y + height, z: position.z };
+      block = bot.blockAt(samplePosition);
     } catch (_) {
       return false;
     }

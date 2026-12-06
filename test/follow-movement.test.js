@@ -31,8 +31,17 @@ test('sprinting is read from the shared entity flags bit', () => {
 });
 
 test('Creative flight detection requires Creative mode and no solid support block', () => {
-  const entity = { position: { x: 4, y: 65, z: 7 } };
-  const botOverAir = { blockAt: () => ({ name: 'air', boundingBox: 'empty' }) };
+  class TestVec3 {
+    constructor(x, y, z) { this.x = x; this.y = y; this.z = z; }
+    offset(dx, dy, dz) { return new TestVec3(this.x + dx, this.y + dy, this.z + dz); }
+  }
+  const entity = { position: new TestVec3(4, 65, 7) };
+  const botOverAir = {
+    blockAt: position => {
+      assert.ok(position instanceof TestVec3);
+      return { name: 'air', boundingBox: 'empty' };
+    }
+  };
   const botOverStone = { blockAt: () => ({ name: 'stone', boundingBox: 'block' }) };
   const botOverWater = { blockAt: () => ({ name: 'water', boundingBox: 'empty' }) };
 
@@ -71,8 +80,19 @@ test('3D follow steps stop at the follow distance and respect the speed cap', ()
 });
 
 test('flight follow steps refuse unloaded and solid collision cells', () => {
+  class TestVec3 {
+    constructor(x, y, z) { this.x = x; this.y = y; this.z = z; }
+    offset(dx, dy, dz) { return new TestVec3(this.x + dx, this.y + dy, this.z + dz); }
+  }
   const position = { x: 2, y: 70, z: 3 };
-  assert.equal(canOccupyFollowStep({ blockAt: () => ({ boundingBox: 'empty' }) }, position), true);
-  assert.equal(canOccupyFollowStep({ blockAt: () => ({ boundingBox: 'block' }) }, position), false);
-  assert.equal(canOccupyFollowStep({ blockAt: () => null }, position), false);
+  const makeBot = blockAt => ({
+    entity: { position: new TestVec3(1, 69, 3) },
+    blockAt(point) {
+      assert.ok(point instanceof TestVec3);
+      return blockAt(point);
+    }
+  });
+  assert.equal(canOccupyFollowStep(makeBot(() => ({ boundingBox: 'empty' })), position), true);
+  assert.equal(canOccupyFollowStep(makeBot(() => ({ boundingBox: 'block' })), position), false);
+  assert.equal(canOccupyFollowStep(makeBot(() => null), position), false);
 });
