@@ -16,6 +16,7 @@ const {
   FOLLOW_HOLD_DISTANCE,
   FOLLOW_RESUME_DISTANCE,
   FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
+  FOLLOW_CORRECTION_REPATH_MIN_DISTANCE,
   PATHFINDER_TICK_TIMEOUT_MS
 } = require('../src/behavior/pathfinding-follow');
 const { buildMineflayerOptions } = require('../src/terminal/mineflayer-options');
@@ -111,24 +112,28 @@ test('safe movement configuration uses ordinary jumps but disables parkour, mini
   assert.equal(movements.allowSprinting, false);
 });
 
-test('server position corrections invalidate a stale ground-follow route with a cooldown', () => {
-  assert.equal(FOLLOW_CORRECTION_REPATH_COOLDOWN_MS, 250);
+test('only significant server position corrections invalidate a stale ground-follow route', () => {
+  assert.equal(FOLLOW_CORRECTION_REPATH_COOLDOWN_MS, 1000);
+  assert.equal(FOLLOW_CORRECTION_REPATH_MIN_DISTANCE, 0.75);
   const base = {
     followActive: true,
     flightMode: false,
     targetVisible: true,
     goalMatchesTarget: true,
-    now: 1000,
-    lastRepathAt: 700
+    correctionDistance: 1.2,
+    now: 2000,
+    lastRepathAt: 1000
   };
 
   assert.equal(shouldRepathAfterServerCorrection(base), true);
-  assert.equal(shouldRepathAfterServerCorrection({ ...base, now: 949, lastRepathAt: 700 }), false);
+  assert.equal(shouldRepathAfterServerCorrection({ ...base, correctionDistance: 0.74 }), false);
+  assert.equal(shouldRepathAfterServerCorrection({ ...base, now: 1999, lastRepathAt: 1000 }), false);
   assert.equal(shouldRepathAfterServerCorrection({ ...base, flightMode: true }), false);
   assert.equal(shouldRepathAfterServerCorrection({ ...base, targetVisible: false }), false);
   assert.equal(shouldRepathAfterServerCorrection({ ...base, goalMatchesTarget: false }), false);
   assert.equal(shouldRepathAfterServerCorrection({ ...base, followActive: false }), false);
   assert.equal(shouldRepathAfterServerCorrection({ ...base, now: 600, lastRepathAt: 700 }), false);
+  assert.equal(shouldRepathAfterServerCorrection({ ...base, correctionDistance: NaN }), false);
 });
 
 test('movement timing prevents multi-tick catch-up bursts and bounds A* work', () => {
