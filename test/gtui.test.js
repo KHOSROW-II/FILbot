@@ -520,11 +520,19 @@ test('server ChatMessage ANSI colors and formatting survive Finglish conversion 
 });
 
 test('ANSI chat wrapping keeps server colors active across wrapped lines', () => {
-  const lines = wrapAnsiText('\x1b[31mABCDE\x1b[0m', 4);
+  const lines = wrapAnsiText('\x1b[31mABCDE\x1b[0m', 4, terminalWidth);
   assert.equal(lines.length, 2);
   assert.equal(lines.map(line => line.replace(/\x1b\[[0-9;:]*m/g, '')).join(''), 'ABCDE');
   assert.match(lines[0], /^\x1b\[31mABCD\x1b\[0m$/);
   assert.match(lines[1], /^\x1b\[31mE\x1b\[0m$/);
+});
+
+test('ANSI chat wrapping respects grapheme-aware terminal width near the chat border', () => {
+  const message = '1234567890123456789012345678901234567890123456789012345678901234567890👨‍👩‍👧‍👦XYZ';
+  const lines = wrapAnsiText(message, 70, terminalWidth);
+  assert.ok(lines.length > 1);
+  assert.ok(lines.every(line => terminalWidth(sanitizeChatAnsi(line)) <= 70));
+  assert.equal(lines.map(line => sanitizeChatAnsi(line)).join(''), message);
 });
 
 test('chat ANSI sanitizer preserves SGR but strips terminal control sequences', () => {
@@ -564,7 +572,9 @@ test('dashboard layout keeps wide terminal panels inside bounds with explicit ga
     assert.ok(box.left + box.width <= 160, key);
     assert.ok(box.top + box.height <= 45, key);
   }
-  assert.equal(layout.chat.left + layout.chat.width, layout.divider.left - 1);
+  // Blessed draws a box's right border at left + width - 1. Keep that
+  // border exactly one blank terminal column left of the fixed divider.
+  assert.equal(layout.chat.left + layout.chat.width - 1, layout.divider.left - 2);
   assert.equal(layout.divider.left, Math.floor((160 - 1) / 2));
   assert.equal(layout.divider.left + layout.divider.width, layout.status.left);
   assert.ok(layout.status.top + layout.status.height < layout.logs.top);

@@ -19,11 +19,13 @@ const commandCompletion = require('../terminal/command-completion');
 const vanillaClient = require('../behavior/vanilla-client');
 const {
   isCreativeFlightTarget,
-  isEntitySprinting,
-  canBotUseCreativeFlight,
-  getFollowStep,
-  canOccupyFollowStep
+  isEntitySprinting
 } = require('../behavior/follow-movement');
+const {
+  isCreativeFlightAllowed,
+  getBotFlyingState,
+  requestCreativeFlight
+} = require('../behavior/creative-flight');
 const {
   configureSafeFollowMovements,
   createFollowGoal,
@@ -31,7 +33,7 @@ const {
 } = require('../behavior/pathfinding-follow');
 const SessionLogger = require('../diagnostics/session-logger');
 const { BotBridge } = require('../gtui/bot-bridge');
-const { wrapTerminalLine } = require('../terminal/text-layout');
+const { wrapTerminalLine, terminalWidth } = require('../terminal/text-layout');
 const { getPanelContentWidth, getPanelVisibleRows, wrapPanelLines } = require('../terminal/panel-layout');
 const { toFinglish } = require('../terminal/finglish');
 const { chatMessageToAnsi, toFinglishAnsi, wrapAnsiText } = require('../terminal/ansi-chat');
@@ -84,7 +86,10 @@ let followLastGoalAt = 0;
 let followLastSprintState = null;
 let followLastPathStatus = null;
 let followLastNoPathLogAt = 0;
-let followFlightActive = false;
+let followFlightMode = false;
+let followFlightPending = null;
+let followFlightRequestedAt = 0;
+let followFlightRetryAt = 0;
 let followFlightWarningShown = false;
 let followAirborneSince = 0;
 let followLookAtAt = 0;
@@ -454,10 +459,10 @@ function redrawPanel(panel, target, outerWidth) {
   let rendered;
   if (panel === chatPanel) {
     const contentWidth = getPanelContentWidth(panel, outerWidth, 1);
-    const measure = typeof panel.strWidth === 'function'
-      ? value => panel.strWidth(value)
-      : undefined;
-    rendered = recentEntries.flatMap(entry => wrapAnsiText(entry, contentWidth, measure));
+    // Blessed's legacy strWidth under-measures some modern grapheme/emoji
+    // sequences. Use the same grapheme-aware width table as our terminal layout
+    // code so the final printable cell stays inside the chat frame.
+    rendered = recentEntries.flatMap(entry => wrapAnsiText(entry, contentWidth, terminalWidth));
   } else {
     rendered = wrapPanelLines(recentEntries, panel, outerWidth, 1);
   }
@@ -581,38 +586,116 @@ function renderStatus() {
   screen.render();
 }
 
-function stopFollowFlight() {
-  if (!followFlightActive) return false;
-  followFlightActive = false;
-  try {
-    if (bot && bot.creative && typeof bot.creative.stopFlying === 'function') {
-      bot.creative.stopFlying();
-    }
-  } catch (error) {
-    log('WARN', 'Could not restore normal gravity after follow flight: ' + error.message);
+function releaseFollowFlightControls() {
+  if (!bot) return;
+  for (const control of ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak']) {
+    try { bot.setControlState(control, false); } catch (_) {}
   }
-  try {
-    if (bot && bot.entity && bot.entity.velocity && typeof bot.entity.velocity.set === 'function') {
-      bot.entity.velocity.set(0, 0, 0);
+}
+
+function requestFollowFlight(enabled, now = Date.now()) {
+  const desired = Boolean(enabled);
+  const current = getBotFlyingState(bot);
+
+  // Wait for the authoritative abilities packet after each request. Do not
+  // start ground routing while an earlier Creative-flight toggle is in flight.
+  if (followFlightPending !== null) {
+    if (current === followFlightPending) {
+      log('INFO', `Server confirmed Creative flight ${followFlightPending ? 'enabled' : 'disabled'}.`);
+      followFlightPending = null;
+      followFlightRetryAt = 0;
+    } else if (now - followFlightRequestedAt < 2500) {
+      return false;
+    } else {
+      log('WARN', `No server confirmation for Creative flight ${followFlightPending ? 'enable' : 'disable'}; leaving the server-reported state unchanged.`);
+      followFlightPending = null;
+      followFlightRetryAt = now + 2000;
+      return false;
     }
-  } catch (_) {}
+  }
+
+  if (current === desired) return true;
+  if (!isCreativeFlightAllowed(bot)) return false;
+  if (now < followFlightRetryAt) return false;
+
+  const request = requestCreativeFlight(bot, desired, { force: true });
+  if (!request.ok) {
+    if (!followFlightWarningShown) {
+      const reason = request.reason === 'creative_flight_not_allowed'
+        ? 'the server has not granted Creative flight to this bot'
+        : request.reason === 'protocol_client_unavailable'
+          ? 'the Minecraft protocol client is unavailable'
+          : request.error ? request.error.message : request.reason;
+      log('WARN', `Creative flight was not requested: ${reason}.`);
+      followFlightWarningShown = true;
+    }
+    return false;
+  }
+
+  followFlightPending = desired;
+  followFlightRequestedAt = now;
+  log('INFO', `Requested Creative flight ${desired ? 'on' : 'off'} using the vanilla double-jump ability packet; waiting for server confirmation.`);
+  return false;
+}
+
+function stopFollowFlight() {
+  const wasFlyingOrPending = getBotFlyingState(bot) || followFlightPending === true;
+  followFlightMode = false;
+  if (!wasFlyingOrPending || !bot || !isCreativeFlightAllowed(bot)) return false;
+
+  // If an enable request is still in flight, write the off flag after it.
+  // Minecraft processes packets in order, so the final server state is off.
+  const result = requestCreativeFlight(bot, false, { force: true });
+  if (result.ok && result.changed) {
+    followFlightPending = false;
+    followFlightRequestedAt = Date.now();
+    followFlightRetryAt = 0;
+    log('INFO', 'Requested Creative flight off while stopping follow.');
+  } else if (!result.ok && result.reason !== 'creative_flight_not_allowed') {
+    log('WARN', 'Could not request Creative flight release: ' +
+      (result.error ? result.error.message : result.reason));
+  }
   return true;
 }
 
-function startFollowFlight() {
-  if (followFlightActive) return true;
-  if (!canBotUseCreativeFlight(bot) ||
-      !bot.creative || typeof bot.creative.startFlying !== 'function') {
+function updateCreativeFlightFollow(target, targetSprinting, now) {
+  if (!requestFollowFlight(true, now)) {
+    releaseFollowFlightControls();
+    movement = `following ${followUsername} [double-jump flight pending]`;
     return false;
   }
+
+  const own = bot.entity.position;
+  const goal = target.position;
+  const dx = goal.x - own.x;
+  const dy = goal.y - own.y;
+  const dz = goal.z - own.z;
+  const horizontalDistance = Math.hypot(dx, dz);
+  const totalDistance = Math.hypot(horizontalDistance, dy);
+  const chasing = totalDistance > 2.5;
+
+  if (chasing && now - followLookAtAt >= 200) {
+    followLookAtAt = now;
+    try {
+      Promise.resolve(bot.lookAt(goal.offset(0, 1, 0), true)).catch(() => {});
+    } catch (_) {}
+  }
+
+  // Mineflayer's normal physics maps jump/sneak to vertical Creative-flight
+  // movement once the server's abilities packet sets entity.flying=true.
   try {
-    bot.creative.startFlying();
-    followFlightActive = true;
-    return true;
-  } catch (error) {
-    log('ERROR', 'Could not enable Creative flight for follow: ' + error.message);
-    return false;
-  }
+    bot.setControlState('forward', horizontalDistance > 1.2);
+    bot.setControlState('back', false);
+    bot.setControlState('left', false);
+    bot.setControlState('right', false);
+    bot.setControlState('sprint', horizontalDistance > 1.2 && targetSprinting);
+    bot.setControlState('jump', dy > 0.85);
+    bot.setControlState('sneak', dy < -0.85);
+  } catch (_) {}
+
+  followFlightMode = true;
+  movement = `following ${followUsername} [creative flight${targetSprinting ? '+sprint' : ''}]`;
+  return true;
 }
 
 function stopGroundFollowPath() {
@@ -638,13 +721,11 @@ function stopMovement() {
   stopGroundFollowPath();
   stopFollowFlight();
   if (!bot) {
+    followFlightPending = null;
     movement = null;
     return;
   }
-  const controls = ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak'];
-  for (const control of controls) {
-    try { bot.setControlState(control, false); } catch (_) {}
-  }
+  releaseFollowFlightControls();
   movement = null;
   renderStatus();
 }
@@ -729,6 +810,8 @@ function followPlayer(playerName) {
   stopMovement();
   followUsername = playerName;
   followFlightWarningShown = false;
+  followFlightMode = false;
+  followFlightRetryAt = 0;
   followAirborneSince = 0;
   followLookAtAt = 0;
   movement = `following ${playerName}`;
@@ -757,62 +840,36 @@ function followPlayer(playerName) {
       followAirborneSince = 0;
     }
 
-    // Remote player entities do not expose a definitive Creative-flight flag.
-    // Require a sustained airborne state before switching from A* ground
-    // navigation to the existing bounded 3D Creative-flight follower.
+    // Remote-player Creative flight is inferred from a sustained airborne
+    // state. The bot itself only starts flying when the server has granted
+    // mayFly and receives the vanilla abilities toggle; no coordinates are
+    // changed locally and no gravity/velocity values are spoofed.
     const targetFlying = targetAirborne && now - followAirborneSince >= 250;
-    if (targetFlying) {
-      if (bot.pathfinder.goal) bot.pathfinder.setGoal(null);
-      followLastGoalPosition = null;
-      followLastGoalAt = 0;
-      followLastPathStatus = null;
-
-      const flightReady = startFollowFlight();
-      if (flightReady) {
-        for (const control of ['forward', 'back', 'left', 'right', 'jump', 'sneak']) {
-          try { bot.setControlState(control, false); } catch (_) {}
-        }
-        const distance = bot.entity.position.distanceTo(target.position);
-        const chasing = distance > 2.5;
-        try { bot.setControlState('sprint', chasing && targetSprinting); } catch (_) {}
-
-        const step = getFollowStep(
-          bot.entity.position,
-          target.position,
-          targetSprinting ? 0.5 : 0.25,
-          2.5
-        );
-        if (step && canOccupyFollowStep(bot, step)) {
-          bot.entity.position.set(step.x, step.y, step.z);
-          if (bot.entity.velocity && typeof bot.entity.velocity.set === 'function') {
-            bot.entity.velocity.set(0, 0, 0);
-          }
-        }
-
-        movement = `following ${followUsername} [flight${targetSprinting ? '+sprint' : ''}]`;
-        if (chasing && now - followLookAtAt >= 250) {
-          followLookAtAt = now;
-          try {
-            Promise.resolve(bot.lookAt(target.position.offset(0, 1, 0), true)).catch(() => {});
-          } catch (_) {}
-        }
-        return;
+    if (targetFlying && isCreativeFlightAllowed(bot)) {
+      if (!followFlightMode) {
+        stopGroundFollowPath();
+        followFlightMode = true;
       }
-
-      if (!followFlightWarningShown) {
-        const reason = canBotUseCreativeFlight(bot)
-          ? 'Mineflayer Creative flight API is unavailable'
-          : 'the bot is not in Creative mode and has no mayFly permission';
-        log('WARN', `Cannot mirror ${followUsername}'s Creative flight: ${reason}. Continuing with ground route planning.`);
-        followFlightWarningShown = true;
-      }
+      updateCreativeFlightFollow(target, targetSprinting, now);
+      return;
     }
 
-    if (stopFollowFlight()) {
+    if (targetFlying && !isCreativeFlightAllowed(bot) && !followFlightWarningShown) {
+      log('WARN', `Cannot mirror ${followUsername}'s flight: Creative mode and server-granted mayFly are required. Continuing with ground pathfinding.`);
+      followFlightWarningShown = true;
+    }
+
+    if (followFlightMode || getBotFlyingState(bot) || followFlightPending === true) {
+      if (!requestFollowFlight(false, now)) {
+        releaseFollowFlightControls();
+        movement = `following ${followUsername} [landing / flight-off pending]`;
+        return;
+      }
+      followFlightMode = false;
       followLastGoalPosition = null;
       followLastGoalAt = 0;
       followLastPathStatus = null;
-      log('INFO', 'Follow target landed; returning to ground pathfinding.');
+      log('INFO', 'Follow target landed; Creative flight is off and ground pathfinding is resuming.');
     }
 
     updateGroundFollowPath(target, targetSprinting, now);
@@ -924,7 +981,7 @@ function showHelp() {
     '  stop                  Stop all movement',
     '  .players              Print players and positions (or not in view)',
     '  .entities             Print nearby mobs, players and other entities',
-    '  .follow <player>      Follow using A* routes; avoid obstacles, jump, sprint and use permitted Creative flight',
+    '  .follow <player>      Follow using A* routes; avoid obstacles, jump, sprint and use server-approved Creative double-jump flight',
     '  .unfollow / stop      Stop following and release movement',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',

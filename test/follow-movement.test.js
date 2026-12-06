@@ -6,11 +6,13 @@ const {
   isCreativeGameMode,
   getSharedFlags,
   isEntitySprinting,
-  isCreativeFlightTarget,
-  canBotUseCreativeFlight,
-  getFollowStep,
-  canOccupyFollowStep
+  isCreativeFlightTarget
 } = require('../src/behavior/follow-movement');
+const {
+  isCreativeFlightAllowed,
+  getBotFlyingState,
+  requestCreativeFlight
+} = require('../src/behavior/creative-flight');
 
 test('Creative game mode accepts protocol number and readable name', () => {
   assert.equal(isCreativeGameMode(1), true);
@@ -53,46 +55,75 @@ test('Creative flight detection requires Creative mode and no solid support bloc
   assert.equal(isCreativeFlightTarget({ blockAt: () => null }, { gamemode: 1 }, entity), false);
 });
 
-test('bot flight requires Creative mode or the explicit mayFly ability', () => {
-  assert.equal(canBotUseCreativeFlight({ game: { gameMode: 1 } }), true);
-  assert.equal(canBotUseCreativeFlight({ game: { gameMode: 'creative' } }), true);
-  assert.equal(canBotUseCreativeFlight({ abilities: { mayFly: true } }), true);
-  assert.equal(canBotUseCreativeFlight({ game: { gameMode: 0 }, abilities: { mayFly: false } }), false);
+test('Creative flight requires both Creative game mode and the server-granted mayFly ability', () => {
+  assert.equal(isCreativeFlightAllowed({ game: { gameMode: 1 }, abilities: { mayFly: true } }), true);
+  assert.equal(isCreativeFlightAllowed({ game: { gameMode: 'creative' }, abilities: { mayFly: true } }), true);
+  assert.equal(isCreativeFlightAllowed({ game: { gameMode: 1 }, abilities: { mayFly: false } }), false);
+  assert.equal(isCreativeFlightAllowed({ game: { gameMode: 0 }, abilities: { mayFly: true } }), false);
+  assert.equal(isCreativeFlightAllowed({ game: { gameMode: 'survival' }, abilities: { mayFly: true } }), false);
 });
 
-test('3D follow steps stop at the follow distance and respect the speed cap', () => {
-  const current = { x: 0, y: 64, z: 0 };
-  const distantTarget = { x: 10, y: 70, z: 0 };
+test('serverbound Creative double-tap flight request sends only the flying flag', () => {
+  const packets = [];
+  const bot = {
+    game: { gameMode: 'creative' },
+    abilities: { mayFly: true, flying: false },
+    entity: { flying: false },
+    _client: { write(name, packet) { packets.push({ name, packet }); } }
+  };
 
-  const step = getFollowStep(current, distantTarget, 0.5, 2.5);
-  assert.ok(step);
-  const moved = Math.hypot(step.x - current.x, step.y - current.y, step.z - current.z);
-  assert.ok(moved <= 0.5 + 1e-9);
-  assert.ok(Math.hypot(distantTarget.x - step.x, distantTarget.y - step.y, distantTarget.z - step.z) > 2.5);
-
-  const nearbyTarget = { x: 2.8, y: 64, z: 0 };
-  const finalStep = getFollowStep(current, nearbyTarget, 0.5, 2.5);
-  assert.ok(finalStep);
-  assert.ok(Math.abs(Math.hypot(nearbyTarget.x - finalStep.x, nearbyTarget.y - finalStep.y, nearbyTarget.z - finalStep.z) - 2.5) < 1e-9);
-
-  assert.equal(getFollowStep(current, { x: 2, y: 64, z: 0 }, 0.5, 2.5), null);
-  assert.equal(getFollowStep(current, distantTarget, 0, 2.5), null);
-});
-
-test('flight follow steps refuse unloaded and solid collision cells', () => {
-  class TestVec3 {
-    constructor(x, y, z) { this.x = x; this.y = y; this.z = z; }
-    offset(dx, dy, dz) { return new TestVec3(this.x + dx, this.y + dy, this.z + dz); }
-  }
-  const position = { x: 2, y: 70, z: 3 };
-  const makeBot = blockAt => ({
-    entity: { position: new TestVec3(1, 69, 3) },
-    blockAt(point) {
-      assert.ok(point instanceof TestVec3);
-      return blockAt(point);
-    }
+  assert.equal(getBotFlyingState(bot), false);
+  assert.deepEqual(requestCreativeFlight(bot, true), {
+    ok: true, changed: true, flying: true
   });
-  assert.equal(canOccupyFollowStep(makeBot(() => ({ boundingBox: 'empty' })), position), true);
-  assert.equal(canOccupyFollowStep(makeBot(() => ({ boundingBox: 'block' })), position), false);
-  assert.equal(canOccupyFollowStep(makeBot(() => null), position), false);
+  assert.deepEqual(packets, [{ name: 'abilities', packet: { flags: 0x02 } }]);
+
+  bot.abilities.flying = true;
+  bot.entity.flying = true;
+  assert.equal(getBotFlyingState(bot), true);
+  assert.deepEqual(requestCreativeFlight(bot, true), {
+    ok: true, changed: false, flying: true
+  });
+  assert.equal(packets.length, 1);
+
+  assert.deepEqual(requestCreativeFlight(bot, false), {
+    ok: true, changed: true, flying: false
+  });
+  assert.deepEqual(packets[1], { name: 'abilities', packet: { flags: 0 } });
+});
+
+test('Creative flight request refuses to bypass missing server permission', () => {
+  const packets = [];
+  const survivalBot = {
+    game: { gameMode: 'survival' },
+    abilities: { mayFly: true, flying: false },
+    _client: { write(name, packet) { packets.push({ name, packet }); } }
+  };
+  const creativeWithoutPermission = {
+    game: { gameMode: 'creative' },
+    abilities: { mayFly: false, flying: false },
+    _client: { write(name, packet) { packets.push({ name, packet }); } }
+  };
+
+  assert.equal(requestCreativeFlight(survivalBot, true).reason, 'creative_flight_not_allowed');
+  assert.equal(requestCreativeFlight(creativeWithoutPermission, true).reason, 'creative_flight_not_allowed');
+  assert.equal(requestCreativeFlight({ game: { gameMode: 'creative' }, abilities: { mayFly: true } }, true).reason, 'protocol_client_unavailable');
+  assert.equal(packets.length, 0);
+});
+
+test('forced flight release sends the vanilla off flag even while awaiting an earlier acknowledgement', () => {
+  const packets = [];
+  const bot = {
+    game: { gameMode: 'creative' },
+    abilities: { mayFly: true, flying: false },
+    _client: { write(name, packet) { packets.push({ name, packet }); } }
+  };
+
+  assert.deepEqual(requestCreativeFlight(bot, false), {
+    ok: true, changed: false, flying: false
+  });
+  assert.deepEqual(requestCreativeFlight(bot, false, { force: true }), {
+    ok: true, changed: true, flying: false
+  });
+  assert.deepEqual(packets, [{ name: 'abilities', packet: { flags: 0 } }]);
 });

@@ -29,8 +29,12 @@ function computeDashboardLayout(rawWidth, rawHeight) {
     const logTop = statusHeight + 1;
     const logHeight = workHeight - logTop;
 
-    // Leave one blank character column before the fixed divider so long chat lines cannot touch it.
-    result.chat = { left: 0, top: 0, width: Math.max(1, leftWidth - 1), height: workHeight };
+    // Blessed draws the right border in the final column of the box. Make
+    // its right-border cell dividerLeft - 2, leaving dividerLeft - 1 blank;
+    // the dedicated divider remains at dividerLeft and never moves.
+    const chatRightBorder = dividerLeft - 2;
+    const chatWidth = chatRightBorder + 1;
+    result.chat = { left: 0, top: 0, width: Math.max(1, chatWidth), height: workHeight };
     result.divider = { left: dividerLeft, top: 0, width: 1, height: workHeight };
     result.status = { left: rightLeft, top: 0, width: rightWidth, height: statusHeight };
     result.logs = { left: rightLeft, top: logTop, width: rightWidth, height: logHeight };

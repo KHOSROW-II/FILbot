@@ -98,7 +98,7 @@ The evidence-driven authentication design, state model, AntiBot pause behavior, 
 - `.move <direction>` — toggle forward/back/left/right/jump/sprint/sneak.
 - `stop` — release all movement controls.
 - `.players` — show players currently known to Mineflayer.
-- `.follow <player>` — A* pathfinding follow: route around obstacles, use safe jumps/parkour, mirror the target's sprint state, and use Creative flight when both the target and bot permit it. The pathfinder never breaks or places blocks.
+- `.follow <player>` — A* pathfinding follow: route around obstacles, use safe jumps/parkour and mirror sprinting. When the bot is in Creative with server-granted flight permission, it toggles flight through the same abilities packet used by the vanilla double-jump action, then uses normal jump/sneak/forward controls. It never teleports or changes local gravity/velocity, and never breaks or places blocks.
 - `.unfollow` — stop following.
 - `.item <name> [count] [slot]` — put an item into a slot in Creative mode; default slot is 36 (first hotbar slot).
 - `.plugins` — query tab-completion suggestions; this is not a guaranteed plugin list.

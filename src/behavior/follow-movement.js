@@ -64,62 +64,9 @@ function isCreativeFlightTarget(bot, player, entity) {
   return supportBlock.boundingBox !== 'block';
 }
 
-function canBotUseCreativeFlight(bot) {
-  if (!bot) return false;
-  return isCreativeGameMode(bot.game && bot.game.gameMode) ||
-    Boolean(bot.abilities && bot.abilities.mayFly === true);
-}
-
-function getFollowStep(current, target, maxStep, stopDistance = 2.5) {
-  if (!current || !target ||
-      ![current.x, current.y, current.z, target.x, target.y, target.z].every(Number.isFinite)) {
-    return null;
-  }
-
-  const dx = target.x - current.x;
-  const dy = target.y - current.y;
-  const dz = target.z - current.z;
-  const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-  if (distance <= stopDistance) return null;
-
-  const limit = Number(maxStep);
-  if (!Number.isFinite(limit) || limit <= 0) return null;
-  const stepLength = Math.min(limit, distance - stopDistance);
-  const scale = stepLength / distance;
-
-  return {
-    x: current.x + dx * scale,
-    y: current.y + dy * scale,
-    z: current.z + dz * scale
-  };
-}
-
-function canOccupyFollowStep(bot, position) {
-  if (!bot || typeof bot.blockAt !== 'function' || !position) return false;
-
-  const origin = bot.entity && bot.entity.position;
-  for (const height of [0.1, 1.5]) {
-    let block;
-    try {
-      const samplePosition = origin && typeof origin.offset === 'function'
-        ? origin.offset(position.x - origin.x, position.y - origin.y + height, position.z - origin.z)
-        : { x: position.x, y: position.y + height, z: position.z };
-      block = bot.blockAt(samplePosition);
-    } catch (_) {
-      return false;
-    }
-    if (!block || block.boundingBox === 'block') return false;
-  }
-
-  return true;
-}
-
 module.exports = {
   isCreativeGameMode,
   getSharedFlags,
   isEntitySprinting,
-  isCreativeFlightTarget,
-  canBotUseCreativeFlight,
-  getFollowStep,
-  canOccupyFollowStep
+  isCreativeFlightTarget
 };
