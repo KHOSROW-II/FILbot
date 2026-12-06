@@ -5,6 +5,7 @@ const FOLLOW_HOLD_DISTANCE = 3.25;
 const FOLLOW_RESUME_DISTANCE = 4;
 const FOLLOW_SPRINT_START_DISTANCE = 6;
 const FOLLOW_SPRINT_STOP_DISTANCE = 4.5;
+const FOLLOW_CORRECTION_REPATH_COOLDOWN_MS = 250;
 const PATHFINDER_TICK_TIMEOUT_MS = 10;
 
 function createFollowGoal(GoalFollow, entity, range = DEFAULT_FOLLOW_RANGE) {
@@ -38,6 +39,25 @@ function shouldAllowFollowSprint(distance, currentlyAllowed = false) {
     : distance >= FOLLOW_SPRINT_START_DISTANCE;
 }
 
+function shouldRepathAfterServerCorrection(options = {}) {
+  const {
+    followActive = false,
+    flightMode = false,
+    targetVisible = false,
+    goalMatchesTarget = false,
+    now,
+    lastRepathAt = 0,
+    cooldownMs = FOLLOW_CORRECTION_REPATH_COOLDOWN_MS
+  } = options;
+
+  if (!followActive || flightMode || !targetVisible || !goalMatchesTarget) return false;
+  if (![now, lastRepathAt, cooldownMs].every(Number.isFinite) ||
+      now < 0 || lastRepathAt < 0 || cooldownMs < 0 || now < lastRepathAt) {
+    return false;
+  }
+  return now - lastRepathAt >= cooldownMs;
+}
+
 function configureSafeFollowMovements(movements, allowSprint = false) {
   if (!movements || typeof movements !== 'object') {
     throw new TypeError('A Pathfinder Movements instance is required');
@@ -46,11 +66,12 @@ function configureSafeFollowMovements(movements, allowSprint = false) {
   movements.canDig = false;
   movements.canOpenDoors = false;
   movements.allow1by1towers = false;
-  // Keep A* step/jump routes when a direct line is blocked. For GoalFollow's
-  // live entity, allowFreeMotion uses physics.canStraightLine() before moving
-  // directly toward the player, avoiding needless block-center waypointing.
+  // Keep all following under the normal A* waypoint controller. Pathfinder's
+  // allowFreeMotion shortcut bypasses waypoint steering and its regular goal
+  // change checks while a straight line exists, making server corrections harder
+  // to recover from deterministically.
   movements.allowParkour = false;
-  movements.allowFreeMotion = true;
+  movements.allowFreeMotion = false;
   movements.allowSprinting = Boolean(allowSprint);
   movements.scafoldingBlocks = [];
   return movements;
@@ -62,9 +83,11 @@ module.exports = {
   FOLLOW_RESUME_DISTANCE,
   FOLLOW_SPRINT_START_DISTANCE,
   FOLLOW_SPRINT_STOP_DISTANCE,
+  FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
   PATHFINDER_TICK_TIMEOUT_MS,
   createFollowGoal,
   shouldHoldFollowPosition,
   shouldAllowFollowSprint,
+  shouldRepathAfterServerCorrection,
   configureSafeFollowMovements
 };
