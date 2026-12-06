@@ -130,6 +130,17 @@ npm install
 - **Permission denied for ./start:** run `chmod +x start` or rerun the installer with `bash ./install.sh`.
 - **Connection timeout/refused:** verify the hostname, port, server status, routing, and server-side network rules.
 
+## GTUI: 3D terminal prototype
+
+FILbot includes an experimental first-person 3D voxel renderer that draws a procedural test world directly in the terminal:
+
+```bash
+./GTUI.sh
+```
+
+Controls: W/A/S/D move, Space jump, R sprint, F sneak, arrow keys look, H toggles the hint, and Q exits. The renderer uses perspective camera rays, 3D voxel traversal, depth, lighting, fog, and a Braille/truecolor terminal backend. This is a standalone renderer prototype; it is not connected to a live Minecraft world yet. See [docs/GTUI-PROTOTYPE.md](docs/GTUI-PROTOTYPE.md).
+
+Run its tests with `npm test`; `npm run check` also validates the GTUI source and launcher.
 ## Project structure
 
 ```text

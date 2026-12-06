@@ -1,0 +1,62 @@
+# GTUI: 3D terminal renderer prototype
+
+GTUI is the first rendering experiment for FILbot. The goal is a genuine
+first-person 3D voxel view represented by terminal glyphs, not a 2D map or a
+decorative ASCII mock-up.
+
+## Current prototype
+
+- A procedural voxel scene with ground, trees, a gate, columns and stepped terrain.
+- A perspective camera with yaw and pitch.
+- Per-subpixel ray casting through a voxel grid using 3D DDA traversal.
+- A depth-correct nearest-block result for every ray.
+- Face lighting, a sky gradient and distance fog.
+- A virtual framebuffer sampled at two horizontal by four vertical pixels for
+  each terminal cell, then encoded as Unicode Braille with truecolor foreground
+  and background.
+- First-person movement, collision checks, gravity, jumping and camera controls.
+
+## Run
+
+From the repository root:
+
+    ./GTUI.sh
+
+Press H to hide or show the control hint.
+
+Controls:
+
+- W/A/S/D: move
+- Space: jump
+- R: sprint
+- F: sneak
+- Arrow keys: rotate the camera
+- Q or Escape: exit
+
+## Architecture
+
+- src/gtui/voxel-world.js: voxel storage, 3D DDA ray traversal and player collision.
+- src/gtui/renderer.js: perspective camera rays, shading, fog and Braille encoding.
+- src/gtui/test-scene.js: deterministic procedural test world.
+- src/gtui/index.js: TTY input, movement update and terminal frame loop.
+- GTUI.sh: launcher.
+
+The renderer is deliberately separate from Mineflayer. The next integration step
+is an adapter that exposes loaded Mineflayer blocks and the bot's position to
+the voxel renderer, followed by routing GTUI input to Mineflayer controls. The
+procedural scene remains useful as a renderer regression test.
+
+## Rendering model
+
+A terminal cell is treated as an 8-sample virtual pixel group. Eight camera rays
+are cast for each cell. The eight sampled colors are quantized into two colors:
+the background color and the Braille dot color. The resulting Braille mask
+encodes which samples belong to the dot-color cluster.
+
+The 3D view is produced before any terminal glyph is chosen. Perspective
+projection and voxel ray traversal determine which 3D block is visible at each
+sample. Braille is only the final display encoding.
+
+This first version intentionally favors correctness and visible 3D depth cues
+over performance. It does not yet stream real server chunks, render entities,
+animate block breaking, or reproduce the complete Minecraft client.
