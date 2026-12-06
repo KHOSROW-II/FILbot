@@ -559,7 +559,7 @@ test('Mineflayer errors are delegated to the Blessed dashboard instead of raw co
   assert.equal(options.username, 'FILbot');
   assert.equal(options.version, '1.20.4');
   assert.equal(options.physicsEnabled, true);
-  assert.equal(options.maxCatchupTicks, 4);
+  assert.equal(options.maxCatchupTicks, 1);
 });
 
 
