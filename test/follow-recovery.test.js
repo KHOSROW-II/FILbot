@@ -11,10 +11,10 @@ const {
   shouldRequestTargetTpa
 } = require('../src/behavior/follow-recovery');
 
-test('TPA fallback waits until a target has been missing for five seconds', () => {
-  assert.equal(DEFAULT_TARGET_LOST_TPA_DELAY_MS, 5000);
-  assert.equal(shouldRequestTargetTpa({ lostSince: 1000, now: 5999 }), false);
-  assert.equal(shouldRequestTargetTpa({ lostSince: 1000, now: 6000 }), true);
+test('TPA fallback waits until a target has been missing for one minute', () => {
+  assert.equal(DEFAULT_TARGET_LOST_TPA_DELAY_MS, 60000);
+  assert.equal(shouldRequestTargetTpa({ lostSince: 1000, now: 60999 }), false);
+  assert.equal(shouldRequestTargetTpa({ lostSince: 1000, now: 61000 }), true);
 });
 
 test('TPA fallback is throttled per target for one minute', () => {

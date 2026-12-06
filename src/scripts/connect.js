@@ -22,6 +22,7 @@ const {
   isCreativeFlightTarget,
   isEntitySprinting,
   shouldUseCreativeFlightForElevation,
+  getCreativeFlightLookAngles,
   hasSustainedCreativeFlight
 } = require('../behavior/follow-movement');
 const { installMovementTickEnd } = require('../behavior/movement-tick-end');
@@ -45,8 +46,9 @@ const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { installFollowHeadingGate } = require('../behavior/follow-heading-gate');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
-const { shouldRequestTargetTpa, isValidPlayerName, parseTpaCooldownMessage } = require('../behavior/follow-recovery');
-const { FollowTrailTracker } = require('../behavior/follow-trail');
+const { shouldRequestTargetTpa, isValidPlayerName, parseTpaCooldownMessage, DEFAULT_TARGET_LOST_TPA_DELAY_MS } = require('../behavior/follow-recovery');
+const { FollowTrailTracker, DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS } = require('../behavior/follow-trail');
+const { flattenChatComponentText } = require('../behavior/chat-component-text');
 const { parseIncomingTpaRequest, shouldAcceptIncomingTpa } = require('../behavior/tpa-requests');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine, terminalWidth } = require('../terminal/text-layout');
@@ -808,19 +810,21 @@ function updateCreativeFlightFollow(target, targetSprinting, now) {
   const totalDistance = Math.hypot(horizontalDistance, dy);
   const chasing = totalDistance > 2.5;
 
-  // Update look at the 50 ms physics cadence; the smoothing layer limits each
-  // call to one physics-tick rotation step.
+  // Aim using horizontal heading plus a bounded pitch. lookAt() becomes
+  // azimuth-unstable when the target is almost directly above/below, which
+  // previously caused large yaw changes while there was no horizontal chase.
+  const aim = getCreativeFlightLookAngles(own, goal, bot.entity.yaw);
   if (chasing && now - followLookAtAt >= 50) {
     followLookAtAt = now;
     try {
-      Promise.resolve(bot.lookAt(goal.offset(0, 1, 0), true)).catch(() => {});
+      Promise.resolve(bot.look(aim.yaw, aim.pitch, true)).catch(() => {});
     } catch (_) {}
   }
 
   // Forward motion is projected along body yaw. During a sharp turn, pause
   // horizontal travel instead of continuing along the stale heading. Keep
   // jump/sneak active so the bot can climb or descend while it turns.
-  const desiredYaw = Math.atan2(-dx, -dz);
+  const desiredYaw = aim.yaw;
   const yawError = Math.atan2(
     Math.sin(desiredYaw - bot.entity.yaw),
     Math.cos(desiredYaw - bot.entity.yaw)
@@ -993,7 +997,7 @@ function updateGroundFollowPath(target, allowSprint, now) {
 function updateFollowTrailRecovery(now) {
   if (!bot || !bot.pathfinder || !followMovements || !bot.entity || !bot.entity.position) return;
   const recovery = followTrailTracker.getRecoveryPosition(now);
-  if (!recovery || now - followTargetLostSince > 15000) {
+  if (!recovery || now - followTargetLostSince > DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS) {
     if (followTrailGoalActive) {
       stopGroundFollowPath();
       followTrailGoalActive = false;
@@ -1123,7 +1127,7 @@ function followPlayer(playerName) {
   followAirborneSince = 0;
   followLookAtAt = 0;
   movement = `following ${playerName}`;
-  log('INFO', `Following ${playerName}. If the player is not currently visible, follow stays active and requests /tpa after 5 seconds; use stop or .unfollow to cancel.`);
+  log('INFO', `Following ${playerName}. If the player is not currently visible, follow stays active and requests /tpa after 60 seconds; use stop or .unfollow to cancel.`);
 
   followTimer = setInterval(() => {
     if (!ready || !bot || !followUsername) {
@@ -1146,7 +1150,7 @@ function followPlayer(playerName) {
           movementLogger.record('follow_target_lost', {
             target: followUsername,
             reason: 'target_entity_unavailable',
-            tpaDelayMs: 5000
+            tpaDelayMs: DEFAULT_TARGET_LOST_TPA_DELAY_MS
           });
         }
         followTrailLastGoal = null;
@@ -1186,7 +1190,7 @@ function followPlayer(playerName) {
               detail: { target: followUsername, command }
             });
           }
-          log('INFO', `Target ${followUsername} has been missing for at least 5 seconds; sent ${command}.`);
+          log('INFO', `Target ${followUsername} has been missing for at least 60 seconds; sent ${command}.`);
         } catch (error) {
           log('WARN', `Could not send TPA request for ${followUsername}: ${error.message}`);
         }
@@ -1227,7 +1231,9 @@ function followPlayer(playerName) {
     const targetElevationRequiresFlight = shouldUseCreativeFlightForElevation(
       bot,
       target,
-      alreadyFlyingOrPending
+      alreadyFlyingOrPending,
+      now,
+      followFlightRequestedAt
     );
     const useCreativeFlight = targetFlying || targetElevationRequiresFlight;
     const flightAllowed = isCreativeFlightAllowed(bot);
@@ -1235,7 +1241,9 @@ function followPlayer(playerName) {
     const targetY = target.position && target.position.y;
     const verticalDelta = Number.isFinite(ownY) && Number.isFinite(targetY)
       ? Math.abs(targetY - ownY) : null;
-    const elevationThreshold = alreadyFlyingOrPending ? 1.25 : 2.25;
+    const elevationThreshold = alreadyFlyingOrPending ? 0.75 : 2.25;
+    const flightHoldRemainingMs = alreadyFlyingOrPending && followFlightRequestedAt > 0
+      ? Math.max(0, 1200 - (now - followFlightRequestedAt)) : 0;
     const botIsCreative = Boolean(bot.game &&
       (bot.game.gameMode === 1 || String(bot.game.gameMode).trim().toLowerCase() === 'creative'));
     const abilitiesKnown = bot._filbotAbilitiesKnown === true;
@@ -1260,6 +1268,7 @@ function followPlayer(playerName) {
       targetFlying,
       verticalDelta,
       elevationThreshold,
+      flightHoldRemainingMs,
       elevationEligible: targetElevationRequiresFlight,
       flightAllowed,
       useCreativeFlight
@@ -2038,22 +2047,31 @@ function connect() {
   bot.on('kicked', reason => {
     ready = false;
     stopGtuiBridge('Bot was kicked from the server');
-    observeAuthLifecycle('kick', typeof reason === 'string' ? reason : 'server kick');
-    let detail;
+    let rawDetail;
     try {
-      detail = typeof reason === 'string' ? reason : JSON.stringify(reason);
+      rawDetail = typeof reason === 'string' ? reason : JSON.stringify(reason);
     } catch (_) {
-      detail = String(reason);
+      rawDetail = String(reason);
     }
+    const reasonText = flattenChatComponentText(reason);
+    const detail = reasonText || rawDetail || String(reason || 'server kick');
+    observeAuthLifecycle('kick', detail);
     if (movementLogger && movementLogger.active) {
-      movementLogger.record('connection_kicked', { reason: detail });
+      movementLogger.record('connection_kicked', {
+        reason: detail,
+        rawReason: rawDetail
+      });
     }
     if (sessionLogger) {
       sessionLogger.write({
         kind: 'connection',
         name: 'kicked',
         state: bot._client && bot._client.state || 'unknown',
-        detail: { reason: detail }
+        detail: {
+          reason: detail,
+          reasonText: reasonText || null,
+          rawReason: rawDetail
+        }
       });
     }
     stopMovement('kicked');

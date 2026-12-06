@@ -4,7 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   FollowTrailTracker,
-  DEFAULT_FOLLOW_TRAIL_MAX_DISTANCE
+  DEFAULT_FOLLOW_TRAIL_MAX_DISTANCE,
+  DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS,
+  DEFAULT_FOLLOW_TRAIL_MAX_PROJECTION_MS,
+  DEFAULT_FOLLOW_TRAIL_MAX_SAMPLES
 } = require('../src/behavior/follow-trail');
 
 test('trail records finite target positions at a bounded sampling interval', () => {
@@ -24,7 +27,7 @@ test('lost-target recovery projects along the last horizontal direction', () => 
   trail.record({ x: 0, y: 64, z: 0 }, 1000);
   trail.record({ x: 1, y: 70, z: 0 }, 1100);
   const projected = trail.getRecoveryPosition(1100);
-  assert.equal(projected.source, 'last_known_heading');
+  assert.equal(projected.source, 'smoothed_recent_heading');
   assert.equal(projected.y, 70);
   assert.ok(projected.x > 1);
   assert.equal(projected.z, 0);
@@ -56,6 +59,7 @@ test('a single sample falls back to the last known position', () => {
     projectedMs: 900,
     projectedDistance: 0,
     velocity: { x: 0, z: 0 },
+    validVelocitySegments: 0,
     source: 'last_known_position'
   });
 });
@@ -67,4 +71,54 @@ test('reset and malformed times are handled safely', () => {
   trail.reset();
   assert.equal(trail.getRecoveryPosition(1100), null);
   assert.throws(() => new FollowTrailTracker({ maxSpeed: 0 }), /settings/);
+});
+
+
+test('default trail retention and projection cover the full one-minute recovery window', () => {
+  const trail = new FollowTrailTracker();
+  assert.equal(DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS, 60000);
+  assert.equal(DEFAULT_FOLLOW_TRAIL_MAX_PROJECTION_MS, 60000);
+  assert.equal(DEFAULT_FOLLOW_TRAIL_MAX_DISTANCE, 480);
+  assert.equal(DEFAULT_FOLLOW_TRAIL_MAX_SAMPLES, 601);
+
+  for (let index = 0; index <= 10; index += 1) {
+    trail.record({ x: index * 0.5, y: 64, z: 0 }, 1000 + index * 100);
+  }
+  const projected = trail.getRecoveryPosition(61000);
+  assert.ok(projected);
+  assert.ok(projected.ageMs < 60000);
+  assert.ok(projected.projectedMs > 59000);
+  assert.ok(projected.projectedDistance > 100);
+  assert.equal(trail.getRecoveryPosition(62001), null);
+});
+
+test('recent velocity estimation ignores large position discontinuities', () => {
+  const trail = new FollowTrailTracker({
+    sampleIntervalMs: 100,
+    lookaheadMs: 0,
+    maxProjectionMs: 60000,
+    maxSpeed: 8,
+    estimationWindowMs: 1200
+  });
+  trail.record({ x: 0, y: 64, z: 0 }, 1000);
+  trail.record({ x: 1, y: 64, z: 0 }, 1100);
+  trail.record({ x: 2, y: 64, z: 0 }, 1200);
+  trail.record({ x: 1000, y: 64, z: 0 }, 1300);
+  trail.record({ x: 1001, y: 64, z: 0 }, 1400);
+
+  const projected = trail.getRecoveryPosition(1500);
+  assert.equal(projected.validVelocitySegments, 3);
+  assert.ok(projected.velocity.x > 0);
+  assert.equal(projected.velocity.z, 0);
+  assert.ok(projected.projectedDistance <= 8);
+});
+
+test('trail keeps enough samples for a full minute at the normal sampling cadence', () => {
+  const trail = new FollowTrailTracker();
+  for (let index = 0; index <= 650; index += 1) {
+    trail.record({ x: index / 10, y: 64, z: 0 }, 1000 + index * 100);
+  }
+  assert.equal(trail.samples.length, 601);
+  assert.equal(trail.samples[0].at, 6000);
+  assert.equal(trail.samples.at(-1).at, 66000);
 });

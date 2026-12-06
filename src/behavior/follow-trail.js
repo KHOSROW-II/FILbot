@@ -1,15 +1,25 @@
 'use strict';
 
 const DEFAULT_FOLLOW_TRAIL_SAMPLE_INTERVAL_MS = 100;
-const DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS = 15000;
-const DEFAULT_FOLLOW_TRAIL_MAX_PROJECTION_MS = 5000;
+const DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS = 60000;
+const DEFAULT_FOLLOW_TRAIL_MAX_PROJECTION_MS = 60000;
 const DEFAULT_FOLLOW_TRAIL_LOOKAHEAD_MS = 700;
-const DEFAULT_FOLLOW_TRAIL_MAX_SPEED = 12;
-const DEFAULT_FOLLOW_TRAIL_MAX_DISTANCE = 24;
-const DEFAULT_FOLLOW_TRAIL_MAX_SAMPLES = 12;
+const DEFAULT_FOLLOW_TRAIL_MAX_SPEED = 8;
+const DEFAULT_FOLLOW_TRAIL_MAX_DISTANCE = 480;
+const DEFAULT_FOLLOW_TRAIL_MAX_SAMPLES = 601;
+const DEFAULT_FOLLOW_TRAIL_ESTIMATION_WINDOW_MS = 1200;
 
 function isFinitePosition(position) {
   return Boolean(position && [position.x, position.y, position.z].every(Number.isFinite));
+}
+
+function median(values) {
+  if (values.length === 0) return 0;
+  const sorted = values.slice().sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2
+    ? sorted[middle]
+    : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
 class FollowTrailTracker {
@@ -21,10 +31,11 @@ class FollowTrailTracker {
     this.maxSpeed = options.maxSpeed ?? DEFAULT_FOLLOW_TRAIL_MAX_SPEED;
     this.maxDistance = options.maxDistance ?? DEFAULT_FOLLOW_TRAIL_MAX_DISTANCE;
     this.maxSamples = options.maxSamples ?? DEFAULT_FOLLOW_TRAIL_MAX_SAMPLES;
+    this.estimationWindowMs = options.estimationWindowMs ?? DEFAULT_FOLLOW_TRAIL_ESTIMATION_WINDOW_MS;
 
     const positive = [
       this.sampleIntervalMs, this.maxAgeMs, this.maxProjectionMs,
-      this.maxSpeed, this.maxDistance, this.maxSamples
+      this.maxSpeed, this.maxDistance, this.maxSamples, this.estimationWindowMs
     ];
     if (!positive.every(Number.isFinite) || positive.some(value => value <= 0) ||
         !Number.isFinite(this.lookaheadMs) || this.lookaheadMs < 0 ||
@@ -56,33 +67,53 @@ class FollowTrailTracker {
     return true;
   }
 
+  estimateRecentVelocity(latest) {
+    const windowStart = latest.at - this.estimationWindowMs;
+    const recent = this.samples.filter(sample =>
+      sample.at >= windowStart && sample.at <= latest.at
+    );
+    const velocityX = [];
+    const velocityZ = [];
+
+    for (let index = 1; index < recent.length; index += 1) {
+      const previous = recent[index - 1];
+      const current = recent[index];
+      const elapsedMs = current.at - previous.at;
+      if (elapsedMs < this.sampleIntervalMs) continue;
+
+      const seconds = elapsedMs / 1000;
+      const vx = (current.x - previous.x) / seconds;
+      const vz = (current.z - previous.z) / seconds;
+      const speed = Math.hypot(vx, vz);
+
+      // Ignore discontinuities such as server teleports or chunk/entity resyncs.
+      // A single bad position must not send recovery hundreds of blocks away.
+      if (!Number.isFinite(speed) || speed > this.maxSpeed * 1.5) continue;
+      velocityX.push(vx);
+      velocityZ.push(vz);
+    }
+
+    let x = median(velocityX);
+    let z = median(velocityZ);
+    const speed = Math.hypot(x, z);
+    if (speed > this.maxSpeed) {
+      const scale = this.maxSpeed / speed;
+      x *= scale;
+      z *= scale;
+    }
+    return { x, z, speed: Math.hypot(x, z), validSegments: velocityX.length };
+  }
+
   getRecoveryPosition(now = Date.now()) {
     if (!Number.isFinite(now) || this.samples.length === 0) return null;
     const latest = this.samples[this.samples.length - 1];
     const ageMs = now - latest.at;
     if (ageMs < 0 || ageMs > this.maxAgeMs) return null;
 
-    let velocityX = 0;
-    let velocityZ = 0;
-    const previous = this.samples.length > 1 ? this.samples[this.samples.length - 2] : null;
-    if (previous) {
-      const elapsedMs = latest.at - previous.at;
-      if (elapsedMs >= this.sampleIntervalMs) {
-        const seconds = elapsedMs / 1000;
-        velocityX = (latest.x - previous.x) / seconds;
-        velocityZ = (latest.z - previous.z) / seconds;
-        const horizontalSpeed = Math.hypot(velocityX, velocityZ);
-        if (horizontalSpeed > this.maxSpeed) {
-          const scale = this.maxSpeed / horizontalSpeed;
-          velocityX *= scale;
-          velocityZ *= scale;
-        }
-      }
-    }
-
+    const velocity = this.estimateRecentVelocity(latest);
     const projectedMs = Math.min(this.maxProjectionMs, ageMs + this.lookaheadMs);
-    let offsetX = velocityX * projectedMs / 1000;
-    let offsetZ = velocityZ * projectedMs / 1000;
+    let offsetX = velocity.x * projectedMs / 1000;
+    let offsetZ = velocity.z * projectedMs / 1000;
     const offsetDistance = Math.hypot(offsetX, offsetZ);
     if (offsetDistance > this.maxDistance) {
       const scale = this.maxDistance / offsetDistance;
@@ -97,8 +128,9 @@ class FollowTrailTracker {
       ageMs,
       projectedMs,
       projectedDistance: Math.hypot(offsetX, offsetZ),
-      velocity: { x: velocityX, z: velocityZ },
-      source: previous ? 'last_known_heading' : 'last_known_position'
+      velocity: { x: velocity.x, z: velocity.z },
+      validVelocitySegments: velocity.validSegments,
+      source: velocity.speed > 0.1 ? 'smoothed_recent_heading' : 'last_known_position'
     };
   }
 }
@@ -110,6 +142,8 @@ module.exports = {
   DEFAULT_FOLLOW_TRAIL_LOOKAHEAD_MS,
   DEFAULT_FOLLOW_TRAIL_MAX_SPEED,
   DEFAULT_FOLLOW_TRAIL_MAX_DISTANCE,
+  DEFAULT_FOLLOW_TRAIL_MAX_SAMPLES,
+  DEFAULT_FOLLOW_TRAIL_ESTIMATION_WINDOW_MS,
   FollowTrailTracker,
   isFinitePosition
 };
