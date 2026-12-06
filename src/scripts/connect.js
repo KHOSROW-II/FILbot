@@ -46,7 +46,7 @@ const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { installFollowHeadingGate } = require('../behavior/follow-heading-gate');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
-const { shouldRequestTargetTpa, isValidPlayerName, parseTpaCooldownMessage, DEFAULT_TARGET_LOST_TPA_DELAY_MS, FollowTargetLifecycle } = require('../behavior/follow-recovery');
+const { shouldRequestTargetTpa, shouldRequestInitialTargetTpa, isValidPlayerName, parseTpaCooldownMessage, DEFAULT_TARGET_LOST_TPA_DELAY_MS, FollowTargetLifecycle } = require('../behavior/follow-recovery');
 const { FollowTrailTracker, DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS } = require('../behavior/follow-trail');
 const { flattenChatComponentText } = require('../behavior/chat-component-text');
 const { parseIncomingTpaRequest, shouldAcceptIncomingTpa } = require('../behavior/tpa-requests');
@@ -1212,10 +1212,50 @@ function followPlayer(playerName) {
     if (!targetPositionValid) {
       const targetVisibility = followTargetLifecycle.observe(false, now);
       if (targetVisibility === 'searching') {
-        // The target has never been observed in this follow session. Keep the
-        // command armed, but do not start trail recovery or send a TPA request.
+        // There is no recorded trail to recover when the target has never
+        // entered render distance. Request a teleport immediately instead of
+        // waiting for the post-acquisition 60-second trail-recovery window.
+        const lastTpaAt = followTpaLastSentAtByTarget.get(followUsername) || 0;
+        const blockedUntil = followTpaServerCooldownUntilByTarget.get(followUsername) || 0;
+        if (!isValidPlayerName(followUsername)) {
+          log('WARN', `Cannot send initial TPA for invalid Minecraft player name: ${followUsername}.`);
+        } else if (shouldRequestInitialTargetTpa({
+          now,
+          lastSentAt: lastTpaAt,
+          blockedUntil
+        })) {
+          try {
+            const command = `/tpa ${followUsername}`;
+            bot.chat(command);
+            followTpaLastSentAtByTarget.set(followUsername, now);
+            if (followTpaLastSentAtByTarget.size > 128) {
+              const oldestTarget = followTpaLastSentAtByTarget.keys().next().value;
+              followTpaLastSentAtByTarget.delete(oldestTarget);
+            }
+            const detail = {
+              target: followUsername,
+              command,
+              reason: 'target_never_acquired',
+              cooldownMs: DEFAULT_TARGET_TPA_COOLDOWN_MS
+            };
+            if (movementLogger && movementLogger.active) {
+              movementLogger.record('follow_tpa_request', detail);
+            }
+            if (sessionLogger) {
+              sessionLogger.write({
+                kind: 'follow',
+                name: 'tpa_request',
+                state: bot._client && bot._client.state || 'unknown',
+                detail
+              });
+            }
+            log('INFO', `Target ${followUsername} is outside visibility and has no recoverable trail; sent initial ${command}.`);
+          } catch (error) {
+            log('WARN', `Could not send initial TPA request for ${followUsername}: ${error.message}`);
+          }
+        }
         releaseFollowFlightControls();
-        movement = `following ${followUsername} [searching for target]`;
+        movement = `following ${followUsername} [searching / initial TPA fallback]`;
         return;
       }
 
