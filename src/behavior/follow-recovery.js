@@ -69,6 +69,52 @@ function parseTpaCooldownMessage(rawMessage, options = {}) {
   };
 }
 
+class FollowTargetLifecycle {
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    this.acquired = false;
+    this.lostSince = 0;
+  }
+
+  observe(visible, now = Date.now()) {
+    if (typeof visible !== 'boolean') {
+      throw new TypeError('visible must be a boolean');
+    }
+    if (!Number.isFinite(now) || now <= 0) {
+      throw new TypeError('now must be a finite positive timestamp');
+    }
+
+    if (visible) {
+      if (!this.acquired) {
+        this.acquired = true;
+        this.lostSince = 0;
+        return 'acquired';
+      }
+      if (this.lostSince > 0) {
+        this.lostSince = 0;
+        return 'returned';
+      }
+      return 'visible';
+    }
+
+    // Initial search is not a lost-target event. Recovery and TPA clocks
+    // must not start until this target has actually been observed.
+    if (!this.acquired) {
+      this.lostSince = 0;
+      return 'searching';
+    }
+
+    if (this.lostSince === 0) {
+      this.lostSince = now;
+      return 'lost_started';
+    }
+    return 'lost';
+  }
+}
+
 function shouldRequestTargetTpa(options = {}) {
   const {
     lostSince,
@@ -95,5 +141,6 @@ module.exports = {
   MAX_SERVER_TPA_COOLDOWN_MS,
   isValidPlayerName,
   parseTpaCooldownMessage,
+  FollowTargetLifecycle,
   shouldRequestTargetTpa
 };
