@@ -74,7 +74,7 @@ const spaces = process.argv[6] || '0';
 const autoAuthAttempts = Number.parseInt(process.argv[7] || '0', 10);
 const autoAuth = Number.isInteger(autoAuthAttempts) && autoAuthAttempts > 0;
 const forceAuthMode = String(process.argv[8] || '').toLowerCase();
-const creativeFollowFlightEnabled = process.env.FILBOT_ENABLE_CREATIVE_FOLLOW_FLIGHT === '1';
+const creativeFollowFlightEnabled = process.env.FILBOT_ENABLE_CREATIVE_FOLLOW_FLIGHT !== '0';
 if (forceAuthMode && !['login', 'register'].includes(forceAuthMode)) {
   console.error('Invalid force-auth mode. Use login or register.');
   process.exit(2);
@@ -1414,7 +1414,7 @@ function followPlayer(playerName) {
         : bot.abilities?.mayFly !== true
           ? 'server_mayFly_not_granted'
           : !creativeFollowFlightEnabled
-            ? 'creative_follow_flight_disabled_by_default'
+            ? 'creative_follow_flight_disabled_by_config'
             : targetFlying ? 'target_sustained_flight_confirmed' : 'target_not_sustained_flight';
     const flightDecision = {
       action: useCreativeFlight && flightAllowed ? 'creative_flight' : 'ground_follow',
