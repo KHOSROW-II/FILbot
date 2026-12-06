@@ -27,7 +27,7 @@ test('lost-target recovery projects along the last horizontal direction', () => 
   trail.record({ x: 0, y: 64, z: 0 }, 1000);
   trail.record({ x: 1, y: 70, z: 0 }, 1100);
   const projected = trail.getRecoveryPosition(1100);
-  assert.equal(projected.source, 'last_known_heading');
+  assert.equal(projected.source, 'smoothed_recent_heading');
   assert.equal(projected.y, 70);
   assert.ok(projected.x > 1);
   assert.equal(projected.z, 0);
@@ -59,6 +59,7 @@ test('a single sample falls back to the last known position', () => {
     projectedMs: 900,
     projectedDistance: 0,
     velocity: { x: 0, z: 0 },
+    validVelocitySegments: 0,
     source: 'last_known_position'
   });
 });
