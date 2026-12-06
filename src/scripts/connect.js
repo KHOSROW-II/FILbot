@@ -2509,8 +2509,6 @@ function connect() {
     closeMovementLogger(reason || 'connection_ended');
     if (movementTickEndCleanup) movementTickEndCleanup();
     movementTickEndCleanup = null;
-    if (followHeadingGate) followHeadingGate.cleanup();
-    followHeadingGate = null;
     if (followLookSmoothingCleanup) followLookSmoothingCleanup();
     followLookSmoothingCleanup = null;
     ready = false;
