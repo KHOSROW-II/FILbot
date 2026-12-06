@@ -166,3 +166,17 @@ test('recovery route handles one sample, empty history and invalid simplificatio
   ]);
   assert.throws(() => trail.getRecoveryWaypoints(null, { tolerance: -1 }), /tolerance/);
 });
+
+test('recovery route prefers the most recent segment when a trail crosses itself', () => {
+  const trail = new FollowTrailTracker({ sampleIntervalMs: 100 });
+  [
+    { x: 0, y: 64, z: 0 },
+    { x: 1, y: 64, z: 0 },
+    { x: 1, y: 64, z: 1 },
+    { x: 0, y: 64, z: 0 },
+    { x: -1, y: 64, z: 0 }
+  ].forEach((position, index) => trail.record(position, 1000 + index * 100));
+
+  const waypoints = trail.getRecoveryWaypoints({ x: 0, y: 64, z: 0 });
+  assert.deepEqual(waypoints.map(point => point.x), [-1]);
+});
