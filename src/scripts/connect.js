@@ -30,7 +30,10 @@ const {
 } = require('../behavior/creative-flight');
 const {
   configureSafeFollowMovements,
-  createDynamicFollowGoal,
+  createFollowGoal,
+  shouldHoldFollowPosition,
+  FOLLOW_HOLD_DISTANCE,
+  FOLLOW_RESUME_DISTANCE,
   shouldAllowFollowSprint,
   PATHFINDER_TICK_TIMEOUT_MS
 } = require('../behavior/pathfinding-follow');
@@ -93,6 +96,7 @@ let followMovements = null;
 let followLastGoalPosition = null;
 let followLastGoalAt = 0;
 let followLastSprintState = null;
+let followProximityPaused = false;
 let followLastPathStatus = null;
 let followLastNoPathLogAt = 0;
 let followFlightMode = false;
@@ -778,6 +782,7 @@ function stopMovement() {
   followUsername = null;
   followAirborneSince = 0;
   followLookAtAt = 0;
+  followProximityPaused = false;
   stopGroundFollowPath();
   stopFollowFlight();
   if (!bot) {
@@ -830,13 +835,13 @@ function updateGroundFollowPath(target, allowSprint, now) {
     followLastGoalAt = 0;
   }
 
-  // Bind the pathfinder goal to the live entity, not a one-time XYZ snapshot.
-  // GoalFollow updates its internal target anchor when the entity moves far
-  // enough, and setGoal(..., true) keeps following after entering stop range.
+  // GoalFollow references the live target entity. Keep the pathfinder goal
+  // non-dynamic so it clears itself when the bot reaches the follow radius.
+  // The proximity controller below owns the larger stop/resume deadband.
   const currentGoal = bot.pathfinder.goal;
   if (!currentGoal || currentGoal.entity !== target) {
-    const goal = createDynamicFollowGoal(GoalFollow, target, 2.5, 4.5);
-    bot.pathfinder.setGoal(goal, true);
+    const goal = createFollowGoal(GoalFollow, target, 2.5);
+    bot.pathfinder.setGoal(goal, false);
     followLastGoalPosition = {
       x: Math.floor(target.position.x),
       y: Math.floor(target.position.y),
@@ -855,15 +860,14 @@ function updateGroundFollowPath(target, allowSprint, now) {
           targetPosition: followLastGoalPosition,
           allowSprint,
           sprintPolicy: 'distance_hysteresis',
-          dynamic: true,
-          replanDistance: 4.5
+          dynamic: false,
+          liveEntityGoal: true
         }
       });
     }
   } else if (followLastPathStatus === 'noPath' && now - followLastGoalAt >= 2500) {
-    // Retry an unreachable route without replacing the live entity goal with
-    // a stale static position.
-    bot.pathfinder.setGoal(currentGoal, true);
+    // Retry against the same live entity; never replace it with a stale XYZ.
+    bot.pathfinder.setGoal(currentGoal, false);
     followLastGoalAt = now;
     followLastPathStatus = 'pending';
   }
@@ -906,6 +910,7 @@ function followPlayer(playerName) {
   }
   followFlightWarningShown = false;
   followFlightMode = false;
+  followProximityPaused = false;
   followFlightRetryAt = 0;
   followAirborneSince = 0;
   followLookAtAt = 0;
@@ -978,6 +983,46 @@ function followPlayer(playerName) {
           target.position.z - ownPosition.z
         )
       : Infinity;
+
+    const holdPosition = shouldHoldFollowPosition(targetDistance, followProximityPaused);
+    if (holdPosition !== followProximityPaused) {
+      followProximityPaused = holdPosition;
+      if (followProximityPaused) {
+        // setGoal(null) resets the current A* route and clears its controls.
+        // Release controls again explicitly so no stale forward/sprint survives.
+        stopGroundFollowPath();
+        releaseFollowFlightControls();
+        movement = `following ${followUsername} [holding distance]`;
+        if (movementLogger && movementLogger.active) {
+          movementLogger.record('follow_proximity', {
+            paused: true,
+            distance: targetDistance,
+            stopDistance: FOLLOW_HOLD_DISTANCE,
+            resumeDistance: FOLLOW_RESUME_DISTANCE
+          });
+        }
+        log('DEBUG', `Follow paused at ${targetDistance.toFixed(2)} blocks; waiting until the target is at least ${FOLLOW_RESUME_DISTANCE} blocks away.`);
+      } else {
+        if (movementLogger && movementLogger.active) {
+          movementLogger.record('follow_proximity', {
+            paused: false,
+            distance: targetDistance,
+            stopDistance: FOLLOW_HOLD_DISTANCE,
+            resumeDistance: FOLLOW_RESUME_DISTANCE
+          });
+        }
+        log('DEBUG', `Follow resumed; target is ${targetDistance.toFixed(2)} blocks away.`);
+      }
+    }
+
+    if (followProximityPaused) {
+      // Enforce the hold on every 100 ms follow update, even if another
+      // subsystem accidentally toggles a movement control between ticks.
+      releaseFollowFlightControls();
+      movement = `following ${followUsername} [holding distance]`;
+      return;
+    }
+
     const allowSprint = shouldAllowFollowSprint(
       targetDistance,
       followLastSprintState === true
@@ -1474,6 +1519,7 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followLastGoalAt = 0;
   followLastSprintState = null;
   followLastPathStatus = null;
+  followProximityPaused = false;
   followLastNoPathLogAt = 0;
   followFlightMode = false;
   followFlightPending = null;

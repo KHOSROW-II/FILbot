@@ -8,65 +8,62 @@ const {
   goals: { GoalFollow }
 } = require('mineflayer-pathfinder');
 const {
-  createDynamicFollowGoal,
+  createFollowGoal,
+  shouldHoldFollowPosition,
   shouldAllowFollowSprint,
   configureSafeFollowMovements,
-  DEFAULT_DYNAMIC_REPLAN_DISTANCE,
+  FOLLOW_HOLD_DISTANCE,
+  FOLLOW_RESUME_DISTANCE,
   PATHFINDER_TICK_TIMEOUT_MS
 } = require('../src/behavior/pathfinding-follow');
 const { buildMineflayerOptions } = require('../src/terminal/mineflayer-options');
 
-test('installed Mineflayer pathfinder exposes dynamic entity-follow APIs', () => {
+test('installed Mineflayer pathfinder exposes native entity-follow goal', () => {
   assert.equal(typeof pathfinderPlugin, 'function');
   assert.equal(typeof PathfinderMovements, 'function');
   assert.equal(typeof GoalFollow, 'function');
 
   const entity = { position: { x: 3.8, y: 64.2, z: -7.1 } };
-  const goal = createDynamicFollowGoal(GoalFollow, entity, 2.5);
+  const goal = createFollowGoal(GoalFollow, entity, 2.5);
   assert.equal(goal.entity, entity);
   assert.equal(goal.x, 3);
   assert.equal(goal.y, 64);
   assert.equal(goal.z, -8);
   assert.equal(goal.rangeSq, 6.25);
-  assert.equal(DEFAULT_DYNAMIC_REPLAN_DISTANCE, 4.5);
+  assert.equal(typeof goal.hasChanged, 'function');
 });
 
-test('dynamic follow tracks the entity without restarting A* for every small step', () => {
-  class FakeGoalFollow {
-    constructor(entity, range) {
-      this.entity = entity;
-      this.x = Math.floor(entity.position.x);
-      this.y = Math.floor(entity.position.y);
-      this.z = Math.floor(entity.position.z);
-      this.rangeSq = range * range;
-    }
-  }
-
+test('native GoalFollow tracks the live entity and updates its anchor when it moves', () => {
   const entity = { position: { x: 10.2, y: 64, z: 10.2 } };
-  const goal = createDynamicFollowGoal(FakeGoalFollow, entity, 2.5, 4.5);
+  const goal = createFollowGoal(GoalFollow, entity, 2.5);
 
-  entity.position = { x: 13.2, y: 64, z: 10.2 };
+  entity.position = { x: 11.2, y: 64, z: 10.2 };
   assert.equal(goal.hasChanged(), false);
   assert.deepEqual({ x: goal.x, y: goal.y, z: goal.z }, { x: 10, y: 64, z: 10 });
 
-  entity.position = { x: 15.1, y: 64, z: 10.2 };
+  entity.position = { x: 14.2, y: 64, z: 10.2 };
   assert.equal(goal.hasChanged(), true);
-  assert.deepEqual({ x: goal.x, y: goal.y, z: goal.z }, { x: 15, y: 64, z: 10 });
-
-  entity.position = { x: 16.4, y: 64, z: 10.2 };
-  assert.equal(goal.hasChanged(), false);
-  entity.position = { x: 16.4, y: 64, z: 15.2 };
-  assert.equal(goal.hasChanged(), true);
-  assert.deepEqual({ x: goal.x, y: goal.y, z: goal.z }, { x: 16, y: 64, z: 15 });
+  assert.deepEqual({ x: goal.x, y: goal.y, z: goal.z }, { x: 14, y: 64, z: 10 });
 });
 
-test('dynamic follow goal rejects invalid entities, coordinates, and ranges', () => {
+test('native follow goal rejects invalid entities, coordinates, and ranges', () => {
   class FakeGoalFollow {}
-  assert.throws(() => createDynamicFollowGoal(FakeGoalFollow, null), /entity/);
-  assert.throws(() => createDynamicFollowGoal(FakeGoalFollow, { position: { x: 0, y: 0, z: Infinity } }), /finite/);
-  assert.throws(() => createDynamicFollowGoal(null, { position: { x: 0, y: 0, z: 0 } }), /constructor/);
-  assert.throws(() => createDynamicFollowGoal(FakeGoalFollow, { position: { x: 0, y: 0, z: 0 } }, -1), /range/);
-  assert.throws(() => createDynamicFollowGoal(FakeGoalFollow, { position: { x: 0, y: 0, z: 0 } }, 2.5, 2), /replan distance/);
+  assert.throws(() => createFollowGoal(FakeGoalFollow, null), /finite position/);
+  assert.throws(() => createFollowGoal(FakeGoalFollow, { position: { x: 0, y: 0, z: Infinity } }), /finite position/);
+  assert.throws(() => createFollowGoal(null, { position: { x: 0, y: 0, z: 0 } }), /constructor/);
+  assert.throws(() => createFollowGoal(FakeGoalFollow, { position: { x: 0, y: 0, z: 0 } }, -1), /range/);
+});
+
+test('follow proximity stop uses a hysteresis band and holds inside it', () => {
+  assert.equal(FOLLOW_HOLD_DISTANCE, 3.25);
+  assert.equal(FOLLOW_RESUME_DISTANCE, 4);
+  assert.equal(shouldHoldFollowPosition(3.25, false), true);
+  assert.equal(shouldHoldFollowPosition(3.1, false), true);
+  assert.equal(shouldHoldFollowPosition(3.5, false), false);
+  assert.equal(shouldHoldFollowPosition(3.99, true), true);
+  assert.equal(shouldHoldFollowPosition(4, true), false);
+  assert.equal(shouldHoldFollowPosition(1.5, true), true);
+  assert.equal(shouldHoldFollowPosition(Infinity, false), true);
 });
 
 test('ground sprint is distance-driven with hysteresis, not copied from the target', () => {
