@@ -97,6 +97,27 @@ test('records only the selected follow target head movement packets', async () =
   fs.rmSync(directory,{recursive:true,force:true});
 });
 
+test('movement logger can bind a target that becomes visible after TPA', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-target-bind-'));
+  const bot = makeBot();
+  const logger = new MovementLogger({ bot, directory });
+  logger.start({ target: 'target', targetEntityId: null });
+
+  assert.equal(logger.setTargetEntityId(91), true);
+  bot._client.emit('packet', { entityId: 91, dX: 2, dY: 0, dZ: -1 }, {
+    name: 'rel_entity_move', state: 'play'
+  });
+  assert.equal(logger.setTargetEntityId(-1), false);
+
+  logger.stop('test');
+  await flush(logger);
+  const records = fs.readFileSync(logger.filePath, 'utf8').trim()
+    .split(/\r?\n/).map(line => JSON.parse(line));
+  assert.equal(records.find(record => record.type === 'movement_target_bound').detail.targetEntityId, 91);
+  assert.equal(records.filter(record => record.type === 'target_packet').length, 1);
+  fs.rmSync(directory, { recursive: true, force: true });
+});
+
 test('movement logger records outbound flight ability requests without changing permission', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-flight-'));
   const bot = makeBot();
