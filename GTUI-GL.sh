@@ -21,7 +21,7 @@ if [[ -n "${GTUI_CXX_COMPILER:-}" ]]; then
   NATIVE_CXX="${GTUI_CXX_COMPILER}"
 elif [[ "${CXX:-}" == *android* ]]; then
   NATIVE_CXX="${DEFAULT_CXX}"
-  printf 'Detected Android cross-compiler in CXX; using native compiler: %s\\n' "${NATIVE_CXX}" >&2
+  printf 'Detected Android cross-compiler in CXX; using native compiler: %s\n' "${NATIVE_CXX}" >&2
 else
   NATIVE_CXX="${CXX:-${DEFAULT_CXX}}"
 fi
