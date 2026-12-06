@@ -138,7 +138,7 @@ FILbot includes an experimental first-person 3D voxel renderer that draws a proc
 ./GTUI.sh
 ```
 
-Use the terminal renderer as the primary GTUI interface. It is keyboard-only: tap W/S to set forward/backward movement, A/D to set left/right strafing, and X to stop. Directions stay active, so tapping W then A reliably produces diagonal movement even in terminals that do not report key releases. Arrow keys rotate the camera, Space jumps, R sprints, F sneaks, H toggles the hint, and Q exits. No mouse capture or mouse tracking is enabled. The renderer uses perspective camera rays, 3D voxel traversal, depth, lighting, fog, and a Braille/truecolor terminal backend. This is a standalone renderer prototype; it is not connected to a live Minecraft world yet. See [docs/GTUI-PROTOTYPE.md](docs/GTUI-PROTOTYPE.md).
+GTUI now attaches to the already-running Mineflayer bot and renders its loaded server chunks in the terminal. Start `./start --host HOST` in one terminal, wait for the bot to spawn, then run `./GTUI.sh` from the same checkout in a second terminal. WASD controls the live bot (key-repeat renews short movement leases), X stops immediately, arrows turn the bot's actual view, Space jumps, R sprints, F sneaks, and Q/Esc detaches and releases all controls. The viewer refuses to run when no spawned FILbot session is active. See [docs/GTUI-PROTOTYPE.md](docs/GTUI-PROTOTYPE.md).
 
 Run its tests with `npm test`; `npm run check` also validates the GTUI source and launcher.
 ## Project structure

@@ -13,6 +13,7 @@ const authEngine = require('../auth/auth-engine');
 const commandCompletion = require('../terminal/command-completion');
 const vanillaClient = require('../behavior/vanilla-client');
 const SessionLogger = require('../diagnostics/session-logger');
+const { BotBridge } = require('../gtui/bot-bridge');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -54,6 +55,7 @@ let followTimer = null;
 let followUsername = null;
 let behaviorMonitor = null;
 let sessionLogger = null;
+let gtuiBridge = null;
 const authFile = path.resolve(process.cwd(), 'auth-data.json');
 const authKey = host + ':' + port + '|' + username;
 const serverKey = authEngine.normalizeServerKey(host, port);
@@ -717,6 +719,36 @@ async function executeCommand(raw) {
   sendChat(text);
 }
 
+function startGtuiBridge() {
+  if (!ready || !bot || !bot.entity || shuttingDown || gtuiBridge) return;
+  const bridge = new BotBridge(bot, {
+    isReady: () => ready && !shuttingDown,
+    onLog: message => log('GTUI', message),
+    onViewerConnected: () => {
+      stopMovement();
+      log('INFO', 'GTUI attached. WASD controls the live bot; X/Esc releases movement.');
+    },
+    onViewerDisconnected: () => {
+      stopMovement();
+      renderStatus();
+    }
+  });
+  gtuiBridge = bridge;
+  bridge.start()
+    .then(() => log('INFO', 'Live world bridge ready. Open a second terminal and run ./GTUI.sh.'))
+    .catch(error => {
+      if (gtuiBridge === bridge) gtuiBridge = null;
+      log('ERROR', 'Could not start GTUI live bridge: ' + error.message);
+    });
+}
+
+function stopGtuiBridge(reason) {
+  if (!gtuiBridge) return;
+  const bridge = gtuiBridge;
+  gtuiBridge = null;
+  bridge.stop(reason || 'FILbot connection ended');
+}
+
 function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -727,6 +759,7 @@ function shutdown() {
   if (followTimer) clearInterval(followTimer);
   followTimer = null;
   followUsername = null;
+  stopGtuiBridge('FILbot dashboard is shutting down');
 
   // Release every control before closing the socket.
   if (bot) {
@@ -847,6 +880,7 @@ function connect() {
     persistAuthState();
     scheduleForcedAuth();
     log('INFO', 'Spawn observed. Spawn alone does not establish account registration or authentication.');
+    startGtuiBridge();
     renderStatus();
   });
 
@@ -870,6 +904,7 @@ function connect() {
 
   bot.on('kicked', reason => {
     ready = false;
+    stopGtuiBridge('Bot was kicked from the server');
     observeAuthLifecycle('kick', typeof reason === 'string' ? reason : 'server kick');
     stopMovement();
     let detail;
@@ -884,6 +919,7 @@ function connect() {
 
   bot.on('error', error => {
     ready = false;
+    stopGtuiBridge('Bot network/client error');
     observeAuthLifecycle('error', error && error.message ? error.message : 'network/client error');
     stopMovement();
     log('NETWORK/CLIENT ERROR', `${error.code || error.name || 'Error'}: ${error.message || error}`);
@@ -892,6 +928,7 @@ function connect() {
 
   bot.on('end', reason => {
     ready = false;
+    stopGtuiBridge(reason || 'Minecraft connection ended');
     observeAuthLifecycle('disconnect', reason || 'connection ended');
     stopMovement();
     log('DISCONNECTED', reason || 'Connection ended');

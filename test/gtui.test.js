@@ -7,6 +7,7 @@ const { BrailleRenderer } = require('../src/gtui/renderer');
 const { generateTestScene } = require('../src/gtui/test-scene');
 const { SgrMouseLook } = require('../src/gtui/mouse-look');
 const { KeyboardControls } = require('../src/gtui/keyboard-controls');
+const { BotBridge, minecraftMaterial, wrapAngle } = require('../src/gtui/bot-bridge');
 
 test('3D DDA raycast finds the nearest voxel and returns its face normal', () => {
   const world = new VoxelWorld();
@@ -152,4 +153,54 @@ test('jump is a one-update action while sprint and sneak use short leases', () =
   const expired = controls.snapshot(1190);
   assert.equal(expired.sprint, false);
   assert.equal(expired.sneak, false);
+});
+
+
+test('live Mineflayer block names map to terminal renderer materials', () => {
+  assert.equal(minecraftMaterial('air'), null);
+  assert.equal(minecraftMaterial('oak_leaves'), 'leaves');
+  assert.equal(minecraftMaterial('grass_block'), 'grass');
+  assert.equal(minecraftMaterial('oak_log'), 'wood');
+  assert.equal(minecraftMaterial('water'), 'water');
+  assert.equal(minecraftMaterial('diamond_ore'), 'stone');
+});
+
+test('GTUI yaw wrapping keeps angles within the Mineflayer camera range', () => {
+  assert.ok(wrapAngle(5 * Math.PI) <= Math.PI);
+  assert.ok(wrapAngle(-5 * Math.PI) >= -Math.PI);
+});
+
+test('GTUI bridge forwards combined movement controls and releases them on stop', () => {
+  const states = new Map();
+  let looked = null;
+  const fakeBot = {
+    username: 'testbot',
+    entity: { position: { x: 0, y: 64, z: 0 }, yaw: 0, pitch: 0 },
+    world: new (require('node:events').EventEmitter)(),
+    setControlState(name, value) { states.set(name, value); },
+    getControlState(name) { return states.get(name) || false; },
+    look(yaw, pitch, force) { looked = { yaw, pitch, force }; return Promise.resolve(); },
+    blockAt() { return null; },
+    game: { dimension: 'overworld', minY: -64, height: 384 }
+  };
+  const bridge = new BotBridge(fakeBot, { isReady: () => true, socketPath: '/tmp/filbot-bridge-test-unused.sock' });
+  bridge.handleCommand({ type: 'control', control: 'forward', state: true });
+  bridge.handleCommand({ type: 'control', control: 'left', state: true });
+  assert.equal(states.get('forward'), true);
+  assert.equal(states.get('left'), true);
+  bridge.handleCommand({ type: 'look', yaw: 0, pitch: 0.25 });
+  assert.ok(Math.abs(looked.yaw - Math.PI / 2) < 1e-9);
+  assert.equal(looked.pitch, 0.25);
+  assert.equal(looked.force, true);
+  bridge.handleCommand({ type: 'stop' });
+  assert.equal(states.get('forward'), false);
+  assert.equal(states.get('left'), false);
+});
+
+test('VoxelWorld clear removes the previous live chunk snapshot', () => {
+  const world = new VoxelWorld();
+  world.setBlock(1, 2, 3, 'stone');
+  world.clear();
+  assert.equal(world.size, 0);
+  assert.equal(world.getBlock(1, 2, 3), null);
 });

@@ -11,6 +11,7 @@ class VoxelWorld {
     this.blocks = new Map();
   }
   _key(x, y, z) { return x + ',' + y + ',' + z; }
+  clear() { this.blocks.clear(); }
   setBlock(x, y, z, material) {
     if (![x, y, z].every(Number.isInteger)) throw new TypeError('Voxel coordinates must be integers.');
     if (material === null || material === undefined) this.blocks.delete(this._key(x, y, z));
