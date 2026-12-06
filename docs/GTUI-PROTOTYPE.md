@@ -89,3 +89,8 @@ Dashboard panel updates are coalesced and only the recent render window is wrapp
 ## Terminal-safe Mineflayer errors
 
 Mineflayer's built-in error logger is disabled with `hideErrors: true` and `logErrors: false`, because its default `console.log(error)` writes outside Blessed and corrupts the command-input row. The dashboard's own `bot.on('error')` handler remains enabled and reports network errors inside BOT EVENTS / LOGS. An `ECONNRESET` still means the TCP connection was reset; the UI fix does not claim to repair a remote/network reset.
+
+
+## Dashboard clean command
+
+Type `clean`, `.clean`, `clear` or `.clear` in COMMAND INPUT to clear the visible chat and BOT EVENTS / LOGS panels, reset command history, clear pending panel redraws, clear the terminal backing buffer and redraw all panel borders and live status. It does not disconnect the bot, reset authentication, delete session logs from disk, or erase world/server state.

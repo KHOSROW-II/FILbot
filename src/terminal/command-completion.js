@@ -1,6 +1,10 @@
 'use strict';
 
 const LOCAL_COMMANDS = [
+  'clean',
+  '.clean',
+  'clear',
+  '.clear',
   'chat ',
   'cmd ',
   '/cmd ',

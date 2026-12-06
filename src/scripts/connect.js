@@ -219,11 +219,6 @@ const chatPanel = blessed.box({
   label: ' SERVER CHAT ',
   border: { type: 'line' },
   noOverflow: true,
-  scrollable: true,
-  alwaysScroll: true,
-  scrollbar: { ch: ' ', inverse: true },
-  keys: true,
-  mouse: true,
   wrap: false,
   tags: false,
   style: {
@@ -243,11 +238,6 @@ const statusPanel = blessed.box({
   border: { type: 'line' },
   noOverflow: true,
   wrap: false,
-  scrollable: true,
-  alwaysScroll: true,
-  keys: true,
-  mouse: true,
-  scrollbar: { ch: ' ', inverse: true },
   tags: false,
   style: {
     border: { fg: 'green' },
@@ -265,10 +255,6 @@ const logPanel = blessed.box({
   label: ' BOT EVENTS / LOGS ',
   border: { type: 'line' },
   noOverflow: true,
-  scrollable: true,
-  alwaysScroll: true,
-  keys: true,
-  mouse: true,
   wrap: false,
   tags: false,
   style: {
@@ -277,6 +263,33 @@ const logPanel = blessed.box({
     fg: 'white'
   }
 });
+
+
+function createPanelContent(parent) {
+  return blessed.box({
+    parent,
+    left: 1,
+    top: 1,
+    right: 1,
+    bottom: 1,
+    noOverflow: true,
+    scrollable: true,
+    alwaysScroll: true,
+    scrollbar: { ch: ' ', inverse: true },
+    keys: true,
+    mouse: true,
+    wrap: false,
+    tags: false,
+    style: { fg: 'white' }
+  });
+}
+
+// These inner viewports are clipped by their own bordered parent. Unlike
+// noOverflow on a top-level screen child, this prevents text from crossing
+// into an adjacent sibling panel even if a line-width estimate is wrong.
+const chatContent = createPanelContent(chatPanel);
+const statusContent = createPanelContent(statusPanel);
+const logsContent = createPanelContent(logPanel);
 
 const divider = blessed.box({
   parent: screen,
@@ -400,9 +413,9 @@ function layoutPanels() {
   panelWidths.chat = layout.chat.width;
   panelWidths.status = layout.status.width;
   panelWidths.logs = layout.logs.width;
-  redrawPanel(chatPanel, chatLines, panelWidths.chat);
-  redrawPanel(logPanel, logLines, panelWidths.logs);
-  screen.render();
+  redrawPanel(chatContent, chatLines, panelWidths.chat);
+  redrawPanel(logsContent, logLines, panelWidths.logs);
+  renderStatus();
 }
 
 function timestamp() {
@@ -426,7 +439,7 @@ function getPanelRenderLimit(panel) {
 function redrawPanel(panel, target, outerWidth) {
   const recentEntries = target.slice(-getPanelRenderLimit(panel));
   let rendered;
-  if (panel === chatPanel) {
+  if (panel === chatContent) {
     const contentWidth = getPanelContentWidth(panel, outerWidth, 1);
     const measure = typeof panel.strWidth === 'function'
       ? value => panel.strWidth(value)
@@ -469,13 +482,13 @@ function addLine(target, panel, prefix, message) {
   const line = `[${timestamp()}] ${prefix}${displayText}`;
   target.push(line);
   if (target.length > MAX_LINES) target.splice(0, target.length - MAX_LINES);
-  const outerWidth = panel === chatPanel ? panelWidths.chat : panelWidths.logs;
+  const outerWidth = panel === chatContent ? panelWidths.chat : panelWidths.logs;
   queuePanelRender(target, panel, outerWidth);
 }
 
 function log(level, message) {
   const shortLevel = ({ CONNECTED: 'UP', DISCONNECTED: 'DOWN', 'NETWORK/CLIENT ERROR': 'ERR' })[level] || level;
-  addLine(logLines, logPanel, `[${shortLevel}] `, message);
+  addLine(logLines, logsContent, `[${shortLevel}] `, message);
 }
 
 function chat(message) {
@@ -485,7 +498,7 @@ function chat(message) {
   const formatted = toFinglishAnsi(chatMessageToAnsi(message), toFinglish);
   chatLines.push(`[${timestamp()}] ${formatted}`);
   if (chatLines.length > MAX_LINES) chatLines.splice(0, chatLines.length - MAX_LINES);
-  queuePanelRender(chatLines, chatPanel, panelWidths.chat);
+  queuePanelRender(chatLines, chatContent, panelWidths.chat);
 }
 
 function entityPositionLabel(entity) {
@@ -550,8 +563,8 @@ function renderStatus() {
     `Visible entities (${visibleEntities.length}):`,
     ...visibleEntities.map(entry => entry.text)
   ];
-  statusPanel.setContent(wrapPanelLines(content.map(toFinglish), statusPanel, panelWidths.status, 1).join('\n'));
-  statusPanel.setScrollPerc(0);
+  statusContent.setContent(wrapPanelLines(content.map(toFinglish), statusContent, panelWidths.status, 1).join('\n'));
+  statusContent.setScrollPerc(0);
   screen.render();
 }
 
@@ -719,6 +732,8 @@ function showEntities() {
 function showHelp() {
   [
     'Commands:',
+    '  clean / .clean       Clear chat, events, and command history',
+    '  clear / .clear       Alias for clean',
     '  chat <message>        Send a public chat message',
     '  cmd /cmd <command>    Send a server command (slash added automatically)',
     '  .move <direction>     Toggle forward/back/left/right/jump/sprint/sneak',
@@ -746,9 +761,42 @@ function showBehaviorReport(traceLimit = 12) {
   }
 }
 
+function cleanDashboard() {
+  if (panelRenderTimer) clearTimeout(panelRenderTimer);
+  panelRenderTimer = null;
+  pendingPanelUpdates.clear();
+
+  const clearedChat = chatLines.length;
+  const clearedLogs = logLines.length;
+  chatLines.length = 0;
+  logLines.length = 0;
+  history.length = 0;
+  historyIndex = 0;
+  completionState = null;
+  completionRequest += 1;
+
+  chatContent.setContent('');
+  logsContent.setContent('');
+  input.clearValue();
+  input.focus();
+
+  // Clear the backing screen buffer too, then draw every border and live panel
+  // from current geometry. Do not disconnect the bot or erase session files.
+  screen.clearRegion(0, screen.width, 0, screen.height, true);
+  layoutPanels();
+
+  return { chat: clearedChat, logs: clearedLogs };
+}
+
 async function executeCommand(raw) {
   const text = raw.trim();
   if (!text) return;
+  const cleanCommand = text.toLowerCase();
+  if (cleanCommand === 'clean' || cleanCommand === '.clean' ||
+      cleanCommand === 'clear' || cleanCommand === '.clear') {
+    cleanDashboard();
+    return;
+  }
   log('INPUT', text);
 
   const firstSpace = text.indexOf(' ');

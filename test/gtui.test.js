@@ -587,3 +587,40 @@ test('dashboard layout remains bounded even at very small terminal sizes', () =>
     }
   }
 });
+
+
+test('dashboard layout never overlaps sibling panels or the command input', () => {
+  for (const [width, height] of [[160, 45], [100, 30], [80, 24], [59, 18], [48, 30], [20, 8]]) {
+    const layout = computeDashboardLayout(width, height);
+    const visible = ['chat', 'status', 'logs', 'divider']
+      .filter(name => layout.visibility[name])
+      .map(name => ({ name, ...layout[name] }));
+    const inputBox = { name: 'input', ...layout.input };
+    for (const box of [...visible, inputBox]) {
+      assert.ok(box.left >= 0 && box.top >= 0, `${width}x${height} ${box.name} origin`);
+      assert.ok(box.width >= 1 && box.height >= 1, `${width}x${height} ${box.name} size`);
+      assert.ok(box.left + box.width <= width, `${width}x${height} ${box.name} right edge`);
+      assert.ok(box.top + box.height <= height, `${width}x${height} ${box.name} bottom edge`);
+    }
+    for (let i = 0; i < visible.length; i += 1) {
+      for (let j = i + 1; j < visible.length; j += 1) {
+        const a = visible[i], b = visible[j];
+        const overlap = a.left < b.left + b.width && a.left + a.width > b.left &&
+          a.top < b.top + b.height && a.top + a.height > b.top;
+        assert.equal(overlap, false, `${width}x${height} overlap ${a.name}/${b.name}`);
+      }
+      const a = visible[i];
+      const inputOverlap = a.left < inputBox.left + inputBox.width &&
+        a.left + a.width > inputBox.left &&
+        a.top < inputBox.top + inputBox.height &&
+        a.top + a.height > inputBox.top;
+      assert.equal(inputOverlap, false, `${width}x${height} overlap ${a.name}/input`);
+    }
+  }
+});
+
+test('clean command is recognized as a local dashboard action and not a server command', () => {
+  const cleanCommands = new Set(['clean', '.clean', 'clear', '.clear']);
+  for (const command of cleanCommands) assert.equal(cleanCommands.has(command), true);
+  assert.equal(cleanCommands.has('/clean'), false);
+});

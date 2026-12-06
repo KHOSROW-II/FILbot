@@ -43,3 +43,12 @@ test('normalizes Mineflayer suggestions while preserving command prefixes', () =
     ['cmd /gamemode creative', 'cmd /gamemode survival']
   );
 });
+
+
+test('clean command aliases are available through local tab completion', () => {
+  const values = getLocalCompletions('cl');
+  assert.ok(values.includes('clean'));
+  assert.ok(values.includes('clear'));
+  assert.ok(getLocalCompletions('.cl').includes('.clean'));
+  assert.ok(getLocalCompletions('.cl').includes('.clear'));
+});
