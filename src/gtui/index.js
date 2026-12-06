@@ -149,10 +149,10 @@ function draw() {
     '   YAW ' + camera.yaw.toFixed(2) +
     '   PITCH ' + camera.pitch.toFixed(2) +
     '   ' + fps + ' FPS \u001b[0m';
-  const controls = showHelp
+  const controlsText = showHelp
     ? '\u001b[38;2;190;190;190mWASD set direction  X stop  SPACE jump  R sprint  F sneak  ARROWS look  H hide help  Q quit\u001b[0m'
     : '\u001b[38;2;190;190;190mWASD set direction  X stop  SPACE jump  R sprint  F sneak  ARROWS look  H help  Q quit\u001b[0m';
-  process.stdout.write('\u001b[H' + image + '\n' + status + '\n' + controls + '\u001b[0m');
+  process.stdout.write('\u001b[H' + image + '\n' + status + '\n' + controlsText + '\u001b[0m');
 }
 
 function shutdown() {
