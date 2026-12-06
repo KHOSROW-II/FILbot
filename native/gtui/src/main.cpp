@@ -313,7 +313,6 @@ struct GLApi {
     PFNGLUSEPROGRAMPROC UseProgram{};
     PFNGLGETUNIFORMLOCATIONPROC GetUniformLocation{};
     PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv{};
-    PFNGLDRAWARRAYSPROC DrawArrays{};
 
     template <typename T>
     static T load(const char* name) {
@@ -347,7 +346,6 @@ struct GLApi {
         UseProgram = load<PFNGLUSEPROGRAMPROC>("glUseProgram");
         GetUniformLocation = load<PFNGLGETUNIFORMLOCATIONPROC>("glGetUniformLocation");
         UniformMatrix4fv = load<PFNGLUNIFORMMATRIX4FVPROC>("glUniformMatrix4fv");
-        DrawArrays = load<PFNGLDRAWARRAYSPROC>("glDrawArrays");
     }
 };
 
@@ -734,7 +732,7 @@ int main(int argc, char** argv) {
             gl.UniformMatrix4fv(viewLocation, 1, GL_FALSE, view.value.data());
             gl.UniformMatrix4fv(projectionLocation, 1, GL_FALSE, projection.value.data());
             gl.BindVertexArray(vertexArray);
-            gl.DrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size()));
+            glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size()));
             SDL_GL_SwapWindow(window);
 
             fpsElapsed += static_cast<double>(deltaSeconds);
