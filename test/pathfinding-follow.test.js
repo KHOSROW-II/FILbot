@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const {
   pathfinder: pathfinderPlugin,
   Movements: PathfinderMovements,
-  goals: { GoalFollow }
+  goals: { GoalFollow, GoalNear }
 } = require('mineflayer-pathfinder');
 const {
   createFollowGoal,
@@ -31,6 +31,7 @@ test('installed Mineflayer pathfinder exposes native entity-follow goal', () => 
   assert.equal(typeof pathfinderPlugin, 'function');
   assert.equal(typeof PathfinderMovements, 'function');
   assert.equal(typeof GoalFollow, 'function');
+  assert.equal(typeof GoalNear, 'function');
 
   const entity = { position: { x: 3.8, y: 64.2, z: -7.1 } };
   const goal = createFollowGoal(GoalFollow, entity, 2.5);
