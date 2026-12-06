@@ -39,6 +39,8 @@ const {
   FOLLOW_HOLD_DISTANCE,
   FOLLOW_RESUME_DISTANCE,
   shouldAllowFollowSprint,
+  shouldRepathAfterFollowStall,
+  FOLLOW_STALL_WINDOW_MS,
   shouldRepathAfterServerCorrection,
   FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
   FOLLOW_CORRECTION_REPATH_MIN_DISTANCE,
@@ -113,6 +115,8 @@ let followProximityPaused = false;
 let followLastPathStatus = null;
 let followLastNoPathLogAt = 0;
 let followLastCorrectionRepathAt = 0;
+let followLastStallRepathAt = 0;
+let followProgressSample = null;
 let followLastPhysicsPosition = null;
 let followFlightMode = false;
 let followFlightPending = null;
@@ -921,6 +925,8 @@ function stopMovement(reason = 'follow_stopped', options = {}) {
   followFlightHeadingGated = null;
   followFlightDecisionSignature = null;
   followLastCorrectionRepathAt = 0;
+  followLastStallRepathAt = 0;
+  followProgressSample = null;
   followLastPhysicsPosition = null;
   followLookAtAt = 0;
   followProximityPaused = false;
@@ -959,7 +965,7 @@ function setMovement(control) {
   renderStatus();
 }
 
-function updateGroundFollowPath(target, allowSprint, now) {
+function updateGroundFollowPath(target, allowSprint, now, targetSprinting = false) {
   if (!bot || !bot.pathfinder || !followMovements) {
     if (!followFlightWarningShown) {
       log('ERROR', 'Ground pathfinding is unavailable; check mineflayer-pathfinder installation.');
@@ -1001,7 +1007,8 @@ function updateGroundFollowPath(target, allowSprint, now) {
           goal: { x: goal.x, y: goal.y, z: goal.z, rangeSq: goal.rangeSq },
           targetPosition: followLastGoalPosition,
           allowSprint,
-          sprintPolicy: 'distance_hysteresis',
+          targetSprinting,
+          sprintPolicy: 'target_sprint_or_distance_hysteresis',
           dynamic: true,
           liveEntityGoal: true
         }
@@ -1015,6 +1022,106 @@ function updateGroundFollowPath(target, allowSprint, now) {
   }
 
   movement = `following ${followUsername} [route${allowSprint ? '+sprint' : ''}]`;
+}
+
+function recoverStalledGroundFollow(target, targetDistance, now, targetSprinting) {
+  const ownPosition = bot && bot.entity && bot.entity.position;
+  const targetPosition = target && target.position;
+  const goal = bot && bot.pathfinder && bot.pathfinder.goal;
+
+  if (!ready || !bot || !ownPosition || !targetPosition ||
+      !goal || goal.entity !== target || followFlightMode ||
+      followFlightPending === true || followProximityPaused ||
+      !Number.isFinite(targetDistance) || followLastPathStatus === 'noPath') {
+    followProgressSample = null;
+    return false;
+  }
+
+  const current = {
+    at: now,
+    distance: targetDistance,
+    position: {
+      x: ownPosition.x,
+      y: ownPosition.y,
+      z: ownPosition.z
+    }
+  };
+
+  if (!followProgressSample || now < followProgressSample.at ||
+      now - followProgressSample.at < FOLLOW_STALL_WINDOW_MS) {
+    if (!followProgressSample) followProgressSample = current;
+    return false;
+  }
+
+  const previous = followProgressSample;
+  const elapsedMs = now - previous.at;
+  const distanceGain = current.distance - previous.distance;
+  const botDisplacement = Math.hypot(
+    current.position.x - previous.position.x,
+    current.position.y - previous.position.y,
+    current.position.z - previous.position.z
+  );
+  followProgressSample = current;
+
+  if (!shouldRepathAfterFollowStall({
+    followActive: Boolean(followUsername),
+    flightMode: followFlightMode || getBotFlyingState(bot),
+    targetVisible: true,
+    proximityPaused: followProximityPaused,
+    elapsedMs,
+    distanceGain,
+    botDisplacement,
+    now,
+    lastRepathAt: followLastStallRepathAt
+  })) {
+    return false;
+  }
+
+  try {
+    const freshGoal = createFollowGoal(GoalFollow, target, 2.5);
+    setDynamicFollowGoal(bot.pathfinder, freshGoal);
+    followLastGoalPosition = {
+      x: Math.floor(targetPosition.x),
+      y: Math.floor(targetPosition.y),
+      z: Math.floor(targetPosition.z)
+    };
+    followLastGoalAt = now;
+    followLastPathStatus = 'pending';
+    followLastStallRepathAt = now;
+
+    const detail = {
+      reason: 'target_distance_growing_without_bot_progress',
+      target: followUsername,
+      elapsedMs,
+      distanceBefore: previous.distance,
+      distanceNow: current.distance,
+      distanceGain,
+      botDisplacement,
+      targetSprinting: Boolean(targetSprinting),
+      previousBotPosition: previous.position,
+      currentBotPosition: current.position,
+      targetPosition: followLastGoalPosition,
+      collisionHorizontal: typeof bot.entity.isCollidedHorizontally === 'boolean'
+        ? bot.entity.isCollidedHorizontally : null
+    };
+
+    if (movementLogger && movementLogger.active) {
+      movementLogger.record('follow_stall_repath', detail);
+    }
+    if (sessionLogger) {
+      sessionLogger.write({
+        kind: 'pathfinder',
+        name: 'follow_stall_repath',
+        state: bot._client && bot._client.state || 'unknown',
+        detail
+      });
+    }
+    log('WARN', `Follow route rebuilt: target distance increased by ${distanceGain.toFixed(2)} blocks while the bot moved only ${botDisplacement.toFixed(2)} blocks over ${elapsedMs}ms.`);
+    return true;
+  } catch (error) {
+    log('WARN', 'Could not rebuild a stalled follow route: ' + error.message);
+    return false;
+  }
 }
 
 function updateFollowTrailRecovery(now) {
@@ -1307,6 +1414,8 @@ function followPlayer(playerName) {
   followFlightDecisionSignature = null;
   followFlightMode = false;
   followLastCorrectionRepathAt = 0;
+  followLastStallRepathAt = 0;
+  followProgressSample = null;
   followTargetLifecycle.reset();
   followTrailTracker.reset();
   followTrailLastGoal = null;
@@ -1580,6 +1689,7 @@ function followPlayer(playerName) {
     }
 
     if (useCreativeFlight && flightAllowed) {
+      followProgressSample = null;
       if (!followFlightMode) {
         stopGroundFollowPath();
         followFlightMode = true;
@@ -1647,6 +1757,7 @@ function followPlayer(playerName) {
     }
 
     if (followProximityPaused) {
+      followProgressSample = null;
       // Enforce the hold on every 50 ms follow update, even if another
       // subsystem accidentally toggles a movement control between ticks.
       releaseFollowFlightControls();
@@ -1656,9 +1767,11 @@ function followPlayer(playerName) {
 
     const allowSprint = shouldAllowFollowSprint(
       targetDistance,
-      followLastSprintState === true
+      followLastSprintState === true,
+      targetSprinting
     );
-    updateGroundFollowPath(target, allowSprint, now);
+    updateGroundFollowPath(target, allowSprint, now, targetSprinting);
+    recoverStalledGroundFollow(target, targetDistance, now, targetSprinting);
   }, 50);
   renderStatus();
 }
@@ -2153,6 +2266,8 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followLastGoalAt = 0;
   followLastSprintState = null;
   followLastPathStatus = null;
+  followLastStallRepathAt = 0;
+  followProgressSample = null;
   followProximityPaused = false;
   followLastNoPathLogAt = 0;
   followFlightMode = false;
