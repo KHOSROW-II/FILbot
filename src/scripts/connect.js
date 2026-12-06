@@ -36,6 +36,7 @@ const {
 } = require('../behavior/pathfinding-follow');
 const SessionLogger = require('../diagnostics/session-logger');
 const { installFollowLookSmoothing } = require('../behavior/smooth-look');
+const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine, terminalWidth } = require('../terminal/text-layout');
@@ -611,6 +612,26 @@ function renderStatus() {
   screen.render();
 }
 
+function getFollowDiagnosticsSnapshot() {
+  if (!bot || !followUsername) return null;
+  try {
+    return createFollowDiagnosticsSnapshot({
+      bot,
+      followUsername,
+      followFlightMode,
+      followFlightPending,
+      movement,
+      pathStatus: followLastPathStatus,
+      lastGoalPosition: followLastGoalPosition,
+      lastGoalAt: followLastGoalAt,
+      now: Date.now(),
+      isTargetSprinting: isEntitySprinting
+    });
+  } catch (error) {
+    return { active: true, error: String(error && error.message ? error.message : error).slice(0, 160) };
+  }
+}
+
 function releaseFollowFlightControls() {
   if (!bot) return;
   for (const control of ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak']) {
@@ -738,6 +759,15 @@ function stopGroundFollowPath() {
 }
 
 function stopMovement() {
+  const stoppedFollowTarget = followUsername;
+  if (stoppedFollowTarget && sessionLogger) {
+    sessionLogger.write({
+      kind: 'follow',
+      name: 'stopped',
+      state: bot && bot._client && bot._client.state || 'unknown',
+      detail: { target: stoppedFollowTarget, movement }
+    });
+  }
   if (followTimer) clearInterval(followTimer);
   followTimer = null;
   followUsername = null;
@@ -818,6 +848,20 @@ function updateGroundFollowPath(target, targetSprinting, now) {
     followLastGoalPosition = targetPosition;
     followLastGoalAt = now;
     followLastPathStatus = 'pending';
+    if (sessionLogger) {
+      sessionLogger.write({
+        kind: 'pathfinder',
+        name: 'follow_goal',
+        state: bot._client && bot._client.state || 'unknown',
+        detail: {
+          target: followUsername,
+          goal: { x: goal.x, y: goal.y, z: goal.z, rangeSq: goal.rangeSq },
+          targetPosition,
+          targetSprinting,
+          pathStatusBeforeReplan: followLastPathStatus
+        }
+      });
+    }
   }
 
   movement = `following ${followUsername} [route${targetSprinting ? '+sprint' : ''}]`;
@@ -834,6 +878,20 @@ function followPlayer(playerName) {
 
   stopMovement();
   followUsername = playerName;
+  if (sessionLogger) {
+    sessionLogger.write({
+      kind: 'follow',
+      name: 'started',
+      state: bot._client && bot._client.state || 'unknown',
+      detail: {
+        target: playerName,
+        targetEntityId: player.entity.id ?? null,
+        initialTargetPosition: player.entity.position
+          ? { x: player.entity.position.x, y: player.entity.position.y, z: player.entity.position.z }
+          : null
+      }
+    });
+  }
   followFlightWarningShown = false;
   followFlightMode = false;
   followFlightRetryAt = 0;
@@ -1404,6 +1462,25 @@ function connect() {
     bot.on('path_update', result => {
       if (!followUsername || !result) return;
       followLastPathStatus = result.status || 'unknown';
+      if (sessionLogger) {
+        const goal = bot.pathfinder && bot.pathfinder.goal;
+        sessionLogger.write({
+          kind: 'pathfinder',
+          name: 'path_update',
+          state: bot._client && bot._client.state || 'unknown',
+          detail: {
+            followTarget: followUsername,
+            status: result.status || 'unknown',
+            pathLength: Array.isArray(result.path) ? result.path.length : null,
+            visitedNodes: Number.isFinite(result.visitedNodes) ? result.visitedNodes : null,
+            generatedNodes: Number.isFinite(result.generatedNodes) ? result.generatedNodes : null,
+            time: Number.isFinite(result.time) ? result.time : null,
+            goal: goal && Number.isFinite(goal.x) && Number.isFinite(goal.y) && Number.isFinite(goal.z)
+              ? { x: goal.x, y: goal.y, z: goal.z, rangeSq: Number.isFinite(goal.rangeSq) ? goal.rangeSq : null }
+              : null
+          }
+        });
+      }
       if (result.status === 'noPath' && Date.now() - followLastNoPathLogAt >= 8000) {
         followLastNoPathLogAt = Date.now();
         log('WARN', `No safe route to ${followUsername} was found in the loaded world. The route will be retried as the target moves.`);
@@ -1411,6 +1488,14 @@ function connect() {
     });
     bot.on('goal_reached', () => {
       if (followUsername) followLastPathStatus = 'reached';
+      if (sessionLogger && followUsername) {
+        sessionLogger.write({
+          kind: 'pathfinder',
+          name: 'goal_reached',
+          state: bot._client && bot._client.state || 'unknown',
+          detail: { followTarget: followUsername }
+        });
+      }
     });
   } catch (error) {
     log('FATAL', error.stack || error.message);
@@ -1422,7 +1507,16 @@ function connect() {
     maxEvents: 256,
     sampleIntervalMs: 250,
     onEvent(event) {
-      if (sessionLogger) sessionLogger.write({ kind: 'runtime', ...event });
+      if (!sessionLogger) return;
+      const includeFollowState =
+        event.kind === 'physics' ||
+        (event.kind === 'movement' && event.name === 'forced_move');
+      const follow = includeFollowState ? getFollowDiagnosticsSnapshot() : null;
+      sessionLogger.write({
+        kind: 'runtime',
+        ...event,
+        ...(follow ? { follow } : {})
+      });
     },
     onPhysicsReady(snapshot) {
       log('INFO', 'Mineflayer internal plugins initialized: physics engine ' +
