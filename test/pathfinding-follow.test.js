@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const {
   pathfinder: pathfinderPlugin,
   Movements: PathfinderMovements,
-  goals: { GoalFollow }
+  goals: { GoalFollow, GoalNear }
 } = require('mineflayer-pathfinder');
 const {
   createFollowGoal,
@@ -31,6 +31,7 @@ test('installed Mineflayer pathfinder exposes native entity-follow goal', () => 
   assert.equal(typeof pathfinderPlugin, 'function');
   assert.equal(typeof PathfinderMovements, 'function');
   assert.equal(typeof GoalFollow, 'function');
+  assert.equal(typeof GoalNear, 'function');
 
   const entity = { position: { x: 3.8, y: 64.2, z: -7.1 } };
   const goal = createFollowGoal(GoalFollow, entity, 2.5);
@@ -76,11 +77,11 @@ test('follow proximity stop uses a hysteresis band and holds inside it', () => {
 });
 
 test('ground sprint is distance-driven with hysteresis, not copied from the target', () => {
-  assert.equal(shouldAllowFollowSprint(8), true);
-  assert.equal(shouldAllowFollowSprint(6), false);
-  assert.equal(shouldAllowFollowSprint(5.5, true), false);
-  assert.equal(shouldAllowFollowSprint(7, true), true);
-  assert.equal(shouldAllowFollowSprint(7, false), false);
+  assert.equal(shouldAllowFollowSprint(6), true);
+  assert.equal(shouldAllowFollowSprint(5), false);
+  assert.equal(shouldAllowFollowSprint(4.5, true), false);
+  assert.equal(shouldAllowFollowSprint(5, true), true);
+  assert.equal(shouldAllowFollowSprint(5, false), false);
   assert.equal(shouldAllowFollowSprint(Infinity, true), false);
 });
 
