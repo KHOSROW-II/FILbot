@@ -34,6 +34,7 @@ const {
 const {
   configureSafeFollowMovements,
   createFollowGoal,
+  setDynamicFollowGoal,
   shouldHoldFollowPosition,
   FOLLOW_HOLD_DISTANCE,
   FOLLOW_RESUME_DISTANCE,
@@ -975,13 +976,14 @@ function updateGroundFollowPath(target, allowSprint, now) {
     followLastGoalAt = 0;
   }
 
-  // GoalFollow references the live target entity. Keep the pathfinder goal
-  // non-dynamic so it clears itself when the bot reaches the follow radius.
-  // The proximity controller below owns the larger stop/resume deadband.
+  // GoalFollow references the live target entity. Register it as a dynamic
+  // goal so mineflayer-pathfinder polls GoalFollow.hasChanged() and replans
+  // when the moving target advances. The proximity controller owns the wider
+  // stop/resume deadband.
   const currentGoal = bot.pathfinder.goal;
   if (!currentGoal || currentGoal.entity !== target) {
     const goal = createFollowGoal(GoalFollow, target, 2.5);
-    bot.pathfinder.setGoal(goal, false);
+    setDynamicFollowGoal(bot.pathfinder, goal);
     followLastGoalPosition = {
       x: Math.floor(target.position.x),
       y: Math.floor(target.position.y),
@@ -1000,14 +1002,14 @@ function updateGroundFollowPath(target, allowSprint, now) {
           targetPosition: followLastGoalPosition,
           allowSprint,
           sprintPolicy: 'distance_hysteresis',
-          dynamic: false,
+          dynamic: true,
           liveEntityGoal: true
         }
       });
     }
   } else if (followLastPathStatus === 'noPath' && now - followLastGoalAt >= 900) {
     // Retry against the same live entity; never replace it with a stale XYZ.
-    bot.pathfinder.setGoal(currentGoal, false);
+    setDynamicFollowGoal(bot.pathfinder, currentGoal);
     followLastGoalAt = now;
     followLastPathStatus = 'pending';
   }
@@ -1809,7 +1811,7 @@ function initializePathfinding() {
           if (details.gated) log('DEBUG', 'Follow paused forward movement until the view aligns with the path.');
         }
       });
-      log('INFO', 'Follow steering uses A* waypoints with turn gating; server position corrections trigger a throttled route rebuild.');
+      log('INFO', 'Follow steering uses dynamic A* GoalFollow replanning with turn gating; significant server corrections trigger a throttled route rebuild.');
     }
     configureSafeFollowMovements(followMovements, false);
     bot.pathfinder.setMovements(followMovements);
