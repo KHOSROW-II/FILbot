@@ -45,7 +45,7 @@ const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { installFollowHeadingGate } = require('../behavior/follow-heading-gate');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
-const { shouldRequestTargetTpa, isValidPlayerName } = require('../behavior/follow-recovery');
+const { shouldRequestTargetTpa, isValidPlayerName, parseTpaCooldownMessage } = require('../behavior/follow-recovery');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine, terminalWidth } = require('../terminal/text-layout');
 const { getPanelContentWidth, getPanelVisibleRows, wrapPanelLines } = require('../terminal/panel-layout');
@@ -112,6 +112,7 @@ let followAirborneSince = 0;
 let followTargetLostSince = 0;
 let followFlightHeadingGated = null;
 const followTpaLastSentAtByTarget = new Map();
+const followTpaServerCooldownUntilByTarget = new Map();
 let followLookAtAt = 0;
 let behaviorMonitor = null;
 let movementTickEndCleanup = null;
@@ -220,6 +221,49 @@ function handleAuthMessage(rawMessage) {
   else if (evidence.type === 'register_success') log('AUTH', 'Server explicitly confirmed successful registration.');
   else if (evidence.type === 'trusted_transfer_success') log('AUTH', 'A manually configured trusted server marker confirmed registration.');
   persistAuthState();
+}
+
+
+function handleFollowTpaCooldownMessage(rawMessage) {
+  if (!followUsername) return;
+
+  const now = Date.now();
+  const lastSentAt = followTpaLastSentAtByTarget.get(followUsername) || 0;
+  // Only associate a cooldown response with a recent TPA we actually sent.
+  // This avoids treating an unrelated player's chat as a server rejection.
+  if (!lastSentAt || now - lastSentAt > 10 * 60 * 1000) return;
+
+  const cooldown = parseTpaCooldownMessage(cleanText(rawMessage));
+  if (!cooldown) return;
+
+  const retryAt = Math.max(
+    followTpaServerCooldownUntilByTarget.get(followUsername) || 0,
+    now + cooldown.retryAfterMs
+  );
+  followTpaServerCooldownUntilByTarget.set(followUsername, retryAt);
+
+  const detail = {
+    target: followUsername,
+    retryAfterMs: Math.max(0, retryAt - now),
+    retryAt: new Date(retryAt).toISOString(),
+    durationSource: cooldown.durationSource,
+    serverMessage: cooldown.message
+  };
+
+  if (movementLogger && movementLogger.active) {
+    movementLogger.record('follow_tpa_server_cooldown', detail);
+  }
+  if (sessionLogger) {
+    sessionLogger.write({
+      kind: 'follow',
+      name: 'tpa_server_cooldown',
+      state: bot && bot._client && bot._client.state || 'unknown',
+      detail
+    });
+  }
+
+  const waitSeconds = Math.ceil(detail.retryAfterMs / 1000);
+  log('WARN', `Server TPA cooldown detected for ${followUsername}; next request is blocked for about ${waitSeconds}s (${cooldown.durationSource}).`);
 }
 
 function observePlayerPopulation(initialSpawn = false) {
@@ -976,7 +1020,12 @@ function followPlayer(playerName) {
       const lastTpaAt = followTpaLastSentAtByTarget.get(followUsername) || 0;
       if (!isValidPlayerName(followUsername)) {
         log('WARN', `Cannot send TPA for invalid Minecraft player name: ${followUsername}.`);
-      } else if (shouldRequestTargetTpa({ lostSince: followTargetLostSince, now, lastSentAt: lastTpaAt })) {
+      } else if (shouldRequestTargetTpa({
+        lostSince: followTargetLostSince,
+        now,
+        lastSentAt: lastTpaAt,
+        blockedUntil: followTpaServerCooldownUntilByTarget.get(followUsername) || 0
+      })) {
         try {
           const command = `/tpa ${followUsername}`;
           bot.chat(command);
@@ -1827,6 +1876,7 @@ function connect() {
     const messageText = message && typeof message.toString === 'function' ? message.toString() : String(message);
     chat(message);
     handleAuthMessage(messageText);
+    handleFollowTpaCooldownMessage(messageText);
   });
 
   // Player join/leave traffic belongs to the server/player feed, not bot logs.
