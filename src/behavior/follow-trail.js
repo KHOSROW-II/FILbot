@@ -179,7 +179,11 @@ class FollowTrailTracker {
           this.samples[index],
           this.samples[index + 1]
         );
-        if (distanceSquared < nearestDistanceSquared) {
+        const isCloser = distanceSquared < nearestDistanceSquared - 1e-6;
+        const isEquallyCloseButMoreRecent =
+          Math.abs(distanceSquared - nearestDistanceSquared) <= 1e-6 &&
+          index > nearestSegmentIndex;
+        if (isCloser || isEquallyCloseButMoreRecent) {
           nearestDistanceSquared = distanceSquared;
           nearestSegmentIndex = index;
         }
