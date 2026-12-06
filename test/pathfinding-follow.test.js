@@ -9,6 +9,7 @@ const {
 } = require('mineflayer-pathfinder');
 const {
   createDynamicFollowGoal,
+  shouldAllowFollowSprint,
   configureSafeFollowMovements,
   DEFAULT_DYNAMIC_REPLAN_DISTANCE,
   PATHFINDER_TICK_TIMEOUT_MS
@@ -66,6 +67,15 @@ test('dynamic follow goal rejects invalid entities, coordinates, and ranges', ()
   assert.throws(() => createDynamicFollowGoal(null, { position: { x: 0, y: 0, z: 0 } }), /constructor/);
   assert.throws(() => createDynamicFollowGoal(FakeGoalFollow, { position: { x: 0, y: 0, z: 0 } }, -1), /range/);
   assert.throws(() => createDynamicFollowGoal(FakeGoalFollow, { position: { x: 0, y: 0, z: 0 } }, 2.5, 2), /replan distance/);
+});
+
+test('ground sprint is distance-driven with hysteresis, not copied from the target', () => {
+  assert.equal(shouldAllowFollowSprint(8), true);
+  assert.equal(shouldAllowFollowSprint(6), false);
+  assert.equal(shouldAllowFollowSprint(5.5, true), false);
+  assert.equal(shouldAllowFollowSprint(7, true), true);
+  assert.equal(shouldAllowFollowSprint(7, false), false);
+  assert.equal(shouldAllowFollowSprint(Infinity, true), false);
 });
 
 test('safe movement configuration uses ordinary jumps but disables parkour, mining and building', () => {

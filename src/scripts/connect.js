@@ -31,6 +31,7 @@ const {
 const {
   configureSafeFollowMovements,
   createDynamicFollowGoal,
+  shouldAllowFollowSprint,
   PATHFINDER_TICK_TIMEOUT_MS
 } = require('../behavior/pathfinding-follow');
 const SessionLogger = require('../diagnostics/session-logger');
@@ -812,7 +813,7 @@ function setMovement(control) {
   renderStatus();
 }
 
-function updateGroundFollowPath(target, targetSprinting, now) {
+function updateGroundFollowPath(target, allowSprint, now) {
   if (!bot || !bot.pathfinder || !followMovements) {
     if (!followFlightWarningShown) {
       log('ERROR', 'Ground pathfinding is unavailable; check mineflayer-pathfinder installation.');
@@ -821,8 +822,8 @@ function updateGroundFollowPath(target, targetSprinting, now) {
     return;
   }
 
-  if (followLastSprintState !== targetSprinting) {
-    configureSafeFollowMovements(followMovements, targetSprinting);
+  if (followLastSprintState !== allowSprint) {
+    configureSafeFollowMovements(followMovements, allowSprint);
     bot.pathfinder.setMovements(followMovements);
     followLastSprintState = targetSprinting;
     followLastGoalPosition = null;
@@ -852,7 +853,8 @@ function updateGroundFollowPath(target, targetSprinting, now) {
           target: followUsername,
           goal: { x: goal.x, y: goal.y, z: goal.z, rangeSq: goal.rangeSq },
           targetPosition: followLastGoalPosition,
-          targetSprinting,
+          allowSprint,
+          sprintPolicy: 'distance_hysteresis',
           dynamic: true,
           replanDistance: 4.5
         }
@@ -866,7 +868,7 @@ function updateGroundFollowPath(target, targetSprinting, now) {
     followLastPathStatus = 'pending';
   }
 
-  movement = `following ${followUsername} [route${targetSprinting ? '+sprint' : ''}]`;
+  movement = `following ${followUsername} [route${allowSprint ? '+sprint' : ''}]`;
 }
 
 function followPlayer(playerName) {
@@ -908,7 +910,7 @@ function followPlayer(playerName) {
   followAirborneSince = 0;
   followLookAtAt = 0;
   movement = `following ${playerName}`;
-  log('INFO', `Following ${playerName} with A* route planning. The bot will navigate around obstacles, use safe jumps, and mirror sprint/Creative flight when allowed. Use stop or .unfollow to stop.`);
+  log('INFO', `Following ${playerName} with A* route planning. The bot will navigate around obstacles with A*, use safe jumps, and regulate ground sprint by follow distance. Use stop or .unfollow to stop.`);
 
   followTimer = setInterval(() => {
     if (!ready || !bot || !followUsername) {
@@ -968,7 +970,19 @@ function followPlayer(playerName) {
       log('INFO', 'Follow target landed; Creative flight is off and ground pathfinding is resuming.');
     }
 
-    updateGroundFollowPath(target, targetSprinting, now);
+    const ownPosition = bot.entity && bot.entity.position;
+    const targetDistance = ownPosition
+      ? Math.hypot(
+          target.position.x - ownPosition.x,
+          target.position.y - ownPosition.y,
+          target.position.z - ownPosition.z
+        )
+      : Infinity;
+    const allowSprint = shouldAllowFollowSprint(
+      targetDistance,
+      followLastSprintState === true
+    );
+    updateGroundFollowPath(target, allowSprint, now);
   }, 100);
   renderStatus();
 }

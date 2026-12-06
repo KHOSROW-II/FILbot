@@ -2,6 +2,8 @@
 
 const DEFAULT_FOLLOW_RANGE = 2.5;
 const DEFAULT_DYNAMIC_REPLAN_DISTANCE = 4.5;
+const FOLLOW_SPRINT_START_DISTANCE = 8;
+const FOLLOW_SPRINT_STOP_DISTANCE = 5.5;
 const PATHFINDER_TICK_TIMEOUT_MS = 10;
 
 function getFlooredPosition(position) {
@@ -63,7 +65,14 @@ function createDynamicFollowGoal(
   return goal;
 }
 
-function configureSafeFollowMovements(movements, targetSprinting = false) {
+function shouldAllowFollowSprint(distance, currentlyAllowed = false) {
+  if (!Number.isFinite(distance) || distance < 0) return false;
+  return currentlyAllowed
+    ? distance > FOLLOW_SPRINT_STOP_DISTANCE
+    : distance >= FOLLOW_SPRINT_START_DISTANCE;
+}
+
+function configureSafeFollowMovements(movements, allowSprint = false) {
   if (!movements || typeof movements !== 'object') {
     throw new TypeError('A Pathfinder Movements instance is required');
   }
@@ -75,7 +84,7 @@ function configureSafeFollowMovements(movements, targetSprinting = false) {
   // are intentionally excluded from this conservative movement profile.
   movements.allowParkour = false;
   movements.allowFreeMotion = false;
-  movements.allowSprinting = Boolean(targetSprinting);
+  movements.allowSprinting = Boolean(allowSprint);
   movements.scafoldingBlocks = [];
   return movements;
 }
@@ -83,8 +92,11 @@ function configureSafeFollowMovements(movements, targetSprinting = false) {
 module.exports = {
   DEFAULT_FOLLOW_RANGE,
   DEFAULT_DYNAMIC_REPLAN_DISTANCE,
+  FOLLOW_SPRINT_START_DISTANCE,
+  FOLLOW_SPRINT_STOP_DISTANCE,
   PATHFINDER_TICK_TIMEOUT_MS,
   getFlooredPosition,
   createDynamicFollowGoal,
+  shouldAllowFollowSprint,
   configureSafeFollowMovements
 };
