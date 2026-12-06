@@ -22,6 +22,59 @@ function median(values) {
     : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+function distanceSquaredToSegmentXZ(point, start, end) {
+  const dx = end.x - start.x;
+  const dz = end.z - start.z;
+  const lengthSquared = dx * dx + dz * dz;
+  if (lengthSquared === 0) {
+    const px = point.x - start.x;
+    const pz = point.z - start.z;
+    return px * px + pz * pz;
+  }
+
+  const projection = Math.max(0, Math.min(1,
+    ((point.x - start.x) * dx + (point.z - start.z) * dz) / lengthSquared
+  ));
+  const closestX = start.x + projection * dx;
+  const closestZ = start.z + projection * dz;
+  const offsetX = point.x - closestX;
+  const offsetZ = point.z - closestZ;
+  return offsetX * offsetX + offsetZ * offsetZ;
+}
+
+function simplifyTrailSamples(samples, tolerance) {
+  if (samples.length <= 2) return samples.slice();
+
+  const toleranceSquared = tolerance * tolerance;
+  const kept = new Set([0, samples.length - 1]);
+  const pending = [[0, samples.length - 1]];
+
+  while (pending.length) {
+    const [startIndex, endIndex] = pending.pop();
+    const start = samples[startIndex];
+    const end = samples[endIndex];
+    let farthestIndex = -1;
+    let farthestDistanceSquared = toleranceSquared;
+
+    for (let index = startIndex + 1; index < endIndex; index += 1) {
+      const distanceSquared = distanceSquaredToSegmentXZ(samples[index], start, end);
+      if (distanceSquared > farthestDistanceSquared) {
+        farthestDistanceSquared = distanceSquared;
+        farthestIndex = index;
+      }
+    }
+
+    if (farthestIndex >= 0) {
+      kept.add(farthestIndex);
+      pending.push([startIndex, farthestIndex], [farthestIndex, endIndex]);
+    }
+  }
+
+  return [...kept]
+    .sort((a, b) => a - b)
+    .map(index => samples[index]);
+}
+
 class FollowTrailTracker {
   constructor(options = {}) {
     this.sampleIntervalMs = options.sampleIntervalMs ?? DEFAULT_FOLLOW_TRAIL_SAMPLE_INTERVAL_MS;
@@ -102,6 +155,45 @@ class FollowTrailTracker {
       z *= scale;
     }
     return { x, z, speed: Math.hypot(x, z), validSegments: velocityX.length };
+  }
+
+  getRecoveryWaypoints(fromPosition, options = {}) {
+    if (this.samples.length === 0) return [];
+
+    const tolerance = options.tolerance ?? 0.85;
+    if (!Number.isFinite(tolerance) || tolerance < 0) {
+      throw new TypeError('Recovery route tolerance must be a finite non-negative number');
+    }
+
+    let startIndex = 0;
+    if (isFinitePosition(fromPosition) && this.samples.length > 1) {
+      let nearestSegmentIndex = 0;
+      let nearestDistanceSquared = Infinity;
+
+      // Start at the closest point on the recorded trail, then only traverse
+      // samples that occurred after it. This prevents the bot from walking
+      // backward through an old section of a looping route.
+      for (let index = 0; index < this.samples.length - 1; index += 1) {
+        const distanceSquared = distanceSquaredToSegmentXZ(
+          fromPosition,
+          this.samples[index],
+          this.samples[index + 1]
+        );
+        if (distanceSquared < nearestDistanceSquared) {
+          nearestDistanceSquared = distanceSquared;
+          nearestSegmentIndex = index;
+        }
+      }
+      startIndex = Math.min(nearestSegmentIndex + 1, this.samples.length - 1);
+    }
+
+    return simplifyTrailSamples(this.samples.slice(startIndex), tolerance)
+      .map(sample => ({
+        x: sample.x,
+        y: sample.y,
+        z: sample.z,
+        at: sample.at
+      }));
   }
 
   getRecoveryPosition(now = Date.now()) {
