@@ -46,7 +46,7 @@ const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { installFollowHeadingGate } = require('../behavior/follow-heading-gate');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
-const { shouldRequestTargetTpa, isValidPlayerName, parseTpaCooldownMessage, DEFAULT_TARGET_LOST_TPA_DELAY_MS } = require('../behavior/follow-recovery');
+const { shouldRequestTargetTpa, isValidPlayerName, parseTpaCooldownMessage, DEFAULT_TARGET_LOST_TPA_DELAY_MS, FollowTargetLifecycle } = require('../behavior/follow-recovery');
 const { FollowTrailTracker, DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS } = require('../behavior/follow-trail');
 const { flattenChatComponentText } = require('../behavior/chat-component-text');
 const { parseIncomingTpaRequest, shouldAcceptIncomingTpa } = require('../behavior/tpa-requests');
@@ -113,7 +113,7 @@ let followFlightRetryAt = 0;
 let followFlightWarningShown = false;
 let followFlightDecisionSignature = null;
 let followAirborneSince = 0;
-let followTargetLostSince = 0;
+let followTargetLifecycle = new FollowTargetLifecycle();
 let followFlightHeadingGated = null;
 let followTrailTracker = new FollowTrailTracker();
 let followTrailLastGoal = null;
@@ -892,7 +892,7 @@ function stopMovement(reason = 'follow_stopped') {
   followTimer = null;
   followUsername = null;
   followAirborneSince = 0;
-  followTargetLostSince = 0;
+  followTargetLifecycle.reset();
   followTrailTracker.reset();
   followTrailLastGoal = null;
   followTrailLastGoalAt = 0;
@@ -997,7 +997,7 @@ function updateGroundFollowPath(target, allowSprint, now) {
 function updateFollowTrailRecovery(now) {
   if (!bot || !bot.pathfinder || !followMovements || !bot.entity || !bot.entity.position) return;
   const recovery = followTrailTracker.getRecoveryPosition(now);
-  if (!recovery || now - followTargetLostSince > DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS) {
+  if (!recovery || now - followTargetLifecycle.lostSince > DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS) {
     if (followTrailGoalActive) {
       stopGroundFollowPath();
       followTrailGoalActive = false;
@@ -1115,7 +1115,7 @@ function followPlayer(playerName) {
   followFlightWarningShown = false;
   followFlightDecisionSignature = null;
   followFlightMode = false;
-  followTargetLostSince = 0;
+  followTargetLifecycle.reset();
   followTrailTracker.reset();
   followTrailLastGoal = null;
   followTrailLastGoalAt = 0;
@@ -1127,7 +1127,7 @@ function followPlayer(playerName) {
   followAirborneSince = 0;
   followLookAtAt = 0;
   movement = `following ${playerName}`;
-  log('INFO', `Following ${playerName}. If the player is not currently visible, follow stays active and requests /tpa after 60 seconds; use stop or .unfollow to cancel.`);
+  log('INFO', `Following ${playerName}. Waiting for the first sighting; the 60-second recovery and TPA timer start only after the target has been seen and then lost. Use stop or .unfollow to cancel.`);
 
   followTimer = setInterval(() => {
     if (!ready || !bot || !followUsername) {
@@ -1143,14 +1143,36 @@ function followPlayer(playerName) {
       [targetPosition.x, targetPosition.y, targetPosition.z].every(Number.isFinite);
 
     if (!targetPositionValid) {
-      if (!followTargetLostSince) {
-        followTargetLostSince = now;
+      const targetVisibility = followTargetLifecycle.observe(false, now);
+      if (targetVisibility === 'searching') {
+        // The target has never been observed in this follow session. Keep the
+        // command armed, but do not start trail recovery or send a TPA request.
+        releaseFollowFlightControls();
+        movement = `following ${followUsername} [searching for target]`;
+        return;
+      }
+
+      if (targetVisibility === 'lost_started') {
         followProximityPaused = false;
         if (movementLogger && movementLogger.active) {
           movementLogger.record('follow_target_lost', {
             target: followUsername,
-            reason: 'target_entity_unavailable',
+            reason: 'target_entity_unavailable_after_acquisition',
+            lostSince: followTargetLifecycle.lostSince,
             tpaDelayMs: DEFAULT_TARGET_LOST_TPA_DELAY_MS
+          });
+        }
+        if (sessionLogger) {
+          sessionLogger.write({
+            kind: 'follow',
+            name: 'target_lost',
+            state: bot._client && bot._client.state || 'unknown',
+            detail: {
+              target: followUsername,
+              reason: 'target_entity_unavailable_after_acquisition',
+              lostSince: followTargetLifecycle.lostSince,
+              tpaDelayMs: DEFAULT_TARGET_LOST_TPA_DELAY_MS
+            }
           });
         }
         followTrailLastGoal = null;
@@ -1158,7 +1180,7 @@ function followPlayer(playerName) {
         followTrailGoalActive = false;
         stopFollowFlight();
         releaseFollowFlightControls();
-        log('WARN', `Target ${followUsername} is no longer visible; keeping follow active and waiting for it to reappear.`);
+        log('WARN', `Previously acquired target ${followUsername} is no longer visible; starting the 60-second trail recovery window.`);
       }
 
       updateFollowTrailRecovery(now);
@@ -1166,7 +1188,7 @@ function followPlayer(playerName) {
       if (!isValidPlayerName(followUsername)) {
         log('WARN', `Cannot send TPA for invalid Minecraft player name: ${followUsername}.`);
       } else if (shouldRequestTargetTpa({
-        lostSince: followTargetLostSince,
+        lostSince: followTargetLifecycle.lostSince,
         now,
         lastSentAt: lastTpaAt,
         blockedUntil: followTpaServerCooldownUntilByTarget.get(followUsername) || 0
@@ -1199,16 +1221,46 @@ function followPlayer(playerName) {
       return;
     }
 
+    const targetVisibility = followTargetLifecycle.observe(true, now);
     followTrailTracker.record(target.position, now);
-    if (followTargetLostSince) {
+    if (targetVisibility === 'acquired') {
+      const detail = {
+        target: followUsername,
+        entityId: Number.isInteger(target.id) ? target.id : null,
+        position: {
+          x: target.position.x,
+          y: target.position.y,
+          z: target.position.z
+        }
+      };
+      if (movementLogger && movementLogger.active) {
+        movementLogger.record('follow_target_acquired', detail);
+      }
+      if (sessionLogger) {
+        sessionLogger.write({
+          kind: 'follow',
+          name: 'target_acquired',
+          state: bot._client && bot._client.state || 'unknown',
+          detail
+        });
+      }
+      log('INFO', `Target ${followUsername} acquired; follow tracking and trail recording have started.`);
+    } else if (targetVisibility === 'returned') {
       followTrailLastGoal = null;
       followTrailLastGoalAt = 0;
       followTrailGoalActive = false;
       if (movementLogger && movementLogger.active) {
         movementLogger.record('follow_target_visible', { target: followUsername });
       }
+      if (sessionLogger) {
+        sessionLogger.write({
+          kind: 'follow',
+          name: 'target_returned',
+          state: bot._client && bot._client.state || 'unknown',
+          detail: { target: followUsername }
+        });
+      }
       log('INFO', `Target ${followUsername} is visible again; resuming follow.`);
-      followTargetLostSince = 0;
     }
     const targetSprinting = isEntitySprinting(target);
     const targetAirborne = isCreativeFlightTarget(bot, targetPlayer, target);
@@ -1863,7 +1915,7 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followLastNoPathLogAt = 0;
   followFlightMode = false;
   followFlightPending = null;
-  followTargetLostSince = 0;
+  followTargetLifecycle.reset();
   followTrailTracker.reset();
   followTrailLastGoal = null;
   followTrailLastGoalAt = 0;
