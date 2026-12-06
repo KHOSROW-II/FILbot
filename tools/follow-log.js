@@ -43,7 +43,7 @@ function compactPhysics(record) {
   const pitch = bot.pitch && Number.isFinite(bot.pitch.degrees)
     ? formatNumber(bot.pitch.degrees, 1) : '?';
 
-  return `PHYS gm=${gameMode} mayFly=${mayFly} flying=${flying} lastServerFlying=${lastServerFlying} vy=${verticalVelocity} pitch=${pitch} mode=${mode} dist=${formatNumber(target.distance)} bot=${formatPosition(bot.position)} target=${formatPosition(target.position)} speed=${formatNumber(bot.horizontalSpeed, 3)} yaw=${formatNumber(bot.bodyYaw && bot.bodyYaw.degrees, 1)} ctl=${controlText} ground=${bot.onGround === true ? 1 : bot.onGround === false ? 0 : '?'} path=${pathfinder.status || '?'} goal=${goalText}`;
+  return `PHYS gm=${gameMode} mayFly=${mayFly} flying=${flying} lastServerFlying=${lastServerFlying} vy=${verticalVelocity} pitch=${pitch} mode=${mode} dist=${formatNumber(target.distance)} bot=${formatPosition(bot.position)} target=${formatPosition(target.position)} speed=${formatNumber(bot.horizontalSpeed, 3)} yaw=${formatNumber(bot.bodyYaw && bot.bodyYaw.degrees, 1)} ctl=${controlText} ground=${bot.onGround === true ? 1 : bot.onGround === false ? 0 : '?'} targetGround=${target.onGround === true ? 1 : target.onGround === false ? 0 : '?'} path=${pathfinder.status || '?'} goal=${goalText}`;
 }
 
 function packetVelocityText(packet) {
