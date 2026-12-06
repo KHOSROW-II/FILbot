@@ -69,11 +69,24 @@ test('follow goals are registered as dynamic so entity movement triggers A* repl
   assert.throws(() => setDynamicFollowGoal(pathfinder, {}), /GoalFollow/);
 });
 
-test('default GoalFollow radius matches the proximity stop distance', () => {
-  assert.equal(DEFAULT_FOLLOW_RANGE, FOLLOW_HOLD_DISTANCE);
-  const entity = { position: vector(0, 64, 0) };
-  const goal = createFollowGoal(GoalFollow, entity);
-  assert.equal(goal.rangeSq, FOLLOW_HOLD_DISTANCE ** 2);
+test('floored GoalFollow coordinates cannot report arrival outside exact follow hold distance', () => {
+  assert.equal(DEFAULT_FOLLOW_RANGE, 1.5);
+
+  // Reproduce the uploaded movement log: exact entity distance is 3.52 blocks,
+  // but the floored pathfinder nodes are only sqrt(8) blocks apart. With a
+  // 3.25-block GoalFollow radius, A* incorrectly considered this node reached.
+  const botPosition = vector(-24633.97, 49, -4655.30);
+  const target = { position: vector(-24631.17, 49, -4657.43) };
+  const goal = createFollowGoal(GoalFollow, target);
+  const exactDistance = Math.hypot(
+    botPosition.x - target.position.x,
+    botPosition.y - target.position.y,
+    botPosition.z - target.position.z
+  );
+
+  assert.ok(exactDistance > FOLLOW_HOLD_DISTANCE);
+  assert.equal(goal.isEnd(botPosition.floored()), false);
+  assert.equal(goal.rangeSq, DEFAULT_FOLLOW_RANGE ** 2);
 });
 
 test('native GoalFollow tracks the live entity and updates its anchor when it moves', () => {

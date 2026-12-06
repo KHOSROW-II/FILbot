@@ -2,8 +2,11 @@
 
 const FOLLOW_HOLD_DISTANCE = 3.25;
 const FOLLOW_RESUME_DISTANCE = 4.75;
-// Keep A*'s completion radius identical to the proximity controller's stop radius.
-const DEFAULT_FOLLOW_RANGE = FOLLOW_HOLD_DISTANCE;
+// GoalFollow checks floored block coordinates, while the proximity controller
+// checks exact entity coordinates. Keep A*'s radius significantly smaller so
+// floor rounding cannot report "arrived" while the bot is still outside its
+// real follow/hold distance.
+const DEFAULT_FOLLOW_RANGE = 1.5;
 const FOLLOW_SPRINT_START_DISTANCE = 6;
 const FOLLOW_SPRINT_STOP_DISTANCE = 4.5;
 const FOLLOW_CORRECTION_REPATH_COOLDOWN_MS = 1000;
