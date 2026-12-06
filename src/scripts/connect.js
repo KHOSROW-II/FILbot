@@ -1077,7 +1077,7 @@ function recoverStalledGroundFollow(target, targetDistance, now, targetSprinting
   }
 
   try {
-    const freshGoal = createFollowGoal(GoalFollow, target, 2.5);
+    const freshGoal = createFollowGoal(GoalFollow, target, DEFAULT_FOLLOW_RANGE);
     setDynamicFollowGoal(bot.pathfinder, freshGoal);
     followLastGoalPosition = {
       x: Math.floor(targetPosition.x),
