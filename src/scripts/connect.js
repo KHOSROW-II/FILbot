@@ -119,6 +119,10 @@ let followTrailTracker = new FollowTrailTracker();
 let followTrailLastGoal = null;
 let followTrailLastGoalAt = 0;
 let followTrailGoalActive = false;
+let followTrailWaypoints = [];
+let followTrailWaypointIndex = 0;
+const FOLLOW_TRAIL_WAYPOINT_REACHED_DISTANCE = 1.4;
+const FOLLOW_TRAIL_WAYPOINT_GOAL_RADIUS = 1.25;
 let followFlightSprintAllowed = false;
 let incomingTpaLastAcceptedAt = 0;
 const followTpaLastSentAtByTarget = new Map();
@@ -897,6 +901,8 @@ function stopMovement(reason = 'follow_stopped') {
   followTrailLastGoal = null;
   followTrailLastGoalAt = 0;
   followTrailGoalActive = false;
+  followTrailWaypoints = [];
+  followTrailWaypointIndex = 0;
   followFlightSprintAllowed = false;
   followFlightHeadingGated = null;
   followFlightDecisionSignature = null;
@@ -996,37 +1002,71 @@ function updateGroundFollowPath(target, allowSprint, now) {
 
 function updateFollowTrailRecovery(now) {
   if (!bot || !bot.pathfinder || !followMovements || !bot.entity || !bot.entity.position) return;
+
+  const lostSince = followTargetLifecycle.lostSince;
+  const lostForMs = lostSince > 0 ? now - lostSince : Infinity;
   const recovery = followTrailTracker.getRecoveryPosition(now);
-  if (!recovery || now - followTargetLifecycle.lostSince > DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS) {
-    if (followTrailGoalActive) {
+
+  // The recovery clock starts only after an acquired target disappears.
+  // Stop all movement at the 60-second boundary, before the TPA fallback runs.
+  if (!recovery || lostSince <= 0 || lostForMs >= DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS) {
+    if (followTrailGoalActive || bot.pathfinder.goal) {
       stopGroundFollowPath();
-      followTrailGoalActive = false;
-      followTrailLastGoal = null;
-      followTrailLastGoalAt = 0;
     }
+    followTrailGoalActive = false;
+    followTrailLastGoal = null;
+    followTrailLastGoalAt = 0;
+    followTrailWaypoints = [];
+    followTrailWaypointIndex = 0;
     releaseFollowFlightControls();
     movement = `following ${followUsername} [waiting for target / TPA]`;
     return;
   }
 
   const ownPosition = bot.entity.position;
+  if (followTrailWaypoints.length === 0) {
+    // Normally initialized on TARGET_LOST. Keep a safe fallback for a
+    // one-sample trail or a recovery tick that arrives before initialization.
+    followTrailWaypoints = followTrailTracker.getRecoveryWaypoints(ownPosition);
+    followTrailWaypointIndex = 0;
+  }
+
+  // Walk the recorded breadcrumb route in chronological order. Once the bot
+  // catches up with the last recorded point, continue toward the projected
+  // position based on the target's latest measured heading.
+  while (followTrailWaypointIndex < followTrailWaypoints.length) {
+    const waypoint = followTrailWaypoints[followTrailWaypointIndex];
+    const waypointDistance = Math.hypot(
+      waypoint.x - ownPosition.x,
+      waypoint.z - ownPosition.z
+    );
+    if (waypointDistance > FOLLOW_TRAIL_WAYPOINT_REACHED_DISTANCE) break;
+    followTrailWaypointIndex += 1;
+  }
+
+  const followingRecordedTrail = followTrailWaypointIndex < followTrailWaypoints.length;
+  const destination = followingRecordedTrail
+    ? followTrailWaypoints[followTrailWaypointIndex]
+    : recovery;
   const goal = {
-    x: Math.floor(recovery.x),
+    x: Math.floor(destination.x),
     y: Math.floor(ownPosition.y),
-    z: Math.floor(recovery.z)
+    z: Math.floor(destination.z)
   };
   const distance = Math.hypot(
-    recovery.x - ownPosition.x,
-    recovery.z - ownPosition.z
+    destination.x - ownPosition.x,
+    destination.z - ownPosition.z
   );
 
-  if (distance <= FOLLOW_HOLD_DISTANCE) {
-    if (followTrailGoalActive) {
+  // If the bot has reached the end of the recorded route and the projected
+  // target position is already within follow distance, wait there until TPA.
+  if (!followingRecordedTrail && distance <= FOLLOW_HOLD_DISTANCE) {
+    if (followTrailGoalActive || bot.pathfinder.goal) {
       stopGroundFollowPath();
-      followTrailGoalActive = false;
-      followTrailLastGoal = null;
-      followTrailLastGoalAt = 0;
     }
+    followTrailGoalActive = false;
+    followTrailLastGoal = null;
+    followTrailLastGoalAt = 0;
     releaseFollowFlightControls();
     movement = `following ${followUsername} [last trail reached]`;
     return;
@@ -1039,20 +1079,38 @@ function updateFollowTrailRecovery(now) {
     followLastSprintState = allowSprint;
   }
 
+  const destinationKind = followingRecordedTrail ? 'recorded_waypoint' : 'projected_heading';
+  const destinationIndex = followingRecordedTrail ? followTrailWaypointIndex : null;
   const previous = followTrailLastGoal;
-  const goalMoved = !previous || Math.hypot(goal.x - previous.x, goal.z - previous.z) >= 2;
+  const goalMoved = !previous ||
+    Math.hypot(goal.x - previous.x, goal.z - previous.z) >= 2;
+  const destinationChanged = !previous ||
+    previous.kind !== destinationKind ||
+    previous.waypointIndex !== destinationIndex;
   const retryNoPath = followLastPathStatus === 'noPath' && now - followTrailLastGoalAt >= 900;
-  if (!followTrailGoalActive || !bot.pathfinder.goal || goalMoved || retryNoPath) {
+
+  if (!followTrailGoalActive || !bot.pathfinder.goal ||
+      goalMoved || destinationChanged || retryNoPath) {
     try {
-      bot.pathfinder.setGoal(new GoalNear(goal.x, goal.y, goal.z, 2.5), false);
+      const goalRadius = followingRecordedTrail
+        ? FOLLOW_TRAIL_WAYPOINT_GOAL_RADIUS
+        : 2.5;
+      bot.pathfinder.setGoal(new GoalNear(goal.x, goal.y, goal.z, goalRadius), false);
       followTrailGoalActive = true;
-      followTrailLastGoal = goal;
+      followTrailLastGoal = {
+        ...goal,
+        kind: destinationKind,
+        waypointIndex: destinationIndex
+      };
       followTrailLastGoalAt = now;
       followLastPathStatus = 'pending';
 
       const detail = {
         target: followUsername,
         goal,
+        recoveryStage: destinationKind,
+        waypointIndex: destinationIndex,
+        waypointCount: followTrailWaypoints.length,
         recoverySource: recovery.source,
         recoveryAgeMs: recovery.ageMs,
         projectedDistance: recovery.projectedDistance,
@@ -1070,14 +1128,21 @@ function updateFollowTrailRecovery(now) {
           detail
         });
       }
-      log('INFO', `Target unavailable; continuing along last known route toward ${goal.x}, ${goal.y}, ${goal.z}${allowSprint ? ' with sprint' : ''}.`);
+
+      if (followingRecordedTrail) {
+        log('INFO', `Continuing recorded route (${followTrailWaypointIndex + 1}/${followTrailWaypoints.length}) toward ${goal.x}, ${goal.y}, ${goal.z}.`);
+      } else {
+        log('INFO', `Recorded route reached; continuing along the last movement heading toward ${goal.x}, ${goal.y}, ${goal.z}.`);
+      }
     } catch (error) {
       log('WARN', 'Could not continue the last known follow route: ' + error.message);
       releaseFollowFlightControls();
     }
   }
 
-  movement = `following ${followUsername} [last trail${allowSprint ? '+sprint' : ''}]`;
+  movement = followingRecordedTrail
+    ? `following ${followUsername} [recorded trail ${followTrailWaypointIndex + 1}/${followTrailWaypoints.length}${allowSprint ? '+sprint' : ''}]`
+    : `following ${followUsername} [last heading${allowSprint ? '+sprint' : ''}]`;
 }
 
 function followPlayer(playerName) {
@@ -1120,6 +1185,8 @@ function followPlayer(playerName) {
   followTrailLastGoal = null;
   followTrailLastGoalAt = 0;
   followTrailGoalActive = false;
+  followTrailWaypoints = [];
+  followTrailWaypointIndex = 0;
   followFlightSprintAllowed = false;
   followFlightHeadingGated = null;
   followProximityPaused = false;
@@ -1175,12 +1242,15 @@ function followPlayer(playerName) {
             }
           });
         }
+        followTrailWaypoints = followTrailTracker.getRecoveryWaypoints(bot.entity.position);
+        followTrailWaypointIndex = 0;
         followTrailLastGoal = null;
         followTrailLastGoalAt = 0;
         followTrailGoalActive = false;
+        stopGroundFollowPath();
         stopFollowFlight();
         releaseFollowFlightControls();
-        log('WARN', `Previously acquired target ${followUsername} is no longer visible; starting the 60-second trail recovery window.`);
+        log('WARN', `Previously acquired target ${followUsername} is no longer visible; replaying ${followTrailWaypoints.length} recorded trail waypoint(s) for up to 60 seconds.`);
       }
 
       updateFollowTrailRecovery(now);
@@ -1249,6 +1319,8 @@ function followPlayer(playerName) {
       followTrailLastGoal = null;
       followTrailLastGoalAt = 0;
       followTrailGoalActive = false;
+      followTrailWaypoints = [];
+      followTrailWaypointIndex = 0;
       if (movementLogger && movementLogger.active) {
         movementLogger.record('follow_target_visible', { target: followUsername });
       }
