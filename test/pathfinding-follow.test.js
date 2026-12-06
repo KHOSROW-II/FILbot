@@ -76,11 +76,11 @@ test('follow proximity stop uses a hysteresis band and holds inside it', () => {
 });
 
 test('ground sprint is distance-driven with hysteresis, not copied from the target', () => {
-  assert.equal(shouldAllowFollowSprint(8), true);
-  assert.equal(shouldAllowFollowSprint(6), false);
-  assert.equal(shouldAllowFollowSprint(5.5, true), false);
-  assert.equal(shouldAllowFollowSprint(7, true), true);
-  assert.equal(shouldAllowFollowSprint(7, false), false);
+  assert.equal(shouldAllowFollowSprint(6), true);
+  assert.equal(shouldAllowFollowSprint(5), false);
+  assert.equal(shouldAllowFollowSprint(4.5, true), false);
+  assert.equal(shouldAllowFollowSprint(5, true), true);
+  assert.equal(shouldAllowFollowSprint(5, false), false);
   assert.equal(shouldAllowFollowSprint(Infinity, true), false);
 });
 
