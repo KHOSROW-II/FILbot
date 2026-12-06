@@ -77,3 +77,10 @@ reported by the active terminal and switches to its alternate screen buffer.
 ## Persian chat display
 
 The dashboard converts Persian/Arabic-script text to readable Finglish before rendering chat, logs and status rows. It uses common-word pronunciation overrides (for example `khoobi`, `mikham`, `khahesh`), contextual rules for `و`, `ی`, final `ه`, and the common `خوا` sequence, plus Arabic/Persian keyboard normalization. Latin usernames, commands, IDs and server text remain unchanged. This is a practical display romanizer rather than a formal linguistic transliteration; the raw Mineflayer message remains unchanged for authentication and protocol handling.
+
+
+## Server-formatted chat and network diagnostics
+
+The chat panel uses Mineflayer's `ChatMessage.toAnsi()` output to preserve colors and text styles sent by the server, then romanizes text spans without removing SGR formatting. Only safe SGR color/style sequences are accepted; other terminal control sequences are discarded. The logs and status panels remain plain text.
+
+Dashboard panel updates are coalesced and only the recent render window is wrapped on each frame to reduce synchronous terminal work. The bot connection also records inbound packet/keep-alive timestamps and event-loop delay. When the protocol client reports a 30-second keep-alive timeout, the log now includes those measurements to distinguish a stalled local event loop from a stale server/network path; the timeout itself is not extended or suppressed.

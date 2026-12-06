@@ -15,8 +15,10 @@ const vanillaClient = require('../behavior/vanilla-client');
 const SessionLogger = require('../diagnostics/session-logger');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine } = require('../terminal/text-layout');
-const { wrapPanelLines } = require('../terminal/panel-layout');
+const { getPanelContentWidth, wrapPanelLines } = require('../terminal/panel-layout');
 const { toFinglish } = require('../terminal/finglish');
+const { chatMessageToAnsi, toFinglishAnsi, wrapAnsiText } = require('../terminal/ansi-chat');
+const { monitorEventLoopDelay } = require('node:perf_hooks');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -59,6 +61,13 @@ let followUsername = null;
 let behaviorMonitor = null;
 let sessionLogger = null;
 let gtuiBridge = null;
+let networkDiagnosticsTimer = null;
+let networkDiagnosticsClient = null;
+let networkPacketListener = null;
+let lastInboundPacketAt = 0;
+let lastKeepAlivePacketAt = 0;
+let lastEventLoopWarningAt = 0;
+const eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
 const authFile = path.resolve(process.cwd(), 'auth-data.json');
 const authKey = host + ':' + port + '|' + username;
 const serverKey = authEngine.normalizeServerKey(host, port);
@@ -403,15 +412,39 @@ function cleanText(value) {
     .replace(/\r/g, '');
 }
 
+function getPanelRenderLimit(panel) {
+  const height = Math.max(8, Number(panel && panel.height) || 20);
+  // Keep history in memory, but do not synchronously re-wrap hundreds of old
+  // messages on every new packet. This protects the network/keepalive loop.
+  return Math.max(28, Math.min(110, Math.ceil(height * 1.6)));
+}
+
 function redrawPanel(panel, target, outerWidth) {
-  // Match Blessed's own width calculation, including Unicode rendering.
-  const rendered = wrapPanelLines(target, panel, outerWidth, 1);
+  const recentEntries = target.slice(-getPanelRenderLimit(panel));
+  let rendered;
+  if (panel === chatPanel) {
+    const contentWidth = getPanelContentWidth(panel, outerWidth, 1);
+    const measure = typeof panel.strWidth === 'function'
+      ? value => panel.strWidth(value)
+      : undefined;
+    rendered = recentEntries.flatMap(entry => wrapAnsiText(entry, contentWidth, measure));
+  } else {
+    rendered = wrapPanelLines(recentEntries, panel, outerWidth, 1);
+  }
   panel.setContent(rendered.join('\n'));
   panel.setScrollPerc(100);
 }
 
+function queuePanelRender(target, panel, outerWidth) {
+  pendingPanelUpdates.set(panel, { target, innerWidth: outerWidth });
+  // Coalesce bursts. Rendering remains on the UI event loop but is capped at
+  // roughly 8 frames/s rather than redrawing all history for each chat packet.
+  if (!panelRenderTimer) panelRenderTimer = setTimeout(flushPanelUpdates, 120);
+}
+
 function flushPanelUpdates() {
   panelRenderTimer = null;
+  if (shuttingDown) return;
   for (const [panel, update] of pendingPanelUpdates) {
     redrawPanel(panel, update.target, update.innerWidth);
   }
@@ -426,15 +459,14 @@ function addLine(target, panel, prefix, message) {
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\s+/gu, ' ')
     .trim();
-  // Only the rendered dashboard copy is romanized. Raw Mineflayer chat
-  // remains untouched for authentication parsing and protocol handling.
+  // Logs remain plain Finglish/English. Server formatting is only honored
+  // by the dedicated chat renderer below.
   const displayText = toFinglish(compact);
   const line = `[${timestamp()}] ${prefix}${displayText}`;
   target.push(line);
   if (target.length > MAX_LINES) target.splice(0, target.length - MAX_LINES);
-  const innerWidth = panel === chatPanel ? panelWidths.chat : panelWidths.logs;
-  pendingPanelUpdates.set(panel, { target, innerWidth });
-  if (!panelRenderTimer) panelRenderTimer = setTimeout(flushPanelUpdates, 35);
+  const outerWidth = panel === chatPanel ? panelWidths.chat : panelWidths.logs;
+  queuePanelRender(target, panel, outerWidth);
 }
 
 function log(level, message) {
@@ -443,7 +475,13 @@ function log(level, message) {
 }
 
 function chat(message) {
-  addLine(chatLines, chatPanel, '', message);
+  // Mineflayer's ChatMessage.toAnsi() contains the server-provided Minecraft
+  // colors and formatting (bold/italic/underline/strikethrough). Keep these
+  // SGR spans only in this chat panel; all other panels stay plain text.
+  const formatted = toFinglishAnsi(chatMessageToAnsi(message), toFinglish);
+  chatLines.push(`[${timestamp()}] ${formatted}`);
+  if (chatLines.length > MAX_LINES) chatLines.splice(0, chatLines.length - MAX_LINES);
+  queuePanelRender(chatLines, chatPanel, panelWidths.chat);
 }
 
 function entityPositionLabel(entity) {
@@ -801,6 +839,17 @@ function shutdown() {
   shuttingDown = true;
   ready = false;
   if (statusTimer) clearInterval(statusTimer);
+  if (panelRenderTimer) clearTimeout(panelRenderTimer);
+  panelRenderTimer = null;
+  pendingPanelUpdates.clear();
+  if (networkDiagnosticsTimer) clearInterval(networkDiagnosticsTimer);
+  networkDiagnosticsTimer = null;
+  if (networkDiagnosticsClient && networkPacketListener) {
+    networkDiagnosticsClient.removeListener('packet', networkPacketListener);
+  }
+  networkDiagnosticsClient = null;
+  networkPacketListener = null;
+  try { eventLoopDelay.disable(); } catch (_) {}
   if (forceAuthTimer) clearTimeout(forceAuthTimer);
   forceAuthTimer = null;
   if (followTimer) clearInterval(followTimer);
@@ -870,6 +919,42 @@ screen.key(['down'], () => {
   screen.render();
 });
 
+function attachNetworkDiagnostics() {
+  const client = bot && bot._client;
+  if (!client || networkPacketListener) return;
+
+  networkDiagnosticsClient = client;
+  networkPacketListener = (_packet, metadata) => {
+    const now = Date.now();
+    lastInboundPacketAt = now;
+    if (metadata && metadata.name === 'keep_alive') lastKeepAlivePacketAt = now;
+  };
+  client.on('packet', networkPacketListener);
+
+  eventLoopDelay.enable();
+  if (!networkDiagnosticsTimer) {
+    networkDiagnosticsTimer = setInterval(() => {
+      const now = Date.now();
+      const p99 = eventLoopDelay.percentile(99) / 1e6;
+      const maximum = eventLoopDelay.max / 1e6;
+      if ((p99 > 500 || maximum > 1200) && now - lastEventLoopWarningAt > 30000) {
+        lastEventLoopWarningAt = now;
+        log('WARN', `Local event-loop pressure: p99 ${p99.toFixed(0)}ms, max ${maximum.toFixed(0)}ms. The dashboard render has been throttled to reduce this load.`);
+      }
+      eventLoopDelay.reset();
+    }, 10000);
+    if (networkDiagnosticsTimer.unref) networkDiagnosticsTimer.unref();
+  }
+}
+
+function networkTimeoutDiagnostics() {
+  const now = Date.now();
+  const age = value => value ? `${((now - value) / 1000).toFixed(1)}s ago` : 'not observed yet';
+  const p99 = eventLoopDelay.percentile(99) / 1e6;
+  const maximum = eventLoopDelay.max / 1e6;
+  return `Keepalive diagnosis: last inbound packet ${age(lastInboundPacketAt)}; last keep_alive ${age(lastKeepAlivePacketAt)}; event-loop p99 ${p99.toFixed(0)}ms / max ${maximum.toFixed(0)}ms. High delay points to local CPU/render blocking; low delay with stale packets points to the server or network path.`;
+}
+
 function connect() {
   sessionLogger = new SessionLogger({
     target: host + ':' + port,
@@ -897,6 +982,7 @@ function connect() {
     return;
   }
 
+  attachNetworkDiagnostics();
   behaviorMonitor = vanillaClient.attach(bot, {
     maxEvents: 256,
     sampleIntervalMs: 250,
@@ -915,6 +1001,7 @@ function connect() {
     runtimeSnapshot.physics.initialization + '.');
 
   bot.on('login', () => {
+    attachNetworkDiagnostics();
     ready = true;
     log('CONNECTED', `Minecraft login accepted by ${host}:${port}`);
     renderStatus();
@@ -940,7 +1027,7 @@ function connect() {
   bot.on('message', message => {
     // Use one chat event only to avoid duplicate output from message + messagestr.
     const messageText = message && typeof message.toString === 'function' ? message.toString() : String(message);
-    chat(messageText);
+    chat(message);
     handleAuthMessage(messageText);
   });
 
@@ -965,6 +1052,9 @@ function connect() {
   });
 
   bot.on('error', error => {
+    if (error && /client timed out after \d+ milliseconds/i.test(String(error.message || error))) {
+      log('WARN', networkTimeoutDiagnostics());
+    }
     ready = false;
     stopGtuiBridge('Bot network/client error');
     observeAuthLifecycle('error', error && error.message ? error.message : 'network/client error');

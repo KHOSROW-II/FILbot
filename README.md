@@ -190,3 +190,6 @@ The terminal workflow remains the preferred route:
 
 
 Persian/Arabic-script chat, log and status text is automatically rendered as Finglish to keep terminal cell widths predictable. English usernames, commands and IDs remain unchanged; the original server message is not modified internally.
+
+
+The chat panel displays server-provided Minecraft color and formatting via Mineflayer's ChatMessage ANSI output. Finglish conversion preserves those style spans; other dashboard panels remain plain text. Panel refreshes are throttled to reduce event-loop load, and keep-alive timeout logs include packet-age and event-loop-delay diagnostics.

@@ -12,6 +12,7 @@ const { normalizeKeyName, mapMovementKey, cameraYawDelta } = require('../src/gtu
 const { terminalWidth, wrapTerminalLine } = require('../src/terminal/text-layout');
 const { getPanelContentWidth, wrapPanelLines } = require('../src/terminal/panel-layout');
 const { toFinglish, transliterateWord, normalizePersianWord } = require('../src/terminal/finglish');
+const { chatMessageToAnsi, toFinglishAnsi, wrapAnsiText, sanitizeChatAnsi } = require('../src/terminal/ansi-chat');
 const { TerminalInputParser } = require('../src/gtui/keyboard-input');
 const { TerminalMovementController } = require('../src/gtui/movement-controller');
 const { computeProjectionAspect, buildPerspectiveFrustum, interpolateFrustumRay } = require('../src/gtui/viewport');
@@ -490,4 +491,37 @@ test('Arabic keyboard variants, Arabic numerals and punctuation normalize for di
 test('Finglish conversion preserves Latin names, commands, IDs and spacing', () => {
   assert.equal(toFinglish('Player Alex_42 used /home at 19:30'), 'Player Alex_42 used /home at 19:30');
   assert.equal(toFinglish('سلام Alex_42 #19'), 'salam Alex_42 #19');
+});
+
+
+test('server ChatMessage ANSI colors and formatting survive Finglish conversion in chat', () => {
+  const message = {
+    toAnsi() {
+      return '\x1b[31mسلام \x1b[1mخوبی\x1b[0m!';
+    },
+    toString() { return 'سلام خوبی!'; }
+  };
+  const formatted = toFinglishAnsi(chatMessageToAnsi(message), toFinglish);
+  const plain = formatted.replace(/\x1b\[[0-9;:]*m/g, '');
+  assert.equal(plain, 'salam khoobi!');
+  assert.match(formatted, /\x1b\[31m/);
+  assert.match(formatted, /\x1b\[1m/);
+  assert.match(formatted, /\x1b\[0m/);
+});
+
+test('ANSI chat wrapping keeps server colors active across wrapped lines', () => {
+  const lines = wrapAnsiText('\x1b[31mABCDE\x1b[0m', 4);
+  assert.equal(lines.length, 2);
+  assert.equal(lines.map(line => line.replace(/\x1b\[[0-9;:]*m/g, '')).join(''), 'ABCDE');
+  assert.match(lines[0], /^\x1b\[31mABCD\x1b\[0m$/);
+  assert.match(lines[1], /^\x1b\[31mE\x1b\[0m$/);
+});
+
+test('chat ANSI sanitizer preserves SGR but strips terminal control sequences', () => {
+  const safe = sanitizeChatAnsi('\x1b[32mgreen\x1b]0;server title\x07\x1b[2Jtext\x1b[0m');
+  assert.equal(safe, '\x1b[32mgreentext\x1b[0m');
+});
+
+test('chat formatting falls back to plain text when no toAnsi method exists', () => {
+  assert.equal(chatMessageToAnsi({ toString: () => 'plain server text' }), 'plain server text');
 });
