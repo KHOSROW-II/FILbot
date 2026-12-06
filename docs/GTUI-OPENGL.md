@@ -24,7 +24,7 @@ large texture atlases, per-pixel CPU ray casting, and one draw call per block.
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake libsdl3-dev libgl-dev
+sudo apt install build-essential cmake pkg-config libsdl3-dev libgl-dev
 ```
 
 Build and launch:
@@ -59,6 +59,10 @@ at 70 degrees.
 
 ## Current milestone boundary
 
+SDL3 is resolved using its CMake config package when present, with a fallback
+to the `sdl3` pkg-config module for distributions that only provide that
+metadata path.
+
 This is the first native graphics milestone, not yet a live Minecraft viewer.
 It renders a procedural voxel test scene to validate the SDL window, relative
 mouse input, camera, OpenGL context, GPU mesh upload, depth buffer, and shader
@@ -88,4 +92,10 @@ GTUI native client (C++ / SDL3)
 AMD GPU / OpenGL
 ```
 
-The terminal renderer remains available while the native client is developed.
+The terminal renderer and Mineflayer dashboard remain available while the
+native client is developed. The existing `./start ...` dashboard can connect
+and control Mineflayer without a desktop game window, but it is not yet the
+same as a visual terminal Minecraft client. The procedural `./GTUI.sh`
+renderer is also still offline. A live terminal terrain view with continuous
+movement keys is planned as a separate backend, so headless Linux users will
+not need to install or start a desktop GUI.

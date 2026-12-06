@@ -163,7 +163,7 @@ GPU-side voxel rendering:
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake libsdl3-dev libgl-dev
+sudo apt install build-essential cmake pkg-config libsdl3-dev libgl-dev
 ./GTUI-GL.sh
 ```
 
@@ -173,6 +173,17 @@ looks around with relative input, Space jumps, Shift sprints, and Ctrl sneaks.
 Escape releases the mouse; press it again to exit. Left-click recaptures it.
 
 This first native milestone renders a procedural voxel scene and validates the
-GPU pipeline. It is not connected to live Mineflayer chunks yet. See
+GPU pipeline. It is not connected to live Mineflayer chunks yet. SDL3 is located
+through its CMake package or the `sdl3` pkg-config module. See
 [docs/GTUI-OPENGL.md](docs/GTUI-OPENGL.md) for the architecture and current
-integration boundary. The terminal version remains available via `./GTUI.sh`.
+integration boundary.
+
+The terminal-only options remain important:
+- `./start --host HOST --port PORT --username NAME --version VERSION` opens
+  the existing Mineflayer terminal dashboard for chat, status, commands and
+  movement toggles without a desktop game window.
+- `./GTUI.sh` opens the standalone terminal 3D test scene. It is not yet a
+  live Minecraft world renderer. Connecting that terminal renderer to real
+  Mineflayer chunks and adding continuous keyboard gameplay controls is a
+  separate upcoming milestone.
+
