@@ -48,6 +48,7 @@ const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnost
 const { createReconnectController } = require('../behavior/reconnect-controller');
 const { shouldRequestTargetTpa, isValidPlayerName, parseTpaCooldownMessage, DEFAULT_TARGET_LOST_TPA_DELAY_MS } = require('../behavior/follow-recovery');
 const { FollowTrailTracker, DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS } = require('../behavior/follow-trail');
+const { flattenChatComponentText } = require('../behavior/chat-component-text');
 const { parseIncomingTpaRequest, shouldAcceptIncomingTpa } = require('../behavior/tpa-requests');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine, terminalWidth } = require('../terminal/text-layout');
@@ -1230,7 +1231,9 @@ function followPlayer(playerName) {
     const targetElevationRequiresFlight = shouldUseCreativeFlightForElevation(
       bot,
       target,
-      alreadyFlyingOrPending
+      alreadyFlyingOrPending,
+      now,
+      followFlightRequestedAt
     );
     const useCreativeFlight = targetFlying || targetElevationRequiresFlight;
     const flightAllowed = isCreativeFlightAllowed(bot);
@@ -1238,7 +1241,9 @@ function followPlayer(playerName) {
     const targetY = target.position && target.position.y;
     const verticalDelta = Number.isFinite(ownY) && Number.isFinite(targetY)
       ? Math.abs(targetY - ownY) : null;
-    const elevationThreshold = alreadyFlyingOrPending ? 1.25 : 2.25;
+    const elevationThreshold = alreadyFlyingOrPending ? 0.75 : 2.25;
+    const flightHoldRemainingMs = alreadyFlyingOrPending && followFlightRequestedAt > 0
+      ? Math.max(0, 1200 - (now - followFlightRequestedAt)) : 0;
     const botIsCreative = Boolean(bot.game &&
       (bot.game.gameMode === 1 || String(bot.game.gameMode).trim().toLowerCase() === 'creative'));
     const abilitiesKnown = bot._filbotAbilitiesKnown === true;
@@ -1263,6 +1268,7 @@ function followPlayer(playerName) {
       targetFlying,
       verticalDelta,
       elevationThreshold,
+      flightHoldRemainingMs,
       elevationEligible: targetElevationRequiresFlight,
       flightAllowed,
       useCreativeFlight
@@ -2041,22 +2047,31 @@ function connect() {
   bot.on('kicked', reason => {
     ready = false;
     stopGtuiBridge('Bot was kicked from the server');
-    observeAuthLifecycle('kick', typeof reason === 'string' ? reason : 'server kick');
-    let detail;
+    let rawDetail;
     try {
-      detail = typeof reason === 'string' ? reason : JSON.stringify(reason);
+      rawDetail = typeof reason === 'string' ? reason : JSON.stringify(reason);
     } catch (_) {
-      detail = String(reason);
+      rawDetail = String(reason);
     }
+    const reasonText = flattenChatComponentText(reason);
+    const detail = reasonText || rawDetail || String(reason || 'server kick');
+    observeAuthLifecycle('kick', detail);
     if (movementLogger && movementLogger.active) {
-      movementLogger.record('connection_kicked', { reason: detail });
+      movementLogger.record('connection_kicked', {
+        reason: detail,
+        rawReason: rawDetail
+      });
     }
     if (sessionLogger) {
       sessionLogger.write({
         kind: 'connection',
         name: 'kicked',
         state: bot._client && bot._client.state || 'unknown',
-        detail: { reason: detail }
+        detail: {
+          reason: detail,
+          reasonText: reasonText || null,
+          rawReason: rawDetail
+        }
       });
     }
     stopMovement('kicked');
