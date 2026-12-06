@@ -9,6 +9,7 @@ const {
   isValidPlayerName,
   parseTpaCooldownMessage,
   shouldRequestTargetTpa,
+  shouldRequestInitialTargetTpa,
   FollowTargetLifecycle
 } = require('../src/behavior/follow-recovery');
 
@@ -57,6 +58,26 @@ test('TPA fallback is throttled per target for one minute', () => {
   assert.equal(DEFAULT_TARGET_TPA_COOLDOWN_MS, 60000);
   assert.equal(shouldRequestTargetTpa({ lostSince: 1000, now: 61999, lastSentAt: 2000 }), false);
   assert.equal(shouldRequestTargetTpa({ lostSince: 1000, now: 62000, lastSentAt: 2000 }), true);
+});
+
+test('an initially unseen target gets an immediate TPA attempt without starting trail recovery', () => {
+  assert.equal(shouldRequestInitialTargetTpa({ now: 1000 }), true);
+  assert.equal(shouldRequestInitialTargetTpa({ now: 59999, lastSentAt: 1000 }), false);
+  assert.equal(shouldRequestInitialTargetTpa({ now: 61000, lastSentAt: 1000 }), true);
+});
+
+test('initial TPA attempts respect server cooldown and invalid timing values', () => {
+  assert.equal(shouldRequestInitialTargetTpa({
+    now: 50000,
+    blockedUntil: 60000
+  }), false);
+  assert.equal(shouldRequestInitialTargetTpa({
+    now: 60000,
+    blockedUntil: 60000,
+    lastSentAt: 1000
+  }), true);
+  assert.equal(shouldRequestInitialTargetTpa({ now: 0 }), false);
+  assert.equal(shouldRequestInitialTargetTpa({ now: 2000, cooldownMs: -1 }), false);
 });
 
 test('server cooldown blocks TPA until the server-provided retry time', () => {
