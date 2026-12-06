@@ -233,7 +233,32 @@ class MovementLogger {
 
     this.physicsListener = () => this._onPhysicsTick();
     this.packetListener = (packet, metadata) => this._onInboundPacket(packet, metadata);
-    this.forcedMoveListener = () => this._write('server_forced_move', { context: this._getContext() });
+    this.forcedMoveListener = () => {
+      const currentPosition = finiteVector(this.bot.entity && this.bot.entity.position);
+      const previousPosition = this.lastSample && this.lastSample.position;
+      const correctionDistance = currentPosition && previousPosition
+        ? Math.hypot(
+            currentPosition.x - previousPosition.x,
+            currentPosition.y - previousPosition.y,
+            currentPosition.z - previousPosition.z
+          )
+        : null;
+      this._write('server_forced_move', {
+        context: this._getContext(),
+        previousPosition: previousPosition || null,
+        currentPosition,
+        correctionDistance
+      });
+      if (currentPosition) {
+        this.lastSample = {
+          at: this.now(),
+          position: currentPosition,
+          yaw: finiteNumber(this.bot.entity && this.bot.entity.yaw),
+          pitch: finiteNumber(this.bot.entity && this.bot.entity.pitch),
+          headYaw: finiteNumber(this.bot.entity && this.bot.entity.headYaw)
+        };
+      }
+    };
     this.bot.on('physicsTick', this.physicsListener);
     this.bot.on('forcedMove', this.forcedMoveListener);
     this.client.on('packet', this.packetListener);
@@ -246,6 +271,19 @@ class MovementLogger {
     };
     this.client.write = this.wrappedClientWrite;
     return this.filePath;
+  }
+
+  setTargetEntityId(entityId) {
+    if (!Number.isInteger(entityId) || entityId < 0) return false;
+    const changed = this.targetEntityId !== entityId;
+    this.targetEntityId = entityId;
+    if (changed) {
+      this._write('movement_target_bound', {
+        target: this.target,
+        targetEntityId: entityId
+      });
+    }
+    return true;
   }
 
   record(type, detail = {}) { return this._write(type, detail); }
