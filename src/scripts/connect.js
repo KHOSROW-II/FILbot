@@ -1307,6 +1307,8 @@ function shutdown() {
   followTimer = null;
   if (movementTickEndCleanup) movementTickEndCleanup();
   movementTickEndCleanup = null;
+  if (followHeadingGate) followHeadingGate.cleanup();
+  followHeadingGate = null;
   if (followLookSmoothingCleanup) followLookSmoothingCleanup();
   followLookSmoothingCleanup = null;
   followUsername = null;
@@ -1438,6 +1440,8 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followTimer = null;
   if (movementTickEndCleanup) movementTickEndCleanup();
   movementTickEndCleanup = null;
+  if (followHeadingGate) followHeadingGate.cleanup();
+  followHeadingGate = null;
   if (followLookSmoothingCleanup) followLookSmoothingCleanup();
   followLookSmoothingCleanup = null;
 
