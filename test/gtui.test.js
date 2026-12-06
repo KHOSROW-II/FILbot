@@ -564,7 +564,8 @@ test('dashboard layout keeps wide terminal panels inside bounds with explicit ga
     assert.ok(box.left + box.width <= 160, key);
     assert.ok(box.top + box.height <= 45, key);
   }
-  assert.equal(layout.chat.left + layout.chat.width, layout.divider.left);
+  assert.equal(layout.chat.left + layout.chat.width, layout.divider.left - 1);
+  assert.equal(layout.divider.left, Math.floor((160 - 1) / 2));
   assert.equal(layout.divider.left + layout.divider.width, layout.status.left);
   assert.ok(layout.status.top + layout.status.height < layout.logs.top);
   assert.ok(layout.logs.top + layout.logs.height < layout.input.top);

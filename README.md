@@ -98,7 +98,7 @@ The evidence-driven authentication design, state model, AntiBot pause behavior, 
 - `.move <direction>` — toggle forward/back/left/right/jump/sprint/sneak.
 - `stop` — release all movement controls.
 - `.players` — show players currently known to Mineflayer.
-- `.follow <player>` — follow a currently visible player using simple steering (not obstacle-aware pathfinding).
+- `.follow <player>` — follow a visible player, mirror sprinting, and mirror Creative flight when the bot itself has flight permission; steering is not obstacle-aware pathfinding.
 - `.unfollow` — stop following.
 - `.item <name> [count] [slot]` — put an item into a slot in Creative mode; default slot is 36 (first hotbar slot).
 - `.plugins` — query tab-completion suggestions; this is not a guaranteed plugin list.

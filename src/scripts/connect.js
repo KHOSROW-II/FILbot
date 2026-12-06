@@ -12,6 +12,13 @@ const crypto = require('crypto');
 const authEngine = require('../auth/auth-engine');
 const commandCompletion = require('../terminal/command-completion');
 const vanillaClient = require('../behavior/vanilla-client');
+const {
+  isCreativeFlightTarget,
+  isEntitySprinting,
+  canBotUseCreativeFlight,
+  getFollowStep,
+  canOccupyFollowStep
+} = require('../behavior/follow-movement');
 const SessionLogger = require('../diagnostics/session-logger');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine } = require('../terminal/text-layout');
@@ -61,6 +68,10 @@ let forceAuthTriggered = false;
 let movement = null;
 let followTimer = null;
 let followUsername = null;
+let followFlightActive = false;
+let followFlightWarningShown = false;
+let followAirborneSince = 0;
+let followLookAtAt = 0;
 let behaviorMonitor = null;
 let sessionLogger = null;
 let gtuiBridge = null;
@@ -554,11 +565,51 @@ function renderStatus() {
   screen.render();
 }
 
+function stopFollowFlight() {
+  if (!followFlightActive) return false;
+  followFlightActive = false;
+  try {
+    if (bot && bot.creative && typeof bot.creative.stopFlying === 'function') {
+      bot.creative.stopFlying();
+    }
+  } catch (error) {
+    log('WARN', 'Could not restore normal gravity after follow flight: ' + error.message);
+  }
+  try {
+    if (bot && bot.entity && bot.entity.velocity && typeof bot.entity.velocity.set === 'function') {
+      bot.entity.velocity.set(0, 0, 0);
+    }
+  } catch (_) {}
+  return true;
+}
+
+function startFollowFlight() {
+  if (followFlightActive) return true;
+  if (!canBotUseCreativeFlight(bot) ||
+      !bot.creative || typeof bot.creative.startFlying !== 'function') {
+    return false;
+  }
+  try {
+    bot.creative.startFlying();
+    followFlightActive = true;
+    return true;
+  } catch (error) {
+    log('ERROR', 'Could not enable Creative flight for follow: ' + error.message);
+    return false;
+  }
+}
+
 function stopMovement() {
   if (followTimer) clearInterval(followTimer);
   followTimer = null;
   followUsername = null;
-  if (!bot) return;
+  followAirborneSince = 0;
+  followLookAtAt = 0;
+  stopFollowFlight();
+  if (!bot) {
+    movement = null;
+    return;
+  }
   const controls = ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak'];
   for (const control of controls) {
     try { bot.setControlState(control, false); } catch (_) {}
@@ -600,25 +651,105 @@ function followPlayer(playerName) {
 
   stopMovement();
   followUsername = playerName;
+  followFlightWarningShown = false;
+  followAirborneSince = 0;
+  followLookAtAt = 0;
   movement = `following ${playerName}`;
-  log('INFO', `Following ${playerName}. Use stop or .unfollow to stop.`);
-  followTimer = setInterval(async () => {
-    if (!ready || !bot || !followUsername) return stopMovement();
-    const target = bot.players[followUsername] && bot.players[followUsername].entity;
-    if (!target) {
+  log('INFO', `Following ${playerName}. Ground sprint and permitted Creative flight are mirrored automatically; use stop or .unfollow to stop.`);
+
+  followTimer = setInterval(() => {
+    if (!ready || !bot || !followUsername) {
+      stopMovement();
+      return;
+    }
+
+    const targetPlayer = bot.players[followUsername];
+    const target = targetPlayer && targetPlayer.entity;
+    if (!target || !target.position) {
       log('WARN', `Lost sight of ${followUsername}; follow stopped.`);
       stopMovement();
       return;
     }
-    const distance = bot.entity.position.distanceTo(target.position);
-    if (distance <= 2.5) {
-      bot.setControlState('forward', false);
+
+    const now = Date.now();
+    const targetSprinting = isEntitySprinting(target);
+    const targetAirborne = isCreativeFlightTarget(bot, targetPlayer, target);
+    if (targetAirborne) {
+      if (!followAirborneSince) followAirborneSince = now;
     } else {
-      bot.setControlState('forward', true);
-      try { await bot.lookAt(target.position.offset(0, 1, 0), true); } catch (_) {}
+      followAirborneSince = 0;
     }
-    renderStatus();
-  }, 300);
+
+    // Remote player entities do not expose a definitive creative-flight flag.
+    // Requiring a short airborne window avoids treating one transient position
+    // update as flight; the target must also be in Creative mode.
+    const targetFlying = targetAirborne && now - followAirborneSince >= 250;
+    if (targetFlying) {
+      const flightReady = startFollowFlight();
+      if (flightReady) {
+        for (const control of ['forward', 'back', 'left', 'right', 'jump', 'sneak']) {
+          try { bot.setControlState(control, false); } catch (_) {}
+        }
+        const distance = bot.entity.position.distanceTo(target.position);
+        const chasing = distance > 2.5;
+        try { bot.setControlState('sprint', chasing && targetSprinting); } catch (_) {}
+
+        // Match the target's height and direction in short, cancellable steps.
+        // The native Mineflayer creative API disables gravity; we keep each
+        // position update bounded and reject steps that intersect solid blocks.
+        const step = getFollowStep(
+          bot.entity.position,
+          target.position,
+          targetSprinting ? 0.5 : 0.25,
+          2.5
+        );
+        if (step && canOccupyFollowStep(bot, step)) {
+          bot.entity.position.set(step.x, step.y, step.z);
+          if (bot.entity.velocity && typeof bot.entity.velocity.set === 'function') {
+            bot.entity.velocity.set(0, 0, 0);
+          }
+        }
+
+        movement = `following ${followUsername} [flight${targetSprinting ? '+sprint' : ''}]`;
+        if (chasing && now - followLookAtAt >= 250) {
+          followLookAtAt = now;
+          try {
+            Promise.resolve(bot.lookAt(target.position.offset(0, 1, 0), true)).catch(() => {});
+          } catch (_) {}
+        }
+        return;
+      }
+
+      if (!followFlightWarningShown) {
+        const reason = canBotUseCreativeFlight(bot)
+          ? 'Mineflayer Creative flight API is unavailable'
+          : 'the bot is not in Creative mode and has no mayFly permission';
+        log('WARN', `Cannot mirror ${followUsername}'s Creative flight: ${reason}. Continuing ground follow.`);
+        followFlightWarningShown = true;
+      }
+    }
+
+    if (stopFollowFlight()) {
+      log('INFO', 'Follow target landed; returning to ground movement.');
+    }
+
+    const distance = bot.entity.position.distanceTo(target.position);
+    const chasing = distance > 2.5;
+    try {
+      bot.setControlState('forward', chasing);
+      bot.setControlState('sprint', chasing && targetSprinting);
+      bot.setControlState('jump', false);
+      bot.setControlState('sneak', false);
+    } catch (_) {}
+    movement = `following ${followUsername}${chasing && targetSprinting ? ' [sprint]' : ''}`;
+
+    if (chasing && now - followLookAtAt >= 250) {
+      followLookAtAt = now;
+      try {
+        Promise.resolve(bot.lookAt(target.position.offset(0, 1, 0), true)).catch(() => {});
+      } catch (_) {}
+    }
+  }, 100);
   renderStatus();
 }
 
@@ -726,7 +857,7 @@ function showHelp() {
     '  stop                  Stop all movement',
     '  .players              Print players and positions (or not in view)',
     '  .entities             Print nearby mobs, players and other entities',
-    '  .follow <player>      Follow a currently visible player (simple steering)',
+    '  .follow <player>      Follow a visible player; mirror sprint and permitted Creative flight',
     '  .unfollow / stop      Stop following and release movement',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
@@ -894,6 +1025,8 @@ function shutdown() {
   if (followTimer) clearInterval(followTimer);
   followTimer = null;
   followUsername = null;
+  followAirborneSince = 0;
+  stopFollowFlight();
   stopGtuiBridge('FILbot dashboard is shutting down');
 
   // Release every control before closing the socket.

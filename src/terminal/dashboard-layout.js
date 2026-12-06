@@ -29,7 +29,8 @@ function computeDashboardLayout(rawWidth, rawHeight) {
     const logTop = statusHeight + 1;
     const logHeight = workHeight - logTop;
 
-    result.chat = { left: 0, top: 0, width: leftWidth, height: workHeight };
+    // Leave one blank character column before the fixed divider so long chat lines cannot touch it.
+    result.chat = { left: 0, top: 0, width: Math.max(1, leftWidth - 1), height: workHeight };
     result.divider = { left: dividerLeft, top: 0, width: 1, height: workHeight };
     result.status = { left: rightLeft, top: 0, width: rightWidth, height: statusHeight };
     result.logs = { left: rightLeft, top: logTop, width: rightWidth, height: logHeight };
