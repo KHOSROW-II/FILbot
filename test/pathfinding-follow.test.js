@@ -11,9 +11,11 @@ const {
   createFollowGoal,
   shouldHoldFollowPosition,
   shouldAllowFollowSprint,
+  shouldRepathAfterServerCorrection,
   configureSafeFollowMovements,
   FOLLOW_HOLD_DISTANCE,
   FOLLOW_RESUME_DISTANCE,
+  FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
   PATHFINDER_TICK_TIMEOUT_MS
 } = require('../src/behavior/pathfinding-follow');
 const { buildMineflayerOptions } = require('../src/terminal/mineflayer-options');
@@ -101,12 +103,32 @@ test('safe movement configuration uses ordinary jumps but disables parkour, mini
   assert.equal(movements.canOpenDoors, false);
   assert.equal(movements.allow1by1towers, false);
   assert.equal(movements.allowParkour, false);
-  assert.equal(movements.allowFreeMotion, true);
+  assert.equal(movements.allowFreeMotion, false);
   assert.equal(movements.allowSprinting, true);
   assert.deepEqual(movements.scafoldingBlocks, []);
 
   configureSafeFollowMovements(movements, false);
   assert.equal(movements.allowSprinting, false);
+});
+
+test('server position corrections invalidate a stale ground-follow route with a cooldown', () => {
+  assert.equal(FOLLOW_CORRECTION_REPATH_COOLDOWN_MS, 250);
+  const base = {
+    followActive: true,
+    flightMode: false,
+    targetVisible: true,
+    goalMatchesTarget: true,
+    now: 1000,
+    lastRepathAt: 700
+  };
+
+  assert.equal(shouldRepathAfterServerCorrection(base), true);
+  assert.equal(shouldRepathAfterServerCorrection({ ...base, now: 949, lastRepathAt: 700 }), false);
+  assert.equal(shouldRepathAfterServerCorrection({ ...base, flightMode: true }), false);
+  assert.equal(shouldRepathAfterServerCorrection({ ...base, targetVisible: false }), false);
+  assert.equal(shouldRepathAfterServerCorrection({ ...base, goalMatchesTarget: false }), false);
+  assert.equal(shouldRepathAfterServerCorrection({ ...base, followActive: false }), false);
+  assert.equal(shouldRepathAfterServerCorrection({ ...base, now: 600, lastRepathAt: 700 }), false);
 });
 
 test('movement timing prevents multi-tick catch-up bursts and bounds A* work', () => {
