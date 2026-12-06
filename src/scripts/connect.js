@@ -1393,13 +1393,6 @@ function followPlayer(playerName) {
     const targetFlying = targetAirborne && hasSustainedCreativeFlight(followAirborneSince, now);
     const alreadyFlyingOrPending = followFlightMode ||
       getBotFlyingState(bot) || followFlightPending === true;
-    const targetElevationRequiresFlight = shouldUseCreativeFlightForElevation(
-      bot,
-      target,
-      alreadyFlyingOrPending,
-      now,
-      followFlightRequestedAt
-    );
     const useCreativeFlight = shouldMirrorCreativeFlight(
       targetFlying,
       creativeFollowFlightEnabled
