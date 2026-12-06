@@ -44,6 +44,7 @@ const { monitorEventLoopDelay } = require('node:perf_hooks');
 const { buildMineflayerOptions } = require('../terminal/mineflayer-options');
 const { computeDashboardLayout } = require('../terminal/dashboard-layout');
 const { isCtrlCKey } = require('../terminal/dashboard-input');
+const { CommandLineEditor } = require('../terminal/command-line-editor');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
@@ -320,7 +321,7 @@ const input = blessed.textbox({
   left: 0,
   width: '100%',
   height: 3,
-  label: ' COMMAND INPUT  (Enter: run · ↑/↓: history · Ctrl+C: quit) ',
+  label: ' COMMAND INPUT  (Enter: run · ↑/↓: history · ←/→: cursor · Home/End: line) ',
   border: { type: 'line' },
   inputOnFocus: true,
   keys: true,
@@ -334,16 +335,34 @@ const input = blessed.textbox({
   }
 });
 
-const history = [];
-let historyIndex = 0;
 let completionState = null;
 let completionRequest = 0;
+let commandLineEditor = null;
 
-// Blessed's default Textarea listener may treat terminal Tab input as text on
-// some terminal emulators. Intercept it at the widget's own listener so it can
-// never become a literal space/tab in the command line.
+// Blessed's Textbox appends typed characters and explicitly leaves directional
+// editing unimplemented. FILbot owns the command-line editing model so cursor
+// movement, insertion and command history behave consistently.
 const defaultInputListener = input._listener;
+const baseUpdateInputCursor = input._updateCursor.bind(input);
+input._updateCursor = function(get) {
+  baseUpdateInputCursor(get);
+  if (!commandLineEditor || screen.focused !== input) return;
+  const remaining = commandLineEditor.getTextAfterCursor().replace(/\t/g, screen.tabc);
+  const columns = input.strWidth(remaining);
+  if (columns > 0 && screen.program && typeof screen.program.cub === 'function') {
+    screen.program.cub(columns);
+  }
+};
+
+commandLineEditor = new CommandLineEditor({
+  setInputValue: value => input.setValue(value),
+  render: () => screen.render(),
+  updateCursor: () => input._updateCursor(true),
+  maxHistory: 100
+});
+
 input._listener = function(ch, key) {
+  if (commandLineEditor.handle(ch, key)) return;
   if ((key && String(key.name).toLowerCase() === 'tab') || ch === '\t') {
     completeInput().catch(error => log('ERROR', `Completion error: ${error.message}`));
     return;
@@ -352,14 +371,14 @@ input._listener = function(ch, key) {
 };
 
 async function completeInput() {
-  const current = String(input.getValue() || '');
+  const current = commandLineEditor.getValue();
   if (!current) return;
 
   // Repeated Tab cycles the same result set instead of issuing another request.
   if (completionState && current === completionState.lastValue && completionState.items.length) {
     completionState.index = (completionState.index + 1) % completionState.items.length;
     completionState.lastValue = completionState.items[completionState.index];
-    input.setValue(completionState.lastValue);
+    commandLineEditor.setValue(completionState.lastValue);
     screen.render();
     return;
   }
@@ -374,7 +393,7 @@ async function completeInput() {
       // Mineflayer asks the server for protocol-level suggestions. Servers may
       // disable or filter these suggestions, so an empty result is valid.
       const result = await bot.tabComplete(serverContext.query, true, false, 3000);
-      if (requestId !== completionRequest || String(input.getValue() || '') !== current) return;
+      if (requestId !== completionRequest || commandLineEditor.getValue() !== current) return;
       matches = commandCompletion.normalizeServerSuggestions(result, serverContext.prefix);
     } catch (error) {
       if (requestId === completionRequest) log('WARN', `Server tab completion failed: ${error.message}`);
@@ -393,7 +412,7 @@ async function completeInput() {
   }
 
   completionState = { items: matches, index: 0, lastValue: matches[0] };
-  input.setValue(matches[0]);
+  commandLineEditor.setValue(matches[0]);
   if (matches.length > 1) {
     log('DATA', `Tab matches (${matches.length}): ${matches.slice(0, 12).join(' | ')}`);
   }
@@ -1046,14 +1065,13 @@ function cleanDashboard() {
   const clearedLogs = logLines.length;
   chatLines.length = 0;
   logLines.length = 0;
-  history.length = 0;
-  historyIndex = 0;
+  commandLineEditor.clearHistory();
   completionState = null;
   completionRequest += 1;
 
   chatPanel.setContent('');
   logPanel.setContent('');
-  input.clearValue();
+  commandLineEditor.clear();
 
   // Clear the backing screen buffer too, then draw every border and live panel
   // from current geometry. Do not disconnect the bot or erase session files.
@@ -1217,12 +1235,8 @@ function shutdown() {
 
 input.on('submit', value => {
   const submitted = String(value || '').trim();
-  if (submitted) {
-    history.push(submitted);
-    if (history.length > 100) history.shift();
-    historyIndex = history.length;
-  }
-  input.clearValue();
+  if (submitted) commandLineEditor.record(submitted);
+  commandLineEditor.clear();
   input.focus();
   completionState = null;
   if (submitted) executeCommand(submitted).catch(error => log('ERROR', error.stack || error.message));
@@ -1252,18 +1266,6 @@ screen.key(['escape'], () => {
   stopMovement();
   log('INFO', 'Escape: movement stopped.');
 });
-screen.key(['up'], () => {
-  if (!history.length) return;
-  historyIndex = Math.max(0, historyIndex - 1);
-  input.setValue(history[historyIndex] || '');
-  screen.render();
-});
-screen.key(['down'], () => {
-  historyIndex = Math.min(history.length, historyIndex + 1);
-  input.setValue(history[historyIndex] || '');
-  screen.render();
-});
-
 function attachNetworkDiagnostics() {
   const client = bot && bot._client;
   if (!client || networkPacketListener) return;
