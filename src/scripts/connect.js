@@ -37,6 +37,7 @@ const {
 const SessionLogger = require('../diagnostics/session-logger');
 const { MovementLogger } = require('../diagnostics/movement-logger');
 const { installFollowLookSmoothing } = require('../behavior/smooth-look');
+const { installFollowHeadingGate } = require('../behavior/follow-heading-gate');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
 const { BotBridge } = require('../gtui/bot-bridge');
@@ -104,6 +105,7 @@ let followLookAtAt = 0;
 let behaviorMonitor = null;
 let movementTickEndCleanup = null;
 let followLookSmoothingCleanup = null;
+let followHeadingGate = null;
 let sessionLogger = null;
 let movementLogger = null;
 let gtuiBridge = null;
@@ -1106,11 +1108,23 @@ function initializePathfinding() {
       const lookSmoothing = installFollowLookSmoothing(bot, {
         isEnabled: () => Boolean(followUsername),
         onLook: details => {
+          if (followHeadingGate && !followFlightMode && details && details.requested) {
+            followHeadingGate.setDesiredYaw(details.requested.yaw);
+          }
           if (movementLogger && movementLogger.active) movementLogger.recordLook(details);
         }
       });
       followLookSmoothingCleanup = lookSmoothing.cleanup;
-      log('INFO', 'Follow look steering is bounded to Mineflayer physics turn rates; local movement and sent rotation stay synchronized.');
+      followHeadingGate = installFollowHeadingGate(bot, {
+        isEnabled: () => Boolean(followUsername),
+        isFlightMode: () => followFlightMode,
+        maxErrorDegrees: 18,
+        onGate: details => {
+          if (movementLogger && movementLogger.active) movementLogger.record('heading_gate', details);
+          if (details.gated) log('DEBUG', 'Follow paused forward movement until the view aligns with the path.');
+        }
+      });
+      log('INFO', 'Follow steering now waits for heading alignment before accelerating; flight controls are unaffected.');
     }
     configureSafeFollowMovements(followMovements, false);
     bot.pathfinder.setMovements(followMovements);
@@ -1648,6 +1662,8 @@ function connect() {
     closeMovementLogger(reason || 'connection_ended');
     if (movementTickEndCleanup) movementTickEndCleanup();
     movementTickEndCleanup = null;
+    if (followHeadingGate) followHeadingGate.cleanup();
+    followHeadingGate = null;
     if (followLookSmoothingCleanup) followLookSmoothingCleanup();
     followLookSmoothingCleanup = null;
     ready = false;
