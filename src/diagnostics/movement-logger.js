@@ -159,7 +159,7 @@ class MovementLogger {
     if (name === 'position') {
       this._write('server_position_correction', {
         state: metadata.state || null,
-        packet: safePacket(packet, ['x','y','z','yaw','pitch','flags','teleportId'])
+        packet: safePacket(packet, ['x','y','z','yaw','pitch','flags','teleportId','velocityX','velocityY','velocityZ','velocity'])
       });
       return;
     }
@@ -172,7 +172,14 @@ class MovementLogger {
   }
 
   _onOutboundPacket(name, packet) {
-    if (this.active && OUTBOUND_MOVEMENT_PACKETS.has(name)) {
+    if (!this.active) return;
+    if (name === 'teleport_confirm') {
+      this._write('teleport_confirm', {
+        packet: safePacket(packet, ['teleportId'])
+      });
+      return;
+    }
+    if (OUTBOUND_MOVEMENT_PACKETS.has(name)) {
       this._write('outbound_movement_packet', {
         name, packet: safePacket(packet, ['x','y','z','yaw','pitch','onGround','time','flags','entityId','actionId','jumpBoost'])
       });

@@ -70,15 +70,16 @@ test('follow log includes only heading-gate state transitions', () => {
   assert.match(output, /HEADING_GATE .*"gated":false/);
 });
 
-test('follow log aggregates repeated server corrections and keeps follow pause events', () => {
+test('follow log correlates server position syncs with teleport acknowledgements', () => {
   const records = [
-    { sequence: 1, timestamp: 't0', elapsedMs: 100, type: 'server_position_correction', detail: { packet: { x: 1, y: 2, z: 3 } } },
-    { sequence: 2, timestamp: 't1', elapsedMs: 200, type: 'server_position_correction', detail: { packet: { x: 1.1, y: 2, z: 3.1 } } },
-    { sequence: 3, timestamp: 't2', elapsedMs: 220, type: 'server_forced_move', detail: {} },
-    { sequence: 4, timestamp: 't3', elapsedMs: 300, type: 'follow_proximity', detail: { paused: true, distance: 3.1, stopDistance: 3.25, resumeDistance: 4 } }
+    { sequence: 1, timestamp: 't0', elapsedMs: 100, type: 'server_position_correction', detail: { packet: { x: 1, y: 2, z: 3, flags: 24, teleportId: -17, velocityX: 0, velocityY: 0, velocityZ: 0 } } },
+    { sequence: 2, timestamp: 't1', elapsedMs: 150, type: 'teleport_confirm', detail: { packet: { teleportId: -17 } } },
+    { sequence: 3, timestamp: 't2', elapsedMs: 200, type: 'server_position_correction', detail: { packet: { x: 1.1, y: 2, z: 3.1, flags: 24, teleportId: -18 } } },
+    { sequence: 4, timestamp: 't3', elapsedMs: 220, type: 'server_forced_move', detail: {} },
+    { sequence: 5, timestamp: 't4', elapsedMs: 300, type: 'follow_proximity', detail: { paused: true, distance: 3.1, stopDistance: 3.25, resumeDistance: 4 } }
   ];
   const output = formatFollowLog(records);
-  assert.match(output, /SERVER_CORRECTIONS count=2 first=\(1\.00,2\.00,3\.00\) last=\(1\.10,2\.00,3\.10\)/);
+  assert.match(output, /SERVER_SYNC count=2 acked=1 unacked=1 untracked=0 flags=24 relative=x0,y0,z0,yaw1,pitch1 ids=\[-17,-18\].*first=\(1\.00,2\.00,3\.00\) last=\(1\.10,2\.00,3\.10\)/);
   assert.match(output, /FOLLOW_PROXIMITY paused=yes distance=3\.10/);
-  assert.match(output, /SUMMARY .*corrections=2 forcedMoves=1 followChanges=1/);
+  assert.match(output, /SUMMARY .*corrections=2 teleportAcks=1 unackedTeleports=1/);
 });

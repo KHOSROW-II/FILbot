@@ -46,17 +46,23 @@ test('creates a private movement JSONL with physics, look, packet and head-rotat
     requested:{yaw:1,pitch:0.1}, current:{yaw:0.9,pitch:0}, actual:{yaw:0.95,pitch:0.05},
     limited:true, forceRequested:true, forceApplied:false, maxYawStep:0.2, maxPitchStep:0.1
   });
-  bot._client.emit('packet',{x:10.1,y:64,z:10.05,yaw:0,pitch:0,flags:24,teleportId:7},{name:'position',state:'play'});
+  bot._client.emit('packet',{x:10.1,y:64,z:10.05,yaw:0,pitch:0,flags:24,teleportId:7,velocityX:0.1,velocityY:0,velocityZ:-0.2},{name:'position',state:'play'});
   bot._client.emit('packet',{entityId:91,headYaw:64},{name:'entity_head_rotation',state:'play'});
   assert.equal(bot._client.write('position_look',{x:10,y:64,z:10,yaw:121,pitch:-1,onGround:true}),'write-result');
+  assert.equal(bot._client.write('teleport_confirm',{teleportId:7}),'write-result');
   bot.emit('forcedMove'); logger.record('path_update',{status:'success',pathLength:4});
   logger.stop('test_complete'); await flush(logger);
 
   const records = fs.readFileSync(filePath,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
   const types = records.map(record=>record.type);
-  for (const type of ['movement_session_start','physics_tick','look_request','server_position_correction','target_packet','outbound_movement_packet','server_forced_move','path_update','movement_session_end']) assert.ok(types.includes(type),type);
+  for (const type of ['movement_session_start','physics_tick','look_request','server_position_correction','target_packet','outbound_movement_packet','server_forced_move','teleport_confirm','path_update','movement_session_end']) assert.ok(types.includes(type),type);
   assert.equal(records.at(-1).detail.reason,'test_complete');
   assert.equal(fs.statSync(filePath).mode & 0o777,0o600);
+  const correction = records.find(record=>record.type==='server_position_correction').detail.packet;
+  assert.equal(correction.flags,24);
+  assert.equal(correction.velocityX,0.1);
+  const teleportAck = records.find(record=>record.type==='teleport_confirm').detail.packet;
+  assert.equal(teleportAck.teleportId,7);
   const physics = records.find(record=>record.type==='physics_tick').detail;
   assert.equal(physics.bot.headYawAvailable,true);
   assert.ok(Math.abs(physics.geometry.bodyToMovementDeltaDegrees)<1e-9);

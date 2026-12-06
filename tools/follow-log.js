@@ -35,6 +35,15 @@ function compactPhysics(record) {
   return `PHYS dist=${formatNumber(target.distance)} bot=${formatPosition(bot.position)} target=${formatPosition(target.position)} speed=${formatNumber(bot.horizontalSpeed, 3)} yaw=${formatNumber(bot.bodyYaw && bot.bodyYaw.degrees, 1)} ctl=${controlText} ground=${bot.onGround === true ? 1 : bot.onGround === false ? 0 : '?'} path=${pathfinder.status || '?'} goal=${goalText}`;
 }
 
+function packetVelocityText(packet) {
+  if (!packet || typeof packet !== 'object') return '';
+  const velocity = packet.velocity && typeof packet.velocity === 'object'
+    ? packet.velocity
+    : { x: packet.velocityX, y: packet.velocityY, z: packet.velocityZ };
+  if (![velocity.x, velocity.y, velocity.z].every(Number.isFinite)) return '';
+  return `(${formatNumber(velocity.x, 3)},${formatNumber(velocity.y, 3)},${formatNumber(velocity.z, 3)})`;
+}
+
 function parseMovementLog(content) {
   const records = [];
   let malformed = 0;
@@ -57,6 +66,8 @@ function formatFollowLog(records, options = {}) {
   const output = [];
   const counts = new Map();
   const corrections = new Map();
+  const teleportAckCounts = new Map();
+  let teleportAckRecords = 0;
   let malformed = Number.isInteger(options.malformed) ? options.malformed : 0;
   let previousControls = null;
   let previousPath = null;
@@ -121,18 +132,37 @@ function formatFollowLog(records, options = {}) {
       continue;
     }
 
+    if (record.type === 'teleport_confirm') {
+      teleportAckRecords += 1;
+      const id = detail.packet && detail.packet.teleportId;
+      if (Number.isInteger(id)) {
+        teleportAckCounts.set(id, (teleportAckCounts.get(id) || 0) + 1);
+      }
+      continue;
+    }
+
     if (record.type === 'server_position_correction') {
       const elapsed = Number.isFinite(record.elapsedMs) ? record.elapsedMs : 0;
       const bucket = Math.floor(elapsed / 500);
       const packet = detail.packet || {};
       let group = corrections.get(bucket);
       if (!group) {
-        group = { count: 0, first: packet, last: packet, firstRecord: record, lastRecord: record };
+        group = {
+          count: 0, first: packet, last: packet,
+          firstRecord: record, lastRecord: record,
+          ids: new Map(), flagCounts: new Map()
+        };
         corrections.set(bucket, group);
       }
       group.count += 1;
       group.last = packet;
       group.lastRecord = record;
+      if (Number.isInteger(packet.teleportId)) {
+        group.ids.set(packet.teleportId, (group.ids.get(packet.teleportId) || 0) + 1);
+      }
+      if (Number.isInteger(packet.flags)) {
+        group.flagCounts.set(packet.flags, (group.flagCounts.get(packet.flags) || 0) + 1);
+      }
       continue;
     }
 
@@ -149,12 +179,30 @@ function formatFollowLog(records, options = {}) {
     }
   }
 
+  let totalUnackedTeleports = 0;
+  let totalUntrackedCorrections = 0;
   for (const group of corrections.values()) {
     const record = group.lastRecord;
+    let tracked = 0;
+    let acknowledged = 0;
+    for (const [id, occurrences] of group.ids) {
+      tracked += occurrences;
+      acknowledged += Math.min(occurrences, teleportAckCounts.get(id) || 0);
+    }
+    const unacked = tracked - acknowledged;
+    const untracked = group.count - tracked;
+    totalUnackedTeleports += unacked;
+    totalUntrackedCorrections += untracked;
+    const flags = [...group.flagCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+    const relative = Number.isInteger(flags)
+      ? ['x','y','z','yaw','pitch'].map((name, bit) => `${name}${flags & (1 << bit) ? 1 : 0}`).join(',')
+      : '?';
+    const ids = [...group.ids.keys()].slice(0, 6).join(',');
+    const velocity = packetVelocityText(group.last);
     output.push({
       elapsed: record.elapsedMs ?? -1,
       order: record.sequence ?? 0,
-      line: `${stamp(record)} SERVER_CORRECTIONS count=${group.count} first=${formatPosition(group.first)} last=${formatPosition(group.last)}`
+      line: `${stamp(record)} SERVER_SYNC count=${group.count} acked=${acknowledged} unacked=${unacked} untracked=${untracked} flags=${Number.isInteger(flags) ? flags : '?'} relative=${relative} ids=[${ids}]${velocity ? ` velocity=${velocity}` : ''} first=${formatPosition(group.first)} last=${formatPosition(group.last)}`
     });
   }
 
@@ -162,7 +210,7 @@ function formatFollowLog(records, options = {}) {
   const lines = output.map(item => item.line);
   const count = type => counts.get(type) || 0;
   lines.push(
-    `SUMMARY physics=${count('physics_tick')} corrections=${count('server_position_correction')} forcedMoves=${count('server_forced_move')} followChanges=${count('follow_proximity')} headingGate=${count('heading_gate')} lookRequests=${count('look_request')} outboundPackets=${count('outbound_movement_packet')} targetPackets=${count('target_packet')} malformed=${malformed}`
+    `SUMMARY physics=${count('physics_tick')} corrections=${count('server_position_correction')} teleportAcks=${teleportAckRecords} unackedTeleports=${totalUnackedTeleports} untrackedCorrections=${totalUntrackedCorrections} forcedMoves=${count('server_forced_move')} followChanges=${count('follow_proximity')} headingGate=${count('heading_gate')} lookRequests=${count('look_request')} outboundPackets=${count('outbound_movement_packet')} targetPackets=${count('target_packet')} malformed=${malformed}`
   );
   return lines.join('\n');
 }
