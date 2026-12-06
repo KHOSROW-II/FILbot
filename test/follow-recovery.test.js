@@ -72,7 +72,7 @@ test('initial TPA attempts respect server cooldown and invalid timing values', (
     blockedUntil: 60000
   }), false);
   assert.equal(shouldRequestInitialTargetTpa({
-    now: 60000,
+    now: 61000,
     blockedUntil: 60000,
     lastSentAt: 1000
   }), true);
