@@ -35,6 +35,7 @@ const {
   PATHFINDER_TICK_TIMEOUT_MS
 } = require('../behavior/pathfinding-follow');
 const SessionLogger = require('../diagnostics/session-logger');
+const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine, terminalWidth } = require('../terminal/text-layout');
 const { getPanelContentWidth, getPanelVisibleRows, wrapPanelLines } = require('../terminal/panel-layout');
@@ -99,6 +100,7 @@ let followAirborneSince = 0;
 let followLookAtAt = 0;
 let behaviorMonitor = null;
 let movementTickEndCleanup = null;
+let followLookSmoothingCleanup = null;
 let sessionLogger = null;
 let gtuiBridge = null;
 let networkDiagnosticsTimer = null;
@@ -1028,6 +1030,13 @@ function initializePathfinding() {
 
   try {
     followMovements = new PathfinderMovements(bot);
+    if (!followLookSmoothingCleanup) {
+      const lookSmoothing = installFollowLookSmoothing(bot, {
+        isEnabled: () => Boolean(followUsername)
+      });
+      followLookSmoothingCleanup = lookSmoothing.cleanup;
+      log('INFO', 'Follow look steering is bounded to Mineflayer physics turn rates; local movement and sent rotation stay synchronized.');
+    }
     configureSafeFollowMovements(followMovements, false);
     bot.pathfinder.setMovements(followMovements);
     bot.pathfinder.thinkTimeout = 5000;
@@ -1201,6 +1210,8 @@ function shutdown() {
   followTimer = null;
   if (movementTickEndCleanup) movementTickEndCleanup();
   movementTickEndCleanup = null;
+  if (followLookSmoothingCleanup) followLookSmoothingCleanup();
+  followLookSmoothingCleanup = null;
   followUsername = null;
   followAirborneSince = 0;
   stopGroundFollowPath();
@@ -1434,6 +1445,8 @@ function connect() {
   bot.on('end', reason => {
     if (movementTickEndCleanup) movementTickEndCleanup();
     movementTickEndCleanup = null;
+    if (followLookSmoothingCleanup) followLookSmoothingCleanup();
+    followLookSmoothingCleanup = null;
     ready = false;
     stopGtuiBridge(reason || 'Minecraft connection ended');
     observeAuthLifecycle('disconnect', reason || 'connection ended');
