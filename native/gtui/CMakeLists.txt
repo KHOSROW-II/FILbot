@@ -14,6 +14,22 @@ else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3>=3.2)
     set(GTUI_SDL_TARGET PkgConfig::SDL3)
+
+    # Some distributions expose the SDL3-specific include directory through
+    # pkg-config. Our source uses <SDL3/SDL.h>, so ensure the include root
+    # (the parent directory containing SDL3/) is also available.
+    find_path(GTUI_SDL3_INCLUDE_ROOT
+        NAMES SDL3/SDL.h
+        HINTS ${SDL3_INCLUDE_DIRS}
+        PATH_SUFFIXES ..
+    )
+    if(NOT GTUI_SDL3_INCLUDE_ROOT)
+        message(FATAL_ERROR
+            "SDL3 was found through pkg-config, but SDL3/SDL.h was not found. "
+            "Install the SDL3 development headers (for example: libsdl3-dev)."
+        )
+    endif()
+    message(STATUS "GTUI SDL3 header root: ${GTUI_SDL3_INCLUDE_ROOT}")
     message(STATUS "GTUI SDL3 dependency: pkg-config (${SDL3_VERSION})")
 endif()
 
@@ -36,6 +52,10 @@ add_executable(gtui-gl
 )
 
 target_compile_features(gtui-gl PRIVATE cxx_std_20)
+
+if(GTUI_SDL3_INCLUDE_ROOT)
+    target_include_directories(gtui-gl PRIVATE "${GTUI_SDL3_INCLUDE_ROOT}")
+endif()
 target_link_libraries(gtui-gl PRIVATE ${GTUI_SDL_TARGET} ${GTUI_OPENGL_TARGET})
 
 if(MSVC)
