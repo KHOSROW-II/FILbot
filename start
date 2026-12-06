@@ -153,6 +153,7 @@ restore_terminal_font() {
     gsettings set "org.gnome.Terminal.Legacy.Profile:$FONT_PROFILE_PATH" use-system-font "$FONT_OLD_SYSTEM" >/dev/null 2>&1 || true
   fi
 }
+trap restore_terminal_font EXIT
 if [[ -n "${GNOME_TERMINAL_SCREEN:-}" ]] && command -v gsettings >/dev/null 2>&1; then
   PROFILE_ID="$(gsettings get org.gnome.Terminal.ProfilesList default 2>/dev/null | tr -d "'")"
   if [[ "$PROFILE_ID" =~ ^[a-fA-F0-9-]+$ ]]; then
@@ -175,7 +176,6 @@ if [[ -n "${GNOME_TERMINAL_SCREEN:-}" ]] && command -v gsettings >/dev/null 2>&1
     fi
   fi
 fi
-trap restore_terminal_font EXIT
 if [[ "$FONT_CHANGED" != "1" ]]; then
   echo "FILbot: this terminal does not expose a safe font-size control; keeping its current font."
 fi
