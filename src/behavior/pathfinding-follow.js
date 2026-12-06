@@ -5,7 +5,8 @@ const FOLLOW_HOLD_DISTANCE = 3.25;
 const FOLLOW_RESUME_DISTANCE = 4;
 const FOLLOW_SPRINT_START_DISTANCE = 6;
 const FOLLOW_SPRINT_STOP_DISTANCE = 4.5;
-const FOLLOW_CORRECTION_REPATH_COOLDOWN_MS = 250;
+const FOLLOW_CORRECTION_REPATH_COOLDOWN_MS = 1000;
+const FOLLOW_CORRECTION_REPATH_MIN_DISTANCE = 0.75;
 const PATHFINDER_TICK_TIMEOUT_MS = 10;
 
 function createFollowGoal(GoalFollow, entity, range = DEFAULT_FOLLOW_RANGE) {
@@ -45,14 +46,17 @@ function shouldRepathAfterServerCorrection(options = {}) {
     flightMode = false,
     targetVisible = false,
     goalMatchesTarget = false,
+    correctionDistance,
     now,
     lastRepathAt = 0,
-    cooldownMs = FOLLOW_CORRECTION_REPATH_COOLDOWN_MS
+    cooldownMs = FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
+    minCorrectionDistance = FOLLOW_CORRECTION_REPATH_MIN_DISTANCE
   } = options;
 
   if (!followActive || flightMode || !targetVisible || !goalMatchesTarget) return false;
-  if (![now, lastRepathAt, cooldownMs].every(Number.isFinite) ||
-      now < 0 || lastRepathAt < 0 || cooldownMs < 0 || now < lastRepathAt) {
+  if (![correctionDistance, now, lastRepathAt, cooldownMs, minCorrectionDistance].every(Number.isFinite) ||
+      correctionDistance < minCorrectionDistance || now < 0 || lastRepathAt < 0 ||
+      cooldownMs < 0 || minCorrectionDistance < 0 || now < lastRepathAt) {
     return false;
   }
   return now - lastRepathAt >= cooldownMs;
@@ -84,6 +88,7 @@ module.exports = {
   FOLLOW_SPRINT_START_DISTANCE,
   FOLLOW_SPRINT_STOP_DISTANCE,
   FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
+  FOLLOW_CORRECTION_REPATH_MIN_DISTANCE,
   PATHFINDER_TICK_TIMEOUT_MS,
   createFollowGoal,
   shouldHoldFollowPosition,
