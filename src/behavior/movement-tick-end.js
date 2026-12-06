@@ -7,60 +7,89 @@ const MOVEMENT_PACKETS = new Set([
   'flying'
 ]);
 
+const FEATURE = 'sendsClientTickEndPacket';
 const HOOK = Symbol.for('filbot.movementTickEndCompatibility');
 
 /**
- * Mirrors the vanilla client-tick boundary required by Minecraft 1.21.2+.
+ * Append the vanilla Client Tick End packet only when minecraft-data confirms
+ * that the negotiated protocol defines it (Minecraft 1.21.2+).
  *
- * Mineflayer versions that do not emit tick_end can otherwise send several
- * movement packets inside one server tick. Anti-cheat plugins may interpret
- * that packet sequence as invalid movement. Older protocols do not define
- * tick_end; the first unsupported write is caught and cached as unsupported.
+ * Older protocols do not define this packet. Sending it anyway can make the
+ * remote Netty decoder reject the connection before normal movement starts.
  */
-function installMovementTickEnd(client, onCompatibility = () => {}) {
+function installMovementTickEnd(bot, onCompatibility = () => {}) {
+  const client = bot && bot._client;
   if (!client || typeof client.write !== 'function') {
-    return { installed: false, reason: 'client_write_unavailable' };
+    return { installed: false, supported: false, reason: 'client_write_unavailable' };
+  }
+
+  if (!bot || typeof bot.supportFeature !== 'function') {
+    return { installed: false, supported: false, reason: 'protocol_features_unavailable' };
+  }
+
+  let supported = false;
+  try {
+    supported = bot.supportFeature(FEATURE) === true;
+  } catch (error) {
+    return { installed: false, supported: false, reason: 'protocol_feature_check_failed', error };
+  }
+
+  if (!supported) {
+    onCompatibility(false);
+    return { installed: false, supported: false, reason: 'packet_not_supported_by_protocol' };
   }
 
   if (client[HOOK]) {
-    return { installed: false, alreadyInstalled: true, supported: client[HOOK].supported };
+    return {
+      installed: false,
+      alreadyInstalled: true,
+      supported: client[HOOK].supported,
+      cleanup: client[HOOK].cleanup
+    };
   }
 
   const originalWrite = client.write;
-  const state = { supported: null };
+  const state = { supported: true, active: true, wrappedWrite: null, cleanup: null };
 
-  client.write = function writeWithTickEnd(name, packet) {
+  const cleanup = () => {
+    if (!state.active) return;
+    state.active = false;
+    if (client.write === state.wrappedWrite) client.write = originalWrite;
+    try { delete client[HOOK]; } catch (_) {}
+  };
+  state.cleanup = cleanup;
+
+  const wrappedWrite = function writeWithTickEnd(name, packet) {
     const result = originalWrite.call(client, name, packet);
 
-    if (MOVEMENT_PACKETS.has(name) && state.supported !== false) {
+    if (state.active && MOVEMENT_PACKETS.has(name)) {
       try {
         originalWrite.call(client, 'tick_end', {});
-        if (state.supported === null) {
-          state.supported = true;
-          onCompatibility(true);
-        }
       } catch (error) {
-        if (state.supported === null) {
-          state.supported = false;
-          onCompatibility(false, error);
-        }
+        state.supported = false;
+        cleanup();
+        onCompatibility(false, error);
       }
     }
 
     return result;
   };
 
+  state.wrappedWrite = wrappedWrite;
+  client.write = wrappedWrite;
   Object.defineProperty(client, HOOK, {
-    configurable: false,
+    configurable: true,
     enumerable: false,
     writable: false,
     value: state
   });
 
-  return { installed: true, state };
+  onCompatibility(true);
+  return { installed: true, supported: true, cleanup, state };
 }
 
 module.exports = {
   MOVEMENT_PACKETS,
+  FEATURE,
   installMovementTickEnd
 };

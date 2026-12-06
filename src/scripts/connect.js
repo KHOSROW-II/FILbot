@@ -96,6 +96,7 @@ let followFlightWarningShown = false;
 let followAirborneSince = 0;
 let followLookAtAt = 0;
 let behaviorMonitor = null;
+let movementTickEndCleanup = null;
 let sessionLogger = null;
 let gtuiBridge = null;
 let networkDiagnosticsTimer = null;
@@ -1179,6 +1180,8 @@ function shutdown() {
   forceAuthTimer = null;
   if (followTimer) clearInterval(followTimer);
   followTimer = null;
+  if (movementTickEndCleanup) movementTickEndCleanup();
+  movementTickEndCleanup = null;
   followUsername = null;
   followAirborneSince = 0;
   stopGroundFollowPath();
@@ -1313,13 +1316,16 @@ function connect() {
       username,
       version
     }));
-    installMovementTickEnd(bot._client, supported => {
+    const tickEndCompatibility = installMovementTickEnd(bot, (supported, error) => {
       if (supported) {
-        log('INFO', 'Enabled 1.21.2+ client tick-end compatibility for outgoing movement packets.');
+        log('INFO', 'Enabled client tick-end packets: the negotiated protocol supports sendsClientTickEndPacket.');
+      } else if (error) {
+        log('WARN', 'Disabled tick-end compatibility after a packet-write failure: ' + error.message);
       } else {
-        log('INFO', 'This protocol does not expose tick_end; keeping legacy movement packet behavior.');
+        log('INFO', 'Client tick-end packet is not part of this negotiated protocol; no tick_end packet will be sent.');
       }
     });
+    movementTickEndCleanup = tickEndCompatibility.cleanup || null;
     bot.loadPlugin(pathfinderPlugin);
     bot.on('path_update', result => {
       if (!followUsername || !result) return;
@@ -1420,6 +1426,8 @@ function connect() {
   });
 
   bot.on('end', reason => {
+    if (movementTickEndCleanup) movementTickEndCleanup();
+    movementTickEndCleanup = null;
     ready = false;
     stopGtuiBridge(reason || 'Minecraft connection ended');
     observeAuthLifecycle('disconnect', reason || 'connection ended');
