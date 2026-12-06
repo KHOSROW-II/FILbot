@@ -20,7 +20,8 @@ function physics(sequence, elapsedMs, overrides = {}) {
       },
       target: {
         position: { x: 14, y: 51, z: 25 },
-        distance: 5.2
+        distance: 5.2,
+        onGround: true
       },
       pathfinder: {
         status: 'success',
@@ -54,6 +55,7 @@ test('follow log output throttles physics spam but preserves control and path tr
   ];
   const output = formatFollowLog(records, { intervalMs: 250 });
   assert.match(output, /\+0ms.*PHYS/);
+  assert.match(output, /targetGround=1/);
   assert.doesNotMatch(output, /\+50ms.*PHYS/);
   assert.doesNotMatch(output, /\+100ms.*PHYS/);
   assert.match(output, /\+150ms.*ctl=F0/);
@@ -123,7 +125,7 @@ test('flight decision output exposes whether mirroring is enabled', () => {
     type: 'heading_gate',
     detail: { gated: true, errorDegrees: 50, maxErrorDegrees: 55, releaseErrorDegrees: 35 }
   }]);
-  assert.match(gateOutput, /releaseErrorDegrees=35/);
+  assert.match(gateOutput, /\"releaseErrorDegrees\":35/);
 });
 
 test('follow log prints client flight-toggle requests separately from server updates', () => {
