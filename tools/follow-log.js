@@ -117,7 +117,7 @@ function formatFollowLog(records, options = {}) {
       const mirrorEnabled = typeof detail.flightMirroringEnabled === 'boolean'
         ? (detail.flightMirroringEnabled ? 1 : 0) : '?';
       output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
-        line: `${stamp(record)} FLIGHT_DECISION action=${detail.action || '?'} reason=${detail.reason || '?'} gm=${mode} abilitiesKnown=${abilitiesKnown ? 1 : 0} mayFly=${mayFly} flying=${flying} lastServerFlying=${lastServerFlying} mirrorEnabled=${mirrorEnabled} targetGM=${detail.targetGameMode ?? '?'} airborne=${detail.targetAirborne ? 1 : 0} targetFlying=${detail.targetFlying ? 1 : 0} verticalDelta=${formatNumber(detail.verticalDelta)} threshold=${formatNumber(detail.elevationThreshold)}` });
+        line: `${stamp(record)} FLIGHT_DECISION action=${detail.action || '?'} reason=${detail.reason || '?'} gm=${mode} abilitiesKnown=${abilitiesKnown ? 1 : 0} mayFly=${mayFly} flying=${flying} lastServerFlying=${lastServerFlying} mirrorEnabled=${mirrorEnabled} targetGM=${detail.targetGameMode ?? '?'} airborne=${detail.targetAirborne ? 1 : 0} targetGround=${detail.targetOnGround === null || detail.targetOnGround === undefined ? '?' : detail.targetOnGround ? 1 : 0} targetFlying=${detail.targetFlying ? 1 : 0} verticalDelta=${formatNumber(detail.verticalDelta)} threshold=${formatNumber(detail.elevationThreshold)}` });
       continue;
     }
 
@@ -165,7 +165,7 @@ function formatFollowLog(records, options = {}) {
 
     if (record.type === 'flight_heading_gate') {
       output.push({ elapsed: record.elapsedMs ?? -1, order: record.sequence ?? 0,
-        line: `${stamp(record)} FLIGHT_HEADING_GATE gated=${detail.gated ? 1 : 0} errorDegrees=${formatNumber(detail.errorDegrees, 1)} maxErrorDegrees=${detail.maxErrorDegrees ?? '?'}` });
+        line: `${stamp(record)} FLIGHT_HEADING_GATE gated=${detail.gated ? 1 : 0} errorDegrees=${formatNumber(detail.errorDegrees, 1)} maxErrorDegrees=${detail.maxErrorDegrees ?? '?'} releaseErrorDegrees=${detail.releaseErrorDegrees ?? '?'}` });
       continue;
     }
 
