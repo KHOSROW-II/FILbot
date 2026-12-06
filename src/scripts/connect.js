@@ -21,9 +21,9 @@ const { installServerAbilities } = require('../behavior/server-abilities');
 const {
   isCreativeFlightTarget,
   isEntitySprinting,
-  shouldUseCreativeFlightForElevation,
   getCreativeFlightLookAngles,
-  hasSustainedCreativeFlight
+  hasSustainedCreativeFlight,
+  shouldMirrorCreativeFlight
 } = require('../behavior/follow-movement');
 const { installMovementTickEnd } = require('../behavior/movement-tick-end');
 const {
@@ -74,6 +74,7 @@ const spaces = process.argv[6] || '0';
 const autoAuthAttempts = Number.parseInt(process.argv[7] || '0', 10);
 const autoAuth = Number.isInteger(autoAuthAttempts) && autoAuthAttempts > 0;
 const forceAuthMode = String(process.argv[8] || '').toLowerCase();
+const creativeFollowFlightEnabled = process.env.FILBOT_ENABLE_CREATIVE_FOLLOW_FLIGHT === '1';
 if (forceAuthMode && !['login', 'register'].includes(forceAuthMode)) {
   console.error('Invalid force-auth mode. Use login or register.');
   process.exit(2);
@@ -1399,13 +1400,15 @@ function followPlayer(playerName) {
       now,
       followFlightRequestedAt
     );
-    const useCreativeFlight = targetFlying || targetElevationRequiresFlight;
+    const useCreativeFlight = shouldMirrorCreativeFlight(
+      targetFlying,
+      creativeFollowFlightEnabled
+    );
     const flightAllowed = isCreativeFlightAllowed(bot);
     const ownY = bot.entity && bot.entity.position && bot.entity.position.y;
     const targetY = target.position && target.position.y;
     const verticalDelta = Number.isFinite(ownY) && Number.isFinite(targetY)
       ? Math.abs(targetY - ownY) : null;
-    const elevationThreshold = alreadyFlyingOrPending ? 0.75 : 2.25;
     const flightHoldRemainingMs = alreadyFlyingOrPending && followFlightRequestedAt > 0
       ? Math.max(0, 1200 - (now - followFlightRequestedAt)) : 0;
     const botIsCreative = Boolean(bot.game &&
@@ -1417,7 +1420,9 @@ function followPlayer(playerName) {
         ? 'server_abilities_unknown'
         : bot.abilities?.mayFly !== true
           ? 'server_mayFly_not_granted'
-          : useCreativeFlight ? 'flight_required' : 'elevation_below_threshold';
+          : !creativeFollowFlightEnabled
+            ? 'creative_follow_flight_disabled_by_default'
+            : targetFlying ? 'target_sustained_flight_confirmed' : 'target_not_sustained_flight';
     const flightDecision = {
       action: useCreativeFlight && flightAllowed ? 'creative_flight' : 'ground_follow',
       reason: flightReason,
@@ -1431,9 +1436,9 @@ function followPlayer(playerName) {
       targetAirborne,
       targetFlying,
       verticalDelta,
-      elevationThreshold,
       flightHoldRemainingMs,
-      elevationEligible: targetElevationRequiresFlight,
+      flightMirroringEnabled: creativeFollowFlightEnabled,
+      elevationEligible: false,
       flightAllowed,
       useCreativeFlight
     };
@@ -1442,7 +1447,7 @@ function followPlayer(playerName) {
       flightDecision.abilitiesKnown, flightDecision.mayFly, flightDecision.flying,
       flightDecision.serverReportedFlying, flightDecision.targetGameMode,
       flightDecision.targetAirborne, flightDecision.targetFlying,
-      flightDecision.elevationEligible, flightDecision.useCreativeFlight
+      flightDecision.flightMirroringEnabled, flightDecision.useCreativeFlight
     ]);
     if (flightSignature !== followFlightDecisionSignature) {
       followFlightDecisionSignature = flightSignature;
