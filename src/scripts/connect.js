@@ -105,6 +105,7 @@ let followFlightPending = null;
 let followFlightRequestedAt = 0;
 let followFlightRetryAt = 0;
 let followFlightWarningShown = false;
+let followFlightDecisionSignature = null;
 let followAirborneSince = 0;
 let followLookAtAt = 0;
 let behaviorMonitor = null;
@@ -782,6 +783,7 @@ function stopMovement() {
   followTimer = null;
   followUsername = null;
   followAirborneSince = 0;
+  followFlightDecisionSignature = null;
   followLookAtAt = 0;
   followProximityPaused = false;
   stopGroundFollowPath();
@@ -910,6 +912,7 @@ function followPlayer(playerName) {
     });
   }
   followFlightWarningShown = false;
+  followFlightDecisionSignature = null;
   followFlightMode = false;
   followProximityPaused = false;
   followFlightRetryAt = 0;
@@ -957,8 +960,48 @@ function followPlayer(playerName) {
       alreadyFlyingOrPending
     );
     const useCreativeFlight = targetFlying || targetElevationRequiresFlight;
+    const flightAllowed = isCreativeFlightAllowed(bot);
+    const ownY = bot.entity && bot.entity.position && bot.entity.position.y;
+    const targetY = target.position && target.position.y;
+    const verticalDelta = Number.isFinite(ownY) && Number.isFinite(targetY)
+      ? Math.abs(targetY - ownY) : null;
+    const elevationThreshold = alreadyFlyingOrPending ? 1.25 : 2.25;
+    const botIsCreative = Boolean(bot.game &&
+      (bot.game.gameMode === 1 || String(bot.game.gameMode).trim().toLowerCase() === 'creative'));
+    const flightReason = !botIsCreative
+      ? 'bot_not_creative'
+      : bot.abilities?.mayFly !== true
+        ? 'server_mayFly_not_granted'
+        : useCreativeFlight ? 'flight_required' : 'elevation_below_threshold';
+    const flightDecision = {
+      action: useCreativeFlight && flightAllowed ? 'creative_flight' : 'ground_follow',
+      reason: flightReason,
+      botGameMode: bot.game ? bot.game.gameMode ?? null : null,
+      mayFly: bot.abilities && typeof bot.abilities.mayFly === 'boolean' ? bot.abilities.mayFly : null,
+      flying: getBotFlyingState(bot),
+      targetGameMode: targetPlayer.gamemode ?? null,
+      targetAirborne,
+      targetFlying,
+      verticalDelta,
+      elevationThreshold,
+      elevationEligible: targetElevationRequiresFlight,
+      flightAllowed,
+      useCreativeFlight
+    };
+    const flightSignature = JSON.stringify([
+      flightDecision.action, flightDecision.reason, flightDecision.botGameMode,
+      flightDecision.mayFly, flightDecision.flying, flightDecision.targetGameMode,
+      flightDecision.targetAirborne, flightDecision.targetFlying,
+      flightDecision.elevationEligible, flightDecision.useCreativeFlight
+    ]);
+    if (flightSignature !== followFlightDecisionSignature) {
+      followFlightDecisionSignature = flightSignature;
+      if (movementLogger && movementLogger.active) {
+        movementLogger.record('follow_flight_decision', flightDecision);
+      }
+    }
 
-    if (useCreativeFlight && isCreativeFlightAllowed(bot)) {
+    if (useCreativeFlight && flightAllowed) {
       if (!followFlightMode) {
         stopGroundFollowPath();
         followFlightMode = true;

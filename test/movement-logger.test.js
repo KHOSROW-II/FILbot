@@ -24,6 +24,7 @@ function makeBot() {
   bot.physics = { yawSpeed:4, pitchSpeed:2 };
   bot.players = { target:{ username:'target', gamemode:0, entity:target } };
   bot.game = { gameMode:'survival' };
+  bot.abilities = { mayFly:false, flying:false, invulnerable:false, instantBuild:false };
   bot.pathfinder = { goal:{x:0,y:64,z:0,rangeSq:6.25} };
   bot.getControlState = name => controls.has(name);
   return bot;
@@ -46,6 +47,7 @@ test('creates a private movement JSONL with physics, look, packet and head-rotat
     requested:{yaw:1,pitch:0.1}, current:{yaw:0.9,pitch:0}, actual:{yaw:0.95,pitch:0.05},
     limited:true, forceRequested:true, forceApplied:false, maxYawStep:0.2, maxPitchStep:0.1
   });
+  bot._client.emit('packet',{flags:0x04,flyingSpeed:0.05,walkingSpeed:0.1},{name:'abilities',state:'play'});
   bot._client.emit('packet',{x:10.1,y:64,z:10.05,yaw:0,pitch:0,flags:24,teleportId:7,velocityX:0.1,velocityY:0,velocityZ:-0.2},{name:'position',state:'play'});
   bot._client.emit('packet',{entityId:91,headYaw:64},{name:'entity_head_rotation',state:'play'});
   assert.equal(bot._client.write('position_look',{x:10,y:64,z:10,yaw:121,pitch:-1,onGround:true}),'write-result');
@@ -55,9 +57,17 @@ test('creates a private movement JSONL with physics, look, packet and head-rotat
 
   const records = fs.readFileSync(filePath,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
   const types = records.map(record=>record.type);
-  for (const type of ['movement_session_start','physics_tick','look_request','server_position_correction','target_packet','outbound_movement_packet','server_forced_move','teleport_confirm','path_update','movement_session_end']) assert.ok(types.includes(type),type);
+  for (const type of ['movement_session_start','physics_tick','look_request','server_position_correction','server_abilities_packet','target_packet','outbound_movement_packet','server_forced_move','teleport_confirm','path_update','movement_session_end']) assert.ok(types.includes(type),type);
   assert.equal(records.at(-1).detail.reason,'test_complete');
   assert.equal(fs.statSync(filePath).mode & 0o777,0o600);
+  const abilityPacket = records.find(record=>record.type==='server_abilities_packet').detail.packet;
+  assert.equal(abilityPacket.flags, 0x04);
+  const start = records.find(record=>record.type==='movement_session_start').detail;
+  assert.equal(start.gameMode, 'survival');
+  assert.equal(start.abilities.mayFly, false);
+  const physicsSnapshot = records.find(record=>record.type==='physics_tick').detail.bot;
+  assert.equal(physicsSnapshot.gameMode, 'survival');
+  assert.equal(physicsSnapshot.abilities.mayFly, false);
   const correction = records.find(record=>record.type==='server_position_correction').detail.packet;
   assert.equal(correction.flags,24);
   assert.equal(correction.velocityX,0.1);

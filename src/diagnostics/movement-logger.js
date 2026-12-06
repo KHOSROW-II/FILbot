@@ -11,6 +11,14 @@ function finiteVector(value) {
   return { x: value.x, y: value.y, z: value.z };
 }
 function finiteNumber(value) { return Number.isFinite(value) ? value : null; }
+function snapshotAbilities(value) {
+  if (!value || typeof value !== 'object') return null;
+  const snapshot = {};
+  for (const key of ['mayFly', 'flying', 'invulnerable', 'instantBuild']) {
+    snapshot[key] = typeof value[key] === 'boolean' ? value[key] : null;
+  }
+  return snapshot;
+}
 function wrapRadians(value) { return Math.atan2(Math.sin(value), Math.cos(value)); }
 function radiansToDegrees(value) { return Number.isFinite(value) ? value * (180 / Math.PI) : null; }
 function angleSnapshot(value) {
@@ -118,7 +126,10 @@ class MovementLogger {
     this._write('physics_tick', {
       context,
       bot: {
-        entityId: Number.isInteger(entity.id) ? entity.id : null, position, velocity, horizontalSpeed,
+        entityId: Number.isInteger(entity.id) ? entity.id : null,
+        gameMode: this.bot.game ? this.bot.game.gameMode ?? null : null,
+        abilities: snapshotAbilities(this.bot.abilities),
+        position, velocity, horizontalSpeed,
         bodyYaw: angleSnapshot(yaw), pitch: { radians: pitch, degrees: radiansToDegrees(pitch) },
         headYaw: angleSnapshot(headYaw), headYawAvailable: headYaw !== null, viewForward: viewForward(yaw, pitch),
         onGround: typeof entity.onGround === 'boolean' ? entity.onGround : null,
@@ -156,6 +167,13 @@ class MovementLogger {
   _onInboundPacket(packet, metadata) {
     if (!this.active || !metadata || !metadata.name) return;
     const name = metadata.name;
+    if (name === 'abilities') {
+      this._write('server_abilities_packet', {
+        state: metadata.state || null,
+        packet: safePacket(packet, ['flags', 'flyingSpeed', 'walkingSpeed', 'fovModifier'])
+      });
+      return;
+    }
     if (name === 'position') {
       this._write('server_position_correction', {
         state: metadata.state || null,
@@ -197,7 +215,9 @@ class MovementLogger {
     this.targetEntityId = Number.isInteger(options.targetEntityId) ? options.targetEntityId : null;
     this.lastSample = null; this.closed = false; this.writeFailed = false; this.active = true;
     this._write('movement_session_start', { target: this.target, targetEntityId: this.targetEntityId,
-      protocolState: this.client.state || 'unknown', gameMode: this.bot.game ? this.bot.game.gameMode ?? null : null });
+      protocolState: this.client.state || 'unknown',
+      gameMode: this.bot.game ? this.bot.game.gameMode ?? null : null,
+      abilities: snapshotAbilities(this.bot.abilities) });
 
     this.physicsListener = () => this._onPhysicsTick();
     this.packetListener = (packet, metadata) => this._onInboundPacket(packet, metadata);
@@ -248,4 +268,4 @@ class MovementLogger {
   destroy() { this.stop('destroyed'); this._detach(); }
 }
 
-module.exports = { MovementLogger, OUTBOUND_MOVEMENT_PACKETS, TARGET_MOVEMENT_PACKETS, finiteVector, angleSnapshot, viewForward, movementHeading };
+module.exports = { MovementLogger, OUTBOUND_MOVEMENT_PACKETS, TARGET_MOVEMENT_PACKETS, finiteVector, angleSnapshot, viewForward, movementHeading, snapshotAbilities };
