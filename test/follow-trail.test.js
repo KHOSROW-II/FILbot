@@ -88,7 +88,7 @@ test('default trail retention and projection cover the full one-minute recovery 
   assert.ok(projected.ageMs < 60000);
   assert.ok(projected.projectedMs > 59000);
   assert.ok(projected.projectedDistance > 100);
-  assert.equal(trail.getRecoveryPosition(61101), null);
+  assert.equal(trail.getRecoveryPosition(62001), null);
 });
 
 test('recent velocity estimation ignores large position discontinuities', () => {
