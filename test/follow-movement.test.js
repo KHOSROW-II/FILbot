@@ -113,12 +113,10 @@ test('a short Creative jump is not mistaken for sustained Creative flight', () =
   assert.equal(hasSustainedCreativeFlight(1000, 900), false);
 });
 
-test('Creative flight mirroring is enabled by default only after target flight is confirmed', () => {
+test('Creative flight mirroring is always enabled only after target flight is confirmed', () => {
   assert.equal(shouldMirrorCreativeFlight(true), true);
   assert.equal(shouldMirrorCreativeFlight(false), false);
-  assert.equal(shouldMirrorCreativeFlight(true, false), false);
-  assert.equal(shouldMirrorCreativeFlight(false, true), false);
-  assert.equal(shouldMirrorCreativeFlight(true, true), true);
+  assert.equal(shouldMirrorCreativeFlight(undefined), false);
 });
 
 test('Creative flight requires both Creative game mode and the server-granted mayFly ability', () => {
