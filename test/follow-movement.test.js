@@ -10,6 +10,9 @@ const {
   shouldUseCreativeFlightForElevation,
   CREATIVE_FLIGHT_ELEVATION_ENTER,
   CREATIVE_FLIGHT_ELEVATION_EXIT,
+  CREATIVE_FLIGHT_MIN_HOLD_MS,
+  CREATIVE_FLIGHT_MAX_LOOK_PITCH_DEGREES,
+  getCreativeFlightLookAngles,
   CREATIVE_FLIGHT_CONFIRM_MS,
   hasSustainedCreativeFlight
 } = require('../src/behavior/follow-movement');
@@ -71,7 +74,8 @@ test('Creative bots use normal flight for significant target elevation with hyst
   const target = { position: { x: 2, y: 66.25, z: 1 } };
 
   assert.equal(CREATIVE_FLIGHT_ELEVATION_ENTER, 2.25);
-  assert.equal(CREATIVE_FLIGHT_ELEVATION_EXIT, 1.25);
+  assert.equal(CREATIVE_FLIGHT_ELEVATION_EXIT, 0.75);
+  assert.equal(CREATIVE_FLIGHT_MIN_HOLD_MS, 1200);
   assert.equal(shouldUseCreativeFlightForElevation(bot, target), true);
   assert.equal(shouldUseCreativeFlightForElevation(bot, {
     position: { x: 2, y: 66.2, z: 1 }
@@ -82,6 +86,12 @@ test('Creative bots use normal flight for significant target elevation with hyst
   assert.equal(shouldUseCreativeFlightForElevation(bot, {
     position: { x: 2, y: 65.25, z: 1 }
   }, true), true);
+  assert.equal(shouldUseCreativeFlightForElevation(bot, {
+    position: { x: 2, y: 64.5, z: 1 }
+  }, true, 1500, 1000), true);
+  assert.equal(shouldUseCreativeFlightForElevation(bot, {
+    position: { x: 2, y: 64.5, z: 1 }
+  }, true, 2300, 1000), false);
 
   bot.abilities.mayFly = false;
   assert.equal(shouldUseCreativeFlightForElevation(bot, target), false);
@@ -177,4 +187,24 @@ test('forced flight release sends the vanilla off flag even while awaiting an ea
     ok: true, changed: true, flying: false
   });
   assert.deepEqual(packets, [{ name: 'abilities', packet: { flags: 0 } }]);
+});
+
+
+test('Creative flight aiming keeps yaw stable for near-vertical targets and clamps pitch', () => {
+  const vertical = getCreativeFlightLookAngles(
+    { x: 10, y: 100, z: 10 },
+    { x: 10.1, y: 20, z: 10.1 },
+    1.234
+  );
+  assert.equal(vertical.yaw, 1.234);
+  assert.equal(vertical.pitchClamped, true);
+  assert.ok(Math.abs(vertical.pitch) <= CREATIVE_FLIGHT_MAX_LOOK_PITCH_DEGREES * Math.PI / 180 + 1e-12);
+
+  const horizontal = getCreativeFlightLookAngles(
+    { x: 0, y: 64, z: 0 },
+    { x: 5, y: 64, z: 5 },
+    0
+  );
+  assert.ok(Math.abs(horizontal.yaw - Math.atan2(-5, -5)) < 1e-12);
+  assert.equal(horizontal.pitchClamped, false);
 });
