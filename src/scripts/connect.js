@@ -1764,7 +1764,7 @@ function initializePathfinding() {
           if (details.gated) log('DEBUG', 'Follow paused forward movement until the view aligns with the path.');
         }
       });
-      log('INFO', 'Follow steering uses a wider turn tolerance; collision-checked free-motion follows the live target directly when safe.');
+      log('INFO', 'Follow steering uses A* waypoints with turn gating; server position corrections trigger a throttled route rebuild.');
     }
     configureSafeFollowMovements(followMovements, false);
     bot.pathfinder.setMovements(followMovements);
