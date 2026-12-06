@@ -808,9 +808,9 @@ function updateCreativeFlightFollow(target, targetSprinting, now) {
   const totalDistance = Math.hypot(horizontalDistance, dy);
   const chasing = totalDistance > 2.5;
 
-  // Update look each follow tick. The smoothing layer limits each call to one
-  // physics-tick rotation step, so the former 200 ms cadence halved turn speed.
-  if (chasing && now - followLookAtAt >= 90) {
+  // Update look at the 50 ms physics cadence; the smoothing layer limits each
+  // call to one physics-tick rotation step.
+  if (chasing && now - followLookAtAt >= 50) {
     followLookAtAt = now;
     try {
       Promise.resolve(bot.lookAt(goal.offset(0, 1, 0), true)).catch(() => {});
@@ -889,6 +889,11 @@ function stopMovement(reason = 'follow_stopped') {
   followUsername = null;
   followAirborneSince = 0;
   followTargetLostSince = 0;
+  followTrailTracker.reset();
+  followTrailLastGoal = null;
+  followTrailLastGoalAt = 0;
+  followTrailGoalActive = false;
+  followFlightSprintAllowed = false;
   followFlightHeadingGated = null;
   followFlightDecisionSignature = null;
   followLookAtAt = 0;
