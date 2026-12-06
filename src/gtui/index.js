@@ -131,7 +131,7 @@ function handleKeyEvent(event) {
     const yawStep = 0.075;
     const pitchStep = 0.06;
     camera.yaw += cameraYawDelta(name, yawStep);
-    else if (name === 'up') camera.pitch = Math.min(1.25, camera.pitch + pitchStep);
+    if (name === 'up') camera.pitch = Math.min(1.25, camera.pitch + pitchStep);
     else if (name === 'down') camera.pitch = Math.max(-1.25, camera.pitch - pitchStep);
     send({ type: 'look', yaw: camera.yaw, pitch: camera.pitch });
     lastInput = 'LOOK ' + name.toUpperCase();
