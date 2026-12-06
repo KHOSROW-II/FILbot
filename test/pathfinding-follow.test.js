@@ -9,6 +9,7 @@ const {
 } = require('mineflayer-pathfinder');
 const {
   createFollowGoal,
+  setDynamicFollowGoal,
   shouldHoldFollowPosition,
   shouldAllowFollowSprint,
   shouldRepathAfterServerCorrection,
@@ -44,6 +45,22 @@ test('installed Mineflayer pathfinder exposes native entity-follow goal', () => 
   assert.equal(goal.z, -8);
   assert.equal(goal.rangeSq, 6.25);
   assert.equal(typeof goal.hasChanged, 'function');
+});
+
+test('follow goals are registered as dynamic so entity movement triggers A* replanning', () => {
+  const entity = { position: vector(4, 64, 8) };
+  const goal = createFollowGoal(GoalFollow, entity, 2.5);
+  const calls = [];
+  const pathfinder = {
+    setGoal(nextGoal, dynamic) {
+      calls.push({ goal: nextGoal, dynamic });
+    }
+  };
+
+  assert.equal(setDynamicFollowGoal(pathfinder, goal), goal);
+  assert.deepEqual(calls, [{ goal, dynamic: true }]);
+  assert.throws(() => setDynamicFollowGoal(null, goal), /setGoal/);
+  assert.throws(() => setDynamicFollowGoal(pathfinder, {}), /GoalFollow/);
 });
 
 test('native GoalFollow tracks the live entity and updates its anchor when it moves', () => {
