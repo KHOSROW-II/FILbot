@@ -6,6 +6,7 @@ const { VoxelWorld } = require('../src/gtui/voxel-world');
 const { BrailleRenderer } = require('../src/gtui/renderer');
 const { generateTestScene } = require('../src/gtui/test-scene');
 const { SgrMouseLook } = require('../src/gtui/mouse-look');
+const { KeyboardControls } = require('../src/gtui/keyboard-controls');
 
 test('3D DDA raycast finds the nearest voxel and returns its face normal', () => {
   const world = new VoxelWorld();
@@ -98,4 +99,57 @@ test('SGR mouse parser handles split input and resets after release', () => {
 
   assert.equal(movements.length, 1);
   assert.equal(movements[0].deltaX, 2);
+});
+
+
+test('terminal movement directions latch so sequential W+A produces a diagonal', () => {
+  const controls = new KeyboardControls();
+  controls.press('w', 1000);
+  controls.press('a', 1020);
+  const state = controls.snapshot(1030);
+  assert.equal(state.forward, 1);
+  assert.equal(state.strafe, -1);
+  assert.equal(controls.movementLabel(), 'FWD+LEFT');
+});
+
+test('terminal movement direction can be reversed and X stops all axes', () => {
+  const controls = new KeyboardControls();
+  controls.press('w', 1000);
+  controls.press('a', 1010);
+  controls.press('s', 1020);
+  const reversed = controls.snapshot(1030);
+  assert.equal(reversed.forward, -1);
+  assert.equal(reversed.strafe, -1);
+  controls.press('x', 1040);
+  const stopped = controls.snapshot(1050);
+  assert.equal(stopped.forward, 0);
+  assert.equal(stopped.strafe, 0);
+  assert.equal(controls.movementLabel(), 'STOP');
+});
+
+test('arrow camera input stays active for a short lease and expires', () => {
+  const controls = new KeyboardControls({ lookLeaseMs: 120 });
+  controls.press('left', 1000);
+  assert.equal(controls.snapshot(1050).lookYaw, -1);
+  assert.equal(controls.snapshot(1121).lookYaw, 0);
+  controls.press('up', 1200);
+  assert.equal(controls.snapshot(1210).lookPitch, 1);
+});
+
+test('jump is a one-update action while sprint and sneak use short leases', () => {
+  const controls = new KeyboardControls({ sprintLeaseMs: 180, sneakLeaseMs: 180 });
+  controls.press('space', 1000);
+  controls.press('r', 1000);
+  controls.press('f', 1000);
+  const first = controls.snapshot(1010);
+  assert.equal(first.jump, true);
+  assert.equal(first.sprint, true);
+  assert.equal(first.sneak, true);
+  const second = controls.snapshot(1020);
+  assert.equal(second.jump, false);
+  assert.equal(second.sprint, true);
+  assert.equal(second.sneak, true);
+  const expired = controls.snapshot(1190);
+  assert.equal(expired.sprint, false);
+  assert.equal(expired.sneak, false);
 });

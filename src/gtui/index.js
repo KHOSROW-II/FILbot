@@ -4,6 +4,7 @@ const readline = require('node:readline');
 const { performance } = require('node:perf_hooks');
 const { generateTestScene } = require('./test-scene');
 const { BrailleRenderer } = require('./renderer');
+const { KeyboardControls } = require('./keyboard-controls');
 
 function printHelp() {
   process.stdout.write([
@@ -11,8 +12,8 @@ function printHelp() {
     '',
     'Run: ./GTUI.sh',
     '',
-    'W/A/S/D  move   SPACE jump   R sprint   F sneak',
-    'ARROWS   look                 Q or ESC quit',
+    'W/A/S/D  set direction   X stop   SPACE jump',
+    'ARROWS   look   R sprint   F sneak   Q or ESC quit',
     '',
     'This prototype renders a procedural voxel scene. Minecraft world streaming',
     'and Mineflayer controls are the next integration stage.',
@@ -38,10 +39,9 @@ const camera = {
   pitch: -0.035
 };
 
-const activeKeys = new Map();
+const controls = new KeyboardControls({ lookLeaseMs: 120, sprintLeaseMs: 180, sneakLeaseMs: 180 });
 let verticalVelocity = 0;
 let grounded = false;
-let jumpRequested = false;
 let stopped = false;
 let lastUpdate = performance.now();
 let lastRender = 0;
@@ -55,40 +55,29 @@ const EYE_HEIGHT = 1.62;
 const PLAYER_RADIUS = 0.30;
 const PLAYER_HEIGHT = 1.80;
 
-function activate(action) {
-  activeKeys.set(action, performance.now() + 150);
-}
-
 function keypress(ch, key = {}) {
   const name = key.name || String(ch || '').toLowerCase();
   if (key.ctrl && name === 'c') return shutdown();
   if (name === 'q' || name === 'escape') return shutdown();
 
-  if (name === 'w') activate('forward');
-  else if (name === 's') activate('back');
-  else if (name === 'a') activate('left');
-  else if (name === 'd') activate('right');
-  else if (name === 'r') activate('sprint');
-  else if (name === 'f') activate('sneak');
-  else if (name === 'space') jumpRequested = true;
-  else if (name === 'up') camera.pitch = Math.min(1.25, camera.pitch + 0.075);
-  else if (name === 'down') camera.pitch = Math.max(-1.25, camera.pitch - 0.075);
-  else if (name === 'left') camera.yaw -= 0.085;
-  else if (name === 'right') camera.yaw += 0.085;
-  else if (name === 'h') showHelp = !showHelp;
+  if (name === 'h') showHelp = !showHelp;
+  else controls.press(name, performance.now());
 }
 
 function update(deltaSeconds) {
   const now = performance.now();
-  for (const [action, expiresAt] of activeKeys.entries()) {
-    if (expiresAt < now) activeKeys.delete(action);
-  }
-  const held = action => activeKeys.has(action);
+  const input = controls.snapshot(now);
 
-  const forwardAmount = (held('forward') ? 1 : 0) - (held('back') ? 1 : 0);
-  const strafeAmount = (held('right') ? 1 : 0) - (held('left') ? 1 : 0);
+  // Arrow-key motion is time-based and renewed by terminal key-repeat events.
+  const lookSpeed = 1.25;
+  camera.yaw += input.lookYaw * lookSpeed * deltaSeconds;
+  camera.pitch = Math.max(-1.25, Math.min(1.25,
+    camera.pitch + input.lookPitch * lookSpeed * deltaSeconds));
+
+  const forwardAmount = input.forward;
+  const strafeAmount = input.strafe;
   const movementLength = Math.hypot(forwardAmount, strafeAmount) || 1;
-  const speed = held('sneak') ? 1.45 : (held('sprint') ? 7.2 : 4.4);
+  const speed = input.sneak ? 1.45 : (input.sprint ? 7.2 : 4.4);
   const forwardX = -Math.sin(camera.yaw);
   const forwardZ = -Math.cos(camera.yaw);
   const rightX = Math.cos(camera.yaw);
@@ -111,11 +100,10 @@ function update(deltaSeconds) {
     z: camera.position.z
   }, PLAYER_RADIUS, PLAYER_HEIGHT, EYE_HEIGHT);
 
-  if (jumpRequested && grounded) {
+  if (input.jump && grounded) {
     verticalVelocity = 7.2;
     grounded = false;
   }
-  jumpRequested = false;
 
   verticalVelocity -= 19.0 * deltaSeconds;
   const candidateY = {
@@ -157,12 +145,13 @@ function draw() {
     (position.y - EYE_HEIGHT).toFixed(2) + ' / ' + position.z.toFixed(2);
   const status = '\u001b[1;38;2;120;200;145m GTUI 3D \u001b[0m' +
     '\u001b[38;2;150;165;180m  ' + positionText +
+    '   MOVE ' + controls.movementLabel() +
     '   YAW ' + camera.yaw.toFixed(2) +
     '   PITCH ' + camera.pitch.toFixed(2) +
     '   ' + fps + ' FPS \u001b[0m';
   const controls = showHelp
-    ? '\u001b[38;2;190;190;190mWASD move  SPACE jump  R sprint  F sneak  ARROWS look  H hide help  Q quit\u001b[0m'
-    : '\u001b[38;2;190;190;190mWASD move  SPACE jump  R sprint  F sneak  ARROWS look  H help  Q quit\u001b[0m';
+    ? '\u001b[38;2;190;190;190mWASD set direction  X stop  SPACE jump  R sprint  F sneak  ARROWS look  H hide help  Q quit\u001b[0m'
+    : '\u001b[38;2;190;190;190mWASD set direction  X stop  SPACE jump  R sprint  F sneak  ARROWS look  H help  Q quit\u001b[0m';
   process.stdout.write('\u001b[H' + image + '\n' + status + '\n' + controls + '\u001b[0m');
 }
 

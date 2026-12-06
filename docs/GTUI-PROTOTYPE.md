@@ -15,6 +15,7 @@ decorative ASCII mock-up.
   half-block (`▀`) glyphs with truecolor foreground and background. Large
   terminal sizes use a reduced internal ray grid expanded to the full viewport.
 - First-person movement, collision checks, gravity, jumping and camera controls.
+- Latched keyboard movement (W/S set the forward axis, A/D set the strafe axis, X stops), so diagonal directions work even in terminals without key-release events.
 - Keyboard-only camera control with the arrow keys, plus a viewport that fills the terminal dimensions. No mouse tracking or mouse capture is enabled.
 - Adaptive internal sampling on large terminals to preserve the full-screen layout without unbounded ray-count growth.
 
@@ -24,15 +25,16 @@ From the repository root:
 
     ./GTUI.sh
 
-Press H to hide or show the control hint.
+Press H to hide or show the control hint. Movement is intentionally latched because ordinary terminal input does not report physical key-release events: tap W and then A to keep moving diagonally, and press X to stop.
 
 Controls:
 
-- W/A/S/D: move
+- W: set forward; S: set backward; A: set left strafe; D: set right strafe. These directions stay active until changed; W then A produces a diagonal.
+- X: stop all horizontal movement
 - Space: jump
 - R: sprint
 - F: sneak
-- Arrow keys: rotate the camera (Left/Right turn; Up/Down look vertically)
+- Arrow keys: smoothly rotate the camera while key-repeat events arrive (Left/Right turn; Up/Down look vertically)
 - Mouse: not used; the terminal view is keyboard-controlled
 - Q or Escape: exit
 
