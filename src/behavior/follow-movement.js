@@ -3,7 +3,10 @@
 const SPRINTING_FLAG = 0x08;
 const CREATIVE_FLIGHT_CONFIRM_MS = 1200;
 const CREATIVE_FLIGHT_ELEVATION_ENTER = 2.25;
-const CREATIVE_FLIGHT_ELEVATION_EXIT = 1.25;
+const CREATIVE_FLIGHT_ELEVATION_EXIT = 0.75;
+const CREATIVE_FLIGHT_MIN_HOLD_MS = 1200;
+const CREATIVE_FLIGHT_MAX_LOOK_PITCH_DEGREES = 60;
+const CREATIVE_FLIGHT_MIN_LOOK_HORIZONTAL_DISTANCE = 1.2;
 
 function isCreativeGameMode(gameMode) {
   return gameMode === 1 || String(gameMode ?? '').trim().toLowerCase() === 'creative';
@@ -40,7 +43,7 @@ function hasSustainedCreativeFlight(airborneSince, now) {
     airborneSince > 0 && now - airborneSince >= CREATIVE_FLIGHT_CONFIRM_MS;
 }
 
-function shouldUseCreativeFlightForElevation(bot, target, currentlyFlying = false) {
+function shouldUseCreativeFlightForElevation(bot, target, currentlyFlying = false, now = Date.now(), lastTransitionAt = 0) {
   if (!bot || !isCreativeGameMode(bot.game && bot.game.gameMode) ||
       bot._filbotAbilitiesKnown !== true ||
       !bot.abilities || bot.abilities.mayFly !== true) {
@@ -55,12 +58,52 @@ function shouldUseCreativeFlightForElevation(bot, target, currentlyFlying = fals
     return false;
   }
 
-  // Enter flight only for a meaningful vertical gap. Once flying, use a lower
-  // exit threshold so small tracking fluctuations cannot toggle flight rapidly.
+  // Hold a requested flight state briefly so position jitter does not cause
+  // repeated on/off abilities packets around the elevation threshold.
+  if (currentlyFlying && Number.isFinite(now) && Number.isFinite(lastTransitionAt) &&
+      lastTransitionAt > 0 && now >= lastTransitionAt &&
+      now - lastTransitionAt < CREATIVE_FLIGHT_MIN_HOLD_MS) {
+    return true;
+  }
+
+  // Enter flight only for a meaningful vertical gap. Once flying, use a wider
+  // hysteresis band so short tracking fluctuations do not toggle flight rapidly.
   const threshold = currentlyFlying
     ? CREATIVE_FLIGHT_ELEVATION_EXIT
     : CREATIVE_FLIGHT_ELEVATION_ENTER;
   return Math.abs(targetPosition.y - ownPosition.y) >= threshold;
+}
+
+function getCreativeFlightLookAngles(ownPosition, targetPosition, currentYaw) {
+  if (!isFinitePosition(ownPosition) || !isFinitePosition(targetPosition) ||
+      !Number.isFinite(currentYaw)) {
+    throw new TypeError('Finite own/target positions and current yaw are required');
+  }
+
+  const dx = targetPosition.x - ownPosition.x;
+  const dy = targetPosition.y + 1 - ownPosition.y;
+  const dz = targetPosition.z - ownPosition.z;
+  const horizontalDistance = Math.hypot(dx, dz);
+
+  // When the target is almost directly above/below, horizontal yaw is
+  // mathematically unstable. Keep the current yaw instead of spinning.
+  const yaw = horizontalDistance > CREATIVE_FLIGHT_MIN_LOOK_HORIZONTAL_DISTANCE
+    ? Math.atan2(-dx, -dz)
+    : currentYaw;
+  const rawPitch = Math.atan2(dy, Math.max(horizontalDistance, CREATIVE_FLIGHT_MIN_LOOK_HORIZONTAL_DISTANCE));
+  const maxPitch = CREATIVE_FLIGHT_MAX_LOOK_PITCH_DEGREES * Math.PI / 180;
+  const pitch = Math.max(-maxPitch, Math.min(maxPitch, rawPitch));
+
+  return {
+    yaw,
+    pitch,
+    horizontalDistance,
+    pitchClamped: pitch !== rawPitch
+  };
+}
+
+function isFinitePosition(position) {
+  return Boolean(position && [position.x, position.y, position.z].every(Number.isFinite));
 }
 
 function isCreativeFlightTarget(bot, player, entity) {
@@ -106,6 +149,10 @@ module.exports = {
   shouldUseCreativeFlightForElevation,
   CREATIVE_FLIGHT_ELEVATION_ENTER,
   CREATIVE_FLIGHT_ELEVATION_EXIT,
+  CREATIVE_FLIGHT_MIN_HOLD_MS,
+  CREATIVE_FLIGHT_MAX_LOOK_PITCH_DEGREES,
+  CREATIVE_FLIGHT_MIN_LOOK_HORIZONTAL_DISTANCE,
+  getCreativeFlightLookAngles,
   CREATIVE_FLIGHT_CONFIRM_MS,
   hasSustainedCreativeFlight
 };
