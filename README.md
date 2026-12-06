@@ -120,8 +120,10 @@ This checks DNS resolution and TCP reachability only. A successful TCP connectio
 
 ```bash
 git pull --ff-only
-npm install
+npm ci
 ```
+
+The repository tracks `package-lock.json`. Run `npm ci` from the repository root after updating. If npm reports that no lockfile exists, first check `git branch --show-current`, `git status --short`, and `git ls-files package-lock.json`; the current `main` branch contains a lockfile. Do not generate a replacement lockfile just to hide a stale or incomplete checkout.
 
 ## Troubleshooting
 
@@ -165,3 +167,8 @@ Use `clean` (or `.clean`) in the dashboard command input to clear the visible ch
 
 
 Dashboard cleanup now avoids duplicate input focus entries. Panel content viewports are static and non-scrollable, and Ctrl+C is handled both through Blessed's key events and raw stdin for reliable shutdown.
+
+
+## AI integration foundation
+
+FILbot includes an inactive, provider-neutral foundation for future LLM adapters, prompt sets, and versioned persona profiles. It is disabled by default and makes no AI network calls. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md). The AI layer is intentionally separate from deterministic movement, authentication, and server-control code.

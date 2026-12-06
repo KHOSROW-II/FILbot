@@ -1,0 +1,26 @@
+{
+  "enabled": false,
+  "activeProvider": null,
+  "model": null,
+  "personaProfile": "default",
+  "promptSet": "default",
+  "limits": {
+    "maxContextChars": 16000,
+    "maxOutputTokens": 256,
+    "timeoutMs": 15000
+  },
+  "providers": {
+    "openai-compatible": {
+      "baseUrl": "",
+      "apiKeyEnv": "FILBOT_AI_API_KEY",
+      "model": ""
+    },
+    "ollama": {
+      "baseUrl": "http://127.0.0.1:11434",
+      "model": ""
+    },
+    "custom": {
+      "adapterModule": ""
+    }
+  }
+}
