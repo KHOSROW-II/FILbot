@@ -40,6 +40,9 @@ test('a dispatch before restart still consumes the global one-minute request win
   let result, error;
   try {
     try { result = await instance.manager.generate('ollama', request); } catch (caught) { error = caught; }
+    const [blocked] = await instance.ledger.recent();
+    assert.equal(blocked.state, 'failed');
+    assert.equal(blocked.attempts, 0, 'a rejected rate admission is not a provider attempt');
   } finally { await instance.manager.close(); await instance.ledger.close(); }
   assert.equal(result, undefined, 'the restarted manager must not dispatch while the previous attempt is in the window');
   assert.ok(error && ['AI_QUEUE_TIMEOUT', 'AI_RATE_LIMIT_TIMEOUT'].includes(error.code));
