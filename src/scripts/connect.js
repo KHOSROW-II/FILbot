@@ -57,6 +57,8 @@ const { createReconnectController } = require('../behavior/reconnect-controller'
 const { parseAgentConfig } = require('../agents/config');
 const { createFollowAgent } = require('../agents/follow-agent');
 const { createCraftAgent } = require('../agents/craft-agent');
+const { createAutoAgent } = require('../agents/auto-agent');
+const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
 const { WOODS } = require('../skills/inventory-crafting');
 const { ProviderRegistry } = require('../ai/provider-registry');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
@@ -126,6 +128,15 @@ try {
   console.error('Invalid agent configuration: ' + error.message);
   process.exit(2);
 }
+let profiles, activeProfile;
+try {
+  profiles = createProfileRegistry({ customDir: agentConfig.profileDir || null });
+  activeProfile = profiles.get(agentConfig.profile);
+} catch (error) {
+  console.error('Invalid profile configuration: ' + error.message);
+  process.exit(2);
+}
+const profileResponder = createProfileResponder({ getProfile: () => activeProfile, cooldownMs: agentConfig.chatCooldownMs });
 let serverAuthorization;
 try {
   serverAuthorization = authorizeServer(host, port, process.env[ALLOWLIST_ENVIRONMENT_VARIABLE]);
@@ -2114,7 +2125,8 @@ function showHelp() {
     '  Incoming TPA          Automatically accept clear incoming requests that instruct the bot to use /tpaccept',
     '  .unfollow / stop      Stop following and release movement',
     '  reconnect / .reconnect Reconnect; restore the saved follow target after spawn',
-    '  agent status|pause|resume|approve|mode MODE|goal follow:PLAYER|none',
+    '  agent status|profile [list|show|set ID]|goal auto|show|follow:PLAYER|none',
+    '  agent goals|plan|explain|memory [clear]|pause|resume|stop|approve|mode MODE',
     '  ai status|providers    Inspect AI provider configuration',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
@@ -2237,24 +2249,35 @@ async function executeCommand(raw) {
 
   if (command === 'agent' || command === '.agent') {
     if (!agent) return log('WARN', 'Agent is not initialized.');
-    const [subcommand = 'status', value] = rest.split(/\s+/);
+    const [subcommand = 'status', value, extra] = rest.split(/\s+/);
     try {
-      if (subcommand === 'status' || subcommand === 'plan') {
+      if (subcommand === 'profile') {
+        if (!value || value === 'show') return log('AGENT', `profile=${activeProfile.id}; name=${activeProfile.displayName}; description=${activeProfile.description}`);
+        if (value === 'list') return log('AGENT', 'profiles=' + profiles.list().join(', '));
+        if (value === 'set' && extra) { activeProfile = profiles.get(extra); return log('AGENT', 'Profile set to ' + activeProfile.id); }
+        return log('WARN', 'Usage: agent profile [list|show|set ID]');
+      }
+      if (subcommand === 'status' || subcommand === 'plan' || subcommand === 'explain' || (subcommand === 'goal' && (!value || value === 'show'))) {
         const state = agent.snapshot();
-        return log('AGENT', `mode=${state.mode}; goal=${state.goal || (state.target ? 'follow:' + state.target : 'none')}; state=${state.status}; paused=${state.paused}; pending=${state.pending}; approval=${state.pendingApproval}; last=${state.lastResult ? state.lastResult.action + '/' + state.lastResult.status : 'none'}`);
+        return log('AGENT', `profile=${activeProfile.id}; mode=${state.mode}; goal=${state.goal || (state.target ? 'follow:' + state.target : 'none')}; current=${state.currentGoal || 'none'}; state=${state.status}; paused=${state.paused}; pending=${state.pending}; approval=${state.pendingApproval}; reason=${state.reason || 'none'}; plan=${state.plan ? JSON.stringify(state.plan) : 'none'}; last=${state.lastResult ? state.lastResult.action + '/' + state.lastResult.status : 'none'}`);
+      }
+      if (subcommand === 'goals') return log('AGENT', agent.getGoals ? JSON.stringify(agent.getGoals()) : 'Auto goal is not active.');
+      if (subcommand === 'memory') {
+        if (!agent.memory) return log('AGENT', 'Auto goal is not active.');
+        if (value === 'clear') { agent.clearMemory(); return log('AGENT', 'Auto session memory cleared.'); }
+        return log('AGENT', JSON.stringify(agent.memory()));
       }
       if (subcommand === 'skills') return log('AGENT', agent.listSkills ? JSON.stringify(agent.listSkills()) : 'Follow agent supports the existing follow controller.');
       if (subcommand === 'pause' || subcommand === 'stop') { agent.pause(); return log('AGENT', 'Agent paused and its owned follow released.'); }
       if (subcommand === 'resume') { agent.resume(); return log('AGENT', 'Agent resumed.'); }
       if (subcommand === 'approve') return log('AGENT', agent.approve() ? 'Proposal approved.' : 'No executable proposal to approve.');
       if (subcommand === 'mode' && value) { agent.setMode(value); return log('AGENT', 'Mode set to ' + value); }
-      if ((subcommand === 'goal' || subcommand === 'goals') && value) {
-        const match = /^follow:([A-Za-z0-9_]{1,16})$/.exec(value);
-        if (value !== 'none' && !match) return log('WARN', 'Usage: agent goal follow:PLAYER|none');
-        agent.setTarget(match ? match[1] : null);
+      if (subcommand === 'goal' && value) {
+        if (value !== 'auto' && value !== 'none' && !/^follow:[A-Za-z0-9_]{1,16}$/.test(value) && !/^craft:(stick|crafting_table):(?:[1-9]|[1-5][0-9]|6[0-4])$/.test(value)) return log('WARN', 'Usage: agent goal auto|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none');
+        switchAgentGoal(value);
         return log('AGENT', 'Goal set to ' + value);
       }
-      return log('WARN', 'Usage: agent status|plan|pause|resume|stop|approve|mode MODE|goal follow:PLAYER|none');
+      return log('WARN', 'Usage: agent status|profile|goal|goals|plan|explain|memory|pause|resume|stop|approve|mode');
     } catch (error) { return log('WARN', error.message); }
   }
   if (command === 'ai' || command === '.ai') {
@@ -2747,6 +2770,11 @@ function connect() {
     renderStatus();
   });
 
+  bot.on('chat', (sender, message) => {
+    const reply = profileResponder.respond({ sender, botName: bot && bot.username, message, ready: Boolean(ready && !shuttingDown && !authSession.antibotPaused) });
+    if (reply) sendChat(reply);
+  });
+
   bot.on('message', message => {
     // Use one chat event only to avoid duplicate output from message + messagestr.
     const messageText = message && typeof message.toString === 'function' ? message.toString() : String(message);
@@ -2861,10 +2889,7 @@ function reloadAgentProvider() {
 }
 reloadAgentProvider();
 const lastAgentEvents = new Map();
-agent = (agentConfig.craftGoal ? createCraftAgent : createFollowAgent)({
-  config: agentConfig,
-  registry: agentRegistry,
-  host: {
+const agentHost = {
     observe() {
       const target = followUsername && bot && bot.players && bot.players[followUsername];
       const targetPosition = target && target.entity && target.entity.position;
@@ -2880,6 +2905,8 @@ agent = (agentConfig.craftGoal ? createCraftAgent : createFollowAgent)({
       }
       return {
         inventory,
+        health: bot && bot.health, food: bot && bot.food,
+        threatNearby: Boolean(ownPosition && bot && bot.entities && Object.values(bot.entities).some(entity => entity && entity.position && (entity.type === 'mob' || entity.mobType) && Math.hypot(entity.position.x - ownPosition.x, entity.position.y - ownPosition.y, entity.position.z - ownPosition.z) < 12)),
         ready: Boolean(ready && bot && followMovements && isMovementReady() && !shuttingDown && !authSession.antibotPaused),
         followTarget: followUsername,
         manualMovement: Boolean((movement && !followUsername) || (gtuiBridge && gtuiBridge.client)),
@@ -2913,8 +2940,8 @@ agent = (agentConfig.craftGoal ? createCraftAgent : createFollowAgent)({
         return true;
       } catch (_) { return false; }
     }
-  },
-  onEvent(event) {
+  };
+function onAgentEvent(event) {
     const signature = JSON.stringify(event);
     if (signature === lastAgentEvents.get(event.type)) return;
     lastAgentEvents.set(event.type, signature);
@@ -2925,7 +2952,21 @@ agent = (agentConfig.craftGoal ? createCraftAgent : createFollowAgent)({
     if (sessionLogger) sessionLogger.write({ kind: 'agent', name: event.type,
       state: bot && bot._client && bot._client.state || 'unknown', detail: event });
   }
-});
+function makeAgent(config) {
+  const factory = config.goal === 'auto' ? createAutoAgent : config.craftGoal ? createCraftAgent : createFollowAgent;
+  return factory({ config, registry: agentRegistry, host: agentHost, onEvent: onAgentEvent });
+}
+function switchAgentGoal(value) {
+  if (agent.inventoryBusy && agent.inventoryBusy()) throw new Error('Inventory is busy; wait for the crafting operation to settle.');
+  const current = agent.snapshot();
+  const match = /^craft:(stick|crafting_table):([0-9]+)$/.exec(value);
+  const config = { ...agentConfig, mode: current.mode, goal: value === 'none' ? '' : value, target: value.startsWith('follow:') ? value.slice(7) : null, craftGoal: match ? { item: match[1], count: Number(match[2]) } : null };
+  agent.shutdown();
+  agent = makeAgent(config);
+  if (current.paused) agent.pause();
+  agent.start();
+}
+agent = makeAgent(agentConfig);
 screen.on('resize', layoutPanels);
 layoutPanels();
 input.focus();

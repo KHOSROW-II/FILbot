@@ -66,3 +66,35 @@ Do not put keys in the config file, base URL or command-line arguments. `--ai-ap
 ## Limitations
 
 The skill registry currently contains only inventory crafting and is not a general gameplay skill library. There is no survival goal, collection, mining, navigation skill, tools/armor crafting, behavior tree, GOAP, combat, world model, persistent memory, capability detection, model-driven tool execution, cost accounting, retry/backoff, circuit breaker, prompt profile selector, or gameplay benchmark. `llm` and `hybrid` are currently equivalent. The deterministic test harness completes a multi-step inventory crafting objective using real 1.20.4 recipe data; it does not simulate inventory network confirmation. Tests also use a local mock Ollama endpoint. Neither proves behavior on a live Minecraft server or with a real model. This is not completion of Phase 2.
+
+## Experimental profile and auto-goal slice
+
+`profile-registry.js` validates the five built-in profiles and any non-overriding
+JSON profiles in the optional custom directory. Its communication prompt is
+separate from action selection and is not sent to a provider in this slice.
+The runtime uses only short, rate-limited, bot-identifying canned chat replies;
+profile descriptions and IDs, but not private prompts, are displayed locally.
+Custom profile files are trusted local configuration, not server messages.
+
+`goal-catalog.js` proposes only craft-table and craft-sticks objectives whose
+first supported inventory recipe is currently available. The auto runner
+commits to a selected objective through verified steps, uses the existing craft
+agent and skill registry, then observes and selects again. Priority favors a
+crafting table. Unchanged-inventory failures are bounded and suppressed until
+inventory changes; memory and suppression are bounded and session-only. Low
+health/hunger, unavailable observations, nearby observed mobs, following, and
+manual control suspend optional goals; this is deliberately not a full hazard
+or survival model. There are no gathering, placement, combat, healing, or
+pathfinding skills for auto to invoke. The model sees a small feasible catalog,
+not a command interface, and its exact versioned JSON selection is checked
+again against current state. In assisted mode the objective and each craft
+step are separately approved, time-limited and observation-checked. The
+underlying Mineflayer craft cannot be cancelled; the inventory lock remains
+held until it settles, including during cancellation and goal switches.
+
+The deterministic recipe test exercises observation through repeated selection,
+planning, execution and local inventory verification with real Minecraft recipe
+data; it does not simulate server acceptance. Real model, real Minecraft
+server, authoritative inventory synchronization, persistent checkpoints,
+complete environment/danger perception, richer conversations and autonomous
+survival/gather/build capabilities remain unimplemented or unvalidated.
