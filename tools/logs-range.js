@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { once } = require('node:events');
 const { finished } = require('node:stream/promises');
-const { LEVELS, ID, parseInstant, discover, timeline } = require('../src/diagnostics/log-timeline');
+const { LEVELS, ID, configuredMaxFiles, parseInstant, discover, timeline } = require('../src/diagnostics/log-timeline');
 const HELP = `Usage: npm run logs:range -- [options]
   --root DIRECTORY        Log root (default FILBOT_LOG_ROOT or ./logs)
   --from ISO             Inclusive start, explicit offset or --timezone
@@ -27,7 +27,7 @@ Times use [from, to). Sources are read only; gzip files are streamed.
 Each source must be timestamp-ordered; out-of-order sources fail explicitly.
 `;
 function parseArgs(args) {
-  const result = { root: process.env.FILBOT_LOG_ROOT || './logs', format: 'human', includeLegacy: false, context: false }, raw = {};
+  const result = { root: process.env.FILBOT_LOG_ROOT || process.env.FILBOT_STRUCTURED_LOG_DIR || './logs', format: 'human', includeLegacy: false, context: false }, raw = {};
   const values = new Set(['root', 'from', 'to', 'timezone', 'subsystem', 'level', 'min-level', 'session', 'trace', 'operation', 'event', 'limit', 'format', 'output']);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -61,7 +61,7 @@ async function write(stream, value) { if (!stream.write(value)) await once(strea
 async function main(args = process.argv.slice(2)) {
   const options = parseArgs(args);
   if (options.help) { process.stdout.write(HELP); return; }
-  const files = await discover(options.root, options.includeLegacy);
+  const files = await discover(options.root, options.includeLegacy, configuredMaxFiles());
   let output = process.stdout, outputDone = null, outputError = null;
   if (options.output) {
     const root = path.resolve(options.root), dest = path.resolve(options.output);

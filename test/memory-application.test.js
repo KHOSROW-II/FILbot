@@ -68,8 +68,15 @@ test('actual dashboard process initializes memory, handles commands, reconnects 
   send('ai memory list'); await new Promise(resolve => setTimeout(resolve, 100));
   send('ai memory export CONFIRM');
   await waitFor(async () => (await fs.readdir(f.directory)).some(name => name.includes('.export-')));
-  const beforeLogs = (await fs.readdir(path.join(f.directory, 'logs'))).length;
-  send('reconnect'); await waitFor(async () => (await fs.readdir(path.join(f.directory, 'logs'))).length > beforeLogs, 7000);
+  const sessionDir = path.join(f.directory, 'logs', 'application', 'sessions');
+  const sessionFile = await waitFor(async () => (await fs.readdir(sessionDir)).find(name => name.endsWith('.jsonl')));
+  send('reconnect');
+  const sessionStarts = await waitFor(async () => {
+    const rows = (await fs.readFile(path.join(sessionDir, sessionFile), 'utf8')).trim().split('\n').map(JSON.parse).filter(row => row.event === 'SESSION_STARTED');
+    return rows.length >= 2 ? rows : null;
+  }, 7000);
+  assert.notEqual(sessionStarts[0].sessionId, sessionStarts[1].sessionId);
+  assert.equal(sessionStarts[0].applicationId, sessionStarts[1].applicationId);
   assert.equal((await fs.stat(f.lock)).ino, initialLock, 'reconnect must retain the application-scoped lock');
   send('ai memory clear CONFIRM'); await waitFor(async () => JSON.parse(await fs.readFile(f.file, 'utf8')).records.length === 0);
   child.kill('SIGTERM'); const [code, signal] = await once(child, 'exit'); assert.equal(signal, null); assert.equal(code, 0);

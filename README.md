@@ -315,7 +315,7 @@ Use `ai identity status` for assurance counts and `ai social status` or `ai soci
 
 ### Experimental structured logging (incomplete)
 
-Set `FILBOT_STRUCTURED_LOG_DIR` to opt in to the in-progress structured diagnostics, and use the local dashboard command `logging status`. This does **not** replace the older session/movement logs, nor does it yet cover every subsystem or guarantee complete retention after a crash. Treat all log directories as sensitive. See [logging diagnostics](docs/LOGGING.md) for current coverage, privacy limitations, and known gaps. Phase 8.2.3 is not complete.
+Structured diagnostics are enabled by default under `./logs`; set `FILBOT_LOG_ROOT` to change the root and use the local dashboard command `logging status`. Session and movement adapters now write through the shared logger, but coverage, live follow and crash recovery remain incomplete. Historical logs are not sanitized. Treat all log directories as sensitive. See [logging diagnostics](docs/LOGGING.md) for current coverage, privacy limitations, and known gaps. Phase 8.2.3 is not complete.
 
 ### AI request and token management (Phase 8.2.4 merged; verification required)
 

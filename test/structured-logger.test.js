@@ -47,9 +47,9 @@ test('bounded priority queue drops lower-priority entries and rotates compressed
   logger.movement.error('MOVEMENT_FAILED', { error: new Error('secret') });
   await logger.flush(); assert.ok(logger.status().subsystems.movement.dropped > 0);
   for (let i = 0; i < 12; i++) { logger.movement.info('GOAL_CREATED', { x: i }); await logger.flush(); }
-  await logger.close(); const archives = await fs.readdir(path.join(directory, 'archive'));
-  assert.ok(archives.length > 0); const parsed = (await gunzip(await fs.readFile(path.join(directory, 'archive', archives[0])))).toString('utf8').trim().split('\n').map(JSON.parse);
-  assert.ok(parsed.length > 0); assert.equal((await fs.stat(path.join(directory, 'archive', archives[0]))).mode & 0o077, 0);
+  await logger.close(); const archives = await fs.readdir(path.join(directory, 'archive', 'gameplay', 'movement'));
+  assert.ok(archives.length > 0); const parsed = (await gunzip(await fs.readFile(path.join(directory, 'archive', 'gameplay', 'movement', archives[0])))).toString('utf8').trim().split('\n').map(JSON.parse);
+  assert.ok(parsed.length > 0); assert.equal((await fs.stat(path.join(directory, 'archive', 'gameplay', 'movement', archives[0]))).mode & 0o077, 0);
 });
 test('invalid logging directory degrades without throwing into gameplay', async t => {
   const { directory } = await fixture(t); const target = path.join(directory, 'outside'); await fs.mkdir(target);
@@ -67,30 +67,30 @@ test('actual dashboard emits connection and local-command logs, retains logger a
     cwd: directory, env: { ...process.env, TERM: 'xterm', FILBOT_ALLOWED_SERVERS: '127.0.0.1:25678', FILBOT_STRUCTURED_LOG_DIR: logDir }, stdio: ['pipe', 'pipe', 'pipe']
   }); child.stdout.resume(); child.stderr.resume(); t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
   async function waitFor(fn) { const until = Date.now() + 8000; while (Date.now() < until) { try { const value = await fn(); if (value) return value; } catch (_) {} await new Promise(resolve => setTimeout(resolve, 50)); } throw Error('dashboard log timeout'); }
-  const connectionDir = path.join(logDir, 'minecraft');
+  const connectionDir = path.join(logDir, 'minecraft', 'connection');
   const connectionFile = await waitFor(async () => (await fs.readdir(connectionDir)).find(name => name.startsWith('connection-')));
-  await waitFor(async () => (await fs.readdir(path.join(logDir, 'storage'))).some(name => name.startsWith('database-')));
+  await waitFor(async () => (await fs.readdir(path.join(logDir, 'storage', 'database'))).some(name => name.startsWith('database-')));
   child.stdin.write('ai memory status\r');
-  await waitFor(async () => (await fs.readdir(path.join(logDir, 'storage'))).some(name => name.startsWith('memory-')));
+  await waitFor(async () => (await fs.readdir(path.join(logDir, 'storage', 'memory'))).some(name => name.startsWith('memory-')));
   await new Promise(resolve => setTimeout(resolve, 100));
   child.stdin.write('logging status\r');
-  const dashDir = path.join(logDir, 'administration');
+  const dashDir = path.join(logDir, 'administration', 'dashboard');
   await waitFor(async () => (await fs.readdir(dashDir)).find(name => name.startsWith('dashboard-')));
   child.stdin.write('reconnect\r');
   await waitFor(async () => (await fs.readFile(path.join(connectionDir, connectionFile), 'utf8')).split('CONNECTION_ATTEMPT').length >= 3);
   child.kill('SIGTERM'); const [code] = await once(child, 'exit'); assert.equal(code, 0);
   const rows = (await fs.readFile(path.join(connectionDir, connectionFile), 'utf8')).trim().split('\n').map(JSON.parse);
   const attempts = rows.filter(row => row.event === 'CONNECTION_ATTEMPT'); assert.equal(attempts.length, 2); assert.notEqual(attempts[0].sessionId, attempts[1].sessionId); assert.equal(attempts[0].applicationId, attempts[1].applicationId);
-  const files = await fs.readdir(path.join(logDir, 'application')); assert.ok(files.some(name => name.startsWith('system-')));
-  const storageDir = path.join(logDir, 'storage'); const storageFiles = await fs.readdir(storageDir);
-  const memory = (await fs.readFile(path.join(storageDir, storageFiles.find(name => name.startsWith('memory-'))), 'utf8')).trim().split('\n').map(JSON.parse);
+  const files = await fs.readdir(path.join(logDir, 'application', 'system')); assert.ok(files.some(name => name.startsWith('system-')));
+  const storageDir = path.join(logDir, 'storage'); const storageFiles = await fs.readdir(path.join(storageDir, 'memory'));
+  const memory = (await fs.readFile(path.join(storageDir, 'memory', storageFiles.find(name => name.startsWith('memory-'))), 'utf8')).trim().split('\n').map(JSON.parse);
   const dashboardFiles = await fs.readdir(dashDir); const dashboard = (await fs.readFile(path.join(dashDir, dashboardFiles.find(name => name.startsWith('dashboard-'))), 'utf8')).trim().split('\n').map(JSON.parse);
   assert.ok(memory.some(row => dashboard.some(command => row.traceId && row.traceId === command.traceId)));
-  assert.ok(storageFiles.some(name => name.startsWith('database-')));
+  assert.ok((await fs.readdir(path.join(storageDir, 'database'))).some(name => name.startsWith('database-')));
 });
 test('rotation removes only expired recognized archives, never active files', async t => {
   const { logger, directory } = await fixture(t, { maxFileBytes: 1024, retentionDays: 1 });
-  const archiveDir = path.join(directory, 'archive'); await fs.mkdir(archiveDir);
+  const archiveDir = path.join(directory, 'archive', 'gameplay', 'movement'); await fs.mkdir(archiveDir, { recursive: true });
   const old = `movement-${Date.now() - 2 * 86400000}-${'a'.repeat(32)}.jsonl.gz`;
   await fs.writeFile(path.join(archiveDir, old), 'old'); await fs.writeFile(path.join(archiveDir, 'unrelated.jsonl.gz'), 'keep');
   for (let i = 0; i < 8; i++) { logger.movement.info('GOAL_CREATED', { x: i }); await logger.flush(); }
