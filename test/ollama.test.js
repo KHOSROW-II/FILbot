@@ -10,7 +10,7 @@ test('Ollama is the default provider independently of offline default mode', () 
   const offline = parseAgentConfig([], {});
   assert.equal(offline.mode, 'default'); assert.equal(offline.provider, 'ollama');
   assert.equal(offline.baseUrl, 'http://127.0.0.1:11434');
-  const hybrid = parseAgentConfig(['--agent', 'hybrid', '--ai-model', 'local-model'], {});
+  const hybrid = parseAgentConfig(['--agent', 'hybrid', '--ai-model', 'local-model', '--ai-model-limits', '{"local-model":{"context":4096,"maxInput":3500,"maxOutput":512}}'], {});
   assert.equal(hybrid.provider, 'ollama');
   assert.throws(() => parseAgentConfig(['--agent', 'llm', '--ai-provider', 'openai-compatible', '--ai-model', 'x'], {}), /require/);
 });

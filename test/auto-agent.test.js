@@ -134,7 +134,7 @@ test('auto-agent goal selection uses the central request manager and shares it w
   const w = world();
   let calls = 0, captured;
   const registry = { generate: async () => { throw new Error('direct registry must not be used'); } };
-  const requestManager = { generate: async (provider, request, options) => {
+  const requestManager = { status: () => ({ paused: false }), hasModel: () => true, generate: async (provider, request, options) => {
     calls++; captured = { provider, request, options };
     return { text: '{"version":1,"goal_id":"craft_sticks"}' };
   } };

@@ -16,28 +16,33 @@ function fixture(invoke, options = {}) {
 const response = () => ({ text: 'ok', usage: { promptTokens: 8, completionTokens: 2 } });
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function waitFor(predicate, message) {
+  const deadline = Date.now() + 3000;
+  while (!predicate() && Date.now() < deadline) await delay(5);
+  assert.ok(predicate(), message || 'Timed out waiting for test condition');
+}
 test('bounded global and per-model concurrency with prompt-free status', async () => {
   const releases = []; let running = 0, max = 0;
   const { manager } = fixture(async () => { running++; max = Math.max(max, running); await new Promise(r => releases.push(r)); running--; return response(); }, { maxActive: 2, maxPerModel: 1, maxQueued: 3, maxPerCategory: 3 });
-  const first = manager.submit('ollama', request('private text')); await tick();
+  const first = manager.submit('ollama', request('private text')); await waitFor(() => releases.length === 1, 'first request did not dispatch');
   const second = manager.submit('ollama', request()); const third = manager.submit('ollama', request());
   assert.equal(manager.status().active.length, 1); assert.equal(manager.status().queued.length, 2); assert.doesNotMatch(JSON.stringify(manager.status()), /private text/);
-  releases.shift()(); await first.promise; await tick(); assert.equal(max, 1);
-  releases.shift()(); await second.promise; await tick(); releases.shift()(); await third.promise;
+  releases.shift()(); await first.promise; await waitFor(() => releases.length === 1, 'second request did not dispatch'); assert.equal(max, 1);
+  releases.shift()(); await second.promise; await waitFor(() => releases.length === 1, 'third request did not dispatch'); releases.shift()(); await third.promise;
   assert.equal(manager.status().stats.succeeded, 3); await manager.close();
 });
 test('queued cancellation prevents provider calls and releases its reservation', async () => {
   let release, calls = 0; const { manager, tokenManager } = fixture(async () => { calls++; await new Promise(r => { release = r; }); return response(); }, { maxActive: 1, maxPerModel: 1 });
-  const a = manager.submit('ollama', request()); await tick(); const b = manager.submit('ollama', request());
+  const a = manager.submit('ollama', request()); await waitFor(() => typeof release === 'function', 'first request did not dispatch'); const b = manager.submit('ollama', request());
   const cancelled = assert.rejects(b.promise, { code: 'AI_CANCELLED' }); assert.equal(manager.cancel(b.requestId), true); await cancelled;
-  assert.equal(tokenManager.status().pendingReservations, 1); assert.equal(calls, 1); release(); await a.promise; await manager.close();
+  await waitFor(() => tokenManager.status().pendingReservations === 1, 'cancelled reservation did not settle'); assert.equal(calls, 1); release(); await a.promise; await manager.close();
 });
 test('provider ignoring abort retains active slot and reservation until its real result', async () => {
   let release, calls = 0; const { manager, tokenManager } = fixture(async () => { calls++; await new Promise(r => { release = r; }); return response(); }, { maxActive: 1, maxPerModel: 1, executionTimeoutMs: 20 });
   const a = manager.submit('ollama', request()); await assert.rejects(a.promise, { code: 'AI_REQUEST_TIMEOUT' });
   assert.equal(manager.status().active.length, 1); assert.equal(tokenManager.status().pendingReservations, 1);
   const b = manager.submit('ollama', request()); await delay(5); assert.equal(calls, 1);
-  release(); await tick(); await tick(); assert.equal(calls, 2); release(); await b.promise; assert.equal(tokenManager.status().pendingReservations, 0); await manager.close();
+  release(); await waitFor(() => calls === 2, 'second request did not dispatch'); release(); await b.promise; assert.equal(tokenManager.status().pendingReservations, 0); await manager.close();
 });
 test('context reduction preserves system and latest user; missing or impossible limits reject', async () => {
   let actual; const { manager } = fixture(async (_, request) => { actual = request; return response(); }, { modelLimits: { 'model-a': { context: 200, maxInput: 180, maxOutput: 30 } } });
@@ -49,15 +54,15 @@ test('context reduction preserves system and latest user; missing or impossible 
 });
 test('queue capacity, pause and bounded shutdown fail safely', async () => {
   let release; const { manager } = fixture(async () => { await new Promise(r => { release = r; }); return response(); }, { maxActive: 1, maxPerModel: 1, maxQueued: 1, maxPerCategory: 1 });
-  const a = manager.submit('ollama', request()); const aResult = assert.rejects(a.promise, { code: 'AI_CANCELLED' }); await tick();
+  const a = manager.submit('ollama', request()); const aResult = assert.rejects(a.promise, { code: 'AI_CANCELLED' }); await waitFor(() => typeof release === 'function', 'first request did not dispatch');
   const b = manager.submit('ollama', request()); const bResult = assert.rejects(b.promise, { code: 'AI_CANCELLED' });
   assert.throws(() => manager.submit('ollama', request()), { code: 'AI_QUEUE_FULL' }); manager.pause(); assert.throws(() => manager.submit('ollama', request()), { code: 'AI_ADMISSION_PAUSED' });
   await assert.rejects(manager.close({ timeoutMs: 20 }), { code: 'AI_SHUTDOWN_TIMEOUT' }); await Promise.all([aResult, bResult]); release(); await tick();
 });
 test('priority aging admits an older background request before new interactive traffic', async () => {
   const order = [], gates = []; const { manager } = fixture(async (_, request) => { order.push(request.messages.at(-1).content); await new Promise(resolve => gates.push(resolve)); return response(); }, { maxActive: 1, maxPerModel: 1, agingMs: 1 });
-  const a = manager.submit('ollama', request('first')); await tick(); const b = manager.submit('ollama', request('background'), { category: 'background' });
-  await delay(85); const c = manager.submit('ollama', request('interactive')); gates.shift()(); await a.promise; await tick(); assert.deepEqual(order, ['first', 'background']); gates.shift()(); await b.promise; await tick(); gates.shift()(); await c.promise; await manager.close();
+  const a = manager.submit('ollama', request('first')); await waitFor(() => gates.length === 1, 'first request did not dispatch'); const b = manager.submit('ollama', request('background'), { category: 'background' });
+  await delay(85); const c = manager.submit('ollama', request('interactive')); gates.shift()(); await a.promise; await waitFor(() => gates.length === 1, 'background request did not dispatch'); assert.deepEqual(order, ['first', 'background']); gates.shift()(); await b.promise; await waitFor(() => gates.length === 1, 'interactive request did not dispatch'); gates.shift()(); await c.promise; await manager.close();
 });
 
 
@@ -124,13 +129,14 @@ test('undispatched cancellation is not charged after ledger restart', async t =>
     maxPerModel: 1
   });
   const first = manager.generate('ollama', request('active'), { category: 'interactive_chat' });
-  await tick();
+  await waitFor(() => typeof release === 'function', 'first request did not dispatch');
   const second = manager.submit('ollama', request('queued'), { category: 'background' });
   const cancelled = assert.rejects(second.promise, { code: 'AI_CANCELLED' });
   assert.equal(manager.cancel(second.requestId), true);
   await cancelled;
   release();
   await first;
+  await waitFor(() => tokenManager.status().pendingReservations === 0, 'cancelled reservation did not settle');
   assert.equal(tokenManager.status().pendingReservations, 0);
   assert.equal(tokenManager.status().aggregates.global.pendingRequests, 0);
   await manager.close();
@@ -206,7 +212,7 @@ test('accounting degradation pauses queued dispatch and rejects new admissions',
   });
   const queued = manager.submit('ollama', request(), { category: 'background' });
   accountingState = 'degraded';
-  await tick();
+  await waitFor(() => manager.status().paused, 'accounting degradation did not pause dispatch');
   assert.equal(providerCalls, 0);
   assert.equal(manager.status().paused, true);
   assert.throws(() => manager.submit('ollama', request()), { code: 'AI_LEDGER_UNAVAILABLE' });

@@ -191,8 +191,12 @@ test('AI usage limits accept explicit model metadata and reject malformed budget
   assert.throws(() => parseAgentConfig(['--agent-config', 'bad.json'], {}, () => JSON.stringify({
     aiBudgets: { global: { total: -1 } }
   })), /non-negative/);
-  assert.throws(() => parseAgentConfig(['--agent-config', 'bad.json'], {}, () => JSON.stringify({
+  // Per-field maxima may sum to more than context; each request is checked against the combined context separately.
+  assert.doesNotThrow(() => parseAgentConfig(['--agent-config', 'valid.json'], {}, () => JSON.stringify({
     modelLimits: { model: { context: 100, maxInput: 90, maxOutput: 90 } }
+  })));
+  assert.throws(() => parseAgentConfig(['--agent-config', 'bad.json'], {}, () => JSON.stringify({
+    modelLimits: { model: { context: 100, maxInput: 101, maxOutput: 90 } }
   })), /Invalid context limit/);
   assert.throws(() => parseAgentConfig(['--agent-config', 'bad.json'], {}, () => JSON.stringify({
     aiRateLimits: { providers: null }
@@ -208,7 +212,7 @@ test('AI model limits can be provided through the documented JSON CLI option', (
 test('follow-agent generation uses the central request manager instead of ProviderRegistry', async () => {
   let captured;
   const registry = { generate: async () => { throw new Error('direct registry must not be used'); } };
-  const requestManager = { generate: async (provider, request, options) => {
+  const requestManager = { status: () => ({ paused: false }), hasModel: () => true, generate: async (provider, request, options) => {
     captured = { provider, request, options };
     return { text: '{"version":1,"action":"continue"}' };
   } };
