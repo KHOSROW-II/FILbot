@@ -261,3 +261,15 @@ proposals expire after 30 seconds and are rechecked against the observation.
 Invalid or unavailable model responses fall back to deterministic choices,
 which still require approval in assisted mode. Local Ollama remains the default;
 models are never downloaded automatically and there is no remote fallback.
+
+### Experimental persistent social memory (partial Phase 7)
+
+Persistence is **off by default**. To opt in, add `--social-memory-dir ./social-memory` (or set `FILBOT_SOCIAL_MEMORY_DIR`); AI dialogue still separately requires `--chat-mode ai` and a configured provider/model. Example, after configuring the server allowlist:
+
+```bash
+./start --host mc.example.net --username FILbot --chat-mode ai --ai-model MODEL --social-memory-dir ./social-memory
+```
+
+Only vanilla `chat.type.text` public chat is accepted for AI responses; custom/unknown formats and private messages are not handled. With memory enabled, a player may explicitly say e.g. `FILbot remember I like mining` or `FILbot remember I prefer Swedish`; only a short enumerated vocabulary is stored, not arbitrary text. Clan questions may prompt one clarifying question and save an enumerated answer as an **unverified player claim**, not a server rule. Only a narrowly recognized unmentioned answer is considered after a question in the same connection, within three chat cooldown periods. AI responses can still be wrong; neither chat nor model output grants permission or executes an action.
+
+Local dashboard: `ai memory status`, `ai memory list`, `ai memory forget PLAYER CONFIRM`, `ai memory clear CONFIRM`, `ai memory export CONFIRM`. `ai chat clear` clears session conversation, not persistent memory. Player deletion also clears session conversations; it cannot remove separate exports, backups, logs, or provider-held data. The store uses endpoint-hashed files in the selected directory; the hash is not encryption. Protect that directory and any exports. Only `./social-memory/` is ignored by Git; paths chosen elsewhere need their own exclusion. See [AI architecture](docs/AI-ARCHITECTURE.md) for privacy and remaining Phase 7 gaps.
