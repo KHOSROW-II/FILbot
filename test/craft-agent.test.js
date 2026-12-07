@@ -180,7 +180,7 @@ test('craft-agent model advice uses the central request manager', async () => {
   const world = harness({ oak_log: 1 });
   let captured;
   const registry = { generate: async () => { throw new Error('direct registry must not be used'); } };
-  const requestManager = { generate: async (provider, request, options) => {
+  const requestManager = { status: () => ({ paused: false }), hasModel: () => true, generate: async (provider, request, options) => {
     captured = { provider, request, options };
     return { text: '{"skill":"craft_item","item":"oak_planks"}' };
   } };

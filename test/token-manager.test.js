@@ -82,10 +82,14 @@ test('daily token aggregates remain bounded across long-running UTC day rollover
     const reserved = m.reserve(reservation(n));
     assert.equal(reserved.day, new Date(timestamp).toISOString().slice(0, 10));
     m.reconcile(idValue, { usage: { promptTokens: 1, completionTokens: 1 } });
-    timestamp += 86400000;
+    if (n < 180) timestamp += 86400000;
   }
   assert.equal(m.status().aggregates.global.total, 2);
   assert.equal(m.status().pendingReservations, 0);
+  timestamp += 86400000;
+  assert.equal(m.status().day, new Date(timestamp).toISOString().slice(0, 10));
+  assert.equal(m.status().aggregates.global, undefined);
+  assert.equal(m.status().aggregateBucketCount, 0);
 });
 
 test('late settlement from a previous UTC day cannot recreate obsolete aggregate buckets', () => {

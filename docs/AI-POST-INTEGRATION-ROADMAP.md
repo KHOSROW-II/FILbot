@@ -140,3 +140,13 @@ Do not combine all phases into one PR. First get CI green and verify the merged 
 ## Explicit non-goals
 
 This roadmap does not authorize enabling player-linked memory, autonomous social behavior, a general tool router, automatic provider fallback, arbitrary gameplay actions, or silent ledger cleanup.
+
+## Baseline test corrections
+
+The post-PR #46 baseline included stale test fixtures: agent manager stubs lacked
+pause status, a provider configuration test omitted the now-required model
+limits, and some scheduler tests assumed a single event-loop turn was enough for
+reservation/dispatch. The UTC rollover assertion also checked the previous day
+after advancing the clock. These tests now exercise the existing contracts and
+wait for observable state; no production rate-window behavior changed. Passing
+these tests does not establish durable rate windows or complete Phase 8.2.5.
