@@ -58,6 +58,8 @@ const { parseAgentConfig } = require('../agents/config');
 const { createFollowAgent } = require('../agents/follow-agent');
 const { createCraftAgent } = require('../agents/craft-agent');
 const { createAutoAgent } = require('../agents/auto-agent');
+const { createResourceHost } = require('../world/resource-host');
+const { safetyReason } = require('../cognition/goal-catalog');
 const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
 const { WOODS } = require('../skills/inventory-crafting');
 const { ProviderRegistry } = require('../ai/provider-registry');
@@ -2273,7 +2275,7 @@ async function executeCommand(raw) {
       if (subcommand === 'approve') return log('AGENT', agent.approve() ? 'Proposal approved.' : 'No executable proposal to approve.');
       if (subcommand === 'mode' && value) { agent.setMode(value); return log('AGENT', 'Mode set to ' + value); }
       if (subcommand === 'goal' && value) {
-        if (value !== 'auto' && value !== 'none' && !/^follow:[A-Za-z0-9_]{1,16}$/.test(value) && !/^craft:(stick|crafting_table):(?:[1-9]|[1-5][0-9]|6[0-4])$/.test(value)) return log('WARN', 'Usage: agent goal auto|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none');
+        if (value !== 'auto' && value !== 'collect_logs' && value !== 'none' && !/^follow:[A-Za-z0-9_]{1,16}$/.test(value) && !/^craft:(stick|crafting_table):(?:[1-9]|[1-5][0-9]|6[0-4])$/.test(value)) return log('WARN', 'Usage: agent goal auto|collect_logs|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none');
         switchAgentGoal(value);
         return log('AGENT', 'Goal set to ' + value);
       }
@@ -2941,6 +2943,15 @@ const agentHost = {
       } catch (_) { return false; }
     }
   };
+const resourceHost = createResourceHost({ getBot: () => bot, isSafe: () => Boolean(bot && bot.inventory && !bot.currentWindow && !bot.inventory.selectedItem && !safetyReason(agentHost.observe())) });
+const basicAgentObserve = agentHost.observe;
+agentHost.observe = () => {
+  const state = basicAgentObserve();
+  const world = ready && bot && typeof bot.blockAt === 'function' ? resourceHost.observation() : null;
+  return { ...state, world, dangerNearby: Boolean(world && world.hazardNearby) };
+};
+agentHost.findLogs = resourceHost.findLogs;
+agentHost.gatherLog = resourceHost.gatherLog;
 function onAgentEvent(event) {
     const signature = JSON.stringify(event);
     if (signature === lastAgentEvents.get(event.type)) return;
@@ -2953,7 +2964,7 @@ function onAgentEvent(event) {
       state: bot && bot._client && bot._client.state || 'unknown', detail: event });
   }
 function makeAgent(config) {
-  const factory = config.goal === 'auto' ? createAutoAgent : config.craftGoal ? createCraftAgent : createFollowAgent;
+  const factory = ['auto', 'collect_logs'].includes(config.goal) ? createAutoAgent : config.craftGoal ? createCraftAgent : createFollowAgent;
   return factory({ config, registry: agentRegistry, host: agentHost, onEvent: onAgentEvent });
 }
 function switchAgentGoal(value) {

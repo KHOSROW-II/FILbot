@@ -183,12 +183,15 @@ Dashboard cleanup now avoids duplicate input focus entries. Panel content viewpo
 
 ## AI integration foundation
 
-FILbot includes offline follow and limited inventory-crafting agents. Optional `llm`, `hybrid`, and `assisted` modes default to local Ollama; OpenAI-compatible endpoints remain available. No provider is contacted in default mode. This is not yet a general-purpose Minecraft autonomous agent. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md) for goals, flags, runtime commands, privacy, and limitations.
+FILbot includes offline follow, limited inventory-crafting and experimental log-gathering agents. Optional `llm`, `hybrid`, and `assisted` modes default to local Ollama; OpenAI-compatible endpoints remain available. No provider is contacted in default mode. This is not yet a general-purpose Minecraft autonomous agent. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md) for goals, flags, runtime commands, privacy, and limitations.
 
-### Experimental autonomous crafting and personalities
+### Experimental autonomous gathering, crafting and personalities
 
-The autonomous goal engine is **limited to inventory crafting**; it cannot gather,
-build, fight, eat, or navigate to resources. For example:
+**World changes:** `--goal auto` and `--goal collect_logs` can navigate to and
+break nearby tree logs in Survival. Use them only on a server and in an area
+where you have explicit permission to harvest. Log-and-leaf proximity is only
+a heuristic; it cannot determine ownership or protected builds. The bot cannot
+yet craft tools, place blocks, build, fight or eat. For example:
 
 ```sh
 ./start --help
@@ -198,13 +201,17 @@ FILBOT_ALLOWED_SERVERS="example.org:25565" ./start --host example.org --username
 ```
 
 Check `./start --help` for the exact positional arguments and connection options.
-`--goal auto` prioritizes one crafting table and then four sticks when the bot
-already has the required logs/planks and a valid inventory recipe. It stays idle
-when there is no feasible goal and suspends for low/unknown health or hunger,
-manual movement, following, or a nearby observed mob. This is not a complete
-hazard detector or survival system. It does not break/place blocks. Success is
-checked against Mineflayer's local inventory; because clicks may be optimistic,
-this is **not proof of server-side confirmation**.
+`--goal auto` can gather one nearby log when needed, then craft a table or
+sticks from inventory. `--goal collect_logs` stops after one verified pickup.
+Gathering requires a Survival-mode tree-like log, inventory space, a safe
+movement state, and an observed increase in the corresponding inventory item.
+It suspends for low/unknown health or hunger, manual movement, following,
+nearby observed mobs or certain local hazards. These checks do **not** provide
+complete hazard detection or protection-claim awareness. Pathfinder does not
+break or place blocks while navigating. Mineflayer may optimistically update
+blocks or crafting inventory, so local verification is **not proof of
+server-side confirmation**. This experimental slice has not been validated
+on a live server.
 
 `--profile` (or `FILBOT_PROFILE`) selects `default`, `boy`, `cool-girl`, `man`,
 or `cool-boy`. `--profile-dir` / `FILBOT_PROFILE_DIR` loads additional validated
@@ -216,7 +223,7 @@ Replies have a global cooldown, plus a per-sender cooldown; set
 `--chat-cooldown` / `FILBOT_CHAT_COOLDOWN` to 10000–600000 milliseconds.
 
 Dashboard commands include `agent profile [list|show|set ID]`, `agent goal
-[show|auto|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none]`, `agent
+[show|auto|collect_logs|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none]`, `agent
 status`, `agent goals`, `agent plan`, `agent explain`, `agent memory [clear]`,
 `agent pause`, `agent resume`, `agent stop`, and `agent approve`. Memory is
 bounded and session-only. Switching objectives is refused while an inventory
@@ -227,7 +234,7 @@ In `default` mode decisions are deterministic and never call a provider.
 `hybrid` asks the configured model to select only among currently feasible goal
 IDs, then plans/executes deterministically. `llm` also asks the model to select
 or wait on each already-planned craft step; the skill executor revalidates it.
-`assisted` requires approval of the proposed goal **and each crafting step**;
+`assisted` requires approval of the proposed goal **and each crafting or gathering step**;
 proposals expire after 30 seconds and are rechecked against the observation.
 Invalid or unavailable model responses fall back to deterministic choices,
 which still require approval in assisted mode. Local Ollama remains the default;

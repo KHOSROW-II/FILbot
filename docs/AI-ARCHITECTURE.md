@@ -2,9 +2,9 @@
 
 ## Implemented scope
 
-The current runtime has a follow agent and an **inventory-only crafting slice**, not a general Minecraft player. With `follow:PLAYER`, offline `default` mode uses the existing `.follow` implementation, including its startup `/tpa`, proximity control, Pathfinder and trail recovery. With `craft:stick:N` or `craft:crafting_table:N` (N is 1–64), it uses supported logs already in its inventory to craft planks and then the requested item using the 2×2 inventory crafting grid. It verifies the result against Mineflayer's observed inventory, which can be optimistic and is not a guarantee that the server accepted the operation. Without a goal it is idle. It cannot gather, mine, place blocks, use crafting tables, craft tools, fight, eat, or manage inventory space. Existing manual dashboard commands remain available.
+The current runtime has follow, limited inventory crafting, and experimental tree-log gathering. It is not a general Minecraft player. `auto` can gather a log from a nearby tree-like block in Survival, then use the inventory crafting skill for a crafting table or sticks. It may break logs: operate only with explicit permission in the selected area. Log/leaf proximity does not establish ownership. It cannot place blocks, use a crafting table, craft tools, fight, eat, or manage inventory space. Mineflayer's local state can be optimistic; local verification does not guarantee server acceptance.
 
-The `llm` and `hybrid` modes currently behave alike: they ask the selected model for limited follow advice or the next already-planned inventory-crafting step, and fall back to the offline policy on errors, invalid responses or timeout. They are not general-purpose strategic planners. Follow `wait` leaves the current follow state unchanged; it is not an emergency stop. `assisted` requires `agent approve` for each proposal, including fallback proposals; proposals expire after 30 seconds and are checked again before execution. Only the owner-configured objective is allowed; model output cannot select another player, arbitrary recipes, commands, or block changes.
+Offline `default` never contacts a provider. `hybrid` asks for a feasible strategic goal and uses deterministic steps; `llm` also advises inventory craft steps. `assisted` requires separate approval of the goal and each craft or gathering step, including fallback proposals. No model output directly invokes a Minecraft action.
 
 ## Quick start
 
@@ -31,14 +31,14 @@ Ollama is the default AI provider. It uses `http://127.0.0.1:11434/api/chat`, re
 ./start --host mc.example.net --agent hybrid --goal craft:stick:8 --ai-model MODEL
 ```
 
-The bot needs supported logs or planks already in inventory. Without a model, use `--agent default` and omit `--ai-model`. Unsupported goals, including `survival`, fail validation rather than pretending to run. Switching between follow and craft goal types requires restarting the bot.
+Without a model, use `--agent default` and omit `--ai-model`. Unsupported goals, including `survival` and tool progression, fail validation rather than pretending to run. The runtime can switch goals when no inventory operation is in flight.
 
 The agent sends a compact observation to the configured model endpoint. Follow advice contains follow status, target visibility and distance, movement mode, and path status. Craft advice includes the objective and counts of supported logs, planks, sticks, and crafting tables. Neither contains player names, raw chat, server hostname, coordinates, or credentials. An external provider can still log the request and infer activity. Do not configure a provider unless you consent to sending it that data. The existing follow command itself can send `/tpa PLAYER` to the Minecraft server.
 
 ## Runtime commands
 
 - `agent status` / `agent plan`: mode, goal, current state and last action.
-- `agent goal follow:PLAYER` or `agent goal none`: set or clear a follow objective. On a craft run only `none` is supported; restart to choose another craft objective.
+- `agent goal auto|collect_logs|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none`: switch objectives. `collect_logs` stops after one verified pickup.
 - `agent skills`: show registered craft skills on a craft run.
 - `agent mode default|llm|hybrid|assisted`: change mode. AI modes require a model configured at startup.
 - `agent pause` / `agent stop`: cancel pending advice and stop follow owned by the agent. An inventory craft already in progress cannot be interrupted mid-click; its inventory lock remains held until Mineflayer finishes.
@@ -65,7 +65,7 @@ Do not put keys in the config file, base URL or command-line arguments. `--ai-ap
 
 ## Limitations
 
-The skill registry currently contains only inventory crafting and is not a general gameplay skill library. There is no survival goal, collection, mining, navigation skill, tools/armor crafting, behavior tree, GOAP, combat, world model, persistent memory, capability detection, model-driven tool execution, cost accounting, retry/backoff, circuit breaker, prompt profile selector, or gameplay benchmark. `llm` and `hybrid` are currently equivalent. The deterministic test harness completes a multi-step inventory crafting objective using real 1.20.4 recipe data; it does not simulate inventory network confirmation. Tests also use a local mock Ollama endpoint. Neither proves behavior on a live Minecraft server or with a real model. This is not completion of Phase 2.
+The world-interaction slice is limited to tree-like log collection. There is no crafting-table placement, tool crafting/equipping, combat, healing, broad resource collection, persistent checkpoints, full hazard detection, generated conversation, or personality-to-model prompt pipeline. Test simulations and mock Ollama tests do not prove real server gameplay or model behavior. Phase 4 is not complete.
 
 ## Experimental profile and auto-goal slice
 
@@ -76,25 +76,27 @@ The runtime uses only short, rate-limited, bot-identifying canned chat replies;
 profile descriptions and IDs, but not private prompts, are displayed locally.
 Custom profile files are trusted local configuration, not server messages.
 
-`goal-catalog.js` proposes only craft-table and craft-sticks objectives whose
-first supported inventory recipe is currently available. The auto runner
-commits to a selected objective through verified steps, uses the existing craft
-agent and skill registry, then observes and selects again. Priority favors a
-crafting table. Unchanged-inventory failures are bounded and suppressed until
-inventory changes; memory and suppression are bounded and session-only. Low
-health/hunger, unavailable observations, nearby observed mobs, following, and
-manual control suspend optional goals; this is deliberately not a full hazard
-or survival model. There are no gathering, placement, combat, healing, or
-pathfinding skills for auto to invoke. The model sees a small feasible catalog,
-not a command interface, and its exact versioned JSON selection is checked
-again against current state. In assisted mode the objective and each craft
-step are separately approved, time-limited and observation-checked. The
-underlying Mineflayer craft cannot be cancelled; the inventory lock remains
-held until it settles, including during cancellation and goal switches.
+`goal-catalog.js` proposes craft-table and craft-sticks objectives and, when
+available, a tree-log collection objective. The auto runner commits to one
+objective, then observes and selects again. Failed tree targets are bounded and
+suppressed for the unchanged candidate set. Memory is session-only.
 
-The deterministic recipe test exercises observation through repeated selection,
-planning, execution and local inventory verification with real Minecraft recipe
-data; it does not simulate server acceptance. Real model, real Minecraft
-server, authoritative inventory synchronization, persistent checkpoints,
-complete environment/danger perception, richer conversations and autonomous
-survival/gather/build capabilities remain unimplemented or unvalidated.
+`resource-host.js` observes a bounded sample of nearby entities and local
+hazards, searches supported log block IDs in loaded chunks, and requires nearby
+leaves as a tree heuristic. It uses Pathfinder's `GoalLookAtBlock` and
+`GoalNear`, existing safe movement settings, and Mineflayer digging. It verifies
+reach and visibility after navigation and checks the matching item count after
+pickup. It does not itself open doors or use pathfinder digging/placement.
+Cancellation or unsafe state stops the owned path/dig where possible; inventory,
+movement and world locks are held until the operation actually settles. Health,
+hunger, mobs, selected hazards, manual movement, follow, and lifecycle status
+gate the action, but the environment model is incomplete. The bot cannot detect
+land ownership or permission plugins; server rules remain the operator's duty.
+
+`test/world-resource.test.js` exercises the production host and goal runner in
+a deterministic, simulated world adapter using Minecraft 1.20.4 block and
+recipe data. The adapter simulates path arrival, digging and inventory pickup;
+it is **not** a live Minecraft server, server-authoritative confirmation, or a
+wooden-pickaxe end-to-end test. Real server testing, the wooden/stone pickaxe
+objectives, broader equipment and resources, persistent memory, personality
+model integration, and full survival behavior remain unimplemented or unvalidated.

@@ -18,18 +18,25 @@ function inventoryFingerprint(inventory) {
 }
 function stateFingerprint(state) {
   return JSON.stringify([inventoryFingerprint(state.inventory), state.ready, state.manualMovement, state.followTarget,
-    state.health, state.food, Boolean(state.threatNearby), Boolean(state.dangerNearby)]);
+    state.health, state.food, Boolean(state.threatNearby), Boolean(state.dangerNearby), state.world && state.world.dimension, state.world && state.world.position]);
 }
-function candidateGoals(state, { canCraft, skillIds = ['craft_item'], failed = new Set() } = {}) {
+function candidateGoals(state, { canCraft, findLogs, includeLogs = false, skillIds = ['craft_item'], failed = new Set() } = {}) {
   if (safetyReason(state) || typeof canCraft !== 'function' || !skillIds.includes('craft_item')) return [];
   const fingerprint = inventoryFingerprint(state.inventory);
-  return GOALS.flatMap(def => {
+  const candidates = GOALS.flatMap(def => {
     if (failed.has(def.id + ':' + fingerprint)) return [];
     const goal = { item: def.item, count: def.count };
     const plan = planInventoryCraft(goal, state.inventory);
     if (plan.status !== 'ready' || !canCraft(plan.action.input.item)) return [];
     return [{ ...def, requiredSkills: [...def.requiredSkills], goal, next: plan.action,
       reason: `${def.benefit}; ${plan.reason}` }];
-  }).sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
+  });
+  const logs = Object.entries(state.inventory || {}).some(([name, amount]) => name.endsWith('_log') && amount > 0);
+  if ((!logs || includeLogs) && typeof findLogs === 'function') {
+    const targets = findLogs();
+    const failureKey = 'collect_logs:' + fingerprint + ':' + JSON.stringify(targets.map(t => [t.dimension, t.position.x, t.position.y, t.position.z, t.name]));
+    if (targets.length && !failed.has(failureKey)) candidates.push({ failureKey, id: 'collect_logs', description: 'Collect one nearby tree log', priority: 35, risk: 'world_change', difficulty: 'moderate', benefit: 'obtain logs', requiredSkills: ['collect_log'], reason: logs ? 'requested log collection; nearby tree observed' : 'no logs in inventory; nearby tree observed', worldGoal: true });
+  }
+  return candidates.sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
 }
 module.exports = { GOALS, safetyReason, inventoryFingerprint, stateFingerprint, candidateGoals };

@@ -40,8 +40,8 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (typeof settings.goal !== 'string') throw new Error('Goal must be a string');
   const follow = /^follow:([A-Za-z0-9_]{1,16})$/.exec(settings.goal);
   const craft = /^craft:(stick|crafting_table):([1-9][0-9]?)$/.exec(settings.goal);
-  if (settings.goal && settings.goal !== 'auto' && !(follow && isValidPlayerName(follow[1])) && !(craft && Number(craft[2]) <= 64)) {
-    throw new Error('Goal must be empty, auto, follow:PLAYER, craft:stick:1..64, or craft:crafting_table:1..64');
+  if (settings.goal && !['auto', 'collect_logs'].includes(settings.goal) && !(follow && isValidPlayerName(follow[1])) && !(craft && Number(craft[2]) <= 64)) {
+    throw new Error('Goal must be empty, auto, collect_logs, follow:PLAYER, craft:stick:1..64, or craft:crafting_table:1..64; tool progression goals are not implemented');
   }
   if (typeof settings.profile !== 'string' || !/^[a-z0-9][a-z0-9_-]{1,47}$/.test(settings.profile)) throw new Error('Invalid profile id');
   if (typeof settings.profileDir !== 'string' || settings.profileDir.length > 1024) throw new Error('Invalid profile directory');
