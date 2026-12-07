@@ -4,6 +4,9 @@
 
 'use strict';
 
+try { require('../bootstrap/environment').loadEnvironment(); }
+catch (error) { console.error(error.message); process.exit(2); }
+
 const mineflayer = require('mineflayer');
 const blessed = require('blessed');
 const {

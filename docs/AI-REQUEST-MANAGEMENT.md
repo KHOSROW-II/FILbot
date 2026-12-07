@@ -72,6 +72,14 @@ These exclusions are intentional, not silently connected. Adding a new generatio
 
 When `FILBOT_STRUCTURED_LOG_DIR` is enabled, the AI diagnostics stream records queue admission, dispatch, retry scheduling, pre/post-dispatch cancellation, provider settlement, token-settlement failure, budget warning and provider circuit-open events. The logger applies a positive metadata allowlist: it does not persist prompts, model output, chat text, player names, API credentials or request IDs. Existing provider-registry request events continue to be written. See [logging diagnostics](LOGGING.md) for all retention and coverage limits.
 
+## Installation environment
+
+The bot and `tools/diagnose.js` load an optional `.env` from the repository root before reading application configuration or the authorized-server list. Copy `.env.example` to `.env` and restrict access, for example with `chmod 600 .env`. The loader warns when group or other users can read or modify the file; it does not change permissions. The file is ignored by Git. Keep API keys and other secrets out of `.env.example`.
+
+Settings from explicit CLI arguments take precedence over inherited shell or service-manager variables, which take precedence over `.env`, then the agent JSON file and defaults. The environment file never overwrites a variable already present in the process environment, including an empty one. Use `.env` for installation-specific settings and CLI flags for one-time overrides.
+
+The loader accepts `NAME=value`, optional `export`, comments, blank lines, single-quoted values and double-quoted values with `\n`, `\r`, `\t`, `\\` and `\"` escapes. An unquoted `#` begins a comment; quote values containing `#`. Multiline quoted values, duplicate names, unsupported escapes and malformed lines are rejected before any file values are applied. Environment files are data, not shell scripts: commands and variable expansion are not executed. A missing file is harmless. Errors identify a line number without printing its contents.
+
 ## Configuration: explicit model limits are required
 
 The application intentionally does not guess model context sizes. Before enabling AI chat or an AI agent mode, configure the exact model identifier returned by the provider in the agent JSON configuration.
