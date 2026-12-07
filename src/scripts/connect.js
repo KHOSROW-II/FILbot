@@ -3024,7 +3024,7 @@ function connect() {
         diagnostic('chat', 'info', 'REPLY_SENT', { sent: true });
         playerConversation.delivered({ sender: event.sender, botName: connectionBot.username, message: event.message, reply });
       }
-    });
+    }).catch(() => log('WARN', 'AI conversation failed; no reply was sent.'));
   });
 
   // Player join/leave traffic belongs to the server/player feed, not bot logs.
