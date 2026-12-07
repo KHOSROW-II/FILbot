@@ -207,8 +207,10 @@ if [[ -n "${GNOME_TERMINAL_SCREEN:-}" ]] && command -v gsettings >/dev/null 2>&1
     fi
   fi
 fi
+# Keep Node warnings out of Blessed's terminal stream while retaining them on disk.
+mkdir -p logs
 set +e
-node src/scripts/connect.js "$HOST" "$PORT" "$USERNAME" "$MC_VERSION" "$SPACES" "$AUTO_AUTH" "$FORCE_AUTH" "${AGENT_ARGS[@]}"
+node --redirect-warnings=logs/node-warnings.log src/scripts/connect.js "$HOST" "$PORT" "$USERNAME" "$MC_VERSION" "$SPACES" "$AUTO_AUTH" "$FORCE_AUTH" "${AGENT_ARGS[@]}"
 STATUS=$?
 set -e
 exit "$STATUS"
