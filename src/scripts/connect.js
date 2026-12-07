@@ -66,6 +66,7 @@ const { createPlayerConversation } = require('../ai/player-conversation');
 const { createMemoryStore, scopeForServer } = require('../social/memory-store');
 const { createSocialContext } = require('../social/social-context');
 const { createServerObserver } = require('../social/server-observer');
+const { createSocialInitiative } = require('../social/initiative');
 const { WOODS, WOOD_INPUTS } = require('../skills/inventory-crafting');
 const { ProviderRegistry } = require('../ai/provider-registry');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
@@ -2138,6 +2139,7 @@ function showHelp() {
     '  ai status|providers    Inspect AI provider configuration',
     '  ai chat [status|off|canned|ai|clear]  Control player conversations',
     '  ai memory status|list|forget PLAYER CONFIRM|clear CONFIRM|export CONFIRM',
+    '  ai social status|mode [off|quiet|balanced|active]  Proactive social settings',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
     '  .behavior [trace [n]] Inspect protocol phases, packet flow and Mineflayer physics',
@@ -2292,6 +2294,16 @@ async function executeCommand(raw) {
   }
   if (command === 'ai' || command === '.ai') {
     const [sub = 'status', value] = rest.split(/\s+/);
+    if (sub === 'social') {
+      const parts = rest.split(/\s+/).slice(1);
+      if (!parts.length || parts[0] === 'status') return log('AI', JSON.stringify({ mode: agentConfig.socialMode, memoryEnabled: Boolean(socialMemory), activity: socialInitiative && socialInitiative.snapshot() }));
+      if (parts[0] === 'mode' && parts.length === 2 && ['off', 'quiet', 'balanced', 'active'].includes(parts[1])) {
+        if (socialInitiative) socialInitiative.cancel();
+        playerConversation.clear();
+        agentConfig.socialMode = parts[1]; return log('AI', 'Proactive social mode set to ' + parts[1]);
+      }
+      return log('WARN', 'Usage: ai social status|mode off|quiet|balanced|active');
+    }
     if (sub === 'memory') {
       if (!socialMemory) return log('AI', 'Persistent social memory is disabled; configure --social-memory-dir to opt in.');
       const args = rest.split(/\s+/).slice(1);
@@ -2300,11 +2312,11 @@ async function executeCommand(raw) {
         if (action === 'status') return log('AI', JSON.stringify(socialMemory.status()));
         if (action === 'list') return log('AI', JSON.stringify(socialMemory.list({ includeExpired: true })));
         if (action === 'forget' && args.length === 3 && args[2] === 'CONFIRM') {
-          socialMemory.forgetPlayer(args[1]); playerConversation.clear(); socialContext.clear();
+          if (socialInitiative) socialInitiative.cancel(); socialMemory.forgetPlayer(args[1]); playerConversation.clear(); socialContext.clear();
           return log('AI', 'Player records and session conversations removed; existing exports/backups are not deleted.');
         }
         if (action === 'clear' && args.length === 2 && args[1] === 'CONFIRM') {
-          socialMemory.clear(); playerConversation.clear(); socialContext.clear();
+          if (socialInitiative) socialInitiative.cancel(); socialMemory.clear(); playerConversation.clear(); socialContext.clear();
           return log('AI', 'Social memory cleared; existing exports and preserved corrupt files are not deleted.');
         }
         if (action === 'export' && args.length === 2 && args[1] === 'CONFIRM') {
@@ -2426,7 +2438,7 @@ function stopGtuiBridge(reason) {
 function shutdown() {
   if (shuttingDown) return;
   if (agent) agent.shutdown();
-  playerConversation.clear(); if (socialContext) socialContext.clear();
+  playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel();
   shuttingDown = true;
   closeMovementLogger('dashboard_shutdown');
   if (reconnectController) reconnectController.cancel();
@@ -2568,7 +2580,7 @@ function networkTimeoutDiagnostics() {
 
 
 function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
-  playerConversation.clear(); if (socialContext) socialContext.clear();
+  playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel();
   if (agent) agent.suspend();
   ready = false;
   if (followUsername) followIntent.remember(followUsername);
@@ -2817,6 +2829,7 @@ function connect() {
 
   bot.on('chat', (sender, message, translation) => {
     const chatReady = Boolean(ready && !shuttingDown && !authSession.antibotPaused);
+    if (translation === 'chat.type.text' && socialInitiative) socialInitiative.noteActivity(sender);
     if (agentConfig.chatMode === 'ai') {
       // Only the vanilla public-chat translation is accepted; custom/unknown
       // plugin and private-message formats are not forwarded to a provider.
@@ -2851,11 +2864,15 @@ function connect() {
   // Player join/leave traffic belongs to the server/player feed, not bot logs.
   // Refresh the status panel without polluting the bot event log.
   bot.on('game', () => { if (bot && bot.game) serverObserver.world(bot.game); });
-  bot.on('playerJoined', player => { serverObserver.player('join', player && player.username); observePlayerPopulation(false); renderStatus(); });
+  bot.on('playerJoined', player => {
+    const name = player && player.username;
+    if (serverObserver.player('join', name) && socialInitiative) socialInitiative.onJoin(name);
+    observePlayerPopulation(false); renderStatus();
+  });
   bot.on('playerLeft', player => { serverObserver.player('leave', player && player.username); observePlayerPopulation(false); renderStatus(); });
 
   bot.on('kicked', reason => {
-    playerConversation.clear(); if (socialContext) socialContext.clear();
+    playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel();
     ready = false;
     stopGtuiBridge('Bot was kicked from the server');
     let rawDetail;
@@ -2891,7 +2908,7 @@ function connect() {
   });
 
   bot.on('error', error => {
-    playerConversation.clear(); if (socialContext) socialContext.clear();
+    playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel();
     if (error && /client timed out after \d+ milliseconds/i.test(String(error.message || error))) {
       log('WARN', networkTimeoutDiagnostics());
     }
@@ -2908,7 +2925,7 @@ function connect() {
   });
 
   bot.on('end', reason => {
-    playerConversation.clear(); if (socialContext) socialContext.clear();
+    playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel();
     if (movementLogger && movementLogger.active) {
       movementLogger.record('connection_end', { reason: reason || 'connection_ended' });
     }
@@ -2970,6 +2987,18 @@ const playerConversation = createPlayerConversation({
   socialContext,
   onError: () => log('WARN', 'AI conversation request failed; no reply was sent.')
 });
+const socialInitiative = socialMemory && socialContext ? createSocialInitiative({
+  memory: socialMemory,
+  social: socialContext,
+  getMode: () => agentConfig.socialMode,
+  isAvailable: player => Boolean(ready && !shuttingDown && !authSession.antibotPaused && agentConfig.chatMode === 'ai' && bot && bot.players && bot.players[player] && typeof bot.username === 'string' && player.toLowerCase() !== bot.username.toLowerCase()),
+  generate: player => playerConversation.initiate({ sender: player, botName: bot && bot.username, ready: Boolean(ready && !shuttingDown && !authSession.antibotPaused), context: { gameMode: bot && bot.game && bot.game.gameMode, onlinePlayers: bot && bot.players ? Object.keys(bot.players).length : 0 } }),
+  send: (player, reply) => {
+    if (!sendChat(reply)) return false;
+    socialContext.onProactiveDelivered(player, reply); return true;
+  },
+  onError: () => log('WARN', 'Proactive social operation failed; no additional action was taken.')
+}) : null;
 const lastAgentEvents = new Map();
 const agentHost = {
     observe() {
