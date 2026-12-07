@@ -119,7 +119,6 @@ test('undispatched cancellation is not charged after ledger restart', async t =>
   const manager = createRequestManager({
     invoke: async () => { await new Promise(resolve => { release = resolve; }); return response(); },
     tokenManager,
-    diagnostics,
     modelLimits: { 'model-a': { context: 4096, maxInput: 4000, maxOutput: 100 } },
     maxActive: 1,
     maxPerModel: 1
