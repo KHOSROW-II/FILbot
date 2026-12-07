@@ -33,6 +33,18 @@ test('configuration precedence, goal validation, and secret handling', () => {
   assert.throws(() => parseAgentConfig(['--agent-config', 'x'], {}, () => '{"apiKey":"secret"}'), /Unknown/);
 });
 
+test('AI player chat is explicit, model-backed, and independently configurable from gameplay mode', () => {
+  const aiChat = parseAgentConfig(['--chat-mode', 'ai', '--ai-model', 'local-chat'], {});
+  assert.equal(aiChat.mode, 'default');
+  assert.equal(aiChat.chatMode, 'ai');
+  assert.equal(aiChat.model, 'local-chat');
+  assert.equal(parseAgentConfig([], {}).chatMode, 'canned');
+  assert.equal(parseAgentConfig(['--chat-mode', 'off'], {}).chatMode, 'off');
+  assert.throws(() => parseAgentConfig(['--chat-mode', 'ai'], {}), /require/);
+  assert.throws(() => parseAgentConfig(['--chat-mode', 'unrestricted'], {}), /Chat mode/);
+  assert.equal(parseAgentConfig([], { FILBOT_CHAT_MODE: 'off' }).chatMode, 'off');
+});
+
 test('default agent follows an explicit goal without a provider and respects manual control', async () => {
   const { agent, state, calls } = setup();
   await agent.tick(); await agent.tick();
@@ -125,7 +137,7 @@ test('launcher accepts agent flags and validates configuration before connecting
   const { join } = require('node:path');
   const root = join(__dirname, '..');
   const help = spawnSync('bash', ['./start', '--help'], { cwd: root, encoding: 'utf8' });
-  assert.equal(help.status, 0); assert.match(help.stdout, /--agent MODE/);
+  assert.equal(help.status, 0); assert.match(help.stdout, /--agent MODE/); assert.match(help.stdout, /--chat-mode MODE/);
   const result = spawnSync('bash', ['./start', '--host', 'example.invalid', '--agent', 'llm'], {
     cwd: root, encoding: 'utf8', env: { ...process.env, FILBOT_ALLOWED_SERVERS: 'example.invalid:25565',
       FILBOT_AI_BASE_URL: '', FILBOT_AI_MODEL: '' }
