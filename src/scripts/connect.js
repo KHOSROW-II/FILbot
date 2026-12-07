@@ -64,9 +64,10 @@ const { safetyReason } = require('../cognition/goal-catalog');
 const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
 const { createPlayerConversation } = require('../ai/player-conversation');
 const { createMemoryStore, scopeForServer } = require('../social/memory-store');
-const { createSocialContext } = require('../social/social-context');
 const { createServerObserver } = require('../social/server-observer');
-const { createSocialInitiative } = require('../social/initiative');
+const { createIdentityResolver } = require('../social/identity');
+const { createPrivacyGuard } = require('../social/privacy-guard');
+const { createChatIdentityBinding } = require('../social/chat-identity-binding');
 const { WOODS, WOOD_INPUTS } = require('../skills/inventory-crafting');
 const { ProviderRegistry } = require('../ai/provider-registry');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
@@ -2140,6 +2141,7 @@ function showHelp() {
     '  ai chat [status|off|canned|ai|clear]  Control player conversations',
     '  ai memory status|list|forget PLAYER CONFIRM|clear CONFIRM|export CONFIRM',
     '  ai social status|mode [off|quiet|balanced|active]  Proactive social settings',
+    '  ai identity status    Inspect identity assurance counts',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
     '  .behavior [trace [n]] Inspect protocol phases, packet flow and Mineflayer physics',
@@ -2294,13 +2296,17 @@ async function executeCommand(raw) {
   }
   if (command === 'ai' || command === '.ai') {
     const [sub = 'status', value] = rest.split(/\s+/);
+    if (sub === 'identity') {
+      if (value && value !== 'status') return log('WARN', 'Usage: ai identity status');
+      return log('AI', JSON.stringify(identityResolver.snapshot()));
+    }
     if (sub === 'social') {
       const parts = rest.split(/\s+/).slice(1);
-      if (!parts.length || parts[0] === 'status') return log('AI', JSON.stringify({ mode: agentConfig.socialMode, memoryEnabled: Boolean(socialMemory), activity: socialInitiative && socialInitiative.snapshot() }));
+      if (!parts.length || parts[0] === 'status') return log('AI', JSON.stringify({ mode: agentConfig.socialMode, memoryEnabled: Boolean(socialMemory), identityPolicy: agentConfig.socialIdentityPolicy, personalMemory: 'paused_unverified_identity', initiative: 'paused_unverified_identity' }));
       if (parts[0] === 'mode' && parts.length === 2 && ['off', 'quiet', 'balanced', 'active'].includes(parts[1])) {
         if (socialInitiative) socialInitiative.cancel();
         playerConversation.clear();
-        agentConfig.socialMode = parts[1]; return log('AI', 'Proactive social mode set to ' + parts[1]);
+        agentConfig.socialMode = parts[1]; return log('AI', 'Social mode configured as ' + parts[1] + '; proactive greetings remain paused until identity can be authenticated.');
       }
       return log('WARN', 'Usage: ai social status|mode off|quiet|balanced|active');
     }
@@ -2312,11 +2318,11 @@ async function executeCommand(raw) {
         if (action === 'status') return log('AI', JSON.stringify(socialMemory.status()));
         if (action === 'list') return log('AI', JSON.stringify(socialMemory.list({ includeExpired: true })));
         if (action === 'forget' && args.length === 3 && args[2] === 'CONFIRM') {
-          if (socialInitiative) socialInitiative.cancel(); socialMemory.forgetPlayer(args[1]); playerConversation.clear(); socialContext.clear();
+          if (socialInitiative) socialInitiative.cancel(); socialMemory.forgetPlayer(args[1]); playerConversation.clear(); if (socialContext) socialContext.clear();
           return log('AI', 'Player records and session conversations removed; existing exports/backups are not deleted.');
         }
         if (action === 'clear' && args.length === 2 && args[1] === 'CONFIRM') {
-          if (socialInitiative) socialInitiative.cancel(); socialMemory.clear(); playerConversation.clear(); socialContext.clear();
+          if (socialInitiative) socialInitiative.cancel(); socialMemory.clear(); playerConversation.clear(); if (socialContext) socialContext.clear();
           return log('AI', 'Social memory cleared; existing exports and preserved corrupt files are not deleted.');
         }
         if (action === 'export' && args.length === 2 && args[1] === 'CONFIRM') {
@@ -2438,7 +2444,7 @@ function stopGtuiBridge(reason) {
 function shutdown() {
   if (shuttingDown) return;
   if (agent) agent.shutdown();
-  playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel();
+  playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
   shuttingDown = true;
   closeMovementLogger('dashboard_shutdown');
   if (reconnectController) reconnectController.cancel();
@@ -2580,7 +2586,7 @@ function networkTimeoutDiagnostics() {
 
 
 function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
-  playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel();
+  playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
   if (agent) agent.suspend();
   ready = false;
   if (followUsername) followIntent.remember(followUsername);
@@ -2752,6 +2758,7 @@ function connect() {
     return;
   }
 
+  const connectionBot = bot;
   attachNetworkDiagnostics();
   behaviorMonitor = vanillaClient.attach(bot, {
     maxEvents: 256,
@@ -2827,33 +2834,38 @@ function connect() {
     renderStatus();
   });
 
-  bot.on('chat', (sender, message, translation) => {
+  bot.on('chat', (sender, message, translation, jsonMsg) => {
+    if (connectionBot !== bot) return;
     const chatReady = Boolean(ready && !shuttingDown && !authSession.antibotPaused);
-    if (translation === 'chat.type.text' && socialInitiative) socialInitiative.noteActivity(sender);
     if (agentConfig.chatMode === 'ai') {
-      // Only the vanilla public-chat translation is accepted; custom/unknown
-      // plugin and private-message formats are not forwarded to a provider.
-      if (translation !== 'chat.type.text') return;
-      const requestBot = bot;
-      const rawMode = requestBot && requestBot.game ? requestBot.game.gameMode : null;
+      const event = chatIdentityBinding.consume({ sender, message, translation, jsonMsg });
+      if (!event) return;
+      const identityContext = agentConfig.socialIdentityPolicy === 'session' ? event.identityContext : null;
+      const privacy = privacyGuard.handle({ ...event, identityContext, botName: connectionBot.username, ready: chatReady });
+      if (privacy.handled) { if (privacy.reply) sendChat(privacy.reply); return; }
+      const rawMode = connectionBot.game ? connectionBot.game.gameMode : null;
       const modeNames = ['survival', 'creative', 'adventure', 'spectator'];
       const gameMode = typeof rawMode === 'number' ? (modeNames[rawMode] || 'unknown') : (modeNames.includes(rawMode) ? rawMode : 'unknown');
-      const onlinePlayers = requestBot && requestBot.players ? Object.keys(requestBot.players).length : 0;
-      void playerConversation.respond({ sender, botName: requestBot && requestBot.username, message, ready: chatReady,
-        context: { gameMode, onlinePlayers } }).then(reply => {
-        if (reply && requestBot === bot && ready && !shuttingDown && !authSession.antibotPaused && agentConfig.chatMode === 'ai' && sendChat(reply)) {
-          playerConversation.delivered({ sender, botName: requestBot.username, message, reply });
+      const onlinePlayers = connectionBot.players ? Object.keys(connectionBot.players).length : 0;
+      void playerConversation.respond({ sender: event.sender, botName: connectionBot.username, message: event.message,
+        ready: chatReady, identityContext, context: { gameMode, onlinePlayers } }).then(reply => {
+        if (reply && connectionBot === bot && ready && !shuttingDown && !authSession.antibotPaused &&
+            agentConfig.chatMode === 'ai' && (!identityContext || identityResolver.isCurrent(identityContext)) && sendChat(reply)) {
+          playerConversation.delivered({ sender: event.sender, botName: connectionBot.username, message: event.message, reply });
         }
       }).catch(() => log('WARN', 'AI conversation failed; no reply was sent.'));
       return;
     }
     if (agentConfig.chatMode !== 'canned') return;
-    const reply = profileResponder.respond({ sender, botName: bot && bot.username, message, ready: chatReady });
+    const privacy = privacyGuard.handle({ sender, botName: connectionBot.username, message, translation, ready: chatReady });
+    if (privacy.handled) { if (privacy.reply) sendChat(privacy.reply); return; }
+    const reply = profileResponder.respond({ sender, botName: connectionBot.username, message, ready: chatReady });
     if (reply) sendChat(reply);
   });
 
-  bot.on('message', message => {
-    // Use one chat event only to avoid duplicate output from message + messagestr.
+  bot.on('message', (message, position, sender, verified) => {
+    if (connectionBot !== bot) return;
+    chatIdentityBinding.capture(message, position, sender, verified);
     const messageText = message && typeof message.toString === 'function' ? message.toString() : String(message);
     chat(message);
     handleAuthMessage(messageText);
@@ -2863,16 +2875,36 @@ function connect() {
 
   // Player join/leave traffic belongs to the server/player feed, not bot logs.
   // Refresh the status panel without polluting the bot event log.
-  bot.on('game', () => { if (bot && bot.game) serverObserver.world(bot.game); });
-  bot.on('playerJoined', player => {
+  bot.on('game', () => { if (connectionBot === bot && bot.game) serverObserver.world(bot.game); });
+  function observePlayerIdentity(player) {
+    if (connectionBot !== bot) return;
     const name = player && player.username;
-    if (serverObserver.player('join', name) && socialInitiative) socialInitiative.onJoin(name);
-    observePlayerPopulation(false); renderStatus();
+    const previous = [identityResolver.getByPlayer(player), identityResolver.get(name)].filter(Boolean);
+    const identity = identityResolver.observeJoin(player);
+    for (const before of previous) {
+      if (!identity || before.sessionKey !== identity.sessionKey) {
+        playerConversation.clearPlayer(before.sessionKey); privacyGuard.clearPlayer(before.sessionKey);
+      }
+    }
+  }
+  bot.on('playerJoined', player => {
+    if (connectionBot !== bot) return;
+    observePlayerIdentity(player);
+    serverObserver.player('join', player && player.username); observePlayerPopulation(false); renderStatus();
   });
-  bot.on('playerLeft', player => { serverObserver.player('leave', player && player.username); observePlayerPopulation(false); renderStatus(); });
+  bot.on('playerUpdated', observePlayerIdentity);
+  bot.on('playerLeft', player => {
+    if (connectionBot !== bot) return;
+    const previous = identityResolver.getByPlayer(player);
+    if (previous && identityResolver.observeLeave(player)) {
+      playerConversation.clearPlayer(previous.sessionKey); privacyGuard.clearPlayer(previous.sessionKey);
+    }
+    serverObserver.player('leave', player && player.username); observePlayerPopulation(false); renderStatus();
+  });
 
   bot.on('kicked', reason => {
-    playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel();
+    if (connectionBot !== bot) return;
+    playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
     ready = false;
     stopGtuiBridge('Bot was kicked from the server');
     let rawDetail;
@@ -2908,7 +2940,8 @@ function connect() {
   });
 
   bot.on('error', error => {
-    playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel();
+    if (connectionBot !== bot) return;
+    playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
     if (error && /client timed out after \d+ milliseconds/i.test(String(error.message || error))) {
       log('WARN', networkTimeoutDiagnostics());
     }
@@ -2925,7 +2958,8 @@ function connect() {
   });
 
   bot.on('end', reason => {
-    playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel();
+    if (connectionBot !== bot) return;
+    playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
     if (movementLogger && movementLogger.active) {
       movementLogger.record('connection_end', { reason: reason || 'connection_ended' });
     }
@@ -2975,8 +3009,16 @@ function reloadAgentProvider() {
 reloadAgentProvider();
 const socialMemory = agentConfig.socialMemoryDir ? createMemoryStore({ directory: agentConfig.socialMemoryDir, server: scopeForServer(host, port) }) : null;
 if (socialMemory && socialMemory.status().fault) log('WARN', socialMemory.status().fault);
-const socialContext = socialMemory ? createSocialContext({ memory: socialMemory, followupWindowMs: agentConfig.chatCooldownMs * 3, onError: () => log('WARN', 'Social memory write failed; inspect ai memory status.') }) : null;
-const serverObserver = createServerObserver({ memory: socialMemory, onError: () => log('WARN', 'Social observation could not be saved.') });
+// The legacy chat event does not carry a reliably authenticated sender. Never
+// bind player memories or proactive contact to its formatted username.
+const socialContext = null;
+if (socialMemory) log('WARN', 'Personal social memory and proactive greetings are paused: chat identity cannot be authenticated. Legacy records remain available to the local operator.');
+const identityResolver = createIdentityResolver({ server: scopeForServer(host, port), getPlayers: () => bot && bot.players });
+const chatIdentityBinding = createChatIdentityBinding({ resolver: identityResolver, getPlayers: () => bot && bot.players, getBotName: () => bot && bot.username });
+const privacyGuard = createPrivacyGuard();
+// Preserve legacy files until an identity-aware migration is available; the
+// observer still tracks bounded live observations without automatic writes.
+const serverObserver = createServerObserver();
 const playerConversation = createPlayerConversation({
   registry: agentRegistry,
   getProvider: () => agentConfig.provider,
@@ -2985,20 +3027,10 @@ const playerConversation = createPlayerConversation({
   cooldownMs: agentConfig.chatCooldownMs,
   timeoutMs: agentConfig.timeoutMs,
   socialContext,
+  validateIdentity: identity => agentConfig.socialIdentityPolicy === 'session' && identityResolver.isCurrent(identity),
   onError: () => log('WARN', 'AI conversation request failed; no reply was sent.')
 });
-const socialInitiative = socialMemory && socialContext ? createSocialInitiative({
-  memory: socialMemory,
-  social: socialContext,
-  getMode: () => agentConfig.socialMode,
-  isAvailable: player => Boolean(ready && !shuttingDown && !authSession.antibotPaused && agentConfig.chatMode === 'ai' && bot && bot.players && bot.players[player] && typeof bot.username === 'string' && player.toLowerCase() !== bot.username.toLowerCase()),
-  generate: player => playerConversation.initiate({ sender: player, botName: bot && bot.username, ready: Boolean(ready && !shuttingDown && !authSession.antibotPaused), context: { gameMode: bot && bot.game && bot.game.gameMode, onlinePlayers: bot && bot.players ? Object.keys(bot.players).length : 0 } }),
-  send: (player, reply) => {
-    if (!sendChat(reply)) return false;
-    socialContext.onProactiveDelivered(player, reply); return true;
-  },
-  onError: () => log('WARN', 'Proactive social operation failed; no additional action was taken.')
-}) : null;
+const socialInitiative = null; // Paused while player-chat identity is unverified.
 const lastAgentEvents = new Map();
 const agentHost = {
     observe() {
