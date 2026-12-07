@@ -62,6 +62,7 @@ const { createResourceHost } = require('../world/resource-host');
 const { createCraftingHost } = require('../world/crafting-host');
 const { safetyReason } = require('../cognition/goal-catalog');
 const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
+const { createPlayerConversation } = require('../ai/player-conversation');
 const { WOODS, WOOD_INPUTS } = require('../skills/inventory-crafting');
 const { ProviderRegistry } = require('../ai/provider-registry');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
@@ -2131,6 +2132,7 @@ function showHelp() {
     '  agent status|profile [list|show|set ID]|goal auto|show|follow:PLAYER|none',
     '  agent goals|plan|explain|memory [clear]|pause|resume|stop|approve|mode MODE',
     '  ai status|providers    Inspect AI provider configuration',
+    '  ai chat [status|off|canned|ai|clear]  Control player conversations',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
     '  .behavior [trace [n]] Inspect protocol phases, packet flow and Mineflayer physics',
@@ -2285,8 +2287,18 @@ async function executeCommand(raw) {
   }
   if (command === 'ai' || command === '.ai') {
     const [sub = 'status', value] = rest.split(/\s+/);
+    if (sub === 'chat') {
+      const chatMode = value || 'status';
+      if (chatMode === 'status') return log('AI', `chatMode=${agentConfig.chatMode}; rememberedPlayers=${playerConversation.snapshot().rememberedPlayers}`);
+      if (chatMode === 'clear') { playerConversation.clear(); return log('AI', 'Local player conversation memory cleared.'); }
+      if (!['off', 'canned', 'ai'].includes(chatMode)) return log('WARN', 'Usage: ai chat [status|off|canned|ai|clear]');
+      if (chatMode === 'ai' && (!agentConfig.model || !agentConfig.baseUrl || !agentRegistry.has(agentConfig.provider))) return log('WARN', 'AI chat requires a configured model and available AI provider.');
+      playerConversation.clear();
+      agentConfig.chatMode = chatMode;
+      return log('AI', 'Player chat mode set to ' + chatMode);
+    }
     if (sub === 'status' || sub === 'providers' || (sub === 'provider' && !value)) {
-      return log('AI', `provider=${agentConfig.provider}; endpointConfigured=${Boolean(agentConfig.baseUrl)}; model=${agentConfig.model || 'none'}; mode=${agent ? agent.snapshot().mode : 'none'}`);
+      return log('AI', `provider=${agentConfig.provider}; endpointConfigured=${Boolean(agentConfig.baseUrl)}; model=${agentConfig.model || 'none'}; mode=${agent ? agent.snapshot().mode : 'none'}; chatMode=${agentConfig.chatMode}`);
     }
     if (sub === 'provider' && value === 'ollama') {
       agentConfig.provider = 'ollama';
@@ -2305,7 +2317,7 @@ async function executeCommand(raw) {
         return log('AI', present ? 'Ollama is available; configured model is installed or none was selected.' : 'Ollama is available, but the configured model is missing. Install it separately with ollama pull MODEL.');
       } catch (_) { return log('WARN', 'Ollama is unavailable or returned an invalid response; the offline agent remains available.'); }
     }
-    return log('WARN', 'Usage: ai status|models|test|provider [ollama]|reload');
+    return log('WARN', 'Usage: ai status|models|test|provider [ollama]|reload|chat [status|off|canned|ai|clear]');
   }
 
   if (command === 'stop') {
@@ -2774,7 +2786,21 @@ function connect() {
   });
 
   bot.on('chat', (sender, message) => {
-    const reply = profileResponder.respond({ sender, botName: bot && bot.username, message, ready: Boolean(ready && !shuttingDown && !authSession.antibotPaused) });
+    const chatReady = Boolean(ready && !shuttingDown && !authSession.antibotPaused);
+    if (agentConfig.chatMode === 'ai') {
+      const requestBot = bot;
+      const rawMode = requestBot && requestBot.game ? requestBot.game.gameMode : null;
+      const modeNames = ['survival', 'creative', 'adventure', 'spectator'];
+      const gameMode = typeof rawMode === 'number' ? (modeNames[rawMode] || 'unknown') : (modeNames.includes(rawMode) ? rawMode : 'unknown');
+      const onlinePlayers = requestBot && requestBot.players ? Object.keys(requestBot.players).length : 0;
+      void playerConversation.respond({ sender, botName: requestBot && requestBot.username, message, ready: chatReady,
+        context: { gameMode, onlinePlayers } }).then(reply => {
+        if (reply && requestBot === bot && ready && !shuttingDown && !authSession.antibotPaused && agentConfig.chatMode === 'ai') sendChat(reply);
+      }).catch(() => log('WARN', 'AI conversation failed; no reply was sent.'));
+      return;
+    }
+    if (agentConfig.chatMode !== 'canned') return;
+    const reply = profileResponder.respond({ sender, botName: bot && bot.username, message, ready: chatReady });
     if (reply) sendChat(reply);
   });
 
@@ -2844,6 +2870,7 @@ function connect() {
   });
 
   bot.on('end', reason => {
+    playerConversation.clear();
     if (movementLogger && movementLogger.active) {
       movementLogger.record('connection_end', { reason: reason || 'connection_ended' });
     }
@@ -2891,6 +2918,15 @@ function reloadAgentProvider() {
   agentRegistry.providers = registry.providers;
 }
 reloadAgentProvider();
+const playerConversation = createPlayerConversation({
+  registry: agentRegistry,
+  getProvider: () => agentConfig.provider,
+  getModel: () => agentConfig.model,
+  getProfile: () => activeProfile,
+  cooldownMs: agentConfig.chatCooldownMs,
+  timeoutMs: agentConfig.timeoutMs,
+  onError: () => log('WARN', 'AI conversation request failed; no reply was sent.')
+});
 const lastAgentEvents = new Map();
 const agentHost = {
     observe() {
