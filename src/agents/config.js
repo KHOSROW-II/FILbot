@@ -11,6 +11,7 @@ const FIELDS = {
   '--chat-mode': ['chatMode', 'FILBOT_CHAT_MODE'],
   '--social-identity-policy': ['socialIdentityPolicy', 'FILBOT_SOCIAL_IDENTITY_POLICY'],
   '--social-mode': ['socialMode', 'FILBOT_SOCIAL_MODE'],
+  '--memory-shutdown-timeout': ['memoryShutdownTimeoutMs', 'FILBOT_MEMORY_SHUTDOWN_TIMEOUT'],
   '--social-memory-dir': ['socialMemoryDir', 'FILBOT_SOCIAL_MEMORY_DIR'],
   '--ai-provider': ['provider', 'FILBOT_AI_PROVIDER'],
   '--ai-model': ['model', 'FILBOT_AI_MODEL'],
@@ -37,7 +38,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     const allowed = new Set(Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'));
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mode: 'default', goal: '', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatMode: 'canned', socialMode: 'off', socialIdentityPolicy: 'disabled', socialMemoryDir: '', provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000 };
+  const settings = { allowWorldChanges: false, mode: 'default', goal: '', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatMode: 'canned', socialMode: 'off', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000 };
   Object.assign(settings, file);
   for (const [key, variable] of Object.values(FIELDS)) if (key !== 'configPath' && env[variable] !== undefined) settings[key] = env[variable];
   Object.assign(settings, Object.fromEntries(Object.entries(cli).filter(([key]) => key !== 'configPath')));
@@ -55,6 +56,8 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (!['off', 'canned', 'ai'].includes(settings.chatMode)) throw new Error('Chat mode must be off, canned, or ai');
   if (!['disabled', 'session'].includes(settings.socialIdentityPolicy)) throw new Error('Social identity policy must be disabled or session');
   if (!['off', 'quiet', 'balanced', 'active'].includes(settings.socialMode)) throw new Error('Social mode must be off, quiet, balanced, or active');
+  settings.memoryShutdownTimeoutMs = Number(settings.memoryShutdownTimeoutMs);
+  if (!Number.isInteger(settings.memoryShutdownTimeoutMs) || settings.memoryShutdownTimeoutMs < 1000 || settings.memoryShutdownTimeoutMs > 120000) throw new Error('Memory shutdown timeout must be 1000–120000 ms');
   if (typeof settings.socialMemoryDir !== 'string' || settings.socialMemoryDir.length > 1024 || /[\x00-\x1f\x7f]/.test(settings.socialMemoryDir)) throw new Error('Invalid social memory directory');
   settings.target = follow ? follow[1] : null;
   settings.craftGoal = craft ? { item: craft[1], count: Number(craft[2]) } : null;

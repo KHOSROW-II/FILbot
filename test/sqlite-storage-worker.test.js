@@ -98,3 +98,10 @@ sqliteTest('tampered database content and unsupported schema are rejected rather
   inspect.exec('PRAGMA user_version = 999'); inspect.close();
   db = f.client(); await assert.rejects(db.initialize({ filename: f.file, scope, create: false }), { code: 'MEMORY_DB_SCHEMA' });
 });
+sqliteTest('invalid operation metadata is rejected even when record digest matches', async t => {
+  const f = await fixture(t); await f.createFile(); let db = f.client(); await db.initialize({ filename: f.file, scope, create: true });
+  await db.commit({ expectedRevision: 0, operationId: operation(1), records: [row(1)], updatedAt: 2000 }); await db.close();
+  const { DatabaseSync } = require('node:sqlite'); const external = new DatabaseSync(f.file);
+  external.exec("UPDATE metadata SET last_operation = 'invalid'"); external.close();
+  db = f.client(); await assert.rejects(db.initialize({ filename: f.file, scope, create: false }), { code: 'MEMORY_DB_CORRUPT' });
+});

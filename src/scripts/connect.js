@@ -63,7 +63,9 @@ const { createCraftingHost } = require('../world/crafting-host');
 const { safetyReason } = require('../cognition/goal-catalog');
 const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
 const { createPlayerConversation } = require('../ai/player-conversation');
-const { createMemoryStore, scopeForServer } = require('../social/memory-store');
+const { scopeForServer } = require('../social/memory-store');
+const { createAsyncMemoryStore } = require('../social/async-memory-store');
+const { runMemoryCommand } = require('../social/memory-commands');
 const { createServerObserver } = require('../social/server-observer');
 const { createIdentityResolver } = require('../social/identity');
 const { createPrivacyGuard } = require('../social/privacy-guard');
@@ -2311,27 +2313,11 @@ async function executeCommand(raw) {
       return log('WARN', 'Usage: ai social status|mode off|quiet|balanced|active');
     }
     if (sub === 'memory') {
-      if (!socialMemory) return log('AI', 'Persistent social memory is disabled; configure --social-memory-dir to opt in.');
       const args = rest.split(/\s+/).slice(1);
-      const action = args[0] || 'status';
-      try {
-        if (action === 'status') return log('AI', JSON.stringify(socialMemory.status()));
-        if (action === 'list') return log('AI', JSON.stringify(socialMemory.list({ includeExpired: true })));
-        if (action === 'forget' && args.length === 3 && args[2] === 'CONFIRM') {
-          if (socialInitiative) socialInitiative.cancel(); socialMemory.forgetPlayer(args[1]); playerConversation.clear(); if (socialContext) socialContext.clear();
-          return log('AI', 'Player records and session conversations removed; existing exports/backups are not deleted.');
-        }
-        if (action === 'clear' && args.length === 2 && args[1] === 'CONFIRM') {
-          if (socialInitiative) socialInitiative.cancel(); socialMemory.clear(); playerConversation.clear(); if (socialContext) socialContext.clear();
-          return log('AI', 'Social memory cleared; existing exports and preserved corrupt files are not deleted.');
-        }
-        if (action === 'export' && args.length === 2 && args[1] === 'CONFIRM') {
-          const filename = socialMemory.status().filename + '.export-' + Date.now() + '.json';
-          fs.writeFileSync(filename, JSON.stringify({ version: 1, records: socialMemory.list({ includeExpired: true }) }, null, 2), { flag: 'wx', mode: 0o600 });
-          return log('AI', 'Export written to ' + filename + '; manage and delete copies separately.');
-        }
-        return log('WARN', 'Usage: ai memory status|list|forget PLAYER CONFIRM|clear CONFIRM|export CONFIRM');
-      } catch (_) { return log('WARN', 'Social memory operation failed; inspect memory status.'); }
+      return runMemoryCommand({ memory: socialMemory, args, log, clearSession: () => {
+        if (socialInitiative) socialInitiative.cancel();
+        playerConversation.clear(); if (socialContext) socialContext.clear();
+      } });
     }
     if (sub === 'chat') {
       const chatMode = value || 'status';
@@ -2441,7 +2427,7 @@ function stopGtuiBridge(reason) {
   bridge.stop(reason || 'FILbot connection ended');
 }
 
-function shutdown() {
+async function shutdown() {
   if (shuttingDown) return;
   if (agent) agent.shutdown();
   playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
@@ -2494,16 +2480,22 @@ function shutdown() {
 
   try { if (bot && bot.quit) bot.quit('Dashboard closed'); } catch (_) {}
 
-  // Restore the terminal even if Mineflayer does not emit `end` promptly.
-  const cleanup = () => {
-    try { screen.destroy(); } catch (_) {}
-    process.exitCode = 0;
-  };
-  const fallback = setTimeout(() => {
-    cleanup();
-    process.exit(0);
-  }, 700);
-  if (!bot) cleanup();
+  // The store belongs to the process, not the Minecraft connection. Stop
+  // accepting requests and keep its lock until accepted work has settled.
+  let exitCode = 0;
+  if (socialMemory) {
+    try { await socialMemory.close({ timeoutMs: agentConfig.memoryShutdownTimeoutMs }); }
+    catch (error) {
+      exitCode = 1;
+      const status = socialMemory.status();
+      try { console.error('Memory shutdown incomplete (' + (error.code || 'MEMORY_ERROR') + '): durability=' + status.durability + ', databaseRevision=' + status.databaseRevision + ', mirror=' + status.mirrorState + ', pending=' + status.pending + '. Inspect the store before restarting.'); } catch (_) {}
+    }
+  }
+  try { screen.destroy(); } catch (_) {}
+  process.exitCode = exitCode;
+  // Give terminal/log streams the same grace period as before. Never force
+  // exit before storage has closed or its deadline has reported failure.
+  setTimeout(() => process.exit(exitCode), 700);
 }
 
 input.on('submit', value => {
@@ -3007,8 +2999,10 @@ function reloadAgentProvider() {
   agentRegistry.providers = registry.providers;
 }
 reloadAgentProvider();
-const socialMemory = agentConfig.socialMemoryDir ? createMemoryStore({ directory: agentConfig.socialMemoryDir, server: scopeForServer(host, port) }) : null;
-if (socialMemory && socialMemory.status().fault) log('WARN', socialMemory.status().fault);
+const socialMemory = agentConfig.socialMemoryDir ? createAsyncMemoryStore({ directory: agentConfig.socialMemoryDir, server: scopeForServer(host, port) }) : null;
+if (socialMemory) {
+  void socialMemory.initialize().then(() => log('AI', 'Memory storage initialized.')).catch(error => log('WARN', 'Memory storage initialization failed (' + (error.code || 'MEMORY_ERROR') + '); operator inspection is required.'));
+}
 // The legacy chat event does not carry a reliably authenticated sender. Never
 // bind player memories or proactive contact to its formatted username.
 const socialContext = null;

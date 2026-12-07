@@ -1,12 +1,12 @@
 'use strict';
 
-// Low-level SQLite executor for a future central manager. All SQLite APIs in
+// Low-level SQLite executor for the application memory manager. All SQLite APIs in
 // Node 22 are synchronous, so this module runs only in a worker thread. It has
 // no independent queue, player-chat hooks, mirror writer, or lock ownership.
 const { parentPort } = require('node:worker_threads');
 const { DatabaseSync } = require('node:sqlite');
 const crypto = require('node:crypto');
-const fs = require('node:fs');
+const fs = require('node:fs/promises');
 const { validateRecord, MAX_RECORDS } = require('../memory-store');
 
 const SCOPE = /^[a-f0-9]{64}$/u;
@@ -25,24 +25,26 @@ function validateRows(rows, scope) {
 }
 function readSnapshot() {
   const meta = db.prepare('SELECT server, revision, updated_at, last_operation, last_digest FROM metadata WHERE singleton = 1').get();
-  if (!meta || meta.server !== server || !Number.isSafeInteger(meta.revision) || meta.revision < 0 || !Number.isSafeInteger(meta.updated_at)) throw error('MEMORY_DB_CORRUPT', 'Invalid database metadata.');
+  if (!meta || meta.server !== server || !Number.isSafeInteger(meta.revision) || meta.revision < 0 || !Number.isSafeInteger(meta.updated_at) || meta.updated_at < 0 ||
+      (meta.revision === 0 ? meta.last_operation !== null || meta.updated_at !== 0 : !OP_ID.test(meta.last_operation || '')) ||
+      typeof meta.last_digest !== 'string' || !/^[a-f0-9]{64}$/u.test(meta.last_digest)) throw error('MEMORY_DB_CORRUPT', 'Invalid database metadata.');
   const rows = db.prepare('SELECT id, server, category, player, content, source, confidence, explicitly_confirmed, created_at, last_confirmed_at, review_at FROM records ORDER BY position').all().map(row => ({
     id: row.id, server: row.server, category: row.category, player: row.player, content: row.content, source: row.source,
     confidence: row.confidence, explicitlyConfirmed: row.explicitly_confirmed === 1,
     createdAt: row.created_at, lastConfirmedAt: row.last_confirmed_at, reviewAt: row.review_at
   }));
-  validateRows(rows, server);
+  try { validateRows(rows, server); } catch (_) { throw error('MEMORY_DB_CORRUPT', 'Database contains invalid records.'); }
   if (meta.last_digest !== digest(rows)) throw error('MEMORY_DB_CORRUPT', 'Database snapshot digest mismatch.');
   return { revision: meta.revision, updatedAt: meta.updated_at, lastOperation: meta.last_operation, digest: meta.last_digest, records: rows };
 }
-function init({ filename, scope, create, busyTimeoutMs = 1000 }) {
+async function init({ filename, scope, create, busyTimeoutMs = 1000 }) {
   if (db || typeof filename !== 'string' || !SCOPE.test(scope || '') || typeof create !== 'boolean' || !Number.isInteger(busyTimeoutMs) || busyTimeoutMs < 0 || busyTimeoutMs > 5000) throw error('MEMORY_DB_INVALID', 'Invalid database initialization.');
-  // The future manager must create/open the file safely before starting us.
+  // The manager must create/open the file safely before starting us.
   // Refuse missing, symbolic-linked, multiply-linked or broadly readable files
   // rather than allowing SQLite to create a database at an arbitrary path.
   let stat;
-  try { stat = fs.lstatSync(filename); } catch (_) { throw error('MEMORY_DB_INIT_FAILED', 'Database file must already exist.'); }
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || (create && stat.size !== 0)) throw error('MEMORY_DB_INIT_FAILED', 'Database file has unsafe type, permissions or size.');
+  try { stat = await fs.lstat(filename); } catch (_) { throw error('MEMORY_DB_INIT_FAILED', 'Database file must already exist.'); }
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0) throw error('MEMORY_DB_INIT_FAILED', 'Database file has unsafe type, permissions or size.');
   server = scope;
   db = new DatabaseSync(filename);
   try {
@@ -65,6 +67,7 @@ function init({ filename, scope, create, busyTimeoutMs = 1000 }) {
       } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
     } else {
       if (appId !== APPLICATION_ID || version !== SCHEMA_VERSION || objects.length !== 2 || !objects.some(item => item.name === 'metadata') || !objects.some(item => item.name === 'records')) throw error('MEMORY_DB_SCHEMA', 'Unrecognized database or unsupported schema version.');
+      readSnapshot(); // Validate scope and records before changing journal mode.
       db.exec('PRAGMA journal_mode = DELETE');
     }
     return readSnapshot();
@@ -106,7 +109,7 @@ function dispatch(method, input) {
   if (method === 'close') { if (db) db.close(); db = null; return null; }
   throw error('MEMORY_DB_INVALID', 'Unsupported database operation.');
 }
-parentPort.on('message', request => {
-  try { parentPort.postMessage({ id: request.id, result: dispatch(request.method, request.input || {}) }); }
+parentPort.on('message', async request => {
+  try { parentPort.postMessage({ id: request.id, result: await dispatch(request.method, request.input || {}) }); }
   catch (e) { parentPort.postMessage({ id: request.id, error: { code: e.code && e.code.startsWith('MEMORY_') ? e.code : 'MEMORY_DB_INIT_FAILED', message: e.code && e.code.startsWith('MEMORY_') ? e.message : 'SQLite operation failed.' } }); }
 });
