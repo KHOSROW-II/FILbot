@@ -227,8 +227,9 @@ explicitly enabled; they never authorize or choose gameplay skills.
 
 `--chat-mode` selects `off`, `canned` (the compatibility default), or `ai`.
 AI mode responds only when a player explicitly mentions the bot in public chat.
-It uses the selected profile, the current game mode and bounded online-player
-count, plus a short per-player in-memory conversation. The sender username as
+It uses the selected profile, game mode, dimension, bounded online-player
+count and up to eight recent server event types (without player names), plus a
+short per-player in-memory conversation. The sender username as
 metadata, server hostname, coordinates, inventory, credentials and unrelated
 server chat are not sent to the model. The addressed message text itself is
 sent to the configured model
@@ -239,7 +240,8 @@ cooldown; set `--chat-cooldown` / `FILBOT_CHAT_COOLDOWN` to 10000–600000 ms.
 
 ```sh
 # Mention-triggered AI conversation using an installed local Ollama model.
-./start --host mc.example.net --agent default --chat-mode ai --ai-model YOUR_MODEL
+./start --host mc.example.net --agent default --chat-mode ai --ai-model YOUR_MODEL \
+  --ai-model-limits '{"YOUR_MODEL":{"context":8192,"maxInput":7000,"maxOutput":1024,"margin":128}}'
 # Dashboard runtime controls:
 # ai chat status | ai chat ai | ai chat canned | ai chat off | ai chat clear
 ```
@@ -286,10 +288,11 @@ Session history is bounded (up to 64 players and 8 messages each). A best-effort
 
 ### Experimental persistent social memory (partial Phase 7; player use paused)
 
-Persistence is **off by default**. Player-linked memory retrieval and new player memories are currently paused because public chat cannot be reliably authenticated. Existing files remain available to the local operator. To open the existing store, add `--social-memory-dir ./social-memory` (or set `FILBOT_SOCIAL_MEMORY_DIR`); AI dialogue still separately requires `--chat-mode ai` and a configured provider/model. Example, after configuring the server allowlist:
+Persistence is **off by default**. Player-linked memory retrieval and new player memories are currently paused because public chat cannot be reliably authenticated. Existing files remain available to the local operator. To open the existing store, add `--social-memory-dir ./social-memory` (or set `FILBOT_SOCIAL_MEMORY_DIR`); AI dialogue still separately requires `--chat-mode ai`, a configured provider/model, and explicit `--ai-model-limits` for that exact model. Example, after configuring the server allowlist:
 
 ```bash
-./start --host mc.example.net --username FILbot --chat-mode ai --ai-model MODEL --social-memory-dir ./social-memory
+./start --host mc.example.net --username FILbot --chat-mode ai --ai-model MODEL --social-memory-dir ./social-memory \
+  --ai-model-limits '{"MODEL":{"context":8192,"maxInput":7000,"maxOutput":1024,"margin":128}}'
 ```
 
 Only vanilla `chat.type.text` public chat is accepted for AI responses; custom/unknown formats and private messages are not handled. Previously, with memory enabled, a player could explicitly say e.g. `FILbot remember I like mining` or `FILbot remember I prefer Swedish`; only a short enumerated vocabulary is stored, not arbitrary text. That player-linked storage and clan-question follow-up are paused, and no player records are automatically associated by username. AI responses can still be wrong; neither chat nor model output grants permission or executes an action.
@@ -302,6 +305,7 @@ Returning-player greetings and player-memory retrieval are currently **paused**,
 
 ```bash
 ./start --host mc.example.net --username FILbot --chat-mode ai --ai-model MODEL \
+  --ai-model-limits '{"MODEL":{"context":8192,"maxInput":7000,"maxOutput":1024,"margin":128}}' \
   --social-memory-dir ./social-memory --social-mode balanced
 ```
 
@@ -313,6 +317,14 @@ Use `ai identity status` for assurance counts and `ai social status` or `ai soci
 
 Set `FILBOT_STRUCTURED_LOG_DIR` to opt in to the in-progress structured diagnostics, and use the local dashboard command `logging status`. This does **not** replace the older session/movement logs, nor does it yet cover every subsystem or guarantee complete retention after a crash. Treat all log directories as sensitive. See [logging diagnostics](docs/LOGGING.md) for current coverage, privacy limitations, and known gaps. Phase 8.2.3 is not complete.
 
-### AI request and token management (in progress)
+### AI request and token management (integration branch; verification pending)
 
-Phase 8.2.4 is **not integrated or complete**. The existing AI callers still use the provider registry directly; the new accounting and scheduling components are not enabled in the application. Do not rely on them for budgets, provider limits or usage persistence. See [AI request management](docs/AI-REQUEST-MANAGEMENT.md) for the dependency audit and remaining work.
+The Phase 8.2.4 follow-up branch routes all four production AI generation paths through a process-scoped request manager and a separate SQLite usage ledger. The manager applies bounded queues/concurrency, explicit model context limits, per-minute request/token limits, provider circuit breakers, bounded HTTP 429 retries with Retry-After, cancellation and shutdown accounting. Daily token budget usage is reconstructed from the persistent ledger in UTC.
+
+**Before enabling AI generation, configure an exact provider model tag and its verified context limits** (`modelLimits`) in the agent JSON file or with `--ai-model-limits`. FILbot deliberately does not guess model context sizes. Without an explicit entry, requests are rejected safely. The example values in the detailed documentation are illustrative only; confirm actual limits for the installed model.
+
+The dashboard provides `ai test` for a real, token-accounted inference check, `ai models` for Ollama model discovery, plus `ai requests`, `ai usage`, `ai history`, `ai limits`, `ai pause`, `ai resume`, and `ai cancel REQUEST_ID`. `ai pause` cancels pending public-chat replies and pauses an AI-mode agent to prevent delayed replies or silent offline fallback; `ai resume` only restarts an agent it paused itself; a later manual stop, movement, Escape, GTUI or AntiBot pause keeps the agent stopped.
+
+Limitations: rate windows and circuit-breaker state reset on restart; only per-minute request/token windows are implemented; no monetary pricing calculation exists; only 429 with Retry-After is retried; usage estimates are byte-based rather than an exact model tokenizer; strict mode caps estimated reservations, not guaranteed final provider billing; ledger history currently has no automatic retention policy. Player-linked persistent memory and proactive social features remain disabled.
+
+The follow-up branch still requires CI and local/server smoke testing. No live Minecraft or real-provider validation is claimed. See [AI request management](docs/AI-REQUEST-MANAGEMENT.md) for configuration, safety behavior and remaining limitations.

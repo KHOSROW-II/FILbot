@@ -56,6 +56,7 @@ const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnost
 const { createReconnectController } = require('../behavior/reconnect-controller');
 const { parseAgentConfig } = require('../agents/config');
 const { createFollowAgent } = require('../agents/follow-agent');
+const { createAiPauseState } = require('../agents/ai-pause-state');
 const { createCraftAgent } = require('../agents/craft-agent');
 const { createAutoAgent } = require('../agents/auto-agent');
 const { createResourceHost } = require('../world/resource-host');
@@ -72,6 +73,10 @@ const { createPrivacyGuard } = require('../social/privacy-guard');
 const { createChatIdentityBinding } = require('../social/chat-identity-binding');
 const { WOODS, WOOD_INPUTS } = require('../skills/inventory-crafting');
 const { ProviderRegistry } = require('../ai/provider-registry');
+const { createRequestManager } = require('../ai/request-manager');
+const { createTokenManager } = require('../ai/token-manager');
+const { createUsageLedger } = require('../ai/usage-ledger');
+const { runProviderSmokeTest } = require('../ai/provider-smoke-test');
 const { createStructuredLogger } = require('../diagnostics/structured-logger');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
 const { createOllamaProvider } = require('../ai/providers/ollama');
@@ -311,7 +316,7 @@ function handleAuthMessage(rawMessage) {
   authProfile.authentication.chatPrompts = 'observed';
   const result = authEngine.applyMessageEvidence(getAuthRecord(), authSession, evidence, { autoAuth: autoAuth && !forceAuthMode });
   if (result.action === 'pause') {
-    if (agent) agent.pause();
+    aiPauseState.pauseManually(agent);
     authProfile.antibot.challengeObserved = true;
     authProfile.antibot.automationPaused = true;
     log('WARN', 'AntiBot challenge detected. Authentication automation is paused; no challenge interaction will be attempted.');
@@ -2150,6 +2155,8 @@ function showHelp() {
     '  agent status|profile [list|show|set ID]|goal auto|show|follow:PLAYER|none',
     '  agent goals|plan|explain|memory [clear]|pause|resume|stop|approve|mode MODE',
     '  ai status|providers    Inspect AI provider configuration',
+    '  ai requests|usage|history|limits  Inspect request queue, token usage, and configured limits',
+    '  ai pause|resume|cancel ID  Control local AI request admission',
     '  ai chat [status|off|canned|ai|clear]  Control player conversations',
     '  ai memory status|list|forget PLAYER CONFIRM|clear CONFIRM|export CONFIRM',
     '  ai social status|mode [off|quiet|balanced|active]  Proactive social settings',
@@ -2301,10 +2308,17 @@ async function executeCommand(raw) {
         return log('AGENT', JSON.stringify(agent.memory()));
       }
       if (subcommand === 'skills') return log('AGENT', agent.listSkills ? JSON.stringify(agent.listSkills()) : 'Follow agent supports the existing follow controller.');
-      if (subcommand === 'pause' || subcommand === 'stop') { agent.pause(); return log('AGENT', 'Agent paused and its owned follow released.'); }
-      if (subcommand === 'resume') { agent.resume(); return log('AGENT', 'Agent resumed.'); }
+      if (subcommand === 'pause' || subcommand === 'stop') { aiPauseState.pauseManually(agent); return log('AGENT', 'Agent paused and its owned follow released.'); }
+      if (subcommand === 'resume') {
+        if (agent.snapshot().mode !== 'default' && !aiGenerationAvailable()) return log('WARN', 'AI is not accepting requests (paused or usage accounting unavailable); run ai resume after checking the ledger.');
+        aiPauseState.resumeManually(agent); return log('AGENT', 'Agent resumed.');
+      }
       if (subcommand === 'approve') return log('AGENT', agent.approve() ? 'Proposal approved.' : 'No executable proposal to approve.');
-      if (subcommand === 'mode' && value) { agent.setMode(value); return log('AGENT', 'Mode set to ' + value); }
+      if (subcommand === 'mode' && value) {
+        if (value !== 'default' && !aiGenerationAvailable()) return log('WARN', 'AI is not accepting requests (paused or usage accounting unavailable); run ai resume after checking the ledger.');
+        aiPauseState.clear();
+        agent.setMode(value); return log('AGENT', 'Mode set to ' + value);
+      }
       if (subcommand === 'goal' && value) {
         if (value !== 'auto' && value !== 'collect_logs' && value !== 'obtain_wooden_pickaxe' && value !== 'none' && !/^follow:[A-Za-z0-9_]{1,16}$/.test(value) && !/^craft:(stick|crafting_table):(?:[1-9]|[1-5][0-9]|6[0-4])$/.test(value)) return log('WARN', 'Usage: agent goal auto|collect_logs|obtain_wooden_pickaxe|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none');
         switchAgentGoal(value);
@@ -2343,18 +2357,47 @@ async function executeCommand(raw) {
         } catch (_) {}
       }
     }
+    if (sub === 'requests') return log('AI', JSON.stringify(aiRequestManager.status()));
+    if (sub === 'limits') return log('AI', JSON.stringify({ modelLimits: agentConfig.modelLimits, budgetMode: agentConfig.aiBudgetMode, budgets: agentConfig.aiBudgets, rateLimits: agentConfig.aiRateLimits }));
+    if (sub === 'usage') {
+      try {
+        const [accounting, recent] = await Promise.all([Promise.resolve(aiTokenManager.status()), aiUsageLedger.recent(20)]);
+        return log('AI', JSON.stringify({ accounting, ledger: aiUsageLedger.status(), recent }));
+      } catch (error) { return log('WARN', 'AI usage ledger unavailable (' + (error.code || 'AI_LEDGER_ERROR') + ').'); }
+    }
+    if (sub === 'history') {
+      try { return log('AI', JSON.stringify(await aiUsageLedger.recent(50))); }
+      catch (error) { return log('WARN', 'AI usage history unavailable (' + (error.code || 'AI_LEDGER_ERROR') + ').'); }
+    }
+    if (sub === 'pause') {
+      aiRequestManager.pause();
+      playerConversation.cancelPending();
+      const pausedAgent = aiPauseState.pauseForAi(agent);
+      return log('AI', pausedAgent
+        ? 'AI requests and the AI-mode agent are paused; active provider work may still settle.'
+        : 'New AI requests paused; active provider work may still settle.');
+    }
+    if (sub === 'resume') {
+      if (!aiManagementAvailable()) return log('WARN', 'AI management is not ready; requests remain paused.');
+      aiRequestManager.resume();
+      const resumeAgent = aiPauseState.resumeFromAi(agent);
+      return log('AI', resumeAgent ? 'AI request admission resumed and the AI-mode agent restarted.' : 'AI request admission resumed.');
+    }
+    if (sub === 'cancel' && value) return log('AI', aiRequestManager.cancel(value) ? 'Cancellation requested for ' + value : 'No cancellable request found.');
     if (sub === 'chat') {
       const chatMode = value || 'status';
       if (chatMode === 'status') return log('AI', `chatMode=${agentConfig.chatMode}; rememberedPlayers=${playerConversation.snapshot().rememberedPlayers}`);
       if (chatMode === 'clear') { playerConversation.clear(); if (socialContext) socialContext.clear(); return log('AI', 'Local player conversation memory cleared.'); }
       if (!['off', 'canned', 'ai'].includes(chatMode)) return log('WARN', 'Usage: ai chat [status|off|canned|ai|clear]');
       if (chatMode === 'ai' && (!agentConfig.model || !agentConfig.baseUrl || !agentRegistry.has(agentConfig.provider))) return log('WARN', 'AI chat requires a configured model and available AI provider.');
+      if (chatMode === 'ai' && !aiRequestManager.hasModel(agentConfig.model)) return log('WARN', 'Configure an explicit context/maxInput/maxOutput entry for this model in modelLimits before enabling AI chat.');
+      if (chatMode === 'ai' && !aiGenerationAvailable()) return log('WARN', 'AI is not accepting requests (paused or usage accounting unavailable); run ai resume after checking the ledger.');
       playerConversation.clear(); if (socialContext) socialContext.clear();
       agentConfig.chatMode = chatMode;
       return log('AI', 'Player chat mode set to ' + chatMode);
     }
     if (sub === 'status' || sub === 'providers' || (sub === 'provider' && !value)) {
-      return log('AI', `provider=${agentConfig.provider}; endpointConfigured=${Boolean(agentConfig.baseUrl)}; model=${agentConfig.model || 'none'}; mode=${agent ? agent.snapshot().mode : 'none'}; chatMode=${agentConfig.chatMode}`);
+      return log('AI', `provider=${agentConfig.provider}; endpointConfigured=${Boolean(agentConfig.baseUrl)}; model=${agentConfig.model || 'none'}; mode=${agent ? agent.snapshot().mode : 'none'}; chatMode=${agentConfig.chatMode}; managerReady=${aiManagementAvailable()}; requestsPaused=${aiRequestManager.status().paused}`);
     }
     if (sub === 'provider' && value === 'ollama') {
       agentConfig.provider = 'ollama';
@@ -2364,20 +2407,32 @@ async function executeCommand(raw) {
       return log('AI', 'Provider set to local Ollama; no model is downloaded automatically.');
     }
     if (sub === 'reload') { reloadAgentProvider(); return log('AI', 'Provider settings reloaded; in-flight advice cancelled.'); }
-    if (sub === 'models' || sub === 'test') {
-      if (agentConfig.provider !== 'ollama' || !agentRegistry.has('ollama')) return log('WARN', 'Model discovery and health checks are available for Ollama only.');
+    if (sub === 'models') {
+      if (agentConfig.provider !== 'ollama' || !agentRegistry.has('ollama')) return log('WARN', 'Installed-model discovery is available for Ollama only.');
       try {
         const models = await agentRegistry.get('ollama').listModels();
-        if (sub === 'models') return log('AI', models.length ? `Installed models: ${models.slice(0, 30).join(', ')}` : 'Ollama is available, but no models are installed.');
-        const present = !agentConfig.model || models.includes(agentConfig.model) || models.includes(agentConfig.model + ':latest');
-        return log('AI', present ? 'Ollama is available; configured model is installed or none was selected.' : 'Ollama is available, but the configured model is missing. Install it separately with ollama pull MODEL.');
-      } catch (_) { return log('WARN', 'Ollama is unavailable or returned an invalid response; the offline agent remains available.'); }
+        return log('AI', models.length ? `Installed models: ${models.slice(0, 30).join(', ')}` : 'Ollama is available, but no models are installed.');
+      } catch (_) { return log('WARN', 'Ollama model discovery failed. Check the local endpoint with ai status.'); }
     }
-    return log('WARN', 'Usage: ai status|models|test|provider [ollama]|reload|chat [status|off|canned|ai|clear]');
+    if (sub === 'test') {
+      if (!aiManagementAvailable()) return log('WARN', 'Durable AI usage accounting is unavailable; inference test is disabled.');
+      if (aiRequestManager.status().paused) return log('WARN', 'AI requests are paused; run ai resume before the inference test.');
+      if (!agentRegistry.has(agentConfig.provider) || !agentConfig.model) return log('WARN', 'Configure an available provider and exact model before running ai test.');
+      const modelLimit = agentConfig.modelLimits[agentConfig.model];
+      if (!modelLimit || !aiRequestManager.hasModel(agentConfig.model)) return log('WARN', 'Configure explicit context/maxInput/maxOutput limits for the exact model before running ai test.');
+      try {
+        const result = await runProviderSmokeTest({ requestManager: aiRequestManager, provider: agentConfig.provider,
+          model: agentConfig.model, maxOutputTokens: Math.min(8, modelLimit.maxOutput) });
+        return log('AI', `Inference succeeded via ${result.provider}/${result.model}; usage input=${result.inputTokens ?? 'unknown'}, output=${result.outputTokens ?? 'unknown'} tokens.`);
+      } catch (error) {
+        return log('WARN', 'AI inference test failed (' + (error.code || 'AI_ERROR') + '). Check provider availability, model context limits and usage ledger status.');
+      }
+    }
+    return log('WARN', 'Usage: ai status|models|test|provider [ollama]|reload|requests|usage|history|limits|pause|resume|cancel ID|chat [status|off|canned|ai|clear]');
   }
 
   if (command === 'stop') {
-    if (agent) agent.pause();
+    aiPauseState.pauseManually(agent);
     stopMovement();
     log('INFO', 'All movement controls released.');
     return;
@@ -2385,14 +2440,14 @@ async function executeCommand(raw) {
 
   if (command === '.move') {
     if (!rest) return log('WARN', 'Usage: .move <forward|back|left|right|jump|sprint|sneak>');
-    if (agent) agent.pause();
+    aiPauseState.pauseManually(agent);
     return setMovement(rest.split(/\s+/)[0]);
   }
 
   if (command === '.players') return showPlayers();
   if (command === '.entities') return showEntities();
-  if (command === '.follow') { if (agent) agent.pause(); return followPlayer(rest.split(/\s+/)[0]); }
-  if (command === '.unfollow') { if (agent) agent.pause(); stopMovement(); log('INFO', 'Follow stopped.'); return; }
+  if (command === '.follow') { aiPauseState.pauseManually(agent); return followPlayer(rest.split(/\s+/)[0]); }
+  if (command === '.unfollow') { aiPauseState.pauseManually(agent); stopMovement(); log('INFO', 'Follow stopped.'); return; }
   if (command === '.item') {
     if (agent && agent.inventoryBusy && agent.inventoryBusy()) return log('WARN', 'Inventory is busy with a crafting operation.');
     const parts = rest.split(/\s+/).filter(Boolean);
@@ -2426,7 +2481,7 @@ function startGtuiBridge() {
     canMove: isMovementReady,
     onLog: message => log('GTUI', message),
     onViewerConnected: () => {
-      if (agent) agent.pause();
+      aiPauseState.pauseManually(agent);
       stopMovement();
       log('INFO', 'GTUI attached. WASD controls the live bot; X/Esc releases movement.');
     },
@@ -2507,6 +2562,47 @@ async function shutdown() {
   // The store belongs to the process, not the Minecraft connection. Stop
   // accepting requests and keep its lock until accepted work has settled.
   let exitCode = 0;
+  let aiRequestsDrained = false;
+  // Startup may still be acquiring/initializing the ledger lock. Wait only
+  // for the configured shutdown deadline; never race close() against init.
+  let aiInitializationSettled = false;
+  let aiInitializationTimer;
+  try {
+    await Promise.race([
+      aiManagementInitialization.then(() => { aiInitializationSettled = true; }),
+      new Promise((_, reject) => {
+        aiInitializationTimer = setTimeout(() => {
+          const error = new Error('AI accounting initialization did not settle before shutdown deadline');
+          error.code = 'AI_SHUTDOWN_TIMEOUT';
+          reject(error);
+        }, agentConfig.memoryShutdownTimeoutMs);
+      })
+    ]);
+  } catch (error) {
+    exitCode = 1;
+    try { process.stderr.write('AI accounting initialization did not settle during shutdown (' + (error.code || 'AI_ERROR') + '); usage-ledger lock will be left for manual inspection.\\n'); } catch (_) {}
+  } finally { clearTimeout(aiInitializationTimer); }
+  try {
+    if (!aiInitializationSettled) throw Object.assign(new Error('AI accounting initialization is indeterminate'), { code: 'AI_SHUTDOWN_TIMEOUT' });
+    await aiRequestManager.close({ timeoutMs: agentConfig.memoryShutdownTimeoutMs });
+    const accountingStatus = aiTokenManager.status();
+    if (accountingStatus.state !== 'ready' || accountingStatus.pendingReservations !== 0) {
+      const error = new Error('AI usage settlements remain pending or accounting is degraded');
+      error.code = 'AI_USAGE_UNSETTLED';
+      throw error;
+    }
+    aiRequestsDrained = true;
+  } catch (error) {
+    exitCode = 1;
+    try { process.stderr.write('AI request shutdown incomplete (' + (error.code || 'AI_ERROR') + '); usage reservations may remain pending. The usage-ledger lock will be left for manual inspection.\n'); } catch (_) {}
+  }
+  if (aiRequestsDrained) {
+    try { await aiUsageLedger.close({ timeoutMs: agentConfig.memoryShutdownTimeoutMs }); }
+    catch (error) {
+      exitCode = 1;
+      try { process.stderr.write('AI usage-ledger shutdown incomplete (' + (error.code || 'AI_LEDGER_ERROR') + '); inspect its database and lock before restart.\n'); } catch (_) {}
+    }
+  }
   if (socialMemory) {
     try { await socialMemory.close({ timeoutMs: agentConfig.memoryShutdownTimeoutMs }); }
     catch (error) {
@@ -2557,7 +2653,7 @@ process.on('SIGTERM', shutdown);
 // Tab is intercepted by the textbox listener below; a screen-level binding
 // allows the focused textbox to process the same key as text on some terminals.
 screen.key(['escape'], () => {
-  if (agent) agent.pause();
+  aiPauseState.pauseManually(agent);
   stopMovement();
   log('INFO', 'Escape: movement stopped.');
 });
@@ -2608,6 +2704,7 @@ function networkTimeoutDiagnostics() {
 
 function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
+  if (serverObserver) serverObserver.clear();
   if (agent) agent.suspend();
   ready = false;
   if (followUsername) followIntent.remember(followUsername);
@@ -2856,6 +2953,7 @@ function connect() {
   });
 
   bot.on('respawn', () => {
+    if (connectionBot === bot && bot.game) serverObserver.world(bot.game);
     observeAuthLifecycle('respawn');
     log('INFO', 'Respawn observed; treated as weak world-context evidence only.');
     renderStatus();
@@ -2876,8 +2974,10 @@ function connect() {
       const modeNames = ['survival', 'creative', 'adventure', 'spectator'];
       const gameMode = typeof rawMode === 'number' ? (modeNames[rawMode] || 'unknown') : (modeNames.includes(rawMode) ? rawMode : 'unknown');
       const onlinePlayers = connectionBot.players ? Object.keys(connectionBot.players).length : 0;
+      const serverContext = serverObserver.snapshot();
       void playerConversation.respond({ sender: event.sender, botName: connectionBot.username, message: event.message,
-        ready: chatReady, identityContext, context: { gameMode, onlinePlayers } }).then(reply => {
+        ready: chatReady, identityContext, context: { gameMode, onlinePlayers,
+          dimension: serverContext.dimension, recentServerEvents: serverContext.recentEvents } }).then(reply => {
         if (reply && connectionBot === bot && ready && !shuttingDown && !authSession.antibotPaused &&
             agentConfig.chatMode === 'ai' && (!identityContext || identityResolver.isCurrent(identityContext)) && sendChat(reply)) {
           diagnostic('chat', 'info', 'REPLY_SENT', { sent: true });
@@ -2936,6 +3036,7 @@ function connect() {
     if (connectionBot !== bot) return;
     diagnostic('connection', 'warn', 'CONNECTION_KICKED', {}, { sessionId: connectionSessionId });
     playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
+    if (serverObserver) serverObserver.clear();
     ready = false;
     stopGtuiBridge('Bot was kicked from the server');
     let rawDetail;
@@ -2993,6 +3094,7 @@ function connect() {
     if (connectionBot !== bot) return;
     diagnostic('connection', 'warn', 'CONNECTION_ENDED', {}, { sessionId: connectionSessionId });
     playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
+    if (serverObserver) serverObserver.clear();
     if (movementLogger && movementLogger.active) {
       movementLogger.record('connection_end', { reason: reason || 'connection_ended' });
     }
@@ -3027,8 +3129,10 @@ reconnectController = createReconnectController({
 });
 
 let agentRegistry = new ProviderRegistry({ diagnostics: structuredLog && structuredLog.ai });
+let aiRequestManager = null;
 function reloadAgentProvider() {
   if (agent) agent.suspend();
+  if (aiRequestManager) aiRequestManager.cancelAll();
   const registry = new ProviderRegistry();
   if (agentConfig.baseUrl && (!agentConfig.apiKeyEnv || process.env[agentConfig.apiKeyEnv])) {
     const options = { baseUrl: agentConfig.baseUrl, timeoutMs: agentConfig.timeoutMs,
@@ -3040,6 +3144,51 @@ function reloadAgentProvider() {
   agentRegistry.providers = registry.providers;
 }
 reloadAgentProvider();
+const aiUsageDirectory = agentConfig.aiUsageDir || path.resolve(process.cwd(), 'data', 'ai-usage');
+const aiUsageLedger = createUsageLedger({ directory: aiUsageDirectory });
+const aiTokenManager = createTokenManager({ budgetMode: agentConfig.aiBudgetMode, budgets: agentConfig.aiBudgets, ledger: aiUsageLedger });
+aiRequestManager = createRequestManager({
+  invoke: (provider, request) => agentRegistry.generate(provider, request),
+  tokenManager: aiTokenManager,
+  diagnostics: structuredLog && structuredLog.ai,
+  modelLimits: agentConfig.modelLimits,
+  rateLimits: agentConfig.aiRateLimits,
+  queueTimeoutMs: agentConfig.timeoutMs,
+  executionTimeoutMs: agentConfig.timeoutMs,
+  overallTimeoutMs: agentConfig.timeoutMs,
+  maxQueued: 32,
+  maxActive: 4,
+  maxPerModel: 2,
+  maxAttempts: 2,
+  circuitBreakerThreshold: 3,
+  circuitBreakerCooldownMs: 30000
+});
+aiRequestManager.pause();
+let aiManagementReady = false;
+const aiPauseState = createAiPauseState();
+const aiManagementInitialization = (async () => {
+  try {
+    const status = await aiTokenManager.initialize();
+    if (shuttingDown) return status;
+    aiManagementReady = true;
+    aiRequestManager.resume();
+    diagnostic('ai', 'info', 'AI_MANAGEMENT_READY', { ledger: status.ledger, day: status.day });
+    log('AI', 'AI request manager and durable token accounting initialized.');
+  } catch (error) {
+    aiRequestManager.pause();
+    diagnostic('ai', 'error', 'AI_MANAGEMENT_INITIALIZATION_FAILED', { error });
+    if (agent && agent.snapshot().mode !== 'default') { agent.pause(); log('WARN', 'Configured AI gameplay mode was paused because durable usage accounting did not initialize.'); }
+    log('WARN', 'AI request management unavailable (' + (error.code || 'AI_ERROR') + '); AI generation remains paused.');
+  }
+})();
+function aiManagementAvailable() {
+  if (!aiManagementReady || shuttingDown) return false;
+  try { return aiTokenManager.status().state === 'ready' && aiUsageLedger.status().state === 'ready' && aiTokenManager.status().persistent === true; }
+  catch (_) { return false; }
+}
+function aiGenerationAvailable() {
+  try { return aiManagementAvailable() && !aiRequestManager.status().paused; } catch (_) { return false; }
+}
 const socialMemory = agentConfig.socialMemoryDir ? createAsyncMemoryStore({ directory: agentConfig.socialMemoryDir, server: scopeForServer(host, port) }) : null;
 if (socialMemory) {
   diagnostic('database', 'info', 'INITIALIZATION_STARTED');
@@ -3057,6 +3206,7 @@ const privacyGuard = createPrivacyGuard();
 const serverObserver = createServerObserver();
 const playerConversation = createPlayerConversation({
   registry: agentRegistry,
+  requestManager: aiRequestManager,
   getProvider: () => agentConfig.provider,
   getModel: () => agentConfig.model,
   getProfile: () => activeProfile,
@@ -3152,11 +3302,12 @@ function onAgentEvent(event) {
   }
 function makeAgent(config) {
   const factory = ['auto', 'collect_logs', 'obtain_wooden_pickaxe'].includes(config.goal) ? createAutoAgent : config.craftGoal ? createCraftAgent : createFollowAgent;
-  return factory({ config, registry: agentRegistry, host: agentHost, onEvent: onAgentEvent });
+  return factory({ config, registry: agentRegistry, requestManager: aiRequestManager, host: agentHost, onEvent: onAgentEvent });
 }
 function switchAgentGoal(value) {
   if (agent.inventoryBusy && agent.inventoryBusy()) throw new Error('Inventory is busy; wait for the crafting operation to settle.');
   const current = agent.snapshot();
+  if (current.mode !== 'default' && !aiGenerationAvailable()) throw new Error('AI is not accepting requests (paused or usage accounting unavailable); run ai resume after checking the ledger.');
   const match = /^craft:(stick|crafting_table):([0-9]+)$/.exec(value);
   const config = { ...agentConfig, mode: current.mode, goal: value === 'none' ? '' : value, target: value.startsWith('follow:') ? value.slice(7) : null, craftGoal: match ? { item: match[1], count: Number(match[2]) } : null };
   agent.shutdown();
@@ -3169,5 +3320,8 @@ screen.on('resize', layoutPanels);
 layoutPanels();
 input.focus();
 showHelp();
-connect();
-agent.start();
+void aiManagementInitialization.finally(() => {
+  if (shuttingDown) return;
+  connect();
+  agent.start();
+});

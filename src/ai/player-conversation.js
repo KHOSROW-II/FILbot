@@ -4,6 +4,8 @@ const { compileCommunicationPrompt } = require('./profile-registry');
 
 const PLAYER_NAME = /^[A-Za-z0-9_]{1,16}$/u;
 const MODES = new Set(['survival', 'creative', 'adventure', 'spectator', 'unknown']);
+const DIMENSIONS = new Set(['overworld', 'the_nether', 'the_end']);
+const SERVER_EVENTS = new Set(['join', 'leave', 'game_mode_changed', 'dimension_changed']);
 const MAX_INPUT_CHARS = 256;
 const MAX_REPLY_BYTES = 240;
 const MAX_PLAYERS_WITH_MEMORY = 64;
@@ -39,13 +41,17 @@ function parsePlayerConversationReply(content) {
 function normalizeContext(context = {}) {
   if (!context || typeof context !== 'object' || Array.isArray(context)) context = {};
   const gameMode = MODES.has(context.gameMode) ? context.gameMode : 'unknown';
+  const dimension = DIMENSIONS.has(context.dimension) ? context.dimension : 'unknown';
   const onlinePlayers = Number.isSafeInteger(context.onlinePlayers)
     ? Math.max(0, Math.min(MAX_ONLINE_PLAYERS, context.onlinePlayers)) : null;
-  return { gameMode, onlinePlayers };
+  const recentServerEvents = Array.isArray(context.recentServerEvents)
+    ? context.recentServerEvents.slice(-8).filter(event => SERVER_EVENTS.has(event)) : [];
+  return { gameMode, dimension, onlinePlayers, recentServerEvents };
 }
 
 function createPlayerConversation({
   registry,
+  requestManager = null,
   getProvider,
   getModel,
   getProfile,
@@ -175,14 +181,9 @@ function createPlayerConversation({
     controller.signal.addEventListener('abort', handleAbort, { once: true });
     if (controller.signal.aborted) handleAbort();
     try {
-      const request = registry.generate(provider, {
-        model,
-        messages,
-        structured: true,
-        temperature: 0.65,
-        maxOutputTokens: 80,
-        signal: controller.signal
-      });
+      const request = requestManager
+        ? requestManager.generate(provider, { model, messages, structured: true, temperature: 0.65, maxOutputTokens: 80 }, { category: 'interactive_chat', signal: controller.signal })
+        : registry.generate(provider, { model, messages, structured: true, temperature: 0.65, maxOutputTokens: 80, signal: controller.signal });
       const result = await Promise.race([request, aborted]);
       if (controller.signal.aborted || (signal && signal.aborted) || (bound && !validateIdentity(identityContext))) return null;
       const parsed = parsePlayerConversationReply(result && result.text);
@@ -200,7 +201,9 @@ function createPlayerConversation({
       }
       return parsed.reply;
     } catch (error) {
-      try { onError(error); } catch (_) {}
+      if (!controller.signal.aborted && !(signal && signal.aborted)) {
+        try { onError(error); } catch (_) {}
+      }
       return null;
     } finally {
       clearTimeout(timer);
@@ -218,6 +221,17 @@ function createPlayerConversation({
     conversations.delete(key);
     lastReplyByPlayer.delete(key);
   }
+  function cancelPending() {
+    const entries = [...pendingPlayers.entries()];
+    for (const [key, pending] of entries) {
+      pendingPlayers.delete(key);
+      pending.controller.abort();
+      lastReplyByPlayer.delete(key);
+    }
+    if (entries.length) lastGlobalReplyAt = null;
+    return entries.length;
+  }
+
   function clear() {
     for (const pending of pendingPlayers.values()) pending.controller.abort();
     pendingPlayers.clear();
@@ -230,6 +244,7 @@ function createPlayerConversation({
     respond: input => run(input, false),
     initiate: input => run({ ...input, message: '' }, true),
     clearPlayer,
+    cancelPending,
     clear,
     delivered({ sender, botName, message, reply }) {
       if (!socialContext || typeof botName !== 'string' || !PLAYER_NAME.test(botName) || typeof message !== 'string') return;

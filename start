@@ -42,6 +42,9 @@ Options:
   --ai-base-url URL Provider base (Ollama default: http://127.0.0.1:11434)
   --ai-api-key-env NAME  Environment variable holding the key; never pass the key itself
   --ai-timeout MS   Model request timeout (100–60000; default 10000)
+  --ai-model-limits JSON  Explicit model context/maxInput/maxOutput limits (required for AI requests)
+  --ai-budget-mode MODE  off, warn (default), or strict
+  --ai-usage-dir DIR  Persistent AI usage-ledger directory (default: ./data/ai-usage)
   --decision-interval MS  Decision interval (1000–300000; default 10000)
   -h, --help        Show this help
 
@@ -84,7 +87,7 @@ else
       --force-auth)
         (($# >= 2)) || { echo "Missing value for --force-auth (login|register)" >&2; exit 2; }
         FORCE_AUTH="$2"; shift 2 ;;
-      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-mode|--social-identity-policy|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--decision-interval)
+      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-mode|--social-identity-policy|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--ai-model-limits|--ai-budget-mode|--ai-usage-dir|--decision-interval)
         (($# >= 2)) && [[ "$2" != --* ]] || { echo "Missing value for $1" >&2; exit 2; }
         AGENT_ARGS+=("$1" "$2"); shift 2 ;;
       --allow-world-changes) AGENT_ARGS+=("$1"); shift ;;

@@ -20,7 +20,7 @@ const profile = {
   messages: { greeting: 'Hi, I am FILbot, a bot.', response: 'I am FILbot, a bot.' }
 };
 
-function makeConversation({ generate, now = () => 100000, cooldownMs = 10000, timeoutMs = 1000, validateIdentity = () => false } = {}) {
+function makeConversation({ generate, now = () => 100000, cooldownMs = 10000, timeoutMs = 1000, validateIdentity = () => false, onError = () => {} } = {}) {
   const requests = [];
   const registry = {
     has: () => true,
@@ -36,7 +36,7 @@ function makeConversation({ generate, now = () => 100000, cooldownMs = 10000, ti
     getProfile: () => profile,
     cooldownMs,
     timeoutMs,
-    now, validateIdentity
+    now, validateIdentity, onError
   });
   return { instance, requests };
 }
@@ -73,7 +73,9 @@ test('provider receives only the addressed player message and bounded public con
     ready: true,
     context: {
       gameMode: 'creative',
+      dimension: 'the_nether',
       onlinePlayers: 12,
+      recentServerEvents: ['join', 'leave', 'game_mode_changed', 'secret-event'],
       server: 'private.example',
       coordinates: { x: 1, y: 2, z: 3 },
       password: 'secret'
@@ -82,9 +84,14 @@ test('provider receives only the addressed player message and bounded public con
   const request = requests[0].request;
   const serialized = JSON.stringify(request.messages);
   assert.match(serialized, /creative/);
+  assert.match(serialized, /the_nether/);
+  assert.match(serialized, /game_mode_changed/);
+  assert.doesNotMatch(serialized, /secret-event/);
   assert.match(serialized, /what can you do/);
   assert.doesNotMatch(serialized, /SecretPlayerName|private\.example|password|secret|coordinates/);
   assert.match(request.messages[0].content, /Persona settings/);
+  assert.match(request.messages[0].content, /Never do:/);
+  assert.match(request.messages[0].content, /Requires approval:/);
   assert.equal(request.maxOutputTokens, 80);
 });
 
@@ -141,4 +148,42 @@ test('clear cancels an in-flight response', async () => {
   assert.equal(observedSignal.aborted, true);
   resolveResponse({ text: '{"version":1,"reply":"too late"}' });
   assert.equal(await pending, null);
+});
+
+
+test('player conversations use the injected central request manager', async () => {
+  let invoked = 0, captured = null;
+  const registry = { has: () => true, generate: async () => { throw new Error('direct registry must not be used'); } };
+  const requestManager = { generate: async (provider, request, options) => {
+    invoked++; captured = { provider, request, options };
+    return { text: JSON.stringify({ version: 1, reply: 'Hello! I am FILbot.' }), usage: { promptTokens: 10, completionTokens: 5 } };
+  } };
+  const instance = createPlayerConversation({ registry, requestManager, getProvider: () => 'ollama', getModel: () => 'test-model',
+    getProfile: () => profile, cooldownMs: 10000, timeoutMs: 1000 });
+  assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot hello', ready: true }), 'Hello! I am FILbot.');
+  assert.equal(invoked, 1);
+  assert.equal(captured.provider, 'ollama');
+  assert.equal(captured.options.category, 'interactive_chat');
+  assert.equal(captured.request.maxOutputTokens, 80);
+});
+
+
+test('cancelPending aborts in-flight chat without erasing unrelated conversation state', async () => {
+  let observedSignal, resolveResponse, errors = 0;
+  const { instance } = makeConversation({
+    onError: () => { errors++; },
+    generate: (provider, request) => new Promise(resolve => {
+      observedSignal = request.signal;
+      resolveResponse = resolve;
+    })
+  });
+  const pending = instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot hi', ready: true });
+  assert.equal(instance.snapshot().pendingPlayers, 1);
+  assert.equal(instance.cancelPending(), 1);
+  assert.equal(observedSignal.aborted, true);
+  resolveResponse({ text: '{"version":1,"reply":"too late"}' });
+  assert.equal(await pending, null);
+  assert.equal(errors, 0);
+  assert.equal(instance.snapshot().pendingPlayers, 0);
+  assert.equal(instance.cancelPending(), 0);
 });

@@ -80,3 +80,20 @@ test('advisor fails closed for bad output, errors, timeout and cancellation even
   assert.equal((await requestFollowProposal({ registry, provider: 'slow', signal: controller.signal })).status, 'cancelled');
   await assert.rejects(requestFollowProposal({ registry, provider: 'slow', timeoutMs: 0 }), /timeoutMs/);
 });
+
+
+test('follow advisor uses the injected central request manager', async () => {
+  let calls = 0, captured;
+  const registry = { generate: async () => { throw new Error('direct registry must not be used'); } };
+  const requestManager = { generate: async (provider, request, options) => {
+    calls++; captured = { provider, request, options };
+    return { text: '{"version":1,"action":"continue"}' };
+  } };
+  const result = await requestFollowProposal({ registry, requestManager, provider: 'ollama', model: 'follow-model',
+    observation: { followActive: true, targetVisible: true } });
+  assert.equal(result.status, 'ok');
+  assert.equal(calls, 1);
+  assert.equal(captured.provider, 'ollama');
+  assert.equal(captured.options.category, 'agent_decision');
+  assert.equal(captured.request.maxOutputTokens, 64);
+});

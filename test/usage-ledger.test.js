@@ -19,6 +19,9 @@ test('real SQLite reservation and usage survive restart without prompt content',
   assert.deepEqual(await ledger.settle(settled(1)), { replayed: false }); assert.deepEqual(await ledger.settle(settled(1)), { replayed: true });
   await ledger.reserve(reservation(2)); await ledger.close(); ledger = f.make(); await ledger.initialize();
   const entries = await ledger.recent(); assert.equal(entries.length, 2); assert.equal(entries.find(row => row.requestId === reservation(1).requestId).inputTokens, 80);
+  const summary = await ledger.summary(Date.UTC(2026, 11, 6));
+  assert.equal(summary.length, 1); assert.equal(summary[0].inputTokens, 180); assert.equal(summary[0].outputTokens, 62);
+  assert.equal(summary[0].actualInput, 80); assert.equal(summary[0].actualOutput, 12); assert.equal(summary[0].pendingRequests, 1);
   assert.equal(entries.find(row => row.requestId === reservation(2).requestId).state, 'reserved');
   assert.doesNotMatch(JSON.stringify(entries), /prompt|chat message|api.key/iu);
   assert.equal((await fs.stat(path.join(f.directory, 'ai-usage.sqlite'))).mode & 0o077, 0);
@@ -54,4 +57,30 @@ test('semantically invalid ledger rows fail closed on reopen', async t => {
   const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(path.join(f.directory, 'ai-usage.sqlite'));
   db.exec("UPDATE requests SET reserved_input = -3"); db.close();
   ledger = f.make(); await assert.rejects(ledger.initialize(), { code: 'AI_LEDGER_CORRUPT' });
+});
+
+
+test('ledger initialization deadline terminates a stuck worker and releases only after exit', async t => {
+  const f = await fixture(t);
+  const { EventEmitter } = require('node:events');
+  let terminated = false;
+  const ledger = createUsageLedger({
+    directory: f.directory,
+    initializationTimeoutMs: 100,
+    workerFactory: () => {
+      const worker = new EventEmitter();
+      worker.postMessage = () => {}; // Simulate a worker stuck during synchronous DB initialization.
+      worker.terminate = async () => {
+        terminated = true;
+        worker.emit('exit', 1);
+        return 1;
+      };
+      return worker;
+    }
+  });
+  await assert.rejects(ledger.initialize(), { code: 'AI_LEDGER_TIMEOUT' });
+  assert.equal(terminated, true);
+  assert.equal(ledger.status().state, 'failed');
+  assert.equal(ledger.status().lock, 'not_owned');
+  await assert.rejects(fs.stat(path.join(f.directory, '.ai-usage.lock')), { code: 'ENOENT' });
 });

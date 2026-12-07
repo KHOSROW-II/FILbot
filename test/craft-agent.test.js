@@ -174,3 +174,38 @@ test('connect.js craft host invokes Mineflayer recipe and craft APIs for the pla
   assert.equal(world.inventory.stick, 8);
   assert.deepEqual(world.calls, ['oak_planks', 'stick', 'stick']);
 });
+
+
+test('craft-agent model advice uses the central request manager', async () => {
+  const world = harness({ oak_log: 1 });
+  let captured;
+  const registry = { generate: async () => { throw new Error('direct registry must not be used'); } };
+  const requestManager = { generate: async (provider, request, options) => {
+    captured = { provider, request, options };
+    return { text: '{"skill":"craft_item","item":"oak_planks"}' };
+  } };
+  const agent = createCraftAgent({ host: world.host, config: config('hybrid'), registry, requestManager });
+  await agent.tick();
+  assert.equal(captured.provider, 'mock-provider');
+  assert.equal(captured.options.category, 'agent_decision');
+  assert.equal(captured.request.maxOutputTokens, 96);
+  assert.deepEqual(world.calls, ['oak_planks']);
+  agent.shutdown();
+});
+
+
+test('craft agent does not execute offline fallback when request manager becomes paused', async () => {
+  const world = harness({ oak_log: 1 });
+  let paused = false;
+  const requestManager = {
+    hasModel: () => true,
+    status: () => ({ paused }),
+    async generate() { paused = true; throw Object.assign(new Error('ledger degraded'), { code: 'AI_LEDGER_UNAVAILABLE' }); }
+  };
+  const registry = { generate: async () => { throw new Error('direct provider path must not run'); } };
+  const agent = createCraftAgent({ host: world.host, config: config('hybrid'), registry, requestManager });
+  await agent.tick();
+  assert.equal(agent.snapshot().paused, true);
+  assert.deepEqual(world.calls, []);
+  agent.shutdown();
+});

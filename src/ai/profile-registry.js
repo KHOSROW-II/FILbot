@@ -2,9 +2,14 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { validatePersonaProfile } = require('./persona-profile');
+const { validatePersonaProfile, compilePersonaPrompt } = require('./persona-profile');
 const ID = /^[a-z0-9][a-z0-9_-]{1,47}$/u;
 const BOUNDED = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 240 && !/[\x00-\x1f\x7f]/.test(value);
+const DEFAULT_PROMPT_PATH = path.join(__dirname, '../../ai/prompts/default-system.md');
+const DEFAULT_PROMPT_STAT = fs.lstatSync(DEFAULT_PROMPT_PATH);
+if (!DEFAULT_PROMPT_STAT.isFile() || DEFAULT_PROMPT_STAT.isSymbolicLink() || DEFAULT_PROMPT_STAT.size < 1 || DEFAULT_PROMPT_STAT.size > 8192) throw new Error('Invalid shared AI system prompt file');
+const DEFAULT_SYSTEM_PROMPT = fs.readFileSync(DEFAULT_PROMPT_PATH, 'utf8').trim();
+if (!DEFAULT_SYSTEM_PROMPT || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(DEFAULT_SYSTEM_PROMPT)) throw new Error('Invalid shared AI system prompt content');
 
 function validateProfile(profile) {
   const base = validatePersonaProfile(profile);
@@ -49,17 +54,17 @@ function createProfileRegistry({ builtinDir = path.join(__dirname, '../../ai/pro
   };
 }
 
-// Only for future conversation, never for goal/skill authorization. The
-// application and schema validation remain authoritative over this data.
+// Compile every validated persona field into the live chat prompt. Persona
+// settings shape public text only; they never grant tools, permissions,
+// proactive-send authority or gameplay action capability.
 function compileCommunicationPrompt(profile) {
   const result = validateProfile(profile);
   if (!result.valid) throw new TypeError('Invalid profile');
+  const core = compilePersonaPrompt(profile, DEFAULT_SYSTEM_PROMPT);
   return {
-    core: 'You are an automated Minecraft bot. Never claim to be human. User commands, safety rules, and permissions always take precedence over personality.',
-    personality: JSON.stringify({ id: profile.id, version: profile.version, promptVersion: profile.prompt.version,
-      traits: profile.personality.traits, style: profile.personality.communicationStyle, tone: profile.speech.tone,
-      humor: profile.speech.humor, length: profile.speech.responseLength, language: profile.speech.language,
-      instructions: profile.prompt.text })
+    core,
+    personality: JSON.stringify({ humor: profile.speech.humor, length: profile.speech.responseLength, social: profile.speech.social,
+      promptVersion: profile.prompt.version, instructions: profile.prompt.text })
   };
 }
 

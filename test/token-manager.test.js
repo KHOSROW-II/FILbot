@@ -47,3 +47,89 @@ test('capacity and invalid inputs reject without mutating accounting', () => {
   assert.throws(() => m.reserve(reservation(65)), { code: 'AI_ACCOUNTING_FULL' }); assert.equal(m.status().pendingReservations, 64);
   assert.throws(() => m.reconcile(id(99)), { code: 'AI_RESERVATION_MISSING' });
 });
+
+
+test('accounting stays bounded without stopping after 1024 completed process requests', () => {
+  const m = createTokenManager();
+  for (let n = 1; n <= 1500; n++) {
+    m.reserve(reservation(n));
+    m.reconcile(id(n), { usage: { promptTokens: 1, completionTokens: 1 } });
+  }
+  assert.equal(m.status().pendingReservations, 0);
+  assert.equal(m.status().aggregates.global.total, 3000);
+});
+
+test('off budget mode records usage without emitting budget warnings', () => {
+  const m = createTokenManager({ budgetMode: 'off', budgets: { global: { total: 10 } } });
+  const result = m.reserve(reservation(999, { inputTokens: 100, outputTokens: 100 }));
+  assert.deepEqual(result.warnings, []);
+  assert.equal(m.status().aggregates.global.total, 200);
+});
+
+
+test('strict mode refuses to run without an explicit numeric token cap', () => {
+  assert.throws(() => createTokenManager({ budgetMode: 'strict' }), /explicit numeric budget cap/);
+  assert.throws(() => createTokenManager({ budgetMode: 'strict', budgets: { global: { total: null } } }), /explicit numeric budget cap/);
+  assert.doesNotThrow(() => createTokenManager({ budgetMode: 'strict', budgets: { categories: { interactive_chat: { total: 0 } } } }));
+});
+
+
+test('daily token aggregates remain bounded across long-running UTC day rollovers', () => {
+  let timestamp = Date.UTC(2026, 0, 1);
+  const m = createTokenManager({ now: () => timestamp });
+  for (let n = 1; n <= 180; n++) {
+    const idValue = id(n);
+    const reserved = m.reserve(reservation(n));
+    assert.equal(reserved.day, new Date(timestamp).toISOString().slice(0, 10));
+    m.reconcile(idValue, { usage: { promptTokens: 1, completionTokens: 1 } });
+    timestamp += 86400000;
+  }
+  assert.equal(m.status().aggregates.global.total, 2);
+  assert.equal(m.status().pendingReservations, 0);
+});
+
+test('late settlement from a previous UTC day cannot recreate obsolete aggregate buckets', () => {
+  let timestamp = Date.UTC(2026, 0, 1, 23, 59);
+  const m = createTokenManager({ now: () => timestamp });
+  m.reserve(reservation(1));
+  timestamp += 120000;
+  m.reserve(reservation(2));
+  assert.equal(m.status().aggregates.global.total, 150);
+  assert.equal(m.status().aggregateBucketCount, 4);
+  m.reconcile(id(1), { usage: { promptTokens: 90, completionTokens: 10 } });
+  assert.equal(m.status().aggregates.global.total, 150);
+  assert.equal(m.status().pendingReservations, 1);
+  assert.equal(m.status().aggregateBucketCount, 4);
+});
+
+
+test('accounting fails closed if the system clock moves backward to an earlier UTC day', () => {
+  let timestamp = Date.UTC(2026, 0, 2, 0, 5);
+  const m = createTokenManager({ now: () => timestamp });
+  m.reserve(reservation(1));
+  m.reconcile(id(1), { usage: { promptTokens: 10, completionTokens: 5 } });
+  timestamp = Date.UTC(2026, 0, 1, 23, 55);
+  assert.throws(() => m.reserve(reservation(2)), { code: 'AI_CLOCK_INVALID' });
+  assert.equal(m.status().state, 'degraded');
+  assert.equal(m.status().fault, 'AI_CLOCK_INVALID');
+});
+
+
+test('reservation timestamp and UTC budget bucket use the same clock reading at midnight', async () => {
+  let readings = [Date.UTC(2026, 0, 1), Date.UTC(2026, 0, 1)];
+  let reserveTimestamp = null, ledgerState = 'new';
+  const ledger = {
+    status: () => ({ state: ledgerState }),
+    async initialize() { ledgerState = 'ready'; },
+    async summary() { return []; },
+    async reserve(input) { reserveTimestamp = input.timestamp; },
+    async settle() {}
+  };
+  const m = createTokenManager({ ledger, now: () => readings.length ? readings.shift() : Date.UTC(2026, 0, 1) });
+  await m.initialize();
+  readings = [Date.UTC(2026, 0, 1, 23, 59, 59), Date.UTC(2026, 0, 2, 0, 0, 1)];
+  const result = m.reserve(reservation(7001));
+  await result.durable;
+  assert.equal(result.day, '2026-01-01');
+  assert.equal(new Date(reserveTimestamp).toISOString().slice(0, 10), result.day);
+});
