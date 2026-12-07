@@ -82,6 +82,7 @@ const { createTokenManager } = require('../ai/token-manager');
 const { createUsageLedger } = require('../ai/usage-ledger');
 const { runProviderSmokeTest } = require('../ai/provider-smoke-test');
 const { createStructuredLogger } = require('../diagnostics/structured-logger');
+const { loggingConfig } = require('../diagnostics/logging-config');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
 const { createOllamaProvider } = require('../ai/providers/ollama');
 const { FollowIntent } = require('../behavior/follow-intent');
@@ -171,13 +172,17 @@ if (!serverAuthorization.allowed) {
 }
 host = serverAuthorization.target.host;
 port = serverAuthorization.target.port;
-// Experimental opt-in; the legacy diagnostics remain separate and unchanged.
-const structuredLog = process.env.FILBOT_STRUCTURED_LOG_DIR ? createStructuredLogger({ directory: process.env.FILBOT_STRUCTURED_LOG_DIR }) : null;
+// One application-scoped logger survives reconnects. Invalid configuration is
+// reported before attempting a network connection.
+let structuredLog, logConfig;
+try { logConfig = loggingConfig(); structuredLog = createStructuredLogger(logConfig); }
+catch (error) { console.error('Invalid logging configuration: ' + error.message); process.exit(2); }
 let connectionSessionId = null, movementTraceId = null;
 function diagnostic(subsystem, level, event, context = {}, binding = {}) {
   try { if (structuredLog) structuredLog.child(subsystem, binding)[level](event, context); } catch (_) {}
 }
 function traced(fn, binding = {}) { return structuredLog ? structuredLog.withTrace(fn, binding) : fn(); }
+diagnostic('system', 'info', 'APP_START');
 
 let bot = null;
 let agent = null;
@@ -303,6 +308,7 @@ function performAuthAction(action, force = false) {
   persistAuthState(); // Persist pending/in-flight state before sending.
   try {
     bot.chat(commandInfo.command);
+    diagnostic('authentication', 'info', 'AUTH_COMMAND_SENT', {}, { sessionId: connectionSessionId });
     log('AUTH', action === 'login' ? 'Login command sent; waiting for explicit server confirmation.' : 'Registration command sent once; waiting for explicit server confirmation.');
   } catch (error) {
     authEngine.applyLifecycleEvent(record, authSession, { type: 'error', reason: 'auth command send failed' }, authProfile);
@@ -330,8 +336,8 @@ function handleAuthMessage(rawMessage) {
   } else if (result.action === 'register') {
     log('AUTH', 'Explicit register-required evidence received.');
     performAuthAction('register');
-  } else if (evidence.type === 'login_success') log('AUTH', 'Server explicitly confirmed successful login.');
-  else if (evidence.type === 'register_success') log('AUTH', 'Server explicitly confirmed successful registration.');
+  } else if (evidence.type === 'login_success') { diagnostic('authentication', 'info', 'AUTH_CONFIRMED', {}, { sessionId: connectionSessionId }); log('AUTH', 'Server explicitly confirmed successful login.'); }
+  else if (evidence.type === 'register_success') { diagnostic('authentication', 'info', 'AUTH_CONFIRMED', {}, { sessionId: connectionSessionId }); log('AUTH', 'Server explicitly confirmed successful registration.'); }
   else if (evidence.type === 'trusted_transfer_success') log('AUTH', 'A manually configured trusted server marker confirmed registration.');
   persistAuthState();
 }
@@ -2784,6 +2790,7 @@ function connect() {
   connectionSessionId = structuredLog ? structuredLog.newId() : null;
   diagnostic('connection', 'info', 'CONNECTION_ATTEMPT', {}, { sessionId: connectionSessionId });
   sessionLogger = new SessionLogger({
+    logger: structuredLog, sessionId: connectionSessionId,
     target: host + ':' + port,
     username,
     version
@@ -2909,7 +2916,9 @@ function connect() {
     }
   });
   const runtimeSnapshot = behaviorMonitor.getSnapshot();
-  movementLogger = new MovementLogger({ bot, getContext: getFollowDiagnosticsSnapshot });
+  movementLogger = logConfig.movementEnabled ? new MovementLogger({ bot, logger: structuredLog, getContext: getFollowDiagnosticsSnapshot,
+    sampleMs: logConfig.movementSampleMs, packetLevel: logConfig.movementPacketLevel,
+    getBinding: () => ({ sessionId: connectionSessionId, traceId: movementTraceId }) }) : null;
   log('INFO', 'Vanilla behavior monitor attached; Mineflayer protocol plugins are ' +
     runtimeSnapshot.physics.initialization + '.');
 
@@ -2967,6 +2976,7 @@ function connect() {
     if (connectionBot !== bot) return;
     const chatReady = Boolean(ready && !shuttingDown && !authSession.antibotPaused);
     if (agentConfig.chatMode !== 'canned') return;
+    diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: typeof message === 'string' ? message.length : 0 });
     const privacy = privacyGuard.handle({ sender, botName: connectionBot.username, message, translation, ready: chatReady });
     if (privacy.handled) { if (privacy.reply) sendChat(privacy.reply); return; }
     const reply = profileResponder.respond({ sender, botName: connectionBot.username, message, ready: chatReady });

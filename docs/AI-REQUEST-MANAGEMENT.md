@@ -70,7 +70,7 @@ These exclusions are intentional, not silently connected. Adding a new generatio
 
 ## Structured diagnostics
 
-When `FILBOT_STRUCTURED_LOG_DIR` is enabled, the AI diagnostics stream records queue admission, dispatch, retry scheduling, pre/post-dispatch cancellation, provider settlement, token-settlement failure, budget warning and provider circuit-open events. The logger applies a positive metadata allowlist: it does not persist prompts, model output, chat text, player names, API credentials or request IDs. Existing provider-registry request events continue to be written. See [logging diagnostics](LOGGING.md) for all retention and coverage limits.
+The default-enabled AI diagnostics stream records queue admission, dispatch, retry scheduling, pre/post-dispatch cancellation, provider settlement, token-settlement failure, budget warning and provider circuit-open events. The logger applies a positive metadata allowlist: it does not persist prompts, model output, chat text, player names, API credentials or request IDs. Existing provider-registry request events continue to be written. See [logging diagnostics](LOGGING.md) for all retention and coverage limits.
 
 ## Installation environment
 

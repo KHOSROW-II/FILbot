@@ -8,6 +8,9 @@ const fsp = fs.promises;
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { StringDecoder } = require('node:string_decoder');
+const { once } = require('node:events');
+const { finished } = require('node:stream/promises');
+const os = require('node:os');
 
 const LEVELS = Object.freeze({ TRACE: 0, DEBUG: 1, INFO: 2, WARN: 3, ERROR: 4, FATAL: 5 });
 const ALIASES = Object.freeze({ system: 'application.system', errors: 'application.errors', performance: 'application.performance',
@@ -15,7 +18,8 @@ const ALIASES = Object.freeze({ system: 'application.system', errors: 'applicati
   pathfinding: 'gameplay.pathfinding', ai: 'ai.requests', memory: 'storage.memory', database: 'storage.database',
   mirror: 'storage.json-mirror', recovery: 'storage.recovery', dashboard: 'administration.dashboard', security: 'security' });
 const DIRECTORIES = new Set(['application', 'minecraft', 'ai', 'gameplay', 'storage', 'administration', 'security', 'archive', 'structured']);
-const MAX_FILES = 256;
+const MAX_FILES = 16384;
+const MAX_OPEN_FILES = 32;
 const MAX_LINE = 256 * 1024;
 const MAX_DEPTH = 8;
 const ID = /^[a-f0-9]{32}$/u;
@@ -54,10 +58,28 @@ function parseInstant(value, timezone) {
   return matches[0];
 }
 
-async function discover(root, includeLegacy = false) {
+// Never intentionally traverse a symlink in a supplied root. This is a
+// best-effort path check; Node does not expose openat-style directory handles.
+async function safeDirectoryPath(dir) {
+  const absolute = path.resolve(dir), root = path.parse(absolute).root;
+  let current = root;
+  for (const part of absolute.slice(root.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    let st;
+    try { st = await fsp.lstat(current); }
+    catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+    if (st.isSymbolicLink() || !st.isDirectory()) throw Error('Unsafe log directory');
+  }
+  return true;
+}
+
+async function discover(root, includeLegacy = false, maxFiles = MAX_FILES) {
+  if (!Number.isInteger(maxFiles) || maxFiles < 1 || maxFiles > 100000) throw Error('Invalid maximum log file count');
   const result = [];
+  if (!await safeDirectoryPath(root)) return result;
   async function walk(dir, depth) {
     if (depth > MAX_DEPTH) throw Error('Log directory nesting limit exceeded');
+    if (!await safeDirectoryPath(dir)) return;
     let entries;
     try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch (e) { if (e.code === 'ENOENT' && depth === 0) return; throw e; }
     entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -68,7 +90,7 @@ async function discover(root, includeLegacy = false) {
       if (entry.isDirectory()) { await walk(filename, depth + 1); continue; }
       if (!entry.isFile() || !/\.jsonl(?:\.gz)?$/u.test(entry.name)) continue;
       if (depth === 0 && (!includeLegacy || !/^(?:session|movement)-.+\.jsonl$/u.test(entry.name))) continue;
-      if (result.length >= MAX_FILES) throw Error(`Too many log files (limit ${MAX_FILES}); narrow the log root`);
+      if (result.length >= maxFiles) throw Error(`Too many log files (limit ${maxFiles}); raise FILBOT_LOG_MAX_ARCHIVE_FILES or narrow the log root`);
       result.push(filename);
     }
   }
@@ -120,6 +142,7 @@ function normalize(raw, file, includeLegacy) {
 async function *records(file, stats, includeLegacy) {
   let handle, source, decoded;
   try {
+    if (!await safeDirectoryPath(path.dirname(file))) throw Error('Log source directory disappeared');
     handle = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const st = await handle.stat(); if (!st.isFile()) throw Error('Log source is not a regular file');
     source = handle.createReadStream({ autoClose: false, highWaterMark: 16 * 1024 });
@@ -145,11 +168,13 @@ function matches(record, options) {
     (!options.event || record.event === options.event);
 }
 
-async function *timeline(files, options, stats) {
-  if (files.length > MAX_FILES) throw Error('Too many input files');
+async function *mergeBatch(files, options, stats) {
+  if (files.length > MAX_OPEN_FILES) throw Error('Too many files in merge batch');
   const readers = files.map(file => records(file, stats, options.includeLegacy)[Symbol.asyncIterator]());
   const heap = [];
-  const compare = (a, b) => a.value._time - b.value._time || a.index - b.index;
+  const compare = (a, b) => a.value._time - b.value._time ||
+    String(a.value.applicationId || '').localeCompare(String(b.value.applicationId || '')) ||
+    ((Number.isSafeInteger(a.value.sequence) ? a.value.sequence : 0) - (Number.isSafeInteger(b.value.sequence) ? b.value.sequence : 0)) || a.index - b.index;
   function push(item) { heap.push(item); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (compare(heap[p], item) <= 0) break; heap[i] = heap[p]; i = p; } heap[i] = item; }
   function pop() { const root = heap[0], last = heap.pop(); if (heap.length) { let i = 0; while (2 * i + 1 < heap.length) { let c = 2 * i + 1; if (c + 1 < heap.length && compare(heap[c + 1], heap[c]) < 0) c++; if (compare(last, heap[c]) <= 0) break; heap[i] = heap[c]; i = c; } heap[i] = last; } return root; }
   try {
@@ -161,4 +186,42 @@ async function *timeline(files, options, stats) {
     }
   } finally { await Promise.all(readers.map(reader => reader.return().catch(() => {}))); }
 }
-module.exports = { LEVELS, ID, MAX_FILES, parseInstant, discover, timeline };
+// External merge batches cap open descriptors and memory regardless of history
+// length. Intermediate files are owner-only in a temporary directory outside
+// the source tree, and are removed on completion or failure.
+async function *timeline(files, options, stats) {
+  if (files.length <= MAX_OPEN_FILES) { yield *mergeBatch(files, options, stats); return; }
+  const temp = await fsp.mkdtemp(path.join(os.tmpdir(), 'filbot-timeline-merge-'));
+  let current = files, pass = 0;
+  try {
+    while (current.length > MAX_OPEN_FILES) {
+      const next = [];
+      for (let start = 0; start < current.length; start += MAX_OPEN_FILES) {
+        const target = path.join(temp, `${pass}-${next.length}.jsonl`);
+        const out = fs.createWriteStream(target, { flags: fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, mode: 0o600 });
+        let error = null; out.on('error', e => { error = e; });
+        const done = finished(out); done.catch(() => {});
+        const local = { matched: 0, malformed: 0, partial: 0, archives: 0 };
+        try {
+          for await (const row of mergeBatch(current.slice(start, start + MAX_OPEN_FILES), { includeLegacy: pass === 0 && options.includeLegacy }, local)) {
+            if (error) throw error;
+            if (!out.write(JSON.stringify(row) + '\n')) await once(out, 'drain');
+          }
+          out.end(); await done;
+        } finally { if (!out.destroyed) out.destroy(); }
+        if (pass === 0) { stats.malformed += local.malformed; stats.partial += local.partial; stats.archives += local.archives; }
+        next.push(target);
+      }
+      if (pass > 0) for (const file of current) await fsp.unlink(file);
+      current = next; pass++;
+    }
+    yield *mergeBatch(current, { ...options, includeLegacy: false }, stats);
+  } finally { await fsp.rm(temp, { recursive: true, force: true }); }
+}
+function configuredMaxFiles(env = process.env) {
+  const value = env.FILBOT_LOG_MAX_ARCHIVE_FILES;
+  if (value === undefined || value === '') return MAX_FILES;
+  if (!/^[1-9]\d{0,5}$/u.test(value) || Number(value) > 100000) throw Error('Invalid FILBOT_LOG_MAX_ARCHIVE_FILES');
+  return Number(value);
+}
+module.exports = { LEVELS, ID, MAX_FILES, MAX_OPEN_FILES, configuredMaxFiles, parseInstant, discover, timeline };

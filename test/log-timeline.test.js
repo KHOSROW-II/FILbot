@@ -145,3 +145,24 @@ test('large timeline is streamed under a small V8 heap', { timeout: 30000 }, asy
   const result = spawnSync(process.execPath, ['--max-old-space-size=32', path.join(ROOT, 'tools/logs-range.js'), '--root', f.root, '--output', output], { cwd: ROOT, encoding: 'utf8', timeout: 25000 });
   assert.equal(result.status, 0, result.stderr); assert.match(result.stderr, /matched 125000/);
 });
+
+test('external merge reads more than 256 segments with bounded input descriptors', { timeout: 20000 }, async t => {
+  const f = await fixture(t); const lines = [];
+  for (let i = 0; i < 300; i++) {
+    const when = new Date(Date.parse('2026-12-08T00:00:00Z') + (299 - i) * 1000).toISOString();
+    const rec = row(when, i % 2 ? 'minecraft.chat' : 'ai.requests', 'MESSAGE_RECEIVED', { sequence: i + 1 });
+    const target = `archive/${i % 2 ? 'minecraft/chat' : 'ai/requests'}/${String(i).padStart(4, '0')}.jsonl${i % 3 === 0 ? '.gz' : ''}`;
+    lines.push(f.file(target, i % 3 === 0 ? zlib.gzipSync(JSON.stringify(rec) + '\n') : JSON.stringify(rec) + '\n'));
+  }
+  await Promise.all(lines);
+  const output = cli(f.root, '--trace', TRACE, '--format', 'jsonl'); assert.equal(output.status, 0, output.stderr);
+  const result = output.stdout.trim().split('\n').map(JSON.parse); assert.equal(result.length, 300);
+  assert.ok(result.every((r, i) => !i || Date.parse(result[i - 1].timestamp) <= Date.parse(r.timestamp)));
+  assert.match(output.stderr, /300 files \(100 archives\), matched 300/);
+});
+
+test('refuses a symlink log root rather than traversing outside the requested tree', async t => {
+  const f = await fixture(t); await f.file('minecraft/chat/log.jsonl', JSON.stringify(row('2026-12-08T12:00:00Z', 'minecraft.chat', 'MESSAGE_RECEIVED')) + '\n');
+  const symlink = f.root + '-link'; await fs.symlink(f.root, symlink); t.after(() => fs.unlink(symlink));
+  const result = cli(symlink); assert.notEqual(result.status, 0); assert.match(result.stderr, /Unsafe log directory/);
+});

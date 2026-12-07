@@ -5,7 +5,7 @@
 async function routeAiChat({ event, binding, conversation, privacyGuard, botName, identityPolicy,
   isReady, isEnabled, getContext, send, log = () => {}, diagnostic = () => {} }) {
   if (!event || !binding.isCurrentMessage(event)) return { status: 'stale_identity' };
-  if (!isReady()) { log('WARN', 'Addressed chat ignored: bot is not ready.'); return { status: 'not_ready' }; }
+  if (!isReady()) { diagnostic('chat', 'info', 'MESSAGE_REJECTED', { reason: 'bot_not_ready' }); log('WARN', 'Addressed chat ignored: bot is not ready.'); return { status: 'not_ready' }; }
   if (!isEnabled()) return { status: 'disabled' };
   const identityContext = event.source === 'player_chat_packet' && identityPolicy === 'session' ? event.identityContext : null;
   log('CHAT', 'Incoming addressed message');
@@ -33,6 +33,7 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
     return { status: 'provider_failed' };
   }
   if (!reply) {
+    diagnostic('chat', 'info', 'CONVERSATION_SKIPPED', { reason: skipReason });
     log('WARN', 'AI conversation produced no reply: ' + skipReason + '.');
     return { status: skipReason };
   }
