@@ -135,8 +135,13 @@ function createPlayerConversation({
     lastGlobalReplyAt = time;
     rememberPlayer(lastReplyByPlayer, playerKey, time);
 
+    let rejectOnAbort;
+    const aborted = new Promise((_, reject) => { rejectOnAbort = () => reject(new Error('Conversation request aborted')); });
+    const handleAbort = () => rejectOnAbort();
+    controller.signal.addEventListener('abort', handleAbort, { once: true });
+    if (controller.signal.aborted) handleAbort();
     try {
-      const result = await registry.generate(provider, {
+      const request = registry.generate(provider, {
         model,
         messages,
         structured: true,
@@ -144,6 +149,7 @@ function createPlayerConversation({
         maxOutputTokens: 80,
         signal: controller.signal
       });
+      const result = await Promise.race([request, aborted]);
       if (controller.signal.aborted || (signal && signal.aborted)) return null;
       const parsed = parsePlayerConversationReply(result && result.text);
       if (!parsed) return null;
@@ -161,6 +167,7 @@ function createPlayerConversation({
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', abort);
+      controller.signal.removeEventListener('abort', handleAbort);
       activeControllers.delete(controller);
       pendingPlayers.delete(playerKey);
     }
