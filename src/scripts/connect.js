@@ -3005,6 +3005,7 @@ function connect() {
 
     diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: event.message.length });
     diagnostic('chat', 'info', 'MESSAGE_ROUTED', { mode: 'ai', source: 'player_chat_packet' });
+    log('INFO', `AI chat mention received from ${event.sender}; processing.`);
     const chatReady = Boolean(ready && !shuttingDown && !authSession.antibotPaused);
     const identityContext = agentConfig.socialIdentityPolicy === 'session' ? event.identityContext : null;
     const privacy = privacyGuard.handle({ ...event, identityContext, botName: connectionBot.username, ready: chatReady });
