@@ -50,6 +50,7 @@ say "Checking JavaScript syntax."
 node --check src/scripts/connect.js
 node --check src/behavior/direct-server-connection.js
 node --check src/behavior/server-authorization.js
+node --check tools/apply-pathfinder-patch.js
 node --check tools/diagnose.js
 
 say "Checking required runtime modules and Minecraft 1.20.4 data."
