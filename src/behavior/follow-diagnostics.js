@@ -92,7 +92,9 @@ function createFollowDiagnosticsSnapshot(options = {}) {
       position: targetPosition,
       velocity: safeVector(targetEntity && targetEntity.velocity),
       yaw: safeYaw(targetEntity && targetEntity.yaw),
-      onGround: targetEntity && typeof targetEntity.onGround === 'boolean' ? targetEntity.onGround : null,
+      onGround: null,
+      onGroundField: targetEntity && typeof targetEntity.onGround === 'boolean' ? targetEntity.onGround : null,
+      groundStateReliable: false,
       gameMode: targetPlayer && targetPlayer.gamemode !== undefined ? targetPlayer.gamemode : null,
       sprinting: targetSprinting,
       distance

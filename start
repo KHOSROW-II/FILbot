@@ -24,8 +24,12 @@ Options:
   --auto-login [N]  Alias for --auto-auth
   --force-auth MODE Force /login or /register 5 seconds after first spawn; requires --auto-auth
   --check           Check runtime dependencies and Minecraft data
-  --diagnose        Check DNS and TCP reachability only
+  --diagnose        Check DNS and TCP reachability only (also allowlist-gated)
   -h, --help        Show this help
+
+Required for bot and diagnostic connections:
+  FILBOT_ALLOWED_SERVERS="host[:port],host[:port]" exact operator-authorized endpoints
+  Wildcards are not accepted; an unset or empty list denies all connections.
 
 Legacy positional form:
   ./start HOST[:PORT] [PORT USERNAME VERSION SPACES]

@@ -7,7 +7,8 @@ FILbot is a Mineflayer-based Minecraft bot with a Blessed terminal dashboard.
 - Linux or macOS (the installer uses Bash).
 - Internet access for the first installation.
 - Node.js 22 or newer. The installer can install Node.js 22 through NVM when the available Node.js is too old.
-- A Minecraft Java server and a username accepted by that server.
+- A Minecraft Java server where bot automation is permitted and a username accepted by that server.
+- An explicit `FILBOT_ALLOWED_SERVERS` allowlist entry for each server FILbot or its diagnostic tool may contact.
 
 ## Quick start
 
@@ -19,9 +20,10 @@ cd FILbot
 npm run setup
 ```
 
-Then start the bot:
+Configure the exact server endpoint you are authorized to use automation on, then start the bot:
 
 ```bash
+export FILBOT_ALLOWED_SERVERS="mc.example.net:25565"
 ./start --host mc.example.net --port 25565 --username FILbot --version 1.20.4
 ```
 
@@ -54,8 +56,18 @@ The installer does not configure or bypass server-side access controls.
 | `--auto-login [N]` | off; N defaults to `2` | Alias for `--auto-auth` |
 | `--force-auth login\|register` | off | Requires `--auto-auth`. Waits 5 seconds after first spawn, then sends the selected command once regardless of stored account classification or chat prompts. `login` uses the saved password; `register` reuses the saved password or generates one if none exists. An explicit AntiBot challenge still pauses the command. |
 | `--check` | — | Check Node.js, dependencies, and Minecraft data without connecting |
-| `--diagnose` | — | Run DNS and TCP reachability checks only |
+| `--diagnose` | — | Run DNS and TCP reachability checks only for an allowlisted endpoint |
 | `--help` | — | Show usage |
+
+### Server authorization allowlist (required)
+
+FILbot and `--diagnose` refuse to contact a server unless its exact hostname/IP and port are in `FILBOT_ALLOWED_SERVERS`. The variable is a comma-separated list; a missing port means `25565`. Hostname matching is case-insensitive, and IPv6 endpoints with a port use `[address]:port`. Wildcards and CIDR ranges are not supported. An unset or empty variable denies all connections. Bot connections go directly to the configured host and port; implicit Minecraft SRV discovery is intentionally disabled so it cannot redirect the connection to a different endpoint. For an SRV-based server, configure and allowlist its destination hostname and port explicitly.
+
+```bash
+export FILBOT_ALLOWED_SERVERS="mc.example.net:25565,localhost:25565,[::1]:25565"
+```
+
+Only list servers where you have permission to use automated clients. This is an operator-maintained client-side guard; it does not establish server permission or override server policies. `./start --check` remains available without an allowlist because it makes no server connection.
 
 Enable evidence-based automatic authentication with:
 
@@ -63,7 +75,7 @@ Enable evidence-based automatic authentication with:
 ./start --host mc.example.net --username FILbot --auto-auth 2
 ```
 
-For servers that do not send login/register prompts, force one specific action five seconds after the bot's first spawn:
+For any of the examples below, first ensure `FILBOT_ALLOWED_SERVERS` includes that exact host and port and that automation is permitted there. For servers that do not send login/register prompts, force one specific action five seconds after the bot's first spawn:
 
 ```bash
 # Force login using the password already stored for this username in auth-data.json
@@ -98,7 +110,7 @@ The evidence-driven authentication design, state model, AntiBot pause behavior, 
 - `.move <direction>` — toggle forward/back/left/right/jump/sprint/sneak.
 - `stop` — release all movement controls.
 - `.players` — show players currently known to Mineflayer.
-- `.follow <player>` — A* pathfinding follow: route around obstacles, use safe jumps/parkour and mirror sprinting. When the bot is in Creative with server-granted flight permission, it toggles flight through the same abilities packet used by the vanilla double-jump action, then uses normal jump/sneak/forward controls. It never teleports or changes local gravity/velocity, and never breaks or places blocks.
+- `.follow <player>` — A* pathfinding follow: route around obstacles, use safe jumps/parkour and mirror sprinting. If the target appears to be airborne for a sustained period and the server has granted this Creative bot flight permission, it requests flight and waits for server-reported abilities before using flight controls. Target airborne status is a heuristic, not a server-provided flight flag or a claim of vanilla-client equivalence. The bot never teleports or locally overrides gravity/velocity, and never breaks or places blocks.
 - `.unfollow` — stop following.
 - `.item <name> [count] [slot]` — put an item into a slot in Creative mode; default slot is 36 (first hotbar slot).
 - `.plugins` — query tab-completion suggestions; this is not a guaranteed plugin list.
@@ -114,7 +126,7 @@ Plain text is sent as public chat. Ctrl+C disconnects and exits. Tab is handled 
 ./start --diagnose --host mc.example.net --port 25565
 ```
 
-This checks DNS resolution and TCP reachability only. A successful TCP connection does not prove that Minecraft login will succeed. It does not attempt proxy rotation, source-IP evasion, or bypassing server restrictions.
+This checks DNS resolution and TCP reachability only, and only for a server in `FILBOT_ALLOWED_SERVERS`. A successful TCP connection does not prove that Minecraft login will succeed. It does not attempt proxy rotation, source-IP evasion, or bypassing server restrictions.
 
 ## Updating
 

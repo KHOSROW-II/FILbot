@@ -7,10 +7,6 @@ const {
   getSharedFlags,
   isEntitySprinting,
   isCreativeFlightTarget,
-  shouldUseCreativeFlightForElevation,
-  CREATIVE_FLIGHT_ELEVATION_ENTER,
-  CREATIVE_FLIGHT_ELEVATION_EXIT,
-  CREATIVE_FLIGHT_MIN_HOLD_MS,
   CREATIVE_FLIGHT_MAX_LOOK_PITCH_DEGREES,
   getCreativeFlightLookAngles,
   CREATIVE_FLIGHT_CONFIRM_MS,
@@ -41,12 +37,12 @@ test('sprinting is read from the shared entity flags bit', () => {
   assert.equal(isEntitySprinting({ sprinting: false, metadata: [0x08] }), false);
 });
 
-test('Creative flight detection requires Creative mode and no solid support block', () => {
+test('Creative target airborne inference uses support blocks, not Mineflayer remote onGround', () => {
   class TestVec3 {
     constructor(x, y, z) { this.x = x; this.y = y; this.z = z; }
     offset(dx, dy, dz) { return new TestVec3(this.x + dx, this.y + dy, this.z + dz); }
   }
-  const entity = { position: new TestVec3(4, 65, 7) };
+  const entity = { position: new TestVec3(4, 65, 7), onGround: true };
   const botOverAir = {
     blockAt: position => {
       assert.ok(position instanceof TestVec3);
@@ -58,54 +54,15 @@ test('Creative flight detection requires Creative mode and no solid support bloc
 
   assert.equal(isCreativeFlightTarget(botOverAir, { gamemode: 1 }, entity), true);
   assert.equal(isCreativeFlightTarget(botOverAir, { gamemode: 'creative' }, entity), true);
-  assert.equal(isCreativeFlightTarget(botOverAir, { gamemode: 1 }, { ...entity, onGround: true }), false);
+  assert.equal(isCreativeFlightTarget(botOverAir, { gamemode: 1 }, { ...entity, onGround: false }), true);
   assert.equal(isCreativeFlightTarget(botOverStone, { gamemode: 1 }, entity), false);
   assert.equal(isCreativeFlightTarget(botOverWater, { gamemode: 1 }, entity), false);
   assert.equal(isCreativeFlightTarget(botOverAir, { gamemode: 0 }, entity), false);
   assert.equal(isCreativeFlightTarget({ blockAt: () => null }, { gamemode: 1 }, entity), false);
+  assert.equal(isCreativeFlightTarget(botOverAir, { gamemode: 1 }, null), false);
 });
 
-test('Creative bots use normal flight for significant target elevation with hysteresis', () => {
-  const bot = {
-    game: { gameMode: 1 },
-    _filbotAbilitiesKnown: true,
-    abilities: { mayFly: true },
-    entity: { position: { x: 0, y: 64, z: 0 } }
-  };
-  const target = { position: { x: 2, y: 66.25, z: 1 } };
-
-  assert.equal(CREATIVE_FLIGHT_ELEVATION_ENTER, 2.25);
-  assert.equal(CREATIVE_FLIGHT_ELEVATION_EXIT, 0.75);
-  assert.equal(CREATIVE_FLIGHT_MIN_HOLD_MS, 1200);
-  assert.equal(shouldUseCreativeFlightForElevation(bot, target), true);
-  assert.equal(shouldUseCreativeFlightForElevation(bot, {
-    position: { x: 2, y: 66.2, z: 1 }
-  }), false);
-  assert.equal(shouldUseCreativeFlightForElevation(bot, {
-    position: { x: 2, y: 65.2, z: 1 }
-  }, true), true);
-  assert.equal(shouldUseCreativeFlightForElevation(bot, {
-    position: { x: 2, y: 65.25, z: 1 }
-  }, true), true);
-  assert.equal(shouldUseCreativeFlightForElevation(bot, {
-    position: { x: 2, y: 64.5, z: 1 }
-  }, true, 1500, 1000), true);
-  assert.equal(shouldUseCreativeFlightForElevation(bot, {
-    position: { x: 2, y: 64.5, z: 1 }
-  }, true, 2300, 1000), false);
-
-  bot.abilities.mayFly = false;
-  assert.equal(shouldUseCreativeFlightForElevation(bot, target), false);
-  bot.abilities.mayFly = true;
-  bot.game.gameMode = 0;
-  assert.equal(shouldUseCreativeFlightForElevation(bot, target), false);
-  bot.game.gameMode = 1;
-  assert.equal(shouldUseCreativeFlightForElevation(bot, {
-    position: { x: 2, y: Infinity, z: 1 }
-  }), false);
-});
-
-test('a short Creative jump is not mistaken for sustained Creative flight', () => {
+test('short Creative jumps do not pass the sustained-airborne confirmation window', () => {
   assert.equal(CREATIVE_FLIGHT_CONFIRM_MS, 1200);
   assert.equal(hasSustainedCreativeFlight(1000, 2199), false);
   assert.equal(hasSustainedCreativeFlight(1000, 2200), true);
@@ -113,13 +70,13 @@ test('a short Creative jump is not mistaken for sustained Creative flight', () =
   assert.equal(hasSustainedCreativeFlight(1000, 900), false);
 });
 
-test('Creative flight mirroring is always enabled only after target flight is confirmed', () => {
+test('Creative flight mirroring requires a positive target-flight decision', () => {
   assert.equal(shouldMirrorCreativeFlight(true), true);
   assert.equal(shouldMirrorCreativeFlight(false), false);
   assert.equal(shouldMirrorCreativeFlight(undefined), false);
 });
 
-test('Creative flight requires both Creative game mode and the server-granted mayFly ability', () => {
+test('Creative flight requests require the local bot to be Creative with server-granted mayFly', () => {
   assert.equal(isCreativeFlightAllowed({ game: { gameMode: 1 }, _filbotAbilitiesKnown: true, abilities: { mayFly: true } }), true);
   assert.equal(isCreativeFlightAllowed({ game: { gameMode: 'creative' }, _filbotAbilitiesKnown: true, abilities: { mayFly: true } }), true);
   assert.equal(isCreativeFlightAllowed({ game: { gameMode: 1 }, _filbotAbilitiesKnown: true, abilities: { mayFly: false } }), false);
@@ -127,7 +84,7 @@ test('Creative flight requires both Creative game mode and the server-granted ma
   assert.equal(isCreativeFlightAllowed({ game: { gameMode: 'survival' }, abilities: { mayFly: true } }), false);
 });
 
-test('serverbound Creative double-tap flight request sends only the flying flag', () => {
+test('Creative flight request sends only the serverbound flying flag and waits for server state', () => {
   const packets = [];
   const bot = {
     game: { gameMode: 'creative' },
@@ -139,63 +96,66 @@ test('serverbound Creative double-tap flight request sends only the flying flag'
 
   assert.equal(getBotFlyingState(bot), false);
   assert.deepEqual(requestCreativeFlight(bot, true), {
-    ok: true, changed: true, flying: true
+    ok: true, changed: true, flying: false, requestedFlying: true
   });
   assert.deepEqual(packets, [{ name: 'abilities', packet: { flags: 0x02 } }]);
+  assert.equal(bot.entity.flying, false);
+  assert.equal(bot.abilities.flying, false);
 
   bot.abilities.flying = true;
   bot.entity.flying = true;
   assert.equal(getBotFlyingState(bot), true);
   assert.deepEqual(requestCreativeFlight(bot, true), {
-    ok: true, changed: false, flying: true
+    ok: true, changed: false, flying: true, requestedFlying: true
   });
   assert.equal(packets.length, 1);
 
   assert.deepEqual(requestCreativeFlight(bot, false), {
-    ok: true, changed: true, flying: false
+    ok: true, changed: true, flying: true, requestedFlying: false
   });
   assert.deepEqual(packets[1], { name: 'abilities', packet: { flags: 0 } });
 });
 
-test('Creative flight request refuses to bypass missing server permission', () => {
+test('failed flight requests do not bypass permission checks or fabricate movement state', () => {
   const packets = [];
   const survivalBot = {
     game: { gameMode: 'survival' },
     _filbotAbilitiesKnown: true,
     abilities: { mayFly: true, flying: false },
+    entity: { flying: false },
     _client: { write(name, packet) { packets.push({ name, packet }); } }
   };
   const creativeWithoutPermission = {
     game: { gameMode: 'creative' },
     _filbotAbilitiesKnown: true,
     abilities: { mayFly: false, flying: false },
+    entity: { flying: false },
     _client: { write(name, packet) { packets.push({ name, packet }); } }
   };
 
   assert.equal(requestCreativeFlight(survivalBot, true).reason, 'creative_flight_not_allowed');
   assert.equal(requestCreativeFlight(creativeWithoutPermission, true).reason, 'creative_flight_not_allowed');
-  assert.equal(requestCreativeFlight({ game: { gameMode: 'creative' }, _filbotAbilitiesKnown: true, abilities: { mayFly: true } }, true).reason, 'protocol_client_unavailable');
+  assert.equal(requestCreativeFlight({
+    game: { gameMode: 'creative' },
+    _filbotAbilitiesKnown: true,
+    abilities: { mayFly: true }
+  }, true).reason, 'protocol_client_unavailable');
   assert.equal(packets.length, 0);
 });
 
-test('forced flight release sends the vanilla off flag even while awaiting an earlier acknowledgement', () => {
-  const packets = [];
+test('flight state remains unknown until server abilities have been received', () => {
   const bot = {
-    game: { gameMode: 'creative' },
-    _filbotAbilitiesKnown: true,
-    abilities: { mayFly: true, flying: false },
-    _client: { write(name, packet) { packets.push({ name, packet }); } }
+    _filbotAbilitiesKnown: false,
+    abilities: { mayFly: true, flying: true },
+    entity: { flying: true }
   };
-
-  assert.deepEqual(requestCreativeFlight(bot, false), {
-    ok: true, changed: false, flying: false
-  });
-  assert.deepEqual(requestCreativeFlight(bot, false, { force: true }), {
-    ok: true, changed: true, flying: false
-  });
-  assert.deepEqual(packets, [{ name: 'abilities', packet: { flags: 0 } }]);
+  assert.equal(getBotFlyingState(bot), false);
+  bot._filbotAbilitiesKnown = true;
+  assert.equal(getBotFlyingState(bot), true);
+  bot.abilities.flying = false;
+  bot.entity.flying = true;
+  assert.equal(getBotFlyingState(bot), false);
 });
-
 
 test('Creative flight aiming keeps yaw stable for near-vertical targets and clamps pitch', () => {
   const vertical = getCreativeFlightLookAngles(

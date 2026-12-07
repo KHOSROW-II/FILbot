@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { Physics, PlayerState } = require('prismarine-physics');
 const { Vec3 } = require('vec3');
 
-const version = '1.21.8';
+const version = '1.20.4';
 const mcData = require('minecraft-data')(version);
 const Block = require('prismarine-block')(version);
 

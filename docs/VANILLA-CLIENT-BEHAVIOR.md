@@ -6,6 +6,10 @@ FILbot should behave consistently with a normal Minecraft client across the prot
 
 This is a general client-compatibility effort. It is not coupled to a particular anti-bot plugin or server implementation.
 
+## Server authorization scope
+
+FILbot and its DNS/TCP diagnostic refuse to contact servers outside the operator-maintained `FILBOT_ALLOWED_SERVERS` exact-host/port allowlist. An unset list denies all outbound Minecraft server connections. The allowlist is not evidence of permission; operators must only add servers where automation is permitted. FILbot does not disguise automation or bypass server restrictions.
+
 ## Current dependency baseline
 
 The committed lockfile currently resolves:
@@ -87,6 +91,18 @@ Compare ordinary interaction sequences, inventory changes, item use, player inpu
 ### Stage 5 — Versioned compatibility
 
 Keep protocol differences explicit. Do not assume packet order, packet availability or physics constants are identical across Minecraft versions. Each supported version should have a compatibility test set.
+
+## Movement and physics audit (Java 1.20.4 target)
+
+The audited target is Minecraft Java 1.20.4 (protocol 765, data version 3700). The historical movement trace does not identify the version negotiated by that session, so these findings must not be applied to the trace as if its version were known.
+
+- Pathfinder 2.4.5's `fullStop()` previously zeroed horizontal velocity and could recenter the local entity position. FILbot carries a versioned `patch-package` patch so stop and completed static or dynamic goals clear Pathfinder controls without taking over position or velocity. Dynamic follow goals stay active after controls are cleared; Mineflayer/prismarine-physics remain the owners of physics state.
+- Mineflayer 4.39.0's remote `Entity.onGround` is initialized to `true` and is not updated by the remote entity-movement handlers. Follow-flight inference therefore treats it as unreliable and uses support-block sampling plus a sustained-airborne heuristic. Java does not expose another player's Creative flight ability as a direct flag; the heuristic can still confuse a long fall with flight and is not evidence of vanilla equivalence.
+- A flight toggle now sends a serverbound request without changing the local physics entity. Mineflayer physics follows the clientbound abilities state; follow steering waits for that state before using flight controls and records pending/rejected requests.
+- Follow, manual movement, and GTUI controls are suspended across mount, death/respawn, and configuration transitions. After a suspension, movement resumes only after Mineflayer applies a position update in Play. Configuration-phase control releases are deferred so Play-only entity-action packets are not written in the wrong protocol state.
+- For 1.20.4, `sendsClientTickEndPacket` is unsupported; the tick-end adapter remains feature-gated and sends no such packet.
+
+A local protocol-peer integration test exercises the 1.20.4 handshake, teleport confirmation and abilities request/response. The peer is a test harness, not a vanilla server. No official-client differential run or live vanilla-server equivalence claim is made.
 
 ## Current limitations
 

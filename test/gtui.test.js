@@ -208,6 +208,42 @@ test('GTUI bridge forwards combined movement controls and releases them on stop'
   assert.equal(states.get('left'), false);
 });
 
+test('GTUI bridge rejects movement and look commands while physics is lifecycle-suspended', () => {
+  const states = new Map();
+  let looked = false;
+  let canMove = false;
+  const fakeBot = {
+    entity: { position: { x: 0, y: 64, z: 0 }, yaw: 0, pitch: 0 },
+    world: new (require('node:events').EventEmitter)(),
+    setControlState(name, value) { states.set(name, value); },
+    getControlState(name) { return states.get(name) || false; },
+    look() { looked = true; return Promise.resolve(); },
+    blockAt() { return null; },
+    game: { dimension: 'overworld', minY: -64, height: 384 }
+  };
+  const bridge = new BotBridge(fakeBot, {
+    isReady: () => true,
+    canMove: () => canMove,
+    socketPath: '/tmp/filbot-bridge-test-unused.sock'
+  });
+
+  bridge.handleCommand({ type: 'control', control: 'forward', state: true });
+  bridge.handleCommand({ type: 'look', yaw: 1, pitch: 0 });
+  assert.equal(states.has('forward'), false);
+  assert.equal(looked, false);
+
+  canMove = true;
+  bridge.handleCommand({ type: 'control', control: 'forward', state: true, leaseMs: 250 });
+  assert.equal(states.get('forward'), true);
+  canMove = false;
+  bridge.handleCommand({ type: 'control', control: 'forward', state: false });
+  assert.equal(states.get('forward'), true, 'configuration state must not send an out-of-phase movement update');
+  canMove = true;
+  bridge.releaseAllControls({ force: true });
+  assert.equal(states.get('forward'), false, 'the deferred lifecycle release clears controls after physics resumes');
+  bridge.stop('test');
+});
+
 test('VoxelWorld clear removes the previous live chunk snapshot', () => {
   const world = new VoxelWorld();
   world.setBlock(1, 2, 3, 'stone');

@@ -98,6 +98,7 @@ class BotBridge {
   constructor(bot, options = {}) {
     this.bot = bot;
     this.isReady = typeof options.isReady === 'function' ? options.isReady : () => true;
+    this.canMove = typeof options.canMove === 'function' ? options.canMove : () => true;
     this.onLog = typeof options.onLog === 'function' ? options.onLog : () => {};
     this.onViewerConnected = typeof options.onViewerConnected === 'function' ? options.onViewerConnected : () => {};
     this.onViewerDisconnected = typeof options.onViewerDisconnected === 'function' ? options.onViewerDisconnected : () => {};
@@ -292,12 +293,13 @@ class BotBridge {
       if (!CONTROL_NAMES.includes(control)) return;
       if (command.state === false) {
         this._releaseControl(control);
-      } else {
+      } else if (this.canMove()) {
         this._pressControl(control, command.leaseMs);
       }
       return;
     }
     if (command.type === 'look') {
+      if (!this.canMove()) return;
       const yaw = Number(command.yaw);
       const pitch = Number(command.pitch);
       if (!Number.isFinite(yaw) || !Number.isFinite(pitch)) return;
@@ -313,6 +315,7 @@ class BotBridge {
   }
 
   _pressControl(control, requestedLeaseMs = null) {
+    if (!this.canMove()) return;
     const opposite = OPPOSITE[control];
     if (opposite) this._releaseControl(opposite);
     const previous = this.controlTimers.get(control);
@@ -327,15 +330,17 @@ class BotBridge {
     this.controlTimers.set(control, timer);
   }
 
-  _releaseControl(control) {
+  _releaseControl(control, force = false) {
     const timer = this.controlTimers.get(control);
     if (timer) clearTimeout(timer);
     this.controlTimers.delete(control);
+    if (!force && !this.canMove()) return;
     try { this.bot.setControlState(control, false); } catch (_) {}
   }
 
-  releaseAllControls() {
-    for (const control of CONTROL_NAMES) this._releaseControl(control);
+  releaseAllControls(options = {}) {
+    const force = options.force === true;
+    for (const control of CONTROL_NAMES) this._releaseControl(control, force);
   }
 
   _attachWorldEvents() {

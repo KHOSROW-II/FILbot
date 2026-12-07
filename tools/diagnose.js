@@ -6,9 +6,15 @@
 
 const dns = require('dns').promises;
 const net = require('net');
+const {
+  ALLOWLIST_ENVIRONMENT_VARIABLE,
+  authorizeServer,
+  formatAuthorizationFailure,
+  formatServerEndpoint
+} = require('../src/behavior/server-authorization');
 
 const host = process.argv[2];
-const port = Number.parseInt(process.argv[3] || '25565', 10);
+const port = process.argv[3] === undefined ? 25565 : Number(process.argv[3]);
 const timeoutMs = 7000;
 
 if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
@@ -16,10 +22,24 @@ if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
   process.exit(2);
 }
 
+let authorization;
+try {
+  authorization = authorizeServer(host, port, process.env[ALLOWLIST_ENVIRONMENT_VARIABLE]);
+} catch (error) {
+  console.error(`Invalid ${ALLOWLIST_ENVIRONMENT_VARIABLE} configuration: ${error.message}`);
+  process.exit(2);
+}
+if (!authorization.allowed) {
+  console.error(formatAuthorizationFailure(authorization));
+  process.exit(3);
+}
+const targetHost = authorization.target.host;
+const targetPort = authorization.target.port;
+
 (async () => {
-  console.log(`Target: ${host}:${port}`);
+  console.log(`Target: ${formatServerEndpoint(authorization.target)}`);
   try {
-    const records = await dns.lookup(host, { all: true });
+    const records = await dns.lookup(targetHost, { all: true });
     console.log('DNS:');
     for (const record of records) {
       console.log(`  ${record.address} (IPv${record.family})`);
@@ -30,7 +50,7 @@ if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
   }
 
   const started = Date.now();
-  const socket = net.createConnection({ host, port });
+  const socket = net.createConnection({ host: targetHost, port: targetPort });
   let finished = false;
 
   const timer = setTimeout(() => {

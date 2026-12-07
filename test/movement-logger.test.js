@@ -75,6 +75,9 @@ test('creates a private movement JSONL with physics, look, packet and head-rotat
   const teleportAck = records.find(record=>record.type==='teleport_confirm').detail.packet;
   assert.equal(teleportAck.teleportId,7);
   const physics = records.find(record=>record.type==='physics_tick').detail;
+  assert.equal(physics.target.onGround, null);
+  assert.equal(physics.target.onGroundField, true);
+  assert.equal(physics.target.groundStateReliable, false);
   assert.equal(physics.bot.headYawAvailable,true);
   assert.ok(Math.abs(physics.geometry.bodyToMovementDeltaDegrees)<1e-9);
   assert.ok(Math.abs(physics.geometry.targetBearing.degrees-45)<1e-9);
