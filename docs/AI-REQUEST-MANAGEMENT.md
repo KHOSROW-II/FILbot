@@ -1,6 +1,6 @@
 # AI request management
 
-**Phase 8.2.4 integration is implemented on the current follow-up branch, but still requires CI and runtime verification.** Do not treat this document or unit tests as evidence of live Minecraft/provider validation.
+**Phase 8.2.4 is merged into `main` (PR #46).** Its automated CI and live runtime verification must still be checked independently. Do not treat the merge or unit tests as evidence of live Minecraft/provider validation. Remaining post-integration work is tracked in [AI post-integration roadmap](AI-POST-INTEGRATION-ROADMAP.md).
 
 ## Runtime architecture
 
@@ -181,7 +181,7 @@ Implemented:
 
 Automated tests use mocked providers and real temporary SQLite files. They cover reservations, settlements, usage hydration after restart, pre-dispatch cancellation, queue scheduling, retries and fault behavior. These tests do not establish live provider behavior, live Minecraft behavior or actual power-loss durability.
 
-The current branch must pass GitHub Actions before it is considered CI-verified. A separate local/server smoke test is still required before enabling AI on a real Minecraft connection.
+Check GitHub Actions for the merge commit and current `main` before treating this phase as CI-verified. A separate local/server smoke test is still required before enabling AI on a real Minecraft connection. See [AI post-integration roadmap](AI-POST-INTEGRATION-ROADMAP.md) for the next implementation assignment and remaining limitations.
 
 Persistent player-linked memory, proactive greetings and player self-service memory features remain disabled.
 
