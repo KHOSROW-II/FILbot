@@ -112,9 +112,11 @@ function createChatIdentityBinding({ resolver, getPlayers, getBotName } = {}) {
     const identityContext = resolver.issue(identity, signatureStatus);
     // Downstream privacy and conversation handlers require an explicit bot
     // mention. Reintroduce a canonical marker only after UUID binding succeeds.
+    const addressedMessage = '@' + botName + ' ' + body;
+    if (addressedMessage.length > 256) return null;
     return {
       sender: identity.username,
-      message: '@' + botName + ' ' + body,
+      message: addressedMessage,
       translation: 'player_chat',
       identityContext
     };
