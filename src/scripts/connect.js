@@ -72,6 +72,9 @@ const { createPrivacyGuard } = require('../social/privacy-guard');
 const { createChatIdentityBinding } = require('../social/chat-identity-binding');
 const { WOODS, WOOD_INPUTS } = require('../skills/inventory-crafting');
 const { ProviderRegistry } = require('../ai/provider-registry');
+const { createManagedProviderRegistry } = require('../ai/managed-provider-registry');
+const { createRequestManager } = require('../ai/request-manager');
+const { createTokenManager } = require('../ai/token-manager');
 const { createStructuredLogger } = require('../diagnostics/structured-logger');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
 const { createOllamaProvider } = require('../ai/providers/ollama');
@@ -2504,9 +2507,19 @@ async function shutdown() {
 
   try { if (bot && bot.quit) bot.quit('Dashboard closed'); } catch (_) {}
 
+  // Stop new AI work, cancel queued requests, and wait a bounded period
+  // for providers that may ignore AbortSignal. No dispatched usage is assumed
+  // free if the provider fails to settle.
+  let exitCode = 0;
+  if (aiRequestManager) {
+    try { await aiRequestManager.close({ timeoutMs: 5000 }); }
+    catch (error) {
+      exitCode = 1;
+      try { console.error('AI request shutdown incomplete (' + (error.code || 'AI_ERROR') + '); dispatched usage may be uncertain. Inspect provider state before restarting.'); } catch (_) {}
+    }
+  }
   // The store belongs to the process, not the Minecraft connection. Stop
   // accepting requests and keep its lock until accepted work has settled.
-  let exitCode = 0;
   if (socialMemory) {
     try { await socialMemory.close({ timeoutMs: agentConfig.memoryShutdownTimeoutMs }); }
     catch (error) {
@@ -3026,9 +3039,16 @@ reconnectController = createReconnectController({
   disconnectTimeoutMs: 3000
 });
 
-let agentRegistry = new ProviderRegistry({ diagnostics: structuredLog && structuredLog.ai });
+const providerRegistry = new ProviderRegistry({ diagnostics: structuredLog && structuredLog.ai });
+let aiRequestManager = null;
+const agentRegistry = createManagedProviderRegistry({
+  registry: providerRegistry,
+  getRequestManager: () => aiRequestManager
+});
 function reloadAgentProvider() {
   if (agent) agent.suspend();
+  // Do not let queued work silently run against a newly reloaded adapter.
+  if (aiRequestManager) aiRequestManager.cancelAll();
   const registry = new ProviderRegistry();
   if (agentConfig.baseUrl && (!agentConfig.apiKeyEnv || process.env[agentConfig.apiKeyEnv])) {
     const options = { baseUrl: agentConfig.baseUrl, timeoutMs: agentConfig.timeoutMs,
@@ -3036,10 +3056,23 @@ function reloadAgentProvider() {
     registry.register(agentConfig.provider, agentConfig.provider === 'ollama'
       ? createOllamaProvider(options) : createOpenAICompatibleProvider(options));
   }
-  // Retain the registry object used by the running agent.
+  // Retain the process-owned registry object used by every AI consumer.
   agentRegistry.providers = registry.providers;
 }
 reloadAgentProvider();
+
+// The scheduler is active for every production generation path. Token usage
+// is process-local and observational only until durable SQLite reconciliation
+// is integrated; no token budget or billing guarantee is enabled here.
+const aiTokenManager = createTokenManager({ budgetMode: 'off' });
+aiRequestManager = createRequestManager({
+  invoke: (provider, request) => providerRegistry.generate(provider, request),
+  tokenManager: aiTokenManager,
+  maxQueued: 32,
+  maxActive: 4,
+  maxPerModel: 2,
+  maxPerCategory: 24
+});
 const socialMemory = agentConfig.socialMemoryDir ? createAsyncMemoryStore({ directory: agentConfig.socialMemoryDir, server: scopeForServer(host, port) }) : null;
 if (socialMemory) {
   diagnostic('database', 'info', 'INITIALIZATION_STARTED');
