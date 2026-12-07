@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 
+try { require('../src/bootstrap/environment').loadEnvironment(); }
+catch (error) { console.error(error.message); process.exit(2); }
+
 // Basic, non-invasive DNS + TCP reachability diagnostic.
 // It does not attempt to evade network restrictions or change source IP.
 
