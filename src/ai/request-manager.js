@@ -190,6 +190,7 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
       await waitForRateCapacity(job);
       if (job.controller.signal.aborted) throw failure('AI_CANCELLED', 'AI request cancelled before provider invocation.');
       try {
+        job.attempts++;
         job.providerInvoked = true;
         return await invoke(job.provider, { ...job.request, signal: job.controller.signal });
       } catch (error) {
@@ -200,7 +201,6 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
         stats.retried++;
         diagnostic('warn', 'AI_REQUEST_RETRY_SCHEDULED', { provider: job.provider, category: job.category, reason: 'rate_limit', attempt: job.attempts + 1, delayMs: wait });
         await delayWithSignal(wait, job.controller.signal);
-        job.attempts++;
       }
     }
   }
@@ -295,7 +295,7 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
       // Claim the single half-open probe only after all other admission checks pass.
       const breakerClaim = breakerDelay(job.provider, true);
       if (breakerClaim > 0 || !Number.isFinite(breakerClaim)) { queue.unshift(job); if (Number.isFinite(breakerClaim)) armRateWake(breakerClaim); break; }
-      transition(job, 'admitted'); transition(job, 'running'); job.attempts = 1;
+      transition(job, 'admitted'); transition(job, 'running'); job.attempts = 0;
       job.dispatchedAt = Date.now(); job.queueWaitMs = Math.max(0, performance.now() - job.enqueuedMono); job.startedMono = performance.now();
       job.controller = new AbortController(); active.set(job.id, job); pairCounts.set(job.pair, (pairCounts.get(job.pair) || 0) + 1);
       diagnostic('info', 'AI_REQUEST_DISPATCHED', { provider: job.provider, category: job.category, state: 'running', attempt: job.attempts, activeCount: active.size, queueDepth: queue.length, reservedTokens: job.reservedTokens, queueWaitMs: Math.max(0, Math.round(job.queueWaitMs)) });
