@@ -2984,7 +2984,15 @@ function connect() {
     // prefixes and rank decorations often prevent that event from firing.
     // The raw player-chat packet carries the sender UUID independently of
     // the server's display format.
-    if (agentConfig.chatMode !== 'ai' || position !== 'chat') return;
+    if (agentConfig.chatMode !== 'ai') return;
+    if (position !== 'chat') {
+      const botMention = new RegExp('(?:^|[^A-Za-z0-9_])@?' + connectionBot.username + '(?=$|[^A-Za-z0-9_])', 'iu');
+      if (botMention.test(messageText)) {
+        diagnostic('security', 'warn', 'SYSTEM_CHAT_IDENTITY_UNAVAILABLE', { position: position || 'unknown' });
+        log('WARN', `An addressed message arrived as ${position || 'unknown'} chat without a player UUID; ignored rather than trusting a formatted name.`);
+      }
+      return;
+    }
     const event = chatIdentityBinding.consumeMessage({ message, position, senderUuid: sender, verified });
     if (!event) {
       diagnostic('security', 'warn', 'IDENTITY_BINDING_REJECTED', { reason: 'player_chat_unbound_or_unaddressed' });
