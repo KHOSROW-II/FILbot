@@ -262,27 +262,27 @@ Invalid or unavailable model responses fall back to deterministic choices,
 which still require approval in assisted mode. Local Ollama remains the default;
 models are never downloaded automatically and there is no remote fallback.
 
-### Experimental persistent social memory (partial Phase 7)
+### Experimental persistent social memory (partial Phase 7; player use paused)
 
-Persistence is **off by default**. To opt in, add `--social-memory-dir ./social-memory` (or set `FILBOT_SOCIAL_MEMORY_DIR`); AI dialogue still separately requires `--chat-mode ai` and a configured provider/model. Example, after configuring the server allowlist:
+Persistence is **off by default**. Player-linked memory retrieval and new player memories are currently paused because public chat cannot be reliably authenticated. Existing files remain available to the local operator. To open the existing store, add `--social-memory-dir ./social-memory` (or set `FILBOT_SOCIAL_MEMORY_DIR`); AI dialogue still separately requires `--chat-mode ai` and a configured provider/model. Example, after configuring the server allowlist:
 
 ```bash
 ./start --host mc.example.net --username FILbot --chat-mode ai --ai-model MODEL --social-memory-dir ./social-memory
 ```
 
-Only vanilla `chat.type.text` public chat is accepted for AI responses; custom/unknown formats and private messages are not handled. With memory enabled, a player may explicitly say e.g. `FILbot remember I like mining` or `FILbot remember I prefer Swedish`; only a short enumerated vocabulary is stored, not arbitrary text. Clan questions may prompt one clarifying question and save an enumerated answer as an **unverified player claim**, not a server rule. Only a narrowly recognized unmentioned answer is considered after a question in the same connection, within three chat cooldown periods. AI responses can still be wrong; neither chat nor model output grants permission or executes an action.
+Only vanilla `chat.type.text` public chat is accepted for AI responses; custom/unknown formats and private messages are not handled. Previously, with memory enabled, a player could explicitly say e.g. `FILbot remember I like mining` or `FILbot remember I prefer Swedish`; only a short enumerated vocabulary is stored, not arbitrary text. That player-linked storage and clan-question follow-up are paused, and no player records are automatically associated by username. AI responses can still be wrong; neither chat nor model output grants permission or executes an action.
 
 Local dashboard: `ai memory status`, `ai memory list`, `ai memory forget PLAYER CONFIRM`, `ai memory clear CONFIRM`, `ai memory export CONFIRM`. `ai chat clear` clears session conversation, not persistent memory. Player deletion also clears session conversations; it cannot remove separate exports, backups, logs, or provider-held data. The store uses endpoint-hashed files in the selected directory; the hash is not encryption. Protect that directory and any exports. Only `./social-memory/` is ignored by Git; paths chosen elsewhere need their own exclusion. See [AI architecture](docs/AI-ARCHITECTURE.md) for privacy and remaining Phase 7 gaps.
 
-### Experimental returning-player interaction (partial Phase 8)
+### Experimental returning-player interaction (partial Phase 8; paused)
 
-With AI chat and persistent memory configured, `--social-mode balanced` enables limited public greetings when a previously engaged player joins. The default is `off` for backward compatibility; `quiet`, `balanced`, and `active` set progressively shorter cooldowns. This is **not** general autonomous group chat. For example:
+Returning-player greetings and player-memory retrieval are currently **paused**, even if a proactive mode is configured, because the installed chat path cannot establish a trustworthy sender binding. The default is `off` for backward compatibility; `quiet`, `balanced`, and `active` remain configurable but cannot currently enable greetings. This is **not** general autonomous group chat. For example:
 
 ```bash
 ./start --host mc.example.net --username FILbot --chat-mode ai --ai-model MODEL \
   --social-memory-dir ./social-memory --social-mode balanced
 ```
 
-FILbot can remember a limited player-stated project such as `FILbot I'm building a castle`, alongside supported interests. After a later return, the model may greet that player and ask about the project. A different recognized project statement replaces the previous project. Players can say `FILbot do not greet me` to opt out of proactive greetings. The opt-out is persisted where possible and checked even during chat cooldown; on write failure it remains in effect for the current process. It is a suppression request, not authentication or a change to administrator policy. Other responses still require a mention or narrowly recognized follow-up.
+Previously FILbot could remember a limited player-stated project such as `FILbot I'm building a castle`, alongside supported interests. That automatic retrieval and greeting is paused. Project corrections through player chat are currently unavailable. Player self-service memory preferences are not available without reliable identity; proactive greetings are currently disabled for everyone.
 
-Use `ai social status` or `ai social mode off|quiet|balanced|active` in the local dashboard. Mode changes there last only for the current process. Memory is still opt-in, and `ai memory forget PLAYER CONFIRM` deletes the player's stored records, including the opt-out; exports, backups and logs must be handled separately. A same-process opt-out remains effective until restart even after local deletion. See [AI architecture](docs/AI-ARCHITECTURE.md) for timing, privacy, and incomplete features.
+Use `ai identity status` for assurance counts and `ai social status` or `ai social mode off|quiet|balanced|active` in the local dashboard. Configuring a mode does not enable greetings while identity is unverified. Mode changes there last only for the current process. Memory is still opt-in, and `ai memory forget PLAYER CONFIRM` deletes records associated with that exact legacy name; exports, backups and logs must be handled separately. It does not establish account ownership. See [AI architecture](docs/AI-ARCHITECTURE.md) for timing, privacy, and incomplete features.
