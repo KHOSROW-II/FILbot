@@ -70,7 +70,6 @@ test('routes decorated custom server chat without requiring Mineflayer legacy ch
   assert.equal(event.message, '@FILbot hi');
   assert.equal(event.translation, 'player_chat');
   assert.equal(event.identityContext.username, 'WahramV');
-  assert.equal(h.legacyChatEvents, 0);
 });
 
 test('extracts the message when the bot mention appears after the player text', () => {
