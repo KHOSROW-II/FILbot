@@ -5,7 +5,7 @@ const { compileCommunicationPrompt } = require('./profile-registry');
 const PLAYER_NAME = /^[A-Za-z0-9_]{1,16}$/u;
 const MODES = new Set(['survival', 'creative', 'adventure', 'spectator', 'unknown']);
 const MAX_INPUT_CHARS = 256;
-const MAX_REPLY_CHARS = 240;
+const MAX_REPLY_BYTES = 240;
 const MAX_PLAYERS_WITH_MEMORY = 64;
 const MAX_HISTORY_MESSAGES = 8;
 const MAX_ONLINE_PLAYERS = 200;
@@ -22,7 +22,7 @@ function parsePlayerConversationReply(content) {
       value.version !== 1 || typeof value.reply !== 'string' ||
       Object.keys(value).length !== 2 || !Object.hasOwn(value, 'version') || !Object.hasOwn(value, 'reply')) return null;
   const reply = value.reply.trim();
-  if (!reply || reply.length > MAX_REPLY_CHARS || /[\u0000-\u001f\u007f]/u.test(reply) ||
+  if (!reply || Buffer.byteLength(reply, 'utf8') > MAX_REPLY_BYTES || /[\u0000-\u001f\u007f]/u.test(reply) ||
       reply.startsWith('/') || reply.includes('\n') || reply.includes('\r')) return null;
   return { version: 1, reply };
 }
