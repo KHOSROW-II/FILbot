@@ -18,12 +18,17 @@ function loggingConfig(env = process.env) {
   const packetLevel = env.FILBOT_LOG_MOVEMENT_PACKET_LEVEL || 'DEBUG';
   if (!Object.hasOwn(LEVELS, packetLevel)) throw TypeError('Invalid FILBOT_LOG_MOVEMENT_PACKET_LEVEL');
   if (!Object.hasOwn(LEVELS, defaultLevel)) throw TypeError('Invalid FILBOT_LOG_LEVEL');
+  const performanceSampleMs = number('FILBOT_LOG_PERFORMANCE_SAMPLE_MS', 30000, 0, 3600000);
+  if (performanceSampleMs > 0 && performanceSampleMs < 1000) throw TypeError('Invalid FILBOT_LOG_PERFORMANCE_SAMPLE_MS');
   return { directory: path.resolve(root), defaultLevel,
     maxFileBytes: number('FILBOT_LOG_MAX_FILE_BYTES', 10 * 1024 * 1024, 1024, 100 * 1024 * 1024),
     maxFileEvents: number('FILBOT_LOG_MAX_FILE_EVENTS', 10000, 1, 100000),
     maxEvents: number('FILBOT_LOG_MAX_QUEUE_EVENTS', 1000, 1, 4096),
     maxBytes: number('FILBOT_LOG_MAX_QUEUE_BYTES', 4 * 1024 * 1024, 1024, 4 * 1024 * 1024),
     retentionDays: number('FILBOT_LOG_RETENTION_DAYS', 30, 1, 365),
+    compressionConcurrency: number('FILBOT_LOG_COMPRESSION_CONCURRENCY', 1, 1, 8),
+    compressionQueueSize: number('FILBOT_LOG_COMPRESSION_QUEUE_SIZE', 64, 1, 4096),
+    performanceSampleMs,
     movementEnabled: enabled === 'true', movementSampleMs: number('FILBOT_LOG_MOVEMENT_SAMPLE_MS', 250, 0, 60000), movementPacketLevel: packetLevel };
 }
 module.exports = { loggingConfig };

@@ -7,8 +7,10 @@ const fsp = fs.promises;
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { AsyncLocalStorage } = require('node:async_hooks');
-const { pipeline } = require('node:stream/promises');
-const { createGzip } = require('node:zlib');
+const { createArchiver, syncDirectory, readMetadata, sameMetadata } = require('./segment-archiver');
+const { createOwner, readOwner, closeOwner } = require('./log-ownership');
+const { verifySegment } = require('./segment-integrity');
+const { recoverSealed, recoverActive } = require('./segment-recovery');
 
 const LEVELS = Object.freeze({ TRACE: 0, DEBUG: 1, INFO: 2, WARN: 3, ERROR: 4, FATAL: 5 });
 const FILES = Object.freeze({
@@ -21,7 +23,7 @@ const FILES = Object.freeze({
 });
 // Positive allowlist: unknown values, including messages and HTTP objects, are
 // not serialized. No regular expression can recognize every possible secret.
-const NUMBERS = new Set(['durationMs', 'delayMs', 'messageLength', 'pathLength', 'visitedNodes', 'generatedNodes', 'revision', 'pending', 'queuedBytes', 'count', 'httpStatus', 'inputTokens', 'outputTokens', 'distance', 'x', 'y', 'z', 'rssBytes', 'heapUsedBytes', 'eventLoopDelayMs', 'attempt', 'attempts', 'queueDepth', 'activeCount', 'pendingPersistence', 'reservedTokens', 'queueWaitMs', 'failureCount', 'elapsedMs', 'movementSequence', 'inboundCount', 'outboundCount', 'omittedSamples', 'componentNodes', 'movementPacketCount', 'keepalivePacketCount', 'worldPacketCount', 'otherPacketCount']);
+const NUMBERS = new Set(['durationMs', 'delayMs', 'messageLength', 'pathLength', 'visitedNodes', 'generatedNodes', 'revision', 'pending', 'queuedBytes', 'count', 'httpStatus', 'inputTokens', 'outputTokens', 'distance', 'x', 'y', 'z', 'rssBytes', 'heapUsedBytes', 'eventLoopDelayMs', 'attempt', 'attempts', 'queueDepth', 'activeCount', 'pendingPersistence', 'reservedTokens', 'queueWaitMs', 'failureCount', 'elapsedMs', 'movementSequence', 'inboundCount', 'outboundCount', 'omittedSamples', 'componentNodes', 'movementPacketCount', 'keepalivePacketCount', 'worldPacketCount', 'otherPacketCount', 'cpuUserMicros', 'cpuSystemMicros', 'droppedEvents']);
 const BOOLEANS = new Set(['ready', 'handled', 'sent', 'success', 'verified', 'writable', 'replayed']);
 const ENUMS = Object.freeze({
   mode: new Set(['off', 'canned', 'ai', 'ground', 'flight', 'unknown']),
@@ -98,7 +100,7 @@ async function secureDirectory(directory) {
     if (!st.isDirectory() || st.isSymbolicLink()) throw new Error('unsafe directory');
   }
   const st = await fsp.lstat(directory);
-  if ((st.mode & 0o022) !== 0) throw new Error('unsafe directory permissions');
+  if ((st.mode & 0o077) !== 0) throw new Error('unsafe directory permissions');
 }
 function createStructuredLogger(options = {}) {
   const directory = path.resolve(options.directory || process.env.FILBOT_LOG_ROOT || process.env.FILBOT_STRUCTURED_LOG_DIR || './logs');
@@ -106,6 +108,7 @@ function createStructuredLogger(options = {}) {
   const maxEvents = options.maxEvents ?? 128, maxBytes = options.maxBytes ?? 256 * 1024;
   const maxFileBytes = options.maxFileBytes ?? 20 * 1024 * 1024, maxFileEvents = options.maxFileEvents ?? 10000, retentionDays = options.retentionDays ?? 14;
   const defaultLevel = options.defaultLevel || 'INFO', configured = options.subsystems || {};
+  const faultHook = typeof options.faultHook === 'function' ? options.faultHook : () => {};
   const now = options.now || Date.now, retentionIntervalMs = options.retentionIntervalMs ?? 6 * 60 * 60 * 1000;
   if (!Number.isInteger(maxEvents) || maxEvents < 1 || maxEvents > 4096 || !Number.isInteger(maxBytes) || maxBytes < 1024 || maxBytes > 4 * 1024 * 1024 ||
       !Number.isInteger(maxFileBytes) || maxFileBytes < 1024 || maxFileBytes > 100 * 1024 * 1024 || !Number.isInteger(maxFileEvents) || maxFileEvents < 1 || maxFileEvents > 100000 || !Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365 ||
@@ -113,56 +116,82 @@ function createStructuredLogger(options = {}) {
       !Object.hasOwn(LEVELS, defaultLevel) || !configured || typeof configured !== 'object' || Object.keys(configured).some(k => !Object.hasOwn(FILES, k) || !Object.hasOwn(LEVELS, configured[k]))) throw TypeError('Invalid structured logger configuration');
   let closing = false, closed = false, sequence = 0;
   const streams = new Map();
+  const archiver = createArchiver({ concurrency: options.compressionConcurrency ?? 1, maxPending: options.compressionQueueSize ?? 64 });
   const retentionStatus = { runs: 0, removed: 0, removedBytes: 0, error: null, lastRun: null };
   let retentionTask = null;
+  const recoveryStatus = { state: 'starting', recovered: 0, activeOwners: 0, failed: 0, backlog: 0, quarantined: 0, inspectionRequired: 0 };
+  const ownerDirectory = path.join(directory, '.owners');
+  const ownerReady = (async () => {
+    await secureDirectory(directory); await secureDirectory(ownerDirectory);
+    return createOwner(ownerDirectory, applicationId);
+  })();
+  const recoveryTask = ownerReady.then(async () => {
+    recoveryStatus.state = 'running';
+    await recoverActive({ directory, files: FILES, ownerDirectory, archiver, status: recoveryStatus });
+    await recoverSealed({ directory, files: FILES, ownerDirectory, archiver, status: recoveryStatus });
+    recoveryStatus.state = recoveryStatus.inspectionRequired || recoveryStatus.failed || recoveryStatus.backlog ? 'inspection_required' : 'ready';
+  }).catch(() => { recoveryStatus.state = 'failed'; fallback('ERROR', 'recovery', 'LOG_RECOVERY_FAILED'); });
   function fallback(level, subsystem, event) {
     if (LEVELS[level] >= LEVELS.ERROR) { try { process.stderr.write(`[structured-log] ${level} ${subsystem} ${event} not persisted\n`); } catch (_) {} }
   }
   function stateFor(name) {
     if (!streams.has(name)) {
-      const file = path.join(directory, FILES[name], name + '-' + applicationId + '.jsonl');
-      streams.set(name, { name, file, queue: [], bytes: 0, dropped: 0, writing: false, task: null, error: null, lastWrite: null, rotations: 0, level: configured[name] || defaultLevel, size: 0, fileEvents: 0, day: null, lastTimestampMs: 0 });
+      const segmentId = id();
+      const file = path.join(directory, FILES[name], name + '-' + applicationId + '-' + segmentId + '.jsonl');
+      streams.set(name, { name, file, segmentId, hash: crypto.createHash('sha256'), createdAt: null, firstSequence: null, lastSequence: null, compressionError: null, identity: null, failedAccepted: 0, reportedFailures: 0, queue: [], bytes: 0, dropped: 0, writing: false, task: null, error: null, lastWrite: null, rotations: 0, level: configured[name] || defaultLevel, size: 0, fileEvents: 0, day: null, lastTimestampMs: 0 });
     }
     return streams.get(name);
   }
-  async function archive(s) {
-    // Keep the checked file descriptor across compression and truncation so a
-    // path replacement cannot redirect the operation to a different file.
-    const source = await fsp.open(s.file, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW);
+  async function seal(s) {
+    const active = s.file, activeDir = path.dirname(active);
+    const archiveDir = path.join(directory, 'archive', FILES[s.name]);
+    await secureDirectory(archiveDir);
+    faultHook('before_seal_sync');
+    const source = await fsp.open(active, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     try {
-      const stat = await source.stat();
-      if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.size > maxFileBytes + 4096) throw new Error('unsafe log file');
-      const archiveDir = path.join(directory, 'archive', FILES[s.name]); await secureDirectory(archiveDir);
-      const stamp = Date.now();
-      const target = path.join(archiveDir, `${s.name}-${stamp}-${id()}.jsonl.gz`);
-      const stage = target + '.tmp';
-      const h = await fsp.open(stage, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
-      try {
-        await pipeline(fs.createReadStream('', { fd: source.fd, autoClose: false, start: 0 }), createGzip(), fs.createWriteStream('', { fd: h.fd, autoClose: false }));
-        await h.sync();
-      } finally { await h.close(); }
-      // A hard link publishes without ever overwriting an existing archive.
-      await fsp.link(stage, target);
-      await fsp.unlink(stage);
-      const dirHandle = await fsp.open(archiveDir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
-      try { await dirHandle.sync(); } finally { await dirHandle.close(); }
-      await source.truncate(0); await source.sync(); s.size = 0; s.fileEvents = 0; s.rotations++;
-
+      const st = await source.stat();
+      if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) || st.size !== s.size || !s.identity || st.dev !== s.identity.dev || st.ino !== s.identity.ino) throw Error('unsafe active segment');
+      await source.sync();
     } finally { await source.close(); }
+    faultHook('after_seal_sync');
+    const sealed = path.join(archiveDir, `${s.name}-v1-${Date.now()}-${s.segmentId}.jsonl`);
+    const meta = { segmentId: s.segmentId, applicationId, subsystem: FILES[s.name].replaceAll('/', '.'), formatVersion: 1,
+      createdAt: s.createdAt, sealedAt: new Date(now()).toISOString(), firstSequence: s.firstSequence, lastSequence: s.lastSequence,
+      eventCount: s.fileEvents, uncompressedBytes: s.size, sha256: s.hash.copy().digest('hex'), state: 'SEALED' };
+    const metadataFile = sealed + '.meta.json';
+    const mh = await fsp.open(metadataFile, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+    try { await mh.writeFile(JSON.stringify(meta) + '\n'); await mh.sync(); } finally { await mh.close(); }
+    await syncDirectory(archiveDir); faultHook('after_sealed_metadata');
+    // Link refuses collisions; the original remains intact until publication.
+    await fsp.link(active, sealed); await syncDirectory(archiveDir); faultHook('after_sealed_publication');
+    await fsp.unlink(active); await syncDirectory(activeDir); faultHook('before_new_active');
+    s.segmentId = id(); s.file = path.join(activeDir, `${s.name}-${applicationId}-${s.segmentId}.jsonl`);
+    faultHook('after_new_active');
+    s.hash = crypto.createHash('sha256'); s.identity = null; s.size = 0; s.fileEvents = 0; s.createdAt = null; s.firstSequence = null; s.lastSequence = null; s.rotations++;
+    const job = archiver.enqueue({ source: sealed, archive: sealed + '.gz', metadata: meta, faultHook }, () => { s.compressionError = 'COMPRESSION_FAILED'; fallback('ERROR', s.name, 'LOG_COMPRESSION_FAILED'); });
+    if (!job) { s.compressionError = 'COMPRESSION_QUEUE_FULL'; fallback('ERROR', s.name, 'LOG_COMPRESSION_QUEUE_FULL'); }
   }
   async function append(s, item) {
-    await secureDirectory(directory);
-    await secureDirectory(path.dirname(s.file));
-    const handle = await fsp.open(s.file, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW, 0o600);
+    const ownership = await ownerReady;
+    const observedOwner = await readOwner(ownership.file, applicationId);
+    if (observedOwner.dev !== ownership.dev || observedOwner.ino !== ownership.ino || ['token', 'hostname', 'pid', 'boot', 'startTicks'].some(key => observedOwner.owner[key] !== ownership.owner[key])) throw Error('LOG_OWNER_REPLACED');
+    await secureDirectory(directory); await secureDirectory(path.dirname(s.file));
+    let line = JSON.stringify({ ...item.record, segmentId: s.segmentId }) + '\n';
+    const bytes = Buffer.byteLength(line), day = item.timestamp.slice(0, 10);
+    if (bytes > maxFileBytes) throw new Error('log event exceeds file limit');
+    if (s.size && (s.size + bytes > maxFileBytes || s.fileEvents >= maxFileEvents || (s.day && s.day !== day))) {
+      await seal(s); line = JSON.stringify({ ...item.record, segmentId: s.segmentId }) + '\n';
+    }
+    const flags = fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW | (s.identity ? 0 : fs.constants.O_CREAT | fs.constants.O_EXCL);
+    const handle = await fsp.open(s.file, flags, 0o600);
     try {
       const st = await handle.stat();
-      if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) !== 0) throw new Error('unsafe log file');
-      s.size = st.size;
-      const day = item.timestamp.slice(0, 10);
-      if (item.bytes > maxFileBytes) throw new Error('log event exceeds file limit');
-      if (s.size && (s.size + item.bytes > maxFileBytes || s.fileEvents >= maxFileEvents || (s.day && s.day !== day))) { await handle.close(); await archive(s); return append(s, item); }
-      await handle.writeFile(item.line); s.size += item.bytes; s.fileEvents++; s.day = day; s.lastWrite = new Date().toISOString();
-    } finally { try { await handle.close(); } catch (_) {} }
+      if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) || st.size !== s.size || (s.identity && (st.dev !== s.identity.dev || st.ino !== s.identity.ino))) throw Error('unsafe log file');
+      s.identity ||= { dev: st.dev, ino: st.ino };
+      await handle.writeFile(line); s.hash.update(line); s.size += Buffer.byteLength(line); s.fileEvents++;
+      s.createdAt ||= item.timestamp; s.firstSequence ??= item.record.sequence; s.lastSequence = item.record.sequence;
+      s.day = day; s.lastWrite = new Date().toISOString();
+    } finally { await handle.close(); }
   }
   function schedule(s) {
     if (s.writing) return;
@@ -173,7 +202,7 @@ function createStructuredLogger(options = {}) {
         try { await append(s, item); s.error = null; }
         catch (_) {
           if (!s.error) fallback('ERROR', s.name, 'LOG_WRITE_FAILURE');
-          s.error = 'WRITE_OR_ROTATION_FAILED'; s.dropped++; fallback(item.level, s.name, item.event);
+          s.error = 'WRITE_OR_ROTATION_FAILED'; s.failedAccepted++; s.dropped++; fallback(item.level, s.name, item.event);
         }
       }
     })().finally(() => { s.writing = false; if (s.queue.length) schedule(s); });
@@ -181,7 +210,8 @@ function createStructuredLogger(options = {}) {
   function write(name, level, event, details = {}, binding = {}) {
     if (!Object.hasOwn(FILES, name) || !Object.hasOwn(LEVELS, level) || typeof event !== 'string' || !/^[A-Z][A-Z0-9_]{1,79}$/u.test(event)) return false;
     const s = stateFor(name);
-    if (closed || (closing && LEVELS[level] < LEVELS.WARN) || LEVELS[level] < LEVELS[s.level]) return false;
+    if (closed || closing) { fallback(level, name, event); return false; }
+    if (LEVELS[level] < LEVELS[s.level]) return false;
     const trace = contextStore.getStore() || {};
     const timestampMs = Math.max(s.lastTimestampMs, now());
     s.lastTimestampMs = timestampMs;
@@ -190,7 +220,7 @@ function createStructuredLogger(options = {}) {
       traceId: ID.test(binding.traceId || trace.traceId || '') ? (binding.traceId || trace.traceId) : null,
       operationId: ID.test(binding.operationId || trace.operationId || '') ? (binding.operationId || trace.operationId) : null,
       sequence: ++sequence, context: safeContext(details, name), error: safeError(details && details.error) };
-    const line = JSON.stringify(record) + '\n', bytes = Buffer.byteLength(line);
+    const bytes = Buffer.byteLength(JSON.stringify({ ...record, segmentId: '0'.repeat(32) }) + '\n');
     // Preserve a small portion of each queue for errors even during a flood of
     // lower-severity events. Very small queues retain priority eviction only.
     const errorReserveEvents = maxEvents >= 4 ? Math.max(1, Math.min(16, Math.floor(maxEvents / 8))) : 0;
@@ -201,9 +231,9 @@ function createStructuredLogger(options = {}) {
     while (s.queue.length >= eventLimit || s.bytes + bytes > byteLimit) {
       const index = s.queue.findIndex(item => LEVELS[item.level] < LEVELS[level]);
       if (index < 0) { s.dropped++; fallback(level, name, event); return false; }
-      const [removed] = s.queue.splice(index, 1); s.bytes -= removed.bytes; s.dropped++; fallback(removed.level, name, removed.event);
+      const [removed] = s.queue.splice(index, 1); s.bytes -= removed.bytes; s.dropped++; s.failedAccepted++; fallback(removed.level, name, removed.event);
     }
-    s.queue.push({ line, bytes, timestamp, level, event }); s.bytes += bytes; schedule(s); return true;
+    s.queue.push({ record, bytes, timestamp, level, event }); s.bytes += bytes; schedule(s); return true;
   }
   function child(name, binding = {}) {
     if (!Object.hasOwn(FILES, name)) throw TypeError('Unknown logging subsystem');
@@ -231,13 +261,34 @@ function createStructuredLogger(options = {}) {
       for (const [name, subpath] of Object.entries(FILES)) {
         const folder = path.join(directory, 'archive', subpath);
         if (!await safeExistingDirectory(folder)) continue;
-        const expression = new RegExp('^' + name + '-(\\d{13})-[a-f0-9]{32}\\.jsonl\\.gz$', 'u');
+        const expression = new RegExp('^' + name + '-(?:v1-)?(\\d{13})-[a-f0-9]{32}\\.jsonl\\.gz$', 'u');
         for (const filename of await fsp.readdir(folder)) {
           const match = expression.exec(filename);
           if (!match || Number(match[1]) >= cutoff) continue;
           const file = path.join(folder, filename), st = await fsp.lstat(file);
           if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1) continue;
-          await fsp.unlink(file); retentionStatus.removed++; retentionStatus.removedBytes += st.size;
+          if (filename.startsWith(name + '-v1-')) {
+            // Do not retire an archive during publication or while an
+            // uncompressed representation still exists.
+            try { await fsp.lstat(file.slice(0, -3)); continue; }
+            catch (error) { if (error.code !== 'ENOENT') throw error; }
+            const metadata = await readMetadata(file + '.meta.json');
+            if (metadata.state !== 'ARCHIVED' || metadata.subsystem !== subpath.replaceAll('/', '.')) throw Error('unsafe archive metadata');
+            await verifySegment(file, metadata, { compressed: true });
+            const marker = file.slice(0, -3) + '.retired.json', retired = { ...metadata, state: 'RETIRED' };
+            let handle;
+            try {
+              handle = await fsp.open(marker, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+              await handle.writeFile(JSON.stringify(retired) + '\n'); await handle.sync(); await handle.close(); handle = null;
+              await syncDirectory(folder);
+            } catch (error) {
+              if (handle) await handle.close();
+              if (error.code !== 'EEXIST' || (await readMetadata(marker)).state !== 'RETIRED' || !sameMetadata(await readMetadata(marker), retired)) throw error;
+            }
+          }
+          await fsp.unlink(file); await syncDirectory(folder); retentionStatus.removed++; retentionStatus.removedBytes += st.size;
+          // Sidecars are retained for inspection for now, rather than
+          // deleting an unexpected or replaced metadata file.
         }
       }
       retentionStatus.runs++; retentionStatus.lastRun = new Date(time).toISOString(); retentionStatus.error = null;
@@ -250,15 +301,40 @@ function createStructuredLogger(options = {}) {
   const retentionTimer = setInterval(() => { void runRetention(); }, retentionIntervalMs);
   retentionTimer.unref();
   function status() {
-    return { applicationId, closing, closed, retention: { ...retentionStatus }, subsystems: Object.fromEntries([...streams].map(([name, s]) => [name, { level: s.level, file: s.file, queued: s.queue.length, queuedBytes: s.bytes, dropped: s.dropped, lastWrite: s.lastWrite, error: s.error, rotations: s.rotations }])) };
+    return { applicationId, closing, closed, recovery: { ...recoveryStatus }, compression: archiver.status(), retention: { ...retentionStatus }, subsystems: Object.fromEntries([...streams].map(([name, s]) => [name, { level: s.level, file: s.file, queued: s.queue.length, queuedBytes: s.bytes, dropped: s.dropped, failedAccepted: s.failedAccepted, lastWrite: s.lastWrite, error: s.error, compressionError: s.compressionError, segmentId: s.segmentId, rotations: s.rotations }])) };
   }
-  async function flush() { while ([...streams.values()].some(s => s.writing || s.queue.length)) await Promise.all([...streams.values()].map(s => s.task).filter(Boolean)); }
+  // `true` from a producer means queued, not durable. This explicit barrier
+  // drains queued work, checks for lost accepted events, and syncs each active
+  // file plus its parent directory. It reports rather than hiding failures.
+  async function flush() {
+    while ([...streams.values()].some(s => s.writing || s.queue.length)) await Promise.all([...streams.values()].map(s => s.task).filter(Boolean));
+    const errors = [];
+    for (const s of streams.values()) {
+      if (s.identity && s.size) {
+        let h;
+        try {
+          const owner = await ownerReady, observed = await readOwner(owner.file, applicationId);
+          if (observed.dev !== owner.dev || observed.ino !== owner.ino || ['token', 'hostname', 'pid', 'boot', 'startTicks'].some(k => observed.owner[k] !== owner.owner[k])) throw Error('LOG_OWNER_REPLACED');
+          const file = s.file, expected = s.identity;
+          h = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+          const st = await h.stat();
+          if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) || st.dev !== expected.dev || st.ino !== expected.ino || st.size < s.size) throw Error('LOG_SEGMENT_REPLACED');
+          faultHook('before_active_fsync'); await h.sync(); await syncDirectory(path.dirname(file));
+        } catch (_) { s.failedAccepted++; s.error = 'SYNC_FAILED'; errors.push(s.name); }
+        finally { if (h) await h.close(); }
+      }
+      if (s.failedAccepted > s.reportedFailures) { errors.push(s.name); s.reportedFailures = s.failedAccepted; }
+    }
+    if (errors.length) { const error = new Error('Logging flush failed'); error.code = 'LOG_FLUSH_FAILED'; throw error; }
+  }
   async function close({ timeoutMs = 5000 } = {}) {
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) throw TypeError('Invalid logger timeout');
     closing = true;
     clearInterval(retentionTimer);
     let timer;
-    try { await Promise.race([Promise.all([flush(), retentionTask]), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Logging shutdown timed out')), timeoutMs); })]); closed = true; }
+    try { await Promise.race([(async () => { await flush(); await recoveryTask; await Promise.all([archiver.flush(), retentionTask]); })(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Logging shutdown timed out')), timeoutMs); })]); closed = true;
+      const ownership = await ownerReady.catch(() => null);
+      if (ownership) { try { await closeOwner(ownership); } finally { await ownership.handle.close(); } } }
     finally { clearTimeout(timer); }
   }
   function withTrace(fn, binding = {}) {

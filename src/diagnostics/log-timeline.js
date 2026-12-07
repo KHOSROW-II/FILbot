@@ -73,7 +73,7 @@ async function safeDirectoryPath(dir) {
   return true;
 }
 
-async function discover(root, includeLegacy = false, maxFiles = MAX_FILES) {
+async function discover(root, includeLegacy = false, maxFiles = MAX_FILES, { selectRepresentations = true } = {}) {
   if (!Number.isInteger(maxFiles) || maxFiles < 1 || maxFiles > 100000) throw Error('Invalid maximum log file count');
   const result = [];
   if (!await safeDirectoryPath(root)) return result;
@@ -95,7 +95,73 @@ async function discover(root, includeLegacy = false, maxFiles = MAX_FILES) {
     }
   }
   await walk(path.resolve(root), 0);
-  return result;
+  if (!selectRepresentations) return result;
+  // Multiple physical representations of one managed segment are possible
+  // during publication or after a crash. Verify identities and hashes before
+  // selecting exactly one; if neither is provably safe, fail visibly.
+  const groups = new Map();
+  const pattern = /^([a-zA-Z]+)-(?:[a-f0-9]{32}|(?:v1-)?\d{13})-([a-f0-9]{32})\.jsonl(?:\.gz)?$/u;
+  for (const file of result) {
+    const match = pattern.exec(path.basename(file)); if (!match) continue;
+    const key = match[1] + ':' + match[2];
+    if (!groups.has(key)) groups.set(key, []); groups.get(key).push(file);
+  }
+  const skip = new Set(), linked = new Set();
+  for (const [key, files] of groups) {
+    if (files.length < 2) continue;
+    const { verifySegment } = require('./segment-integrity');
+    const { readMetadata, sameMetadata } = require('./segment-archiver');
+    if (files.length === 2 && files.every(file => !file.endsWith('.gz'))) {
+      const stats = await Promise.all(files.map(file => fsp.lstat(file)));
+      if (stats.every(st => st.isFile() && st.nlink === 2) && stats[0].dev === stats[1].dev && stats[0].ino === stats[1].ino) {
+        const sealed = files.find(file => path.basename(file).includes('-v1-'));
+        if (!sealed) throw Error('Unverified duplicate segment: ' + key);
+        const meta = await readMetadata(sealed + '.meta.json');
+        if (meta.segmentId !== key.split(':')[1]) throw Error('SEGMENT_IDENTITY_MISMATCH');
+        await verifySegment(sealed, meta, { expectedLinks: 2 });
+        linked.add(sealed); for (const file of files) if (file !== sealed) skip.add(file);
+        continue;
+      }
+    }
+    let chosen = null, canonical = null;
+    for (const file of files) {
+      try {
+        const meta = await readMetadata(file + '.meta.json');
+        if (meta.segmentId !== key.split(':')[1]) continue;
+        await verifySegment(file, meta, { compressed: file.endsWith('.gz') });
+        if (canonical && !sameMetadata(canonical, meta)) throw Error('AMBIGUOUS_SEGMENT');
+        canonical = meta;
+        if (!chosen || file.endsWith('.gz')) chosen = file;
+      } catch (error) { if (error.message === 'AMBIGUOUS_SEGMENT') throw error; }
+    }
+    // A matching active file may lack a sidecar during a link-based seal. Do
+    // not omit it unless its own bytes have also been verified.
+    if (!chosen || !canonical) throw Error('Unverified duplicate segment: ' + key);
+    for (const file of files) {
+      if (file === chosen) continue;
+      try { await verifySegment(file, canonical, { compressed: file.endsWith('.gz') }); }
+      catch (error) {
+        // An invalid archive may be ignored only when the valid raw source is
+        // selected. Preserve both and let status report the bad archive.
+        if (file.endsWith('.gz') && !chosen.endsWith('.gz')) {
+          process.stderr.write('[logs] corrupt or unverified archive preserved; reading verified raw segment ' + key + '\n');
+          skip.add(file); continue;
+        }
+        throw Error('Unverified duplicate segment: ' + key);
+      }
+      skip.add(file);
+    }
+  }
+  for (const file of result) {
+    if (skip.has(file) || !/^[a-zA-Z]+-v1-\d{13}-[a-f0-9]{32}\.jsonl(?:\.gz)?$/u.test(path.basename(file))) continue;
+    const { readMetadata } = require('./segment-archiver');
+    const { verifySegment } = require('./segment-integrity');
+    const metadata = await readMetadata(file + '.meta.json');
+    const filenameId = /-([a-f0-9]{32})\.jsonl(?:\.gz)?$/u.exec(file)[1];
+    if (metadata.segmentId !== filenameId) throw Error('SEGMENT_IDENTITY_MISMATCH');
+    await verifySegment(file, metadata, { compressed: file.endsWith('.gz'), expectedLinks: linked.has(file) ? 2 : 1 });
+  }
+  return result.filter(file => !skip.has(file));
 }
 
 // Never retain an unbounded line, even if a corrupt file has no newline.
@@ -224,4 +290,4 @@ function configuredMaxFiles(env = process.env) {
   if (!/^[1-9]\d{0,5}$/u.test(value) || Number(value) > 100000) throw Error('Invalid FILBOT_LOG_MAX_ARCHIVE_FILES');
   return Number(value);
 }
-module.exports = { LEVELS, ID, MAX_FILES, MAX_OPEN_FILES, configuredMaxFiles, parseInstant, discover, timeline };
+module.exports = { LEVELS, ID, MAX_FILES, MAX_OPEN_FILES, configuredMaxFiles, parseInstant, discover, timeline, boundedLines, safeDirectoryPath };
