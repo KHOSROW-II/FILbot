@@ -26,11 +26,11 @@ Options:
   --check           Check runtime dependencies and Minecraft data
   --diagnose        Check DNS and TCP reachability only (also allowlist-gated)
   --agent MODE      default, llm, hybrid, or assisted (default: default)
-  --goal GOAL       follow:PLAYER (no objective by default)
+  --goal GOAL       follow:PLAYER, craft:stick:N or craft:crafting_table:N (1–64); default none
   --agent-config FILE  JSON agent settings file
-  --ai-provider ID  openai-compatible (default)
-  --ai-model MODEL  Model identifier for AI modes
-  --ai-base-url URL OpenAI-compatible API base, e.g. http://localhost:11434/v1
+  --ai-provider ID  ollama (default) or openai-compatible
+  --ai-model MODEL  Model identifier for AI modes (models are not downloaded)
+  --ai-base-url URL Provider base (Ollama default: http://127.0.0.1:11434)
   --ai-api-key-env NAME  Environment variable holding the key; never pass the key itself
   --ai-timeout MS   Model request timeout (100–60000; default 10000)
   --decision-interval MS  Decision interval (1000–300000; default 10000)

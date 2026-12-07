@@ -49,9 +49,18 @@ class ProviderRegistry {
       return { role: message.role, content: message.content };
     });
 
+    let tools = null;
+    if (request.tools !== undefined) {
+      if (!Array.isArray(request.tools) || request.tools.length > 4 ||
+          request.tools.some(tool => !tool || typeof tool !== 'object' || Array.isArray(tool)) ||
+          JSON.stringify(request.tools).length > 8000) throw new TypeError('Invalid AI tools');
+      tools = request.tools;
+    }
     const response = await adapter.generate({
       model: typeof request.model === 'string' ? request.model : null,
       messages,
+      tools,
+      structured: request.structured !== false,
       temperature: Number.isFinite(request.temperature) ? request.temperature : null,
       maxOutputTokens: Number.isInteger(request.maxOutputTokens) ? request.maxOutputTokens : null,
       signal: request.signal || null
@@ -65,6 +74,7 @@ class ProviderRegistry {
       provider: id,
       model: typeof response.model === 'string' ? response.model : request.model || null,
       text: response.text,
+      toolCalls: Array.isArray(response.toolCalls) ? response.toolCalls : [],
       usage: response.usage || null
     };
   }

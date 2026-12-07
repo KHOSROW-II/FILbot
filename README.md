@@ -183,4 +183,4 @@ Dashboard cleanup now avoids duplicate input focus entries. Panel content viewpo
 
 ## AI integration foundation
 
-FILbot includes an initial follow-only agent. The default mode works offline with an explicit `--goal follow:PLAYER`; optional `llm`, `hybrid`, and `assisted` modes can use an OpenAI-compatible endpoint to advise follow decisions. No provider is contacted by default. This is not yet a general-purpose Minecraft autonomous agent. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md) for flags, runtime commands, privacy, and limitations.
+FILbot includes offline follow and limited inventory-crafting agents. Optional `llm`, `hybrid`, and `assisted` modes default to local Ollama; OpenAI-compatible endpoints remain available. No provider is contacted in default mode. This is not yet a general-purpose Minecraft autonomous agent. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md) for goals, flags, runtime commands, privacy, and limitations.

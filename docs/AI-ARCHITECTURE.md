@@ -2,9 +2,9 @@
 
 ## Implemented scope
 
-The current runtime is an **initial follow-only agent**, not a general Minecraft player. With an explicit `follow:PLAYER` goal, the offline `default` mode uses the existing `.follow` implementation, including its startup `/tpa`, proximity control, Pathfinder and trail recovery. Without a goal the agent is idle. It does not collect, mine, craft, build, fight, eat, manage inventory, or decide its own goals. Existing manual dashboard commands remain available.
+The current runtime has a follow agent and an **inventory-only crafting slice**, not a general Minecraft player. With `follow:PLAYER`, offline `default` mode uses the existing `.follow` implementation, including its startup `/tpa`, proximity control, Pathfinder and trail recovery. With `craft:stick:N` or `craft:crafting_table:N` (N is 1–64), it uses supported logs already in its inventory to craft planks and then the requested item using the 2×2 inventory crafting grid. It verifies the result against Mineflayer's observed inventory, which can be optimistic and is not a guarantee that the server accepted the operation. Without a goal it is idle. It cannot gather, mine, place blocks, use crafting tables, craft tools, fight, eat, or manage inventory space. Existing manual dashboard commands remain available.
 
-The `llm` and `hybrid` modes currently have the same narrow follow-advice behavior: they ask an OpenAI-compatible chat-completions endpoint for `continue`, `repath`, or `wait`, and fall back to the offline follow policy on errors, invalid responses or timeout. `wait` means leave the current follow state unchanged; it is not an emergency stop. `assisted` mode requires `agent approve` for each proposal, including fallback proposals. These modes are not general-purpose strategic planners. Only the owner-configured follow target may be used; model output cannot select another player, execute commands, or change blocks.
+The `llm` and `hybrid` modes currently behave alike: they ask the selected model for limited follow advice or the next already-planned inventory-crafting step, and fall back to the offline policy on errors, invalid responses or timeout. They are not general-purpose strategic planners. Follow `wait` leaves the current follow state unchanged; it is not an emergency stop. `assisted` requires `agent approve` for each proposal, including fallback proposals; proposals expire after 30 seconds and are checked again before execution. Only the owner-configured objective is allowed; model output cannot select another player, arbitrary recipes, commands, or block changes.
 
 ## Quick start
 
@@ -25,23 +25,25 @@ export FILBOT_AI_API_KEY="your-key-from-a-secret-store"
   --ai-base-url https://YOUR_PROVIDER/v1 --ai-api-key-env FILBOT_AI_API_KEY
 ```
 
-For a local compatible service that does not require a key:
+Ollama is the default AI provider. It uses `http://127.0.0.1:11434/api/chat`, requires no key, and never pulls models automatically. Install a model separately (for example `ollama pull MODEL`), then run:
 
 ```bash
-./start --host mc.example.net --agent llm --goal follow:Alice \
-  --ai-model YOUR_LOCAL_MODEL --ai-base-url http://localhost:11434/v1
+./start --host mc.example.net --agent hybrid --goal craft:stick:8 --ai-model MODEL
 ```
 
-The agent sends a compact, allowlisted follow observation to the configured model endpoint. This contains follow status, target visibility and distance, movement mode, and path status, but not player names, raw chat, server hostname, coordinates, inventory, or credentials. An external provider can still log the request and infer activity. Do not configure a provider unless you consent to sending it that data. The existing follow command itself can send `/tpa PLAYER` to the Minecraft server.
+The bot needs supported logs or planks already in inventory. Without a model, use `--agent default` and omit `--ai-model`. Unsupported goals, including `survival`, fail validation rather than pretending to run. Switching between follow and craft goal types requires restarting the bot.
+
+The agent sends a compact observation to the configured model endpoint. Follow advice contains follow status, target visibility and distance, movement mode, and path status. Craft advice includes the objective and counts of supported logs, planks, sticks, and crafting tables. Neither contains player names, raw chat, server hostname, coordinates, or credentials. An external provider can still log the request and infer activity. Do not configure a provider unless you consent to sending it that data. The existing follow command itself can send `/tpa PLAYER` to the Minecraft server.
 
 ## Runtime commands
 
 - `agent status` / `agent plan`: mode, goal, current state and last action.
-- `agent goal follow:PLAYER` or `agent goal none`: set or clear the objective.
-- `agent mode default|llm|hybrid|assisted`: change mode. AI modes require a provider configured at startup.
-- `agent pause` / `agent stop`: cancel pending advice and stop follow owned by the agent.
+- `agent goal follow:PLAYER` or `agent goal none`: set or clear a follow objective. On a craft run only `none` is supported; restart to choose another craft objective.
+- `agent skills`: show registered craft skills on a craft run.
+- `agent mode default|llm|hybrid|assisted`: change mode. AI modes require a model configured at startup.
+- `agent pause` / `agent stop`: cancel pending advice and stop follow owned by the agent. An inventory craft already in progress cannot be interrupted mid-click; its inventory lock remains held until Mineflayer finishes.
 - `agent resume`: resume decisions. `agent approve` executes a pending assisted proposal after checking current state.
-- `ai status` / `ai providers`: show current provider configuration status without printing the key or URL.
+- `ai status`, `ai provider`, `ai provider ollama`, `ai models`, `ai test`, `ai reload`: inspect, select local Ollama, list models, test availability or reload the configured adapter. Model discovery/health checks apply to Ollama only.
 
 Manual `stop`, Escape, `.move`, `.follow`, `.unfollow`, and GTUI attachment pause the agent; use `agent resume` to resume. The agent refuses to take over active manual movement or an attached GTUI viewer. No action occurs while the Minecraft movement lifecycle is suspended, the bot is not ready, or a detected auth challenge is active. Pending decisions are cancelled on lifecycle suspension, mode/goal changes and shutdown. Kicks do not trigger a reconnect.
 
@@ -57,8 +59,10 @@ Do not put keys in the config file, base URL or command-line arguments. `--ai-ap
 
 `src/agents/follow-agent.js` implements a nonblocking single-flight decision loop, a deterministic fallback, proposal approval, cancellation, action gating, and ownership tracking. Its host interface delegates actual follow/repath/stop operations to the existing runtime. `src/ai/follow-advisor.js` creates a compact observation and accepts only exact versioned JSON such as `{"version":1,"action":"continue"}`. The follow executor rechecks readiness and ownership after the asynchronous request; requests cannot send packets or call the bot directly. Repath requests are throttled.
 
-`src/ai/provider-registry.js` remains the common adapter interface: `generate(request)` receives a model, messages, limits and an AbortSignal, and returns `{text, model?, usage?}`. `src/ai/providers/openai-compatible.js` implements chat completions via Node's `fetch`, without native tool calling. The server must support JSON text output. An adapter may be registered in code, but there is no dynamic provider plugin CLI. Persona profiles and the generic observation contract remain available but are not yet connected to the active agent.
+`src/ai/provider-registry.js` remains the common adapter interface. `src/ai/providers/ollama.js` implements native chat, JSON output, optional tool-call transport, `/api/tags` discovery and health checks, cancellation, bounded responses and timeouts. Model tool calls are not executed by the current agents. `src/ai/providers/openai-compatible.js` implements chat completions via Node's `fetch`. The active agents use strict JSON text, not automatic capability detection or native tool calls. An adapter may be registered in code, but there is no dynamic provider plugin CLI. Persona profiles and the generic observation contract remain available but are not yet connected to the active agent.
+
+`src/skills/registry.js` validates skills, holds resource locks until operations settle, and handles timeout/cancellation. `src/skills/inventory-crafting.js` implements one restricted skill, `craft_item`, and the deterministic recipe-step selector. Both offline and model-advised craft decisions go through this same skill. The agent stops after three repeated failures without an inventory change. Crafting uses Mineflayer `recipesFor` and `craft` and compares observed inventory before and after. Mineflayer cannot cancel an in-flight craft sequence; cancellation prevents later steps but does not undo the ongoing clicks. Do not interact with the inventory during such a sequence.
 
 ## Limitations
 
-There is no general skill registry, behavior tree, GOAP, combat/survival/resource/crafting/building automation, world model, persistent memory, model capability registry, native tools, cost accounting, retry/backoff, circuit breaker, prompt profile selector, benchmark runner, or persistent objectives. The follow agent does not prove task completion or guarantee a reachable path. An external model has only a tiny influence on follow behavior, and `llm` and `hybrid` are currently equivalent. Tests cover local simulated behavior and a local HTTP endpoint; they do not establish gameplay performance on a live Minecraft server. This implementation is a foundation for, not completion of, the larger autonomous-agent architecture.
+The skill registry currently contains only inventory crafting and is not a general gameplay skill library. There is no survival goal, collection, mining, navigation skill, tools/armor crafting, behavior tree, GOAP, combat, world model, persistent memory, capability detection, model-driven tool execution, cost accounting, retry/backoff, circuit breaker, prompt profile selector, or gameplay benchmark. `llm` and `hybrid` are currently equivalent. The deterministic test harness completes a multi-step inventory crafting objective using real 1.20.4 recipe data; it does not simulate inventory network confirmation. Tests also use a local mock Ollama endpoint. Neither proves behavior on a live Minecraft server or with a real model. This is not completion of Phase 2.

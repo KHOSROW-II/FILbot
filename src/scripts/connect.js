@@ -56,8 +56,11 @@ const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnost
 const { createReconnectController } = require('../behavior/reconnect-controller');
 const { parseAgentConfig } = require('../agents/config');
 const { createFollowAgent } = require('../agents/follow-agent');
+const { createCraftAgent } = require('../agents/craft-agent');
+const { WOODS } = require('../skills/inventory-crafting');
 const { ProviderRegistry } = require('../ai/provider-registry');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
+const { createOllamaProvider } = require('../ai/providers/ollama');
 const { FollowIntent } = require('../behavior/follow-intent');
 const {
   DEFAULT_TARGET_LOST_TPA_DELAY_MS,
@@ -2238,8 +2241,9 @@ async function executeCommand(raw) {
     try {
       if (subcommand === 'status' || subcommand === 'plan') {
         const state = agent.snapshot();
-        return log('AGENT', `mode=${state.mode}; goal=${state.target ? 'follow:' + state.target : 'none'}; state=${state.status}; paused=${state.paused}; pending=${state.pending}; approval=${state.pendingApproval}; last=${state.lastResult ? state.lastResult.action + '/' + state.lastResult.status : 'none'}`);
+        return log('AGENT', `mode=${state.mode}; goal=${state.goal || (state.target ? 'follow:' + state.target : 'none')}; state=${state.status}; paused=${state.paused}; pending=${state.pending}; approval=${state.pendingApproval}; last=${state.lastResult ? state.lastResult.action + '/' + state.lastResult.status : 'none'}`);
       }
+      if (subcommand === 'skills') return log('AGENT', agent.listSkills ? JSON.stringify(agent.listSkills()) : 'Follow agent supports the existing follow controller.');
       if (subcommand === 'pause' || subcommand === 'stop') { agent.pause(); return log('AGENT', 'Agent paused and its owned follow released.'); }
       if (subcommand === 'resume') { agent.resume(); return log('AGENT', 'Agent resumed.'); }
       if (subcommand === 'approve') return log('AGENT', agent.approve() ? 'Proposal approved.' : 'No executable proposal to approve.');
@@ -2254,8 +2258,28 @@ async function executeCommand(raw) {
     } catch (error) { return log('WARN', error.message); }
   }
   if (command === 'ai' || command === '.ai') {
-    if (rest !== 'status' && rest !== 'providers') return log('WARN', 'Usage: ai status|providers');
-    return log('AI', `provider=openai-compatible; configured=${Boolean(agentConfig.model && agentConfig.baseUrl)}; model=${agentConfig.model || 'none'}; mode=${agent ? agent.snapshot().mode : 'none'}`);
+    const [sub = 'status', value] = rest.split(/\s+/);
+    if (sub === 'status' || sub === 'providers' || (sub === 'provider' && !value)) {
+      return log('AI', `provider=${agentConfig.provider}; endpointConfigured=${Boolean(agentConfig.baseUrl)}; model=${agentConfig.model || 'none'}; mode=${agent ? agent.snapshot().mode : 'none'}`);
+    }
+    if (sub === 'provider' && value === 'ollama') {
+      agentConfig.provider = 'ollama';
+      agentConfig.baseUrl = 'http://127.0.0.1:11434';
+      agentConfig.apiKeyEnv = '';
+      reloadAgentProvider();
+      return log('AI', 'Provider set to local Ollama; no model is downloaded automatically.');
+    }
+    if (sub === 'reload') { reloadAgentProvider(); return log('AI', 'Provider settings reloaded; in-flight advice cancelled.'); }
+    if (sub === 'models' || sub === 'test') {
+      if (agentConfig.provider !== 'ollama' || !agentRegistry.has('ollama')) return log('WARN', 'Model discovery and health checks are available for Ollama only.');
+      try {
+        const models = await agentRegistry.get('ollama').listModels();
+        if (sub === 'models') return log('AI', models.length ? `Installed models: ${models.slice(0, 30).join(', ')}` : 'Ollama is available, but no models are installed.');
+        const present = !agentConfig.model || models.includes(agentConfig.model) || models.includes(agentConfig.model + ':latest');
+        return log('AI', present ? 'Ollama is available; configured model is installed or none was selected.' : 'Ollama is available, but the configured model is missing. Install it separately with ollama pull MODEL.');
+      } catch (_) { return log('WARN', 'Ollama is unavailable or returned an invalid response; the offline agent remains available.'); }
+    }
+    return log('WARN', 'Usage: ai status|models|test|provider [ollama]|reload');
   }
 
   if (command === 'stop') {
@@ -2276,6 +2300,7 @@ async function executeCommand(raw) {
   if (command === '.follow') { if (agent) agent.pause(); return followPlayer(rest.split(/\s+/)[0]); }
   if (command === '.unfollow') { if (agent) agent.pause(); stopMovement(); log('INFO', 'Follow stopped.'); return; }
   if (command === '.item') {
+    if (agent && agent.inventoryBusy && agent.inventoryBusy()) return log('WARN', 'Inventory is busy with a crafting operation.');
     const parts = rest.split(/\s+/).filter(Boolean);
     if (!parts.length) return log('WARN', 'Usage: .item <item_name> [count] [slot]');
     return addCreativeItem(parts[0], parts[1], parts[2]);
@@ -2821,16 +2846,22 @@ reconnectController = createReconnectController({
   disconnectTimeoutMs: 3000
 });
 
-let agentRegistry = null;
-if (agentConfig.model && agentConfig.baseUrl && (!agentConfig.apiKeyEnv || process.env[agentConfig.apiKeyEnv])) {
-  agentRegistry = new ProviderRegistry();
-  agentRegistry.register('openai-compatible', createOpenAICompatibleProvider({
-    baseUrl: agentConfig.baseUrl,
-    apiKey: agentConfig.apiKeyEnv ? process.env[agentConfig.apiKeyEnv] : ''
-  }));
+let agentRegistry = new ProviderRegistry();
+function reloadAgentProvider() {
+  if (agent) agent.suspend();
+  const registry = new ProviderRegistry();
+  if (agentConfig.baseUrl && (!agentConfig.apiKeyEnv || process.env[agentConfig.apiKeyEnv])) {
+    const options = { baseUrl: agentConfig.baseUrl, timeoutMs: agentConfig.timeoutMs,
+      apiKey: agentConfig.apiKeyEnv ? process.env[agentConfig.apiKeyEnv] : '' };
+    registry.register(agentConfig.provider, agentConfig.provider === 'ollama'
+      ? createOllamaProvider(options) : createOpenAICompatibleProvider(options));
+  }
+  // Retain the registry object used by the running agent.
+  agentRegistry.providers = registry.providers;
 }
+reloadAgentProvider();
 const lastAgentEvents = new Map();
-agent = createFollowAgent({
+agent = (agentConfig.craftGoal ? createCraftAgent : createFollowAgent)({
   config: agentConfig,
   registry: agentRegistry,
   host: {
@@ -2840,13 +2871,33 @@ agent = createFollowAgent({
       const ownPosition = bot && bot.entity && bot.entity.position;
       const distance = targetPosition && ownPosition
         ? Math.hypot(targetPosition.x - ownPosition.x, targetPosition.y - ownPosition.y, targetPosition.z - ownPosition.z) : null;
+      const names = new Set(['stick', 'crafting_table', ...WOODS.flatMap(wood => [wood + '_log', wood + '_planks'])]);
+      const inventory = {};
+      if (bot && bot.inventory && typeof bot.inventory.items === 'function') {
+        for (const item of bot.inventory.items()) {
+          if (names.has(item.name) && Number.isSafeInteger(item.count) && item.count > 0) inventory[item.name] = (inventory[item.name] || 0) + item.count;
+        }
+      }
       return {
+        inventory,
         ready: Boolean(ready && bot && followMovements && isMovementReady() && !shuttingDown && !authSession.antibotPaused),
         followTarget: followUsername,
         manualMovement: Boolean((movement && !followUsername) || (gtuiBridge && gtuiBridge.client)),
         follow: { followActive: Boolean(followUsername), targetVisible: Boolean(targetPosition), targetDistance: distance,
           mode: followFlightMode ? 'flight' : 'ground', pathStatus: followLastPathStatus, recentEvents: [] }
       };
+    },
+    canCraft(item) {
+      if (!ready || !bot || !isMovementReady() || bot.currentWindow || !bot.inventory || bot.inventory.selectedItem ||
+          !bot.registry || !bot.registry.itemsByName[item] || typeof bot.recipesFor !== 'function') return false;
+      try { return bot.recipesFor(bot.registry.itemsByName[item].id, null, 1, null).some(recipe => !recipe.requiresTable); } catch (_) { return false; }
+    },
+    async craftOne(item, signal) {
+      if (signal.aborted || !this.canCraft(item)) throw new Error('Crafting unavailable');
+      const currentBot = bot;
+      const recipe = currentBot.recipesFor(currentBot.registry.itemsByName[item].id, null, 1, null).find(value => !value.requiresTable);
+      if (!recipe || signal.aborted || !isMovementReady() || currentBot !== bot) throw new Error('Crafting unavailable');
+      await currentBot.craft(recipe, 1, null);
     },
     follow(target) { followPlayer(target); },
     stop() { stopMovement(); },
@@ -2867,6 +2918,9 @@ agent = createFollowAgent({
     const signature = JSON.stringify(event);
     if (signature === lastAgentEvents.get(event.type)) return;
     lastAgentEvents.set(event.type, signature);
+    if (event.type === 'fallback' && agentConfig.provider === 'ollama') {
+      log('WARN', 'Ollama advice unavailable or invalid; using the offline policy. Run ai test to check availability and model installation.');
+    }
     log('AGENT', signature);
     if (sessionLogger) sessionLogger.write({ kind: 'agent', name: event.type,
       state: bot && bot._client && bot._client.state || 'unknown', detail: event });

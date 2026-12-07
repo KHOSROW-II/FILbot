@@ -29,16 +29,21 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     const allowed = new Set(Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'));
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { mode: 'default', goal: '', provider: 'openai-compatible', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000 };
+  const settings = { mode: 'default', goal: '', provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000 };
   Object.assign(settings, file);
   for (const [key, variable] of Object.values(FIELDS)) if (key !== 'configPath' && env[variable] !== undefined) settings[key] = env[variable];
   Object.assign(settings, Object.fromEntries(Object.entries(cli).filter(([key]) => key !== 'configPath')));
   if (!['default', 'llm', 'hybrid', 'assisted'].includes(settings.mode)) throw new Error('Invalid agent mode');
   if (typeof settings.goal !== 'string') throw new Error('Goal must be a string');
-  const match = /^(?:follow:([A-Za-z0-9_]{1,16}))?$/.exec(settings.goal);
-  if (!match || (match[1] && !isValidPlayerName(match[1]))) throw new Error('Goal must be empty or follow:PLAYER');
-  settings.target = match[1] || null;
-  if (settings.provider !== 'openai-compatible') throw new Error('Only openai-compatible provider is currently supported');
+  const follow = /^follow:([A-Za-z0-9_]{1,16})$/.exec(settings.goal);
+  const craft = /^craft:(stick|crafting_table):([1-9][0-9]?)$/.exec(settings.goal);
+  if (settings.goal && !(follow && isValidPlayerName(follow[1])) && !(craft && Number(craft[2]) <= 64)) {
+    throw new Error('Goal must be empty, follow:PLAYER, craft:stick:1..64, or craft:crafting_table:1..64');
+  }
+  settings.target = follow ? follow[1] : null;
+  settings.craftGoal = craft ? { item: craft[1], count: Number(craft[2]) } : null;
+  if (!['ollama', 'openai-compatible'].includes(settings.provider)) throw new Error('Provider must be ollama or openai-compatible');
+  if (!settings.baseUrl && settings.provider === 'ollama') settings.baseUrl = 'http://127.0.0.1:11434';
   if (typeof settings.model !== 'string' || settings.model.length > 128 || /[\x00-\x1f\x7f]/.test(settings.model)) throw new Error('Invalid model');
   if (typeof settings.baseUrl !== 'string' || settings.baseUrl.length > 2048) throw new Error('Invalid AI base URL');
   if (typeof settings.apiKeyEnv !== 'string' || (settings.apiKeyEnv && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(settings.apiKeyEnv))) throw new Error('Invalid API key environment variable name');
