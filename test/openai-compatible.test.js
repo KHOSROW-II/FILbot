@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createOpenAICompatibleProvider, retryAfterMs } = require('../src/ai/providers/openai-compatible');
+const { ProviderRegistry } = require('../src/ai/provider-registry');
 
 test('OpenAI-compatible provider maps structured requests to JSON response format', async () => {
   let captured;
@@ -18,7 +19,8 @@ test('OpenAI-compatible provider maps structured requests to JSON response forma
       }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
   });
-  const result = await provider.generate({
+  const registry = new ProviderRegistry().register('openai-compatible', provider);
+  const result = await registry.generate('openai-compatible', {
     model: 'model-a',
     messages: [{ role: 'system', content: 'Return JSON.' }, { role: 'user', content: 'hello' }],
     structured: true,
@@ -46,7 +48,8 @@ test('OpenAI-compatible provider omits JSON response format for plain-text maint
       }), { status: 200 });
     }
   });
-  const result = await provider.generate({
+  const registry = new ProviderRegistry().register('openai-compatible', provider);
+  const result = await registry.generate('openai-compatible', {
     model: 'model-a',
     messages: [{ role: 'system', content: 'Plain text.' }, { role: 'user', content: 'Reply.' }],
     structured: false,
