@@ -37,6 +37,27 @@ test('connect imports the follow-recovery members it uses', () => {
   }
 });
 
+test('follow start attempts an initial TPA before target visibility controls pathfinding', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../src/scripts/connect.js'), 'utf8');
+  const followStart = source.indexOf('function followPlayer(playerName)');
+  const timerStart = source.indexOf('followTimer = setInterval(', followStart);
+  assert.notEqual(followStart, -1, 'connect.js must define followPlayer');
+  assert.notEqual(timerStart, -1, 'followPlayer must start its follow timer');
+
+  const setup = source.slice(followStart, timerStart);
+  assert.match(
+    setup,
+    /movement = `following \$\{playerName\}`;\s*trySendFollowTpaRequest\('follow_started'\);/,
+    'the initial TPA must be checked unconditionally at follow start, even for an already-visible target'
+  );
+  assert.match(source, /function trySendFollowTpaRequest\(reason, now = Date\.now\(\)\)/);
+  assert.match(
+    source,
+    /shouldRequestInitialTargetTpa\(\{ now, lastSentAt, blockedUntil \}\)/,
+    'follow-start requests must retain the per-target and server cooldown gate'
+  );
+});
+
 test('TPA fallback waits until a target has been missing for one minute', () => {
   assert.equal(DEFAULT_TARGET_LOST_TPA_DELAY_MS, 60000);
   assert.equal(shouldRequestTargetTpa({ lostSince: 1000, now: 60999 }), false);
