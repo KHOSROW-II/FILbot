@@ -19,6 +19,7 @@ const FIELDS = {
   '--ai-api-key-env': ['apiKeyEnv', 'FILBOT_AI_API_KEY_ENV'],
   '--ai-timeout': ['timeoutMs', 'FILBOT_AI_TIMEOUT'],
   '--ai-model-limits': ['modelLimits', 'FILBOT_AI_MODEL_LIMITS'],
+  '--ai-rate-limits': ['aiRateLimits', 'FILBOT_AI_RATE_LIMITS'],
   '--ai-budget-mode': ['aiBudgetMode', 'FILBOT_AI_BUDGET_MODE'],
   '--ai-usage-dir': ['aiUsageDir', 'FILBOT_AI_USAGE_DIR'],
   '--decision-interval': ['intervalMs', 'FILBOT_DECISION_INTERVAL'],
@@ -81,6 +82,9 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   Object.assign(settings, Object.fromEntries(Object.entries(cli).filter(([key]) => key !== 'configPath')));
   for (const key of ['modelLimits']) {
     if (typeof settings[key] === 'string') { try { settings[key] = JSON.parse(settings[key]); } catch (_) { throw new Error('Invalid AI model limits JSON'); } }
+  }
+  if (cli.aiRateLimits !== undefined || env.FILBOT_AI_RATE_LIMITS !== undefined) {
+    try { settings.aiRateLimits = JSON.parse(settings.aiRateLimits); } catch (_) { throw new Error('Invalid AI rate limits JSON'); }
   }
   if (!['default', 'llm', 'hybrid', 'assisted'].includes(settings.mode)) throw new Error('Invalid agent mode');
   if (typeof settings.goal !== 'string') throw new Error('Goal must be a string');

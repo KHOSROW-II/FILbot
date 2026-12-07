@@ -130,6 +130,17 @@ Alternatively, pass model limits through the CLI JSON option:
 
 The CLI example is illustrative; its model-limit numbers must be independently verified. Existing API credentials must continue to be supplied through the configured environment-variable mechanism, never inline in the config.
 
+Rate limits may also be supplied as JSON with `--ai-rate-limits` or `FILBOT_AI_RATE_LIMITS`. CLI settings override environment settings, which override the JSON configuration file. For example (values are illustrative, not provider quotas):
+
+```bash
+./start --host HOST --username FILbot --version 1.20.4 \
+  --ai-model YOUR_EXACT_MODEL_TAG \
+  --ai-model-limits '{"YOUR_EXACT_MODEL_TAG":{"context":8192,"maxInput":7000,"maxOutput":1024,"margin":128}}' \
+  --ai-rate-limits '{"global":{"requestsPerMinute":20,"tokensPerMinute":100000}}'
+```
+
+Or set `FILBOT_AI_RATE_LIMITS='{"global":{"requestsPerMinute":20,"tokensPerMinute":100000}}'`. Global limits apply across providers; optional provider-specific limits remain supported for compatibility. An omitted rate limit is not a provider quota. **These windows are currently process-local and reset at restart; this configuration does not yet provide durable enforcement.**
+
 ### Budget modes
 
 - `off`: accounting and persistent usage records still operate, but token-budget warnings/enforcement are disabled.

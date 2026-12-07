@@ -275,3 +275,61 @@ test('checked-in AI config example uses the active agent loader schema safely', 
   assert.equal(enabled.chatMode, 'ai');
   assert.equal(enabled.model, 'YOUR_EXACT_MODEL_TAG');
 });
+
+test('rate-limit configuration uses CLI over environment over file and retains legacy provider scopes', () => {
+  const read = () => JSON.stringify({ aiRateLimits: { global: { requestsPerMinute: 11 } } });
+  const fileArgs = ['--agent-config', 'config.json'];
+  const env = { FILBOT_AI_RATE_LIMITS: '{"global":{"tokensPerMinute":200}}' };
+  assert.deepEqual(parseAgentConfig([], {}).aiRateLimits, {});
+  assert.deepEqual(parseAgentConfig(fileArgs, {}, read).aiRateLimits, { global: { requestsPerMinute: 11 } });
+  assert.deepEqual(parseAgentConfig(fileArgs, env, read).aiRateLimits, { global: { tokensPerMinute: 200 } });
+  assert.deepEqual(parseAgentConfig([...fileArgs, '--ai-rate-limits', '{"global":{"requestsPerMinute":3},"providers":{"ollama":{"tokensPerMinute":50}}}'], env, read).aiRateLimits,
+    { global: { requestsPerMinute: 3 }, providers: { ollama: { tokensPerMinute: 50 } } });
+});
+
+test('rate-limit CLI and environment reject malformed JSON and invalid scopes', () => {
+  for (const bad of ['{', 'null', '[]', '"string"', '{"global":{"requestsPerMinute":0}}',
+    '{"global":{"tokensPerMinute":-1}}', '{"global":{"tokensPerMinute":1.5}}',
+    '{"global":{"unknown":1}}', '{"unexpected":{}}', '{"providers":{"bad key":{"requestsPerMinute":1}}}']) {
+    assert.throws(() => parseAgentConfig(['--ai-rate-limits', bad], {}), /AI rate|provider rate/);
+    assert.throws(() => parseAgentConfig([], { FILBOT_AI_RATE_LIMITS: bad }), /AI rate|provider rate/);
+  }
+  assert.throws(() => parseAgentConfig(['--agent-config', 'config.json'], {}, () => JSON.stringify({ aiRateLimits: '{"global":{}}' })), /AI rate/);
+});
+
+test('launcher accepts and validates the rate-limits option before connecting', () => {
+  const { spawnSync } = require('node:child_process');
+  const root = path.join(__dirname, '..');
+  const help = spawnSync('bash', ['./start', '--help'], { cwd: root, encoding: 'utf8' });
+  assert.equal(help.status, 0); assert.match(help.stdout, /--ai-rate-limits JSON/);
+  const result = spawnSync('bash', ['./start', '--host', 'example.invalid', '--ai-rate-limits', '{bad'], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, FILBOT_ALLOWED_SERVERS: 'example.invalid:25565' }
+  });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr + result.stdout, /Invalid AI rate limits JSON/);
+  assert.doesNotMatch(result.stderr + result.stdout, /Unknown option/);
+});
+
+test('parsed global CLI rate limits and exact-model caps govern the shared request manager across providers', async () => {
+  const { createRequestManager } = require('../src/ai/request-manager');
+  const { createTokenManager } = require('../src/ai/token-manager');
+  const config = parseAgentConfig([
+    '--ai-rate-limits', '{"global":{"requestsPerMinute":1}}',
+    '--ai-model-limits', '{"exact-model":{"context":4096,"maxInput":3500,"maxOutput":10}}'
+  ], {});
+  let calls = 0;
+  const manager = createRequestManager({
+    invoke: async () => { calls++; return { text: 'ok', usage: { promptTokens: 1, completionTokens: 1 } }; },
+    tokenManager: createTokenManager(), modelLimits: config.modelLimits, rateLimits: config.aiRateLimits,
+    queueTimeoutMs: 30, executionTimeoutMs: 500, overallTimeoutMs: 500
+  });
+  const input = { model: 'exact-model', maxOutputTokens: 10,
+    messages: [{ role: 'system', content: 'safety' }, { role: 'user', content: 'hello' }] };
+  try {
+    assert.throws(() => manager.submit('ollama', { ...input, model: 'other-model' }), { code: 'AI_MODEL_LIMITS_REQUIRED' });
+    assert.throws(() => manager.submit('ollama', { ...input, maxOutputTokens: 11 }), { code: 'AI_OUTPUT_LIMIT' });
+    await manager.generate('ollama', input);
+    await assert.rejects(manager.generate('openai-compatible', input), { code: 'AI_QUEUE_TIMEOUT' });
+    assert.equal(calls, 1);
+  } finally { await manager.close(); }
+});
