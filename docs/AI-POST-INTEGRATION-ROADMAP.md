@@ -1,6 +1,6 @@
 # AI post-integration roadmap — Phase 8.2.5
 
-**Baseline:** Phase 8.2.4 was merged into `main` by PR #46 at merge commit `f2fd12b8aeb4549a5d28af825d7b845b15aa909a`. This document describes work that is still outstanding after that integration. It is not evidence that CI, a live provider, or a Minecraft server has been verified.
+**Baseline:** Phase 8.2.4 was merged into `main` by PR #46 at merge commit `f2fd12b8aeb4549a5d28af825d7b845b15aa909a`; PR #50 merged baseline test corrections at `5bdad3ed1aeca2fd4e0969e3ae89679d93394f19`. Neither merge implements durable rate windows. This document describes work still outstanding; it is not evidence that CI, a live provider, or a Minecraft server has been verified.
 
 ## Verified baseline
 
@@ -150,3 +150,23 @@ reservation/dispatch. The UTC rollover assertion also checked the previous day
 after advancing the clock. These tests now exercise the existing contracts and
 wait for observable state; no production rate-window behavior changed. Passing
 these tests does not establish durable rate windows or complete Phase 8.2.5.
+
+## Durable rate-window work in progress
+
+The real-SQLite regression in `test/durable-rate-window.test.js` demonstrates
+that the current process-local global request limit can be exceeded after
+restart. It is expected to fail until the durable admission path is implemented;
+this is not a completed feature. No production admission logic has changed.
+
+Migration from the existing version-1 ledger needs special care: its request
+rows do not contain dispatch times or one row per retry. Reconstructing exact
+recent attempt history from those rows would silently undercount. The migration
+must instead establish a persisted, rollback-safe conservative transition period
+or fail closed until an operator can establish safe continuity. It must retain
+token-usage rows and the existing exclusive directory lock.
+
+The eventual scheduler must also keep a pending SQLite admission distinct from
+an active provider call, recheck cancellation and deadlines after that admission
+settles, reserve each retry separately, and count an uncertain committed event
+conservatively. Shutdown must wait for in-flight accounting. These are design
+constraints, not guarantees of the current implementation.
