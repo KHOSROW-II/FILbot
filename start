@@ -25,6 +25,15 @@ Options:
   --force-auth MODE Force /login or /register 5 seconds after first spawn; requires --auto-auth
   --check           Check runtime dependencies and Minecraft data
   --diagnose        Check DNS and TCP reachability only (also allowlist-gated)
+  --agent MODE      default, llm, hybrid, or assisted (default: default)
+  --goal GOAL       follow:PLAYER (no objective by default)
+  --agent-config FILE  JSON agent settings file
+  --ai-provider ID  openai-compatible (default)
+  --ai-model MODEL  Model identifier for AI modes
+  --ai-base-url URL OpenAI-compatible API base, e.g. http://localhost:11434/v1
+  --ai-api-key-env NAME  Environment variable holding the key; never pass the key itself
+  --ai-timeout MS   Model request timeout (100–60000; default 10000)
+  --decision-interval MS  Decision interval (1000–300000; default 10000)
   -h, --help        Show this help
 
 Required for bot and diagnostic connections:
@@ -45,6 +54,7 @@ SPACES="0"
 AUTO_AUTH="0"
 FORCE_AUTH=""
 MODE="run"
+AGENT_ARGS=()
 
 if [[ "${1:-}" != "" && "${1:0:1}" != "-" ]]; then
   HOST="${1:-}"; PORT="${2:-25565}"; if (($# >= 2)); then PORT_EXPLICIT="1"; fi; USERNAME="${3:-FILbot}"
@@ -65,6 +75,9 @@ else
       --force-auth)
         (($# >= 2)) || { echo "Missing value for --force-auth (login|register)" >&2; exit 2; }
         FORCE_AUTH="$2"; shift 2 ;;
+      --agent|--goal|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--decision-interval)
+        (($# >= 2)) && [[ "$2" != --* ]] || { echo "Missing value for $1" >&2; exit 2; }
+        AGENT_ARGS+=("$1" "$2"); shift 2 ;;
       --check) MODE="check"; shift ;;
       --diagnose) MODE="diagnose"; shift ;;
       -h|--help) usage; exit 0 ;;
@@ -181,7 +194,7 @@ if [[ -n "${GNOME_TERMINAL_SCREEN:-}" ]] && command -v gsettings >/dev/null 2>&1
   fi
 fi
 set +e
-node src/scripts/connect.js "$HOST" "$PORT" "$USERNAME" "$MC_VERSION" "$SPACES" "$AUTO_AUTH" "$FORCE_AUTH"
+node src/scripts/connect.js "$HOST" "$PORT" "$USERNAME" "$MC_VERSION" "$SPACES" "$AUTO_AUTH" "$FORCE_AUTH" "${AGENT_ARGS[@]}"
 STATUS=$?
 set -e
 exit "$STATUS"

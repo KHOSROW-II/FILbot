@@ -54,6 +54,10 @@ const { MovementLogger } = require('../diagnostics/movement-logger');
 const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
+const { parseAgentConfig } = require('../agents/config');
+const { createFollowAgent } = require('../agents/follow-agent');
+const { ProviderRegistry } = require('../ai/provider-registry');
+const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
 const { FollowIntent } = require('../behavior/follow-intent');
 const {
   DEFAULT_TARGET_LOST_TPA_DELAY_MS,
@@ -112,6 +116,13 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   process.exit(1);
 }
 
+let agentConfig;
+try {
+  agentConfig = parseAgentConfig(process.argv.slice(9));
+} catch (error) {
+  console.error('Invalid agent configuration: ' + error.message);
+  process.exit(2);
+}
 let serverAuthorization;
 try {
   serverAuthorization = authorizeServer(host, port, process.env[ALLOWLIST_ENVIRONMENT_VARIABLE]);
@@ -127,6 +138,7 @@ host = serverAuthorization.target.host;
 port = serverAuthorization.target.port;
 
 let bot = null;
+let agent = null;
 let ready = false;
 let shuttingDown = false;
 let statusTimer = null;
@@ -266,6 +278,7 @@ function handleAuthMessage(rawMessage) {
   authProfile.authentication.chatPrompts = 'observed';
   const result = authEngine.applyMessageEvidence(getAuthRecord(), authSession, evidence, { autoAuth: autoAuth && !forceAuthMode });
   if (result.action === 'pause') {
+    if (agent) agent.pause();
     authProfile.antibot.challengeObserved = true;
     authProfile.antibot.automationPaused = true;
     log('WARN', 'AntiBot challenge detected. Authentication automation is paused; no challenge interaction will be attempted.');
@@ -890,6 +903,7 @@ function releaseAllMovementOwners() {
 }
 
 function suspendMovementForLifecycle(reason) {
+  if (agent) agent.suspend();
   const canSendMovementPackets = Boolean(bot && bot._client && bot._client.state === 'play');
   if (canSendMovementPackets) {
     releaseAllMovementOwners();
@@ -2097,6 +2111,8 @@ function showHelp() {
     '  Incoming TPA          Automatically accept clear incoming requests that instruct the bot to use /tpaccept',
     '  .unfollow / stop      Stop following and release movement',
     '  reconnect / .reconnect Reconnect; restore the saved follow target after spawn',
+    '  agent status|pause|resume|approve|mode MODE|goal follow:PLAYER|none',
+    '  ai status|providers    Inspect AI provider configuration',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
     '  .behavior [trace [n]] Inspect protocol phases, packet flow and Mineflayer physics',
@@ -2216,7 +2232,34 @@ async function executeCommand(raw) {
     return sendCommand(rest);
   }
 
+  if (command === 'agent' || command === '.agent') {
+    if (!agent) return log('WARN', 'Agent is not initialized.');
+    const [subcommand = 'status', value] = rest.split(/\s+/);
+    try {
+      if (subcommand === 'status' || subcommand === 'plan') {
+        const state = agent.snapshot();
+        return log('AGENT', `mode=${state.mode}; goal=${state.target ? 'follow:' + state.target : 'none'}; state=${state.status}; paused=${state.paused}; pending=${state.pending}; approval=${state.pendingApproval}; last=${state.lastResult ? state.lastResult.action + '/' + state.lastResult.status : 'none'}`);
+      }
+      if (subcommand === 'pause' || subcommand === 'stop') { agent.pause(); return log('AGENT', 'Agent paused and its owned follow released.'); }
+      if (subcommand === 'resume') { agent.resume(); return log('AGENT', 'Agent resumed.'); }
+      if (subcommand === 'approve') return log('AGENT', agent.approve() ? 'Proposal approved.' : 'No executable proposal to approve.');
+      if (subcommand === 'mode' && value) { agent.setMode(value); return log('AGENT', 'Mode set to ' + value); }
+      if ((subcommand === 'goal' || subcommand === 'goals') && value) {
+        const match = /^follow:([A-Za-z0-9_]{1,16})$/.exec(value);
+        if (value !== 'none' && !match) return log('WARN', 'Usage: agent goal follow:PLAYER|none');
+        agent.setTarget(match ? match[1] : null);
+        return log('AGENT', 'Goal set to ' + value);
+      }
+      return log('WARN', 'Usage: agent status|plan|pause|resume|stop|approve|mode MODE|goal follow:PLAYER|none');
+    } catch (error) { return log('WARN', error.message); }
+  }
+  if (command === 'ai' || command === '.ai') {
+    if (rest !== 'status' && rest !== 'providers') return log('WARN', 'Usage: ai status|providers');
+    return log('AI', `provider=openai-compatible; configured=${Boolean(agentConfig.model && agentConfig.baseUrl)}; model=${agentConfig.model || 'none'}; mode=${agent ? agent.snapshot().mode : 'none'}`);
+  }
+
   if (command === 'stop') {
+    if (agent) agent.pause();
     stopMovement();
     log('INFO', 'All movement controls released.');
     return;
@@ -2224,13 +2267,14 @@ async function executeCommand(raw) {
 
   if (command === '.move') {
     if (!rest) return log('WARN', 'Usage: .move <forward|back|left|right|jump|sprint|sneak>');
+    if (agent) agent.pause();
     return setMovement(rest.split(/\s+/)[0]);
   }
 
   if (command === '.players') return showPlayers();
   if (command === '.entities') return showEntities();
-  if (command === '.follow') return followPlayer(rest.split(/\s+/)[0]);
-  if (command === '.unfollow') { stopMovement(); log('INFO', 'Follow stopped.'); return; }
+  if (command === '.follow') { if (agent) agent.pause(); return followPlayer(rest.split(/\s+/)[0]); }
+  if (command === '.unfollow') { if (agent) agent.pause(); stopMovement(); log('INFO', 'Follow stopped.'); return; }
   if (command === '.item') {
     const parts = rest.split(/\s+/).filter(Boolean);
     if (!parts.length) return log('WARN', 'Usage: .item <item_name> [count] [slot]');
@@ -2263,6 +2307,7 @@ function startGtuiBridge() {
     canMove: isMovementReady,
     onLog: message => log('GTUI', message),
     onViewerConnected: () => {
+      if (agent) agent.pause();
       stopMovement();
       log('INFO', 'GTUI attached. WASD controls the live bot; X/Esc releases movement.');
     },
@@ -2289,6 +2334,7 @@ function stopGtuiBridge(reason) {
 
 function shutdown() {
   if (shuttingDown) return;
+  if (agent) agent.shutdown();
   shuttingDown = true;
   closeMovementLogger('dashboard_shutdown');
   if (reconnectController) reconnectController.cancel();
@@ -2380,6 +2426,7 @@ process.on('SIGTERM', shutdown);
 // Tab is intercepted by the textbox listener below; a screen-level binding
 // allows the focused textbox to process the same key as text on some terminals.
 screen.key(['escape'], () => {
+  if (agent) agent.pause();
   stopMovement();
   log('INFO', 'Escape: movement stopped.');
 });
@@ -2429,6 +2476,7 @@ function networkTimeoutDiagnostics() {
 
 
 function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
+  if (agent) agent.suspend();
   ready = false;
   if (followUsername) followIntent.remember(followUsername);
   closeMovementLogger(reason);
@@ -2773,8 +2821,60 @@ reconnectController = createReconnectController({
   disconnectTimeoutMs: 3000
 });
 
+let agentRegistry = null;
+if (agentConfig.model && agentConfig.baseUrl && (!agentConfig.apiKeyEnv || process.env[agentConfig.apiKeyEnv])) {
+  agentRegistry = new ProviderRegistry();
+  agentRegistry.register('openai-compatible', createOpenAICompatibleProvider({
+    baseUrl: agentConfig.baseUrl,
+    apiKey: agentConfig.apiKeyEnv ? process.env[agentConfig.apiKeyEnv] : ''
+  }));
+}
+const lastAgentEvents = new Map();
+agent = createFollowAgent({
+  config: agentConfig,
+  registry: agentRegistry,
+  host: {
+    observe() {
+      const target = followUsername && bot && bot.players && bot.players[followUsername];
+      const targetPosition = target && target.entity && target.entity.position;
+      const ownPosition = bot && bot.entity && bot.entity.position;
+      const distance = targetPosition && ownPosition
+        ? Math.hypot(targetPosition.x - ownPosition.x, targetPosition.y - ownPosition.y, targetPosition.z - ownPosition.z) : null;
+      return {
+        ready: Boolean(ready && bot && followMovements && isMovementReady() && !shuttingDown && !authSession.antibotPaused),
+        followTarget: followUsername,
+        manualMovement: Boolean((movement && !followUsername) || (gtuiBridge && gtuiBridge.client)),
+        follow: { followActive: Boolean(followUsername), targetVisible: Boolean(targetPosition), targetDistance: distance,
+          mode: followFlightMode ? 'flight' : 'ground', pathStatus: followLastPathStatus, recentEvents: [] }
+      };
+    },
+    follow(target) { followPlayer(target); },
+    stop() { stopMovement(); },
+    repath(target) {
+      const player = bot && bot.players && bot.players[target];
+      const entity = player && player.entity;
+      if (!isMovementReady() || followFlightMode || followProximityController.paused ||
+          !bot || !bot.pathfinder || !entity || !entity.position || followUsername !== target) return false;
+      try {
+        setDynamicFollowGoal(bot.pathfinder, createFollowGoal(GoalFollow, entity, DEFAULT_FOLLOW_RANGE));
+        followLastGoalAt = Date.now();
+        followLastPathStatus = 'pending';
+        return true;
+      } catch (_) { return false; }
+    }
+  },
+  onEvent(event) {
+    const signature = JSON.stringify(event);
+    if (signature === lastAgentEvents.get(event.type)) return;
+    lastAgentEvents.set(event.type, signature);
+    log('AGENT', signature);
+    if (sessionLogger) sessionLogger.write({ kind: 'agent', name: event.type,
+      state: bot && bot._client && bot._client.state || 'unknown', detail: event });
+  }
+});
 screen.on('resize', layoutPanels);
 layoutPanels();
 input.focus();
 showHelp();
 connect();
+agent.start();

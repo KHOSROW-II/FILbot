@@ -1,62 +1,64 @@
-# FILbot AI integration foundation
+# FILbot agent and AI integration
 
-## Status
+## Implemented scope
 
-This is an integration boundary, not an active AI feature. AI is disabled by default, no provider adapter is shipped, no network request is made, and FILbot does not require an LLM package to run.
+The current runtime is an **initial follow-only agent**, not a general Minecraft player. With an explicit `follow:PLAYER` goal, the offline `default` mode uses the existing `.follow` implementation, including its startup `/tpa`, proximity control, Pathfinder and trail recovery. Without a goal the agent is idle. It does not collect, mine, craft, build, fight, eat, manage inventory, or decide its own goals. Existing manual dashboard commands remain available.
 
-## Components
+The `llm` and `hybrid` modes currently have the same narrow follow-advice behavior: they ask an OpenAI-compatible chat-completions endpoint for `continue`, `repath`, or `wait`, and fall back to the offline follow policy on errors, invalid responses or timeout. `wait` means leave the current follow state unchanged; it is not an emergency stop. `assisted` mode requires `agent approve` for each proposal, including fallback proposals. These modes are not general-purpose strategic planners. Only the owner-configured follow target may be used; model output cannot select another player, execute commands, or change blocks.
 
-- `ai/config.example.json` is the documented configuration shape. Keep `enabled` false until a provider and policy layer have been deliberately configured.
-- `ai/profiles/*.json` contains versioned persona profiles. Identity, personality, behavior, speech, and action boundaries are separate fields.
-- `ai/prompts/*.md` holds versioned prompt text independently from application code.
-- `src/ai/persona-profile.js` validates profiles and compiles a system-prompt section.
-- `src/ai/provider-registry.js` defines the common adapter boundary for multiple LLM providers. Each adapter implements `generate(request)` and returns `{ text, model?, usage? }`.
-- `src/ai/follow-advisor.js` provides an optional, inactive follow-advice boundary: a bounded observation, a strict versioned proposal parser, and a cancellable, timeout-limited provider request. It does not execute actions or connect to the bot runtime.
-- `src/ai/bot-observation.js` defines a separate, bounded snapshot of lifecycle, game mode, health, food, aggregate inventory categories and follow status for future advisors. Inputs must be supplied by a future integration; it does not inspect or alter the bot.
+## Quick start
 
-## Provider adapter contract
+Use a server where automation is authorized, and set the exact allowlist as described in the README. For offline following:
 
-An adapter receives:
-
-```js
-{
-  model: string | null,
-  messages: [{ role: 'system' | 'user' | 'assistant' | 'tool', content: string }],
-  temperature: number | null,
-  maxOutputTokens: number | null,
-  signal: AbortSignal | null
-}
+```bash
+export FILBOT_ALLOWED_SERVERS="mc.example.net:25565"
+./start --host mc.example.net --agent default --goal follow:Alice
 ```
 
-It returns a promise resolving to:
+For an OpenAI-compatible service (endpoint and model are examples; the service must implement chat completions):
 
-```js
-{ text: string, model?: string, usage?: object }
+```bash
+export FILBOT_ALLOWED_SERVERS="mc.example.net:25565"
+export FILBOT_AI_API_KEY="your-key-from-a-secret-store"
+./start --host mc.example.net --agent hybrid --goal follow:Alice \
+  --ai-provider openai-compatible --ai-model YOUR_MODEL \
+  --ai-base-url https://YOUR_PROVIDER/v1 --ai-api-key-env FILBOT_AI_API_KEY
 ```
 
-A future OpenAI-compatible, Ollama, hosted, or local adapter can be registered without changing follow/pathfinding code. API keys belong in environment variables or a secret store, never in persona files or committed configuration.
+For a local compatible service that does not require a key:
 
-## Planned runtime boundary
+```bash
+./start --host mc.example.net --agent llm --goal follow:Alice \
+  --ai-model YOUR_LOCAL_MODEL --ai-base-url http://localhost:11434/v1
+```
 
-The intended flow is:
+The agent sends a compact, allowlisted follow observation to the configured model endpoint. This contains follow status, target visibility and distance, movement mode, and path status, but not player names, raw chat, server hostname, coordinates, inventory, or credentials. An external provider can still log the request and infer activity. Do not configure a provider unless you consent to sending it that data. The existing follow command itself can send `/tpa PLAYER` to the Minecraft server.
 
-1. Gather a bounded snapshot of relevant Minecraft state and recent events.
-2. Select a prompt set and an explicitly configured persona profile.
-3. Ask the selected provider for a typed proposal.
-4. Parse and validate the proposal against a finite action schema.
-5. Pass allowed actions through a separate policy/rate-limit layer.
-6. Require owner approval for destructive, irreversible, or externally visible operations.
+## Runtime commands
 
-Raw model output must never be passed directly to `bot.chat`, `bot.setControlState`, shell commands, filesystem writes, or authentication flows. Movement and safety-critical behavior remain deterministic and continue to work when AI is offline.
+- `agent status` / `agent plan`: mode, goal, current state and last action.
+- `agent goal follow:PLAYER` or `agent goal none`: set or clear the objective.
+- `agent mode default|llm|hybrid|assisted`: change mode. AI modes require a provider configured at startup.
+- `agent pause` / `agent stop`: cancel pending advice and stop follow owned by the agent.
+- `agent resume`: resume decisions. `agent approve` executes a pending assisted proposal after checking current state.
+- `ai status` / `ai providers`: show current provider configuration status without printing the key or URL.
 
-## Follow advisor foundation
+Manual `stop`, Escape, `.move`, `.follow`, `.unfollow`, and GTUI attachment pause the agent; use `agent resume` to resume. The agent refuses to take over active manual movement or an attached GTUI viewer. No action occurs while the Minecraft movement lifecycle is suspended, the bot is not ready, or a detected auth challenge is active. Pending decisions are cancelled on lifecycle suspension, mode/goal changes and shutdown. Kicks do not trigger a reconnect.
 
-`createFollowObservation` accepts follow status, visibility, bounded distance/stall duration, movement mode, path status and a short allowlisted event history. It deliberately omits raw chat, player names, coordinates, credentials and arbitrary input fields. `requestFollowProposal` sends this snapshot to an explicitly provided registry and provider, with a timeout and optional cancellation. Responses are accepted only as exact JSON objects such as `{"version":1,"action":"repath"}`; the only actions are `continue`, `repath` and `wait`. Malformed output, adapter errors, timeouts and cancellation return a non-action status. Even a valid proposal is data, not authorization: there is no executor and no default provider or network call. A future runtime integration must check freshness and game lifecycle, apply a separate policy, and preserve deterministic safety and fallback behavior before doing anything.
+## Configuration
 
-## Profiles and player data
+Flags supported by `./start`: `--agent`, `--goal`, `--agent-config`, `--ai-provider`, `--ai-model`, `--ai-base-url`, `--ai-api-key-env`, `--ai-timeout`, and `--decision-interval`. For the accepted ranges and defaults run `./start --help`.
 
-Persona profiles describe how FILbot itself should communicate and prioritize behavior. They must not be used to invent psychological claims about real players. Any future player-specific profile or memory should be explicit, minimal, scoped to a server/session, inspectable, and deletable; do not silently infer sensitive traits or persist private chat by default.
+Settings precedence is CLI > environment > JSON file > defaults. File keys are `mode`, `goal`, `provider`, `model`, `baseUrl`, `apiKeyEnv`, `timeoutMs`, and `intervalMs`. Select a file with `--agent-config` or `FILBOT_AGENT_CONFIG`. Environment equivalents are `FILBOT_AGENT`, `FILBOT_AGENT_GOAL`, `FILBOT_AI_PROVIDER`, `FILBOT_AI_MODEL`, `FILBOT_AI_BASE_URL`, `FILBOT_AI_API_KEY_ENV`, `FILBOT_AI_TIMEOUT`, and `FILBOT_DECISION_INTERVAL`. Unknown file fields are rejected. These settings are separate from the older inactive `ai/config.example.json` foundation.
 
-## Current limitations
+Do not put keys in the config file, base URL or command-line arguments. `--ai-api-key-env` is the **name** of an environment variable. If specified, it must exist. Keys are sent only in the authorization header; redirects are rejected. HTTPS is required when a key is used with a non-loopback endpoint. A keyless HTTP endpoint is allowed when explicitly configured. Endpoint operators and intermediaries may see requests. The provider response is bounded and raw responses and credentials are not logged by the agent.
 
-This foundation does not select or install an LLM, store conversation memory, execute proposals, automatically call a remote API, or change bot behavior. Calling the advisor explicitly can request a restricted proposal from a supplied adapter. Runtime integration needs separate implementation and tests once the provider, data-retention model, and execution policy are decided.
+## Design and extension
+
+`src/agents/follow-agent.js` implements a nonblocking single-flight decision loop, a deterministic fallback, proposal approval, cancellation, action gating, and ownership tracking. Its host interface delegates actual follow/repath/stop operations to the existing runtime. `src/ai/follow-advisor.js` creates a compact observation and accepts only exact versioned JSON such as `{"version":1,"action":"continue"}`. The follow executor rechecks readiness and ownership after the asynchronous request; requests cannot send packets or call the bot directly. Repath requests are throttled.
+
+`src/ai/provider-registry.js` remains the common adapter interface: `generate(request)` receives a model, messages, limits and an AbortSignal, and returns `{text, model?, usage?}`. `src/ai/providers/openai-compatible.js` implements chat completions via Node's `fetch`, without native tool calling. The server must support JSON text output. An adapter may be registered in code, but there is no dynamic provider plugin CLI. Persona profiles and the generic observation contract remain available but are not yet connected to the active agent.
+
+## Limitations
+
+There is no general skill registry, behavior tree, GOAP, combat/survival/resource/crafting/building automation, world model, persistent memory, model capability registry, native tools, cost accounting, retry/backoff, circuit breaker, prompt profile selector, benchmark runner, or persistent objectives. The follow agent does not prove task completion or guarantee a reachable path. An external model has only a tiny influence on follow behavior, and `llm` and `hybrid` are currently equivalent. Tests cover local simulated behavior and a local HTTP endpoint; they do not establish gameplay performance on a live Minecraft server. This implementation is a foundation for, not completion of, the larger autonomous-agent architecture.

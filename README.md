@@ -183,4 +183,4 @@ Dashboard cleanup now avoids duplicate input focus entries. Panel content viewpo
 
 ## AI integration foundation
 
-FILbot includes an inactive, provider-neutral foundation for future LLM adapters, prompt sets, and versioned persona profiles. It is disabled by default and makes no AI network calls. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md). The AI layer is intentionally separate from deterministic movement, authentication, and server-control code.
+FILbot includes an initial follow-only agent. The default mode works offline with an explicit `--goal follow:PLAYER`; optional `llm`, `hybrid`, and `assisted` modes can use an OpenAI-compatible endpoint to advise follow decisions. No provider is contacted by default. This is not yet a general-purpose Minecraft autonomous agent. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md) for flags, runtime commands, privacy, and limitations.
