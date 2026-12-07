@@ -23,7 +23,7 @@ function createPrivacyGuard({ now = Date.now, cooldownMs = 10000 } = {}) {
   if (typeof now !== 'function' || !Number.isInteger(cooldownMs) || cooldownMs < 1000) throw TypeError('Invalid privacy guard');
   const byPlayer = new Map();
   function handle({ sender, botName, message, translation, ready, identityContext = null } = {}) {
-    if (!ready || translation !== 'chat.type.text' || !PLAYER.test(sender || '') || !PLAYER.test(botName || '') || sender.toLowerCase() === botName.toLowerCase() || typeof message !== 'string' || message.length > 256 || /[\x00-\x1f\x7f]/u.test(message)) return { handled: false, reply: null };
+    if (!ready || !['chat.type.text', 'player_chat'].includes(translation) || !PLAYER.test(sender || '') || !PLAYER.test(botName || '') || sender.toLowerCase() === botName.toLowerCase() || typeof message !== 'string' || message.length > 256 || /[\x00-\x1f\x7f]/u.test(message)) return { handled: false, reply: null };
     const mention = new RegExp('(?:^|\\s)@?' + escapeRegExp(botName) + '(?=$|[\\s,:!?،؟])', 'iu');
     if (!mention.test(message) || !privacyIntent(normalize(message.replace(mention, ' ')))) return { handled: false, reply: null };
     const key = identityContext && identityContext.assurance === 'session_bound' && /^[a-f0-9]{32}$/u.test(identityContext.sessionKey || '') ? 'session:' + identityContext.sessionKey : 'unbound:' + sender;
