@@ -111,8 +111,8 @@ test('invalid model output and provider errors fail closed without sending chat'
 test('timeout aborts provider work and returns no reply', async () => {
   let wasAborted = false;
   const { instance } = makeConversation({
-    timeoutMs: 10,
-    generate: request => new Promise(() => {
+    timeoutMs: 100,
+    generate: (provider, request) => new Promise(() => {
       request.signal.addEventListener('abort', () => { wasAborted = true; });
     })
   });
@@ -125,7 +125,7 @@ test('clear cancels an in-flight response', async () => {
   let resolveResponse;
   let observedSignal;
   const { instance } = makeConversation({
-    generate: request => {
+    generate: (provider, request) => {
       observedSignal = request.signal;
       return new Promise(resolve => { resolveResponse = resolve; });
     }
