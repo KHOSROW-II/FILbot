@@ -1,0 +1,50 @@
+'use strict';
+
+// The caller explicitly selects the endpoint. Do not follow redirects with
+// credentials or include response bodies in error messages.
+function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetch } = {}) {
+  if (!baseUrl || typeof fetchImpl !== 'function') throw new TypeError('A base URL and fetch implementation are required');
+  const endpoint = baseUrl.replace(/\/+$/, '') + '/chat/completions';
+  return {
+    async generate(request) {
+      const headers = { 'content-type': 'application/json' };
+      if (apiKey) headers.authorization = `Bearer ${apiKey}`;
+      const response = await fetchImpl(endpoint, {
+        method: 'POST', headers, redirect: 'error', signal: request.signal,
+        body: JSON.stringify({ model: request.model, messages: request.messages,
+          temperature: request.temperature, max_tokens: request.maxOutputTokens, stream: false })
+      });
+      if (!response.ok) {
+        const error = new Error(`AI provider HTTP ${response.status}`);
+        error.status = response.status;
+        throw error;
+      }
+      // Bound response memory even for a misbehaving endpoint.
+      const reader = response.body && response.body.getReader();
+      if (!reader) throw new Error('AI provider response body unavailable');
+      const decoder = new TextDecoder();
+      let text = '';
+      let bytes = 0;
+      try {
+        for (;;) {
+          const part = await reader.read();
+          if (part.done) break;
+          bytes += part.value.length;
+          if (bytes > 65536) { await reader.cancel(); throw new Error('AI provider response too large'); }
+          text += decoder.decode(part.value, { stream: true });
+        }
+        text += decoder.decode();
+      } finally { reader.releaseLock(); }
+      let data;
+      try { data = JSON.parse(text); } catch (_) { throw new Error('Invalid AI provider JSON'); }
+      const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+      if (typeof content !== 'string' || content.length > 2048) throw new Error('Invalid AI provider response');
+      return { text: content, model: typeof data.model === 'string' ? data.model.slice(0, 128) : request.model,
+        usage: data.usage && typeof data.usage === 'object' ? {
+          promptTokens: Number.isFinite(data.usage.prompt_tokens) ? data.usage.prompt_tokens : null,
+          completionTokens: Number.isFinite(data.usage.completion_tokens) ? data.usage.completion_tokens : null
+        } : null };
+    }
+  };
+}
+module.exports = { createOpenAICompatibleProvider };

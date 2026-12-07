@@ -1,7 +1,8 @@
 'use strict';
 
-// A bounded, provider-neutral observation/proposal boundary. It is not wired
-// into the bot runtime and never executes a proposal or emits a bot command.
+// A bounded, provider-neutral observation/proposal boundary. This module
+// never executes a proposal; the runtime applies separate lifecycle and action
+// checks before using one.
 const ACTIONS = new Set(['continue', 'repath', 'wait']);
 const PATH_STATUSES = new Set(['pending', 'partial', 'success', 'noPath', 'timeout', 'reached']);
 const MODES = new Set(['ground', 'flight', 'suspended']);

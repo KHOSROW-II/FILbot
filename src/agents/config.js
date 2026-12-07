@@ -1,0 +1,62 @@
+'use strict';
+
+const fs = require('node:fs');
+const { isValidPlayerName } = require('../behavior/follow-recovery');
+const FIELDS = {
+  '--agent': ['mode', 'FILBOT_AGENT'],
+  '--goal': ['goal', 'FILBOT_AGENT_GOAL'],
+  '--ai-provider': ['provider', 'FILBOT_AI_PROVIDER'],
+  '--ai-model': ['model', 'FILBOT_AI_MODEL'],
+  '--ai-base-url': ['baseUrl', 'FILBOT_AI_BASE_URL'],
+  '--ai-api-key-env': ['apiKeyEnv', 'FILBOT_AI_API_KEY_ENV'],
+  '--ai-timeout': ['timeoutMs', 'FILBOT_AI_TIMEOUT'],
+  '--decision-interval': ['intervalMs', 'FILBOT_DECISION_INTERVAL'],
+  '--agent-config': ['configPath', 'FILBOT_AGENT_CONFIG']
+};
+
+function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSync) {
+  const cli = {};
+  for (let i = 0; i < args.length; i++) {
+    const field = FIELDS[args[i]];
+    if (!field || i + 1 >= args.length || args[i + 1].startsWith('--')) throw new Error('Invalid agent option or missing value: ' + args[i]);
+    cli[field[0]] = args[++i];
+  }
+  const configPath = cli.configPath || env.FILBOT_AGENT_CONFIG;
+  let file = {};
+  if (configPath) {
+    try { file = JSON.parse(readFile(configPath, 'utf8')); } catch (_) { throw new Error('Cannot read agent configuration file'); }
+    if (!file || typeof file !== 'object' || Array.isArray(file)) throw new Error('Agent configuration must be an object');
+    const allowed = new Set(Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'));
+    if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
+  }
+  const settings = { mode: 'default', goal: '', provider: 'openai-compatible', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000 };
+  Object.assign(settings, file);
+  for (const [key, variable] of Object.values(FIELDS)) if (key !== 'configPath' && env[variable] !== undefined) settings[key] = env[variable];
+  Object.assign(settings, Object.fromEntries(Object.entries(cli).filter(([key]) => key !== 'configPath')));
+  if (!['default', 'llm', 'hybrid', 'assisted'].includes(settings.mode)) throw new Error('Invalid agent mode');
+  if (typeof settings.goal !== 'string') throw new Error('Goal must be a string');
+  const match = /^(?:follow:([A-Za-z0-9_]{1,16}))?$/.exec(settings.goal);
+  if (!match || (match[1] && !isValidPlayerName(match[1]))) throw new Error('Goal must be empty or follow:PLAYER');
+  settings.target = match[1] || null;
+  if (settings.provider !== 'openai-compatible') throw new Error('Only openai-compatible provider is currently supported');
+  if (typeof settings.model !== 'string' || settings.model.length > 128 || /[\x00-\x1f\x7f]/.test(settings.model)) throw new Error('Invalid model');
+  if (typeof settings.baseUrl !== 'string' || settings.baseUrl.length > 2048) throw new Error('Invalid AI base URL');
+  if (typeof settings.apiKeyEnv !== 'string' || (settings.apiKeyEnv && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(settings.apiKeyEnv))) throw new Error('Invalid API key environment variable name');
+  settings.timeoutMs = Number(settings.timeoutMs);
+  settings.intervalMs = Number(settings.intervalMs);
+  if (!Number.isInteger(settings.timeoutMs) || settings.timeoutMs < 100 || settings.timeoutMs > 60000) throw new Error('AI timeout must be 100–60000 ms');
+  if (!Number.isInteger(settings.intervalMs) || settings.intervalMs < 1000 || settings.intervalMs > 300000) throw new Error('Decision interval must be 1000–300000 ms');
+  if (settings.mode !== 'default') {
+    if (!settings.model || !settings.baseUrl) throw new Error('AI modes require --ai-model and --ai-base-url');
+    if (settings.apiKeyEnv && !env[settings.apiKeyEnv]) throw new Error('Configured API key environment variable is empty');
+  }
+  if (settings.baseUrl) {
+    let url;
+    try { url = new URL(settings.baseUrl); } catch (_) { throw new Error('Invalid AI base URL'); }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('AI base URL must be HTTP(S) without credentials, query or fragment');
+    if (settings.apiKeyEnv && url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error('Remote API keys require HTTPS');
+    settings.baseUrl = url.toString().replace(/\/+$/, '');
+  }
+  return settings;
+}
+module.exports = { parseAgentConfig };
