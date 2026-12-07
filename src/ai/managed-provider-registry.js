@@ -22,8 +22,15 @@ function createManagedProviderRegistry({ registry, getRequestManager, defaultCat
       }
       const manager = getRequestManager();
       if (!manager) return registry.generate(id, request);
-      const signal = options.signal === undefined ? request && request.signal || null : options.signal;
-      const submitted = manager.submit(id, request, {
+      let managedRequest = request;
+      let requestSignal = null;
+      if (request && typeof request === 'object' && !Array.isArray(request)) {
+        const { signal: embeddedSignal, ...withoutSignal } = request;
+        managedRequest = withoutSignal;
+        requestSignal = embeddedSignal || null;
+      }
+      const signal = options.signal === undefined ? requestSignal : options.signal;
+      const submitted = manager.submit(id, managedRequest, {
         category: options.category || defaultCategory,
         signal
       });
