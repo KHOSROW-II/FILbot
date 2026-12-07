@@ -8,7 +8,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const { Worker } = require('node:worker_threads');
-const { validateReservation, validateSettlement } = require('./usage-record');
+const { validateReservation, validateSettlement, validateRateAdmission } = require('./usage-record');
 function fail(code, message) { const e = new Error(message); e.code = code; return e; }
 function createUsageLedger({ directory, queueLimit = 64, queueBytes = 128 * 1024, initializationTimeoutMs = 30000, workerFactory = file => new Worker(file) } = {}) {
   if (typeof directory !== 'string' || !directory || /[\x00-\x1f\x7f]/u.test(directory) || !Number.isInteger(queueLimit) || queueLimit < 1 || queueLimit > 64 || !Number.isInteger(queueBytes) || queueBytes < 1024 || queueBytes > 128 * 1024 || !Number.isInteger(initializationTimeoutMs) || initializationTimeoutMs < 100 || initializationTimeoutMs > 120000 || typeof workerFactory !== 'function') throw TypeError('Invalid usage ledger configuration');
@@ -140,6 +140,10 @@ function createUsageLedger({ directory, queueLimit = 64, queueBytes = 128 * 1024
   }
   function reserve(input) { if (!validateReservation(input)) return Promise.reject(fail('AI_LEDGER_INVALID', 'Invalid usage reservation')); return enqueue('reserve', { ...input }); }
   function settle(input) { if (!validateSettlement(input)) return Promise.reject(fail('AI_LEDGER_INVALID', 'Invalid usage settlement')); return enqueue('settle', { ...input }); }
+  function admitRate(input) {
+    if (!validateRateAdmission(input)) return Promise.reject(fail('AI_LEDGER_INVALID', 'Invalid durable rate admission'));
+    return enqueue('admitRate', { ...input, globalLimits: { ...input.globalLimits }, providerLimits: input.providerLimits && { ...input.providerLimits } });
+  }
   function recent(limit = 100) { if (!Number.isInteger(limit) || limit < 1 || limit > 100) return Promise.reject(fail('AI_LEDGER_INVALID', 'Invalid history limit')); return enqueue('recent', { limit }); }
   function summary(since = 0) { if (!Number.isSafeInteger(since) || since < 0) return Promise.reject(fail('AI_LEDGER_INVALID', 'Invalid summary window')); return enqueue('summary', { since }); }
   function status() { return { state, pending: queue.length + Number(running), queuedBytes: bytes, queueLimit, queueBytes, lock: lock ? 'owned_or_uncertain' : 'not_owned', lastError: fault && fault.code }; }
@@ -154,6 +158,6 @@ function createUsageLedger({ directory, queueLimit = 64, queueBytes = 128 * 1024
     let timer; const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(fail('AI_LEDGER_TIMEOUT', 'Ledger close timed out; lock remains held until work settles')), timeoutMs); });
     closePromise = Promise.race([completion, timeout]).finally(() => clearTimeout(timer)); return closePromise;
   }
-  return { initialize, reserve, settle, recent, summary, status, close };
+  return { initialize, reserve, settle, admitRate, recent, summary, status, close };
 }
 module.exports = { createUsageLedger };
