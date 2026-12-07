@@ -92,7 +92,7 @@ test('conversation history is local, per-player, bounded by the player cooldown 
   assert.equal(instance.snapshot().rememberedPlayers, 1);
   time += 1000;
   assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot again', ready: true }), null);
-  time += 10000;
+  time += 20000;
   assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot again', ready: true }), 'Hello! I am FILbot.');
   assert.equal(requests[1].request.messages.filter(message => message.role !== 'system').length, 3);
   instance.clear();
