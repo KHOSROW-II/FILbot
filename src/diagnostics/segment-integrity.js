@@ -17,6 +17,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
 const STATES = new Set(['ACTIVE', 'SEALED', 'COMPRESSING', 'ARCHIVED', 'RETIRED']);
 const MAX_LINE_BYTES = 256 * 1024;
 const MAX_SEGMENT_BYTES = 100 * 1024 * 1024;
+const validRecord = row => typeof row.event === 'string' && /^[A-Z][A-Z0-9_]{1,79}$/u.test(row.event) && ['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR', 'FATAL'].includes(row.level) && row.context && typeof row.context === 'object' && !Array.isArray(row.context);
 const validDate = value => typeof value === 'string' && DATE.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 
 function validateMetadata(meta) {
@@ -58,7 +59,7 @@ async function verifySegment(file, metadata, { compressed = false, maxBytes = MA
         if (newline < 0) break;
         let row; try { row = JSON.parse(utf8.decode(pending)); } catch (_) { throw Error('SEGMENT_INVALID_RECORD'); }
         pending = Buffer.alloc(0); offset = newline + 1;
-        if (!row || typeof row !== 'object' || Array.isArray(row) || row.segmentId !== metadata.segmentId ||
+        if (!row || typeof row !== 'object' || Array.isArray(row) || !validRecord(row) || row.segmentId !== metadata.segmentId ||
             row.applicationId !== metadata.applicationId || row.subsystem !== metadata.subsystem ||
             !Number.isSafeInteger(row.sequence) || row.sequence < 1 || (last !== null && row.sequence <= last) ||
             !validDate(row.timestamp) || (previous !== null && row.timestamp < previous) || (count === 0 && row.timestamp !== metadata.createdAt)) throw Error('SEGMENT_IDENTITY_MISMATCH');
@@ -98,7 +99,7 @@ async function describeActive(file, { segmentId, applicationId, subsystem, seale
         if (newline < 0) break;
         let row; try { row = JSON.parse(decoder.decode(pending)); } catch (_) { throw Error('SEGMENT_INVALID_RECORD'); }
         pending = Buffer.alloc(0); offset = newline + 1;
-        if (!row || row.segmentId !== segmentId || row.applicationId !== applicationId || row.subsystem !== subsystem ||
+        if (!row || typeof row !== 'object' || Array.isArray(row) || !validRecord(row) || row.segmentId !== segmentId || row.applicationId !== applicationId || row.subsystem !== subsystem ||
             !Number.isSafeInteger(row.sequence) || row.sequence < 1 || (last !== null && row.sequence <= last) ||
             !validDate(row.timestamp) || (previous !== null && row.timestamp < previous)) throw Error('SEGMENT_IDENTITY_MISMATCH');
         first ??= row.sequence; last = row.sequence; createdAt ??= row.timestamp; previous = row.timestamp; count++;

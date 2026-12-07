@@ -227,7 +227,16 @@ test('incomplete active segment remains readable with an inspection-required rec
   assert.equal(restarted.status().recovery.state, 'inspection_required'); assert.deepEqual(await fs.readFile(active), before);
   const stats = { matched: 0, partial: 0, malformed: 0, archives: 0 }, rows = [];
   for await (const row of timeline(await discover(f.root), {}, stats)) rows.push(row);
-  assert.equal(rows.filter(row => row.context.count === 7).length, 1); assert.equal(stats.partial, 1);
+  assert.equal(rows.filter(row => row.context.count === 7).length, 1); assert.equal(stats.partial, 0);
+  const q = path.join(f.root, 'quarantine', path.basename(active).slice('chat-'.length, -'.jsonl'.length));
+  assert.deepEqual(await fs.readFile(path.join(q, 'original.data')), before);
+  assert.equal(await fs.readFile(path.join(q, 'tail.data'), 'utf8'), '{"partial":');
+  const reason = JSON.parse(await fs.readFile(path.join(q, 'reason.json'), 'utf8'));
+  assert.equal(reason.reason, 'INCOMPLETE_TRAILING_RECORD');
+  assert.equal(reason.originalSha256, crypto.createHash('sha256').update(before).digest('hex'));
+  const repeat = createStructuredLogger({ directory: f.root }); await repeat.close();
+  const rows2 = []; for await (const row of timeline(await discover(f.root), {}, { matched: 0, partial: 0, malformed: 0, archives: 0 })) rows2.push(row);
+  assert.equal(rows2.filter(row => row.context.count === 7).length, 1);
 });
 
 test('corrupt archive is quarantined when a verified raw segment exists', async t => {
@@ -294,7 +303,10 @@ test('flush synchronizes the active file and reports an injected sync failure', 
   assert.equal(logger.chat.info('MESSAGE_RECEIVED', { count: 1 }), true);
   await assert.rejects(logger.flush(), { code: 'LOG_FLUSH_FAILED' });
   assert.equal(logger.status().subsystems.chat.error, 'SYNC_FAILED');
+  assert.equal(logger.status().subsystems.chat.durability.recent[0].state, 'sync_uncertain');
   fail = false; await logger.flush(); assert.equal(syncs, 2);
+  assert.equal(logger.status().subsystems.chat.durability.recent[0].state, 'synchronized');
+  assert.equal(logger.status().subsystems.chat.durability.degraded, true);
   await logger.close();
 });
 
@@ -320,4 +332,224 @@ test('verification rejects backwards or invalid event timestamps even when manif
     const metadata = { ...f.meta, uncompressedBytes: data.length, sha256: crypto.createHash('sha256').update(data).digest('hex') };
     await assert.rejects(verifySegment(file, metadata), /SEGMENT_IDENTITY_MISMATCH/);
   }
+});
+
+test('tail recovery preserves original and tail bytes across incomplete suffix forms', { skip: process.platform !== 'linux', timeout: 20000 }, async t => {
+  const { createStructuredLogger } = require('../src/diagnostics/structured-logger');
+  const { discover, timeline } = require('../src/diagnostics/log-timeline');
+  const tails = [Buffer.from('{"x":'), Buffer.from('{"valid":true}'), Buffer.from([0xe2, 0x82]), Buffer.from([0xff, 0x80, 0x7b]), Buffer.alloc(400000, 65)];
+  for (const tail of tails) {
+    const f = await fixture(t), writer = createStructuredLogger({ directory: f.root });
+    writer.chat.info('MESSAGE_RECEIVED', { count: 123 }); await writer.flush(); const active = writer.status().subsystems.chat.file; await writer.close();
+    await fs.appendFile(active, tail); const original = await fs.readFile(active);
+    const restart = createStructuredLogger({ directory: f.root }); await restart.close();
+    const folder = path.join(f.root, 'quarantine', path.basename(active).slice(5, -6));
+    assert.deepEqual(await fs.readFile(active), original); assert.deepEqual(await fs.readFile(path.join(folder, 'original.data')), original);
+    assert.deepEqual(await fs.readFile(path.join(folder, 'tail.data')), tail);
+    const reason = JSON.parse(await fs.readFile(path.join(folder, 'reason.json'), 'utf8'));
+    assert.equal(reason.tailSha256, crypto.createHash('sha256').update(tail).digest('hex'));
+    const rows = []; for await (const row of timeline(await discover(f.root), {}, { matched: 0, partial: 0, malformed: 0, archives: 0 })) rows.push(row);
+    assert.equal(rows.filter(row => row.context.count === 123).length, 1);
+  }
+});
+
+test('SIGKILL at partial recovery journal transitions fails closed on restart and preserves bytes', { skip: process.platform !== 'linux', timeout: 30000 }, async t => {
+  const { spawnSync } = require('node:child_process');
+  const { createStructuredLogger } = require('../src/diagnostics/structured-logger');
+  const { discover, timeline } = require('../src/diagnostics/log-timeline');
+  const loggerFile = path.resolve('src/diagnostics/structured-logger');
+  for (const state of ['claimed', 'source_preserved', 'tail_isolated', 'representation_created', 'metadata_published', 'verified', 'completed']) {
+    const f = await fixture(t), writer = createStructuredLogger({ directory: f.root });
+    writer.chat.info('MESSAGE_RECEIVED', { count: 88 }); await writer.flush(); const active = writer.status().subsystems.chat.file; await writer.close();
+    await fs.appendFile(active, '{"unfinished":'); const original = await fs.readFile(active);
+    const script = `const {createStructuredLogger}=require(${JSON.stringify(loggerFile)}); const l=createStructuredLogger({directory:process.argv[1],faultHook:p=>{if(p==='recovery_'+process.argv[2])process.kill(process.pid,'SIGKILL')}});l.close().then(()=>process.exit(4),()=>process.exit(5));`;
+    const child = spawnSync(process.execPath, ['-e', script, f.root, state], { timeout: 10000 });
+    assert.equal(child.signal, 'SIGKILL', `${state}: ${child.stderr}`);
+    const q = path.join(f.root, 'quarantine', path.basename(active).slice(5, -6));
+    const steps = (await fs.readFile(path.join(q, 'journal.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(steps.at(-1).state, state.toUpperCase()); assert.deepEqual(await fs.readFile(active), original);
+    if (state !== 'claimed') assert.deepEqual(await fs.readFile(path.join(q, 'original.data')), original);
+    const restart = createStructuredLogger({ directory: f.root }); await restart.close();
+    assert.ok(restart.status().recovery.inspectionRequired > 0); assert.deepEqual(await fs.readFile(active), original);
+    if (['representation_created', 'metadata_published'].includes(state)) await assert.rejects(discover(f.root));
+    else {
+      const rows = []; for await (const row of timeline(await discover(f.root), {}, { matched: 0, partial: 0, malformed: 0, archives: 0 })) rows.push(row);
+      assert.equal(rows.filter(row => row.context.count === 88).length, 1);
+    }
+  }
+});
+
+test('durability counters remain degraded after lost accepted events and a later successful flush', async t => {
+  const { createStructuredLogger } = require('../src/diagnostics/structured-logger');
+  const f = await fixture(t), logger = createStructuredLogger({ directory: f.root, maxEvents: 1 });
+  assert.equal(logger.chat.info('MESSAGE_RECEIVED', { count: 1 }), true);
+  assert.equal(logger.chat.info('MESSAGE_RECEIVED', { count: 2 }), true);
+  assert.equal(logger.chat.error('MESSAGE_FAILED', { count: 3 }), true);
+  await assert.rejects(logger.flush(), { code: 'LOG_FLUSH_FAILED' });
+  await logger.flush(); const d = logger.status().subsystems.chat.durability;
+  assert.equal(d.accepted, 3); assert.equal(d.written, 2); assert.equal(d.synchronized, 2);
+  assert.equal(d.lostOrUncertain, 1); assert.equal(d.degraded, true); assert.equal(d.volatile, 0);
+  assert.deepEqual(d.recent.map(item => item.state), ['synchronized', 'dropped', 'synchronized']);
+  await logger.close();
+});
+
+test('invalid complete managed records are preserved and timeline fails rather than hiding the gap', { skip: process.platform !== 'linux' }, async t => {
+  const { createStructuredLogger } = require('../src/diagnostics/structured-logger');
+  const { discover } = require('../src/diagnostics/log-timeline');
+  for (const kind of ['malformed', 'sequence', 'timestamp', 'identity', 'schema']) {
+    const f = await fixture(t), writer = createStructuredLogger({ directory: f.root });
+    writer.chat.info('MESSAGE_RECEIVED', { count: 1 }); writer.chat.info('MESSAGE_RECEIVED', { count: 2 });
+    await writer.flush(); const active = writer.status().subsystems.chat.file; await writer.close();
+    const lines = (await fs.readFile(active, 'utf8')).trimEnd().split('\n'), first = JSON.parse(lines[0]), second = JSON.parse(lines[1]);
+    if (kind === 'malformed') lines.splice(1, 0, '{invalid');
+    if (kind === 'sequence') lines[1] = JSON.stringify({ ...second, sequence: first.sequence });
+    if (kind === 'timestamp') lines[1] = JSON.stringify({ ...second, timestamp: '2000-01-01T00:00:00.000Z' });
+    if (kind === 'identity') lines[1] = JSON.stringify({ ...second, segmentId: 'a'.repeat(32) });
+    if (kind === 'schema') lines[1] = JSON.stringify({ ...second, level: 'INVALID' });
+    const corrupt = Buffer.from(lines.join('\n') + '\n{"partial":'); await fs.writeFile(active, corrupt);
+    const restart = createStructuredLogger({ directory: f.root }); await restart.close();
+    assert.ok(restart.status().recovery.inspectionRequired > 0, kind);
+    assert.deepEqual(await fs.readFile(active), corrupt); await assert.rejects(discover(f.root), /SEGMENT_(INVALID_RECORD|IDENTITY_MISMATCH)/);
+  }
+});
+
+test('replacement of an active recovery claim is preserved and prevents recovered publication', { skip: process.platform !== 'linux', timeout: 10000 }, async t => {
+  const { spawnSync } = require('node:child_process');
+  const { createStructuredLogger } = require('../src/diagnostics/structured-logger');
+  const f = await fixture(t), writer = createStructuredLogger({ directory: f.root });
+  writer.chat.info('MESSAGE_RECEIVED', { count: 4 }); await writer.flush(); const active = writer.status().subsystems.chat.file; await writer.close();
+  await fs.appendFile(active, '{"tail":'); const original = await fs.readFile(active);
+  const claim = path.join(f.root, '.owners', writer.applicationId + '.recovery'), loggerFile = path.resolve('src/diagnostics/structured-logger');
+  const script = `const fs=require('node:fs');const {createStructuredLogger}=require(${JSON.stringify(loggerFile)});const l=createStructuredLogger({directory:process.argv[1],faultHook:p=>{if(p==='recovery_tail_isolated'){fs.renameSync(process.argv[2],process.argv[2]+'.saved');fs.writeFileSync(process.argv[2],'unrelated',{mode:0o600});}}});l.close().then(()=>process.exit(0),()=>process.exit(1));`;
+  const child = spawnSync(process.execPath, ['-e', script, f.root, claim], { timeout: 10000 });
+  assert.equal(child.status, 0, String(child.stderr));
+  assert.equal(await fs.readFile(claim, 'utf8'), 'unrelated'); assert.deepEqual(await fs.readFile(active), original);
+  const archiveDir = path.join(f.root, 'archive', 'minecraft', 'chat');
+  assert.equal((await fs.readdir(archiveDir)).filter(n => n.includes('-recovered-')).length, 0);
+});
+
+test('invalid and missing sealed metadata remain untouched and require inspection', { skip: process.platform !== 'linux' }, async t => {
+  const { createStructuredLogger } = require('../src/diagnostics/structured-logger');
+  for (const kind of ['missing', 'empty', 'invalid-json', 'future-version', 'missing-fields', 'segment-id', 'application-id', 'sequence-range', 'event-count', 'byte-count', 'sha256', 'timestamp']) {
+    const f = await fixture(t);
+    const writer = createStructuredLogger({ directory: f.root, maxFileEvents: 1, faultHook: p => { if (p === 'before_archive_publication') throw Error('stop'); } });
+    writer.chat.info('MESSAGE_RECEIVED', { count: 1 }); await writer.flush(); writer.chat.info('MESSAGE_RECEIVED', { count: 2 }); await writer.flush(); await writer.close();
+    const dir = path.join(f.root, 'archive', 'minecraft', 'chat');
+    const raw = path.join(dir, (await fs.readdir(dir)).find(n => /^chat-v1-.*\.jsonl$/u.test(n))), sidecar = raw + '.meta.json';
+    const bytes = await fs.readFile(raw), valid = JSON.parse(await fs.readFile(sidecar, 'utf8'));
+    const broken = { ...valid };
+    if (kind === 'future-version') broken.formatVersion = 999;
+    if (kind === 'missing-fields') delete broken.sha256;
+    if (kind === 'segment-id') broken.segmentId = 'a'.repeat(32);
+    if (kind === 'application-id') broken.applicationId = 'a'.repeat(32);
+    if (kind === 'sequence-range') broken.firstSequence = broken.lastSequence + 1;
+    if (kind === 'event-count') broken.eventCount++;
+    if (kind === 'byte-count') broken.uncompressedBytes++;
+    if (kind === 'sha256') broken.sha256 = '0'.repeat(64);
+    if (kind === 'timestamp') broken.createdAt = '2000-01-01T00:00:00.000Z';
+    if (kind === 'missing') await fs.unlink(sidecar);
+    else await fs.writeFile(sidecar, kind === 'invalid-json' ? '{' : kind === 'empty' ? '' : JSON.stringify(broken));
+    const before = kind === 'missing' ? null : await fs.readFile(sidecar);
+    const restart = createStructuredLogger({ directory: f.root }); await restart.close();
+    assert.equal(restart.status().recovery.state, 'inspection_required', kind); assert.deepEqual(await fs.readFile(raw), bytes);
+    if (before) assert.deepEqual(await fs.readFile(sidecar), before); else await assert.rejects(fs.stat(sidecar), { code: 'ENOENT' });
+  }
+});
+
+test('offline inventory counts preserved recovery bytes and does not claim live durability knowledge', { skip: process.platform !== 'linux' }, async t => {
+  const { spawnSync } = require('node:child_process'); const { createStructuredLogger } = require('../src/diagnostics/structured-logger');
+  const f = await fixture(t), writer = createStructuredLogger({ directory: f.root });
+  writer.chat.info('MESSAGE_RECEIVED', { count: 5 }); await writer.flush(); const active = writer.status().subsystems.chat.file; await writer.close();
+  await fs.appendFile(active, '{"tail":'); const original = await fs.readFile(active);
+  const restart = createStructuredLogger({ directory: f.root }); await restart.close();
+  const child = spawnSync(process.execPath, [path.resolve('tools/logs-status.js'), '--root', f.root], { encoding: 'utf8' });
+  assert.equal(child.status, 0, child.stderr); const result = JSON.parse(child.stdout).recovery;
+  assert.equal(result.recoveredSegments, 1); assert.equal(result.quarantinedTails, 1); assert.equal(result.incompleteTails, 1);
+  assert.equal(result.preservedOriginalBytes, original.length); assert.ok(result.quarantineBytes > original.length);
+  assert.equal(result.duplicateRepresentations, 1); assert.equal(result.unresolvedDurabilityFailures, null);
+});
+
+test('SIGKILL after queue acceptance does not imply durability; SIGTERM close drains and syncs', { skip: process.platform !== 'linux', timeout: 15000 }, async t => {
+  const { spawn, spawnSync } = require('node:child_process'); const { once } = require('node:events');
+  const { createStructuredLogger } = require('../src/diagnostics/structured-logger');
+  const { discover, timeline } = require('../src/diagnostics/log-timeline');
+  const loggerFile = path.resolve('src/diagnostics/structured-logger'), killed = await fixture(t);
+  const killScript = `const fs=require('node:fs');const {createStructuredLogger}=require(${JSON.stringify(loggerFile)});const l=createStructuredLogger({directory:process.argv[1]});l.chat.info('MESSAGE_RECEIVED',{count:91});fs.writeSync(1,JSON.stringify(l.status().subsystems.chat.durability)+'\\n');process.kill(process.pid,'SIGKILL');`;
+  const killedChild = spawnSync(process.execPath, ['-e', killScript, killed.root], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(killedChild.signal, 'SIGKILL'); const beforeKill = JSON.parse(killedChild.stdout);
+  assert.equal(beforeKill.accepted, 1); assert.equal(beforeKill.volatile, 1); assert.equal(beforeKill.synchronized, 0);
+  assert.equal(beforeKill.recent[0].state, 'accepted_volatile');
+  const afterKill = createStructuredLogger({ directory: killed.root }); await afterKill.close();
+  const killedRows = []; for await (const row of timeline(await discover(killed.root), {}, { matched: 0, partial: 0, malformed: 0, archives: 0 })) killedRows.push(row);
+  assert.equal(killedRows.filter(row => row.context.count === 91).length, 0);
+  const term = await fixture(t);
+  const termScript = `const fs=require('node:fs');const {createStructuredLogger}=require(${JSON.stringify(loggerFile)});const l=createStructuredLogger({directory:process.argv[1]});process.on('SIGTERM',()=>l.close().then(()=>process.exit(0),()=>process.exit(2)));l.chat.info('MESSAGE_RECEIVED',{count:92});fs.writeSync(1,'READY\\n');setInterval(()=>{},1000);`;
+  const child = spawn(process.execPath, ['-e', termScript, term.root], { stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
+  await once(child.stdout, 'data'); child.kill('SIGTERM'); const [code, signal] = await once(child, 'exit');
+  assert.equal(code, 0); assert.equal(signal, null);
+  const afterTerm = createStructuredLogger({ directory: term.root }); await afterTerm.close();
+  const termRows = []; for await (const row of timeline(await discover(term.root), {}, { matched: 0, partial: 0, malformed: 0, archives: 0 })) termRows.push(row);
+  assert.equal(termRows.filter(row => row.context.count === 92).length, 1);
+});
+
+test('tampered quarantined tail prevents authoritative recovered timeline selection', { skip: process.platform !== 'linux' }, async t => {
+  const { createStructuredLogger } = require('../src/diagnostics/structured-logger'); const { discover } = require('../src/diagnostics/log-timeline');
+  const f = await fixture(t), writer = createStructuredLogger({ directory: f.root });
+  writer.chat.info('MESSAGE_RECEIVED', { count: 6 }); await writer.flush(); const active = writer.status().subsystems.chat.file; await writer.close();
+  await fs.appendFile(active, '{"partial":'); const original = await fs.readFile(active);
+  const restart = createStructuredLogger({ directory: f.root }); await restart.close();
+  const tail = path.join(f.root, 'quarantine', path.basename(active).slice(5, -6), 'tail.data');
+  await fs.writeFile(tail, 'tampered'); await assert.rejects(discover(f.root), /RECOVERY_QUARANTINE_CHANGED/);
+  assert.deepEqual(await fs.readFile(active), original);
+});
+
+test('independent recovery process never steals live, reused-PID, foreign or malformed claims', { skip: process.platform !== 'linux', timeout: 15000 }, async t => {
+  const { spawnSync } = require('node:child_process'); const { createStructuredLogger } = require('../src/diagnostics/structured-logger');
+  const { linuxIdentity } = require('../src/diagnostics/log-ownership'); const identity = await linuxIdentity(process.pid);
+  const loggerFile = path.resolve('src/diagnostics/structured-logger'), statusFile = path.resolve('tools/logs-status.js');
+  for (const kind of ['live', 'reused-pid', 'foreign', 'malformed']) {
+    const f = await fixture(t), writer = createStructuredLogger({ directory: f.root });
+    writer.chat.info('MESSAGE_RECEIVED', { count: 14 }); await writer.flush(); const active = writer.status().subsystems.chat.file; await writer.close();
+    await fs.appendFile(active, '{"tail":'); const original = await fs.readFile(active);
+    const claim = path.join(f.root, '.owners', writer.applicationId + '.recovery');
+    const contents = kind === 'malformed' ? '{' : JSON.stringify({ version: 2, applicationId: writer.applicationId, segmentId: 'a'.repeat(32), token: 'b'.repeat(32), hostname: kind === 'foreign' ? 'different-host-for-test' : os.hostname(), pid: process.pid, boot: identity.boot, startTicks: kind === 'reused-pid' ? '0' : identity.startTicks });
+    await fs.writeFile(claim, contents, { mode: 0o600 });
+    const script = `const {createStructuredLogger}=require(${JSON.stringify(loggerFile)});const l=createStructuredLogger({directory:process.argv[1]});l.close().then(()=>console.log(JSON.stringify(l.status().recovery)),()=>process.exit(2));`;
+    const child = spawnSync(process.execPath, ['-e', script, f.root], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(child.status, 0, child.stderr); assert.ok(JSON.parse(child.stdout).inspectionRequired > 0, kind);
+    assert.equal(await fs.readFile(claim, 'utf8'), contents); assert.deepEqual(await fs.readFile(active), original);
+    const report = spawnSync(process.execPath, [statusFile, '--root', f.root], { encoding: 'utf8' }); assert.equal(report.status, 0, report.stderr);
+    const counts = JSON.parse(report.stdout).recovery, field = { live: 'activeClaims', 'reused-pid': 'staleClaims', foreign: 'foreignClaims', malformed: 'ambiguousClaims' }[kind];
+    assert.equal(counts[field], 1, kind);
+  }
+});
+
+test('concurrent recovery processes publish one recovered representation and one timeline event', { skip: process.platform !== 'linux', timeout: 15000 }, async t => {
+  const { spawn } = require('node:child_process'); const { once } = require('node:events');
+  const { createStructuredLogger } = require('../src/diagnostics/structured-logger'); const { discover, timeline } = require('../src/diagnostics/log-timeline');
+  const f = await fixture(t), writer = createStructuredLogger({ directory: f.root });
+  writer.chat.info('MESSAGE_RECEIVED', { count: 35 }); await writer.flush(); const active = writer.status().subsystems.chat.file; await writer.close();
+  await fs.appendFile(active, '{"incomplete":'); const original = await fs.readFile(active);
+  const loggerFile = path.resolve('src/diagnostics/structured-logger');
+  const script = `const {createStructuredLogger}=require(${JSON.stringify(loggerFile)});const l=createStructuredLogger({directory:process.argv[1],faultHook:p=>{if(p==='recovery_claimed')Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,350)}});l.close().then(()=>process.exit(0),()=>process.exit(1));`;
+  const children = [0, 1].map(() => spawn(process.execPath, ['-e', script, f.root], { stdio: 'ignore' }));
+  const exits = await Promise.all(children.map(child => once(child, 'exit'))); assert.ok(exits.every(([code]) => code === 0));
+  assert.deepEqual(await fs.readFile(active), original);
+  const folder = path.join(f.root, 'archive', 'minecraft', 'chat');
+  assert.equal((await fs.readdir(folder)).filter(name => /-recovered-.*\.jsonl$/u.test(name)).length, 1);
+  const rows = []; for await (const row of timeline(await discover(f.root), {}, { matched: 0, partial: 0, malformed: 0, archives: 0 })) rows.push(row);
+  assert.equal(rows.filter(row => row.context.count === 35).length, 1);
+});
+
+test('owner record replacement during recovery prevents publication without removing replacement', { skip: process.platform !== 'linux', timeout: 10000 }, async t => {
+  const { spawnSync } = require('node:child_process'); const { createStructuredLogger } = require('../src/diagnostics/structured-logger');
+  const f = await fixture(t), writer = createStructuredLogger({ directory: f.root });
+  writer.chat.info('MESSAGE_RECEIVED', { count: 36 }); await writer.flush(); const active = writer.status().subsystems.chat.file; await writer.close();
+  await fs.appendFile(active, '{"tail":'); const original = await fs.readFile(active);
+  const owner = path.join(f.root, '.owners', writer.applicationId + '.owner'), loggerFile = path.resolve('src/diagnostics/structured-logger');
+  const script = `const fs=require('node:fs');const {createStructuredLogger}=require(${JSON.stringify(loggerFile)});const l=createStructuredLogger({directory:process.argv[1],faultHook:p=>{if(p==='recovery_tail_isolated'){fs.renameSync(process.argv[2],process.argv[2]+'.saved');fs.writeFileSync(process.argv[2],'replacement',{mode:0o600});}}});l.close().then(()=>process.exit(0),()=>process.exit(1));`;
+  const child = spawnSync(process.execPath, ['-e', script, f.root, owner], { timeout: 10000 }); assert.equal(child.status, 0, String(child.stderr));
+  assert.equal(await fs.readFile(owner, 'utf8'), 'replacement'); assert.deepEqual(await fs.readFile(active), original);
+  assert.equal((await fs.readdir(path.join(f.root, 'archive', 'minecraft', 'chat'))).filter(n => n.includes('-recovered-')).length, 0);
 });
