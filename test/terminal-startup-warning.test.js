@@ -8,9 +8,9 @@ const path = require('node:path');
 
 test('TUI launcher suppresses the SQLite experimental warning without disabling other warning types', () => {
   const launcher = fs.readFileSync(path.resolve(__dirname, '../start'), 'utf8');
-  assert.match(
-    launcher,
-    /node --disable-warning=ExperimentalWarning src\\/scripts\\/connect\\.js/
+  assert.ok(
+    launcher.includes('node --disable-warning=ExperimentalWarning src/scripts/connect.js'),
+    'the interactive launcher must disable only ExperimentalWarning output'
   );
 
   const result = spawnSync(
