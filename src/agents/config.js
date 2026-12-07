@@ -18,10 +18,47 @@ const FIELDS = {
   '--ai-base-url': ['baseUrl', 'FILBOT_AI_BASE_URL'],
   '--ai-api-key-env': ['apiKeyEnv', 'FILBOT_AI_API_KEY_ENV'],
   '--ai-timeout': ['timeoutMs', 'FILBOT_AI_TIMEOUT'],
+  '--ai-model-limits': ['modelLimits', 'FILBOT_AI_MODEL_LIMITS'],
+  '--ai-budget-mode': ['aiBudgetMode', 'FILBOT_AI_BUDGET_MODE'],
+  '--ai-usage-dir': ['aiUsageDir', 'FILBOT_AI_USAGE_DIR'],
   '--decision-interval': ['intervalMs', 'FILBOT_DECISION_INTERVAL'],
   '--agent-config': ['configPath', 'FILBOT_AGENT_CONFIG']
 };
 
+function validateTokenBudgets(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['global', 'providers', 'models', 'categories'].includes(key))) throw new Error('Invalid AI token budgets');
+  const validateLimits = limits => {
+    if (!limits || typeof limits !== 'object' || Array.isArray(limits) || Object.keys(limits).some(key => !['input', 'output', 'total'].includes(key))) throw new Error('Invalid AI token budget scope');
+    for (const amount of Object.values(limits)) if (amount !== null && (!Number.isSafeInteger(amount) || amount < 0)) throw new Error('AI token budgets must be non-negative safe integers or null');
+  };
+  validateLimits(value.global === undefined ? {} : value.global);
+  for (const field of ['providers', 'models', 'categories']) if (value[field] !== undefined && (!value[field] || typeof value[field] !== 'object' || Array.isArray(value[field]) || Object.keys(value[field]).length > 128)) throw new Error('Invalid AI token budget scopes');
+  for (const [key, limits] of Object.entries(value.providers || {})) {
+    if (!/^[a-z0-9][a-z0-9._-]{1,63}$/u.test(key)) throw new Error('Invalid provider budget key');
+    validateLimits(limits);
+  }
+  for (const [key, limits] of Object.entries(value.models || {})) {
+    if (!key || key.length > 128 || /[\x00-\x20\x7f]/u.test(key)) throw new Error('Invalid model budget key');
+    validateLimits(limits);
+  }
+  for (const [key, limits] of Object.entries(value.categories || {})) {
+    if (!['interactive_chat', 'agent_decision', 'background', 'maintenance'].includes(key)) throw new Error('Invalid AI request category budget');
+    validateLimits(limits);
+  }
+}
+function validateRateLimits(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['global', 'providers'].includes(key))) throw new Error('Invalid AI rate limits');
+  const validateScope = scope => {
+    if (!scope || typeof scope !== 'object' || Array.isArray(scope) || Object.keys(scope).some(key => !['requestsPerMinute', 'tokensPerMinute'].includes(key))) throw new Error('Invalid AI rate-limit scope');
+    for (const amount of Object.values(scope)) if (amount !== null && (!Number.isSafeInteger(amount) || amount < 1 || amount > 100000000)) throw new Error('AI rate limits must be positive safe integers or null');
+  };
+  validateScope(value.global === undefined ? {} : value.global);
+  if (value.providers !== undefined && (!value.providers || typeof value.providers !== 'object' || Array.isArray(value.providers) || Object.keys(value.providers).length > 128)) throw new Error('Invalid AI provider rate limits');
+  for (const [key, scope] of Object.entries(value.providers || {})) {
+    if (!/^[a-z0-9][a-z0-9._-]{1,63}$/u.test(key)) throw new Error('Invalid provider rate-limit key');
+    validateScope(scope);
+  }
+}
 function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSync) {
   const cli = {};
   for (let i = 0; i < args.length; i++) {
@@ -35,13 +72,16 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (configPath) {
     try { file = JSON.parse(readFile(configPath, 'utf8')); } catch (_) { throw new Error('Cannot read agent configuration file'); }
     if (!file || typeof file !== 'object' || Array.isArray(file)) throw new Error('Agent configuration must be an object');
-    const allowed = new Set(Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'));
+    const allowed = new Set([...Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'), 'aiBudgets', 'aiRateLimits']);
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mode: 'default', goal: '', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatMode: 'canned', socialMode: 'off', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000 };
+  const settings = { allowWorldChanges: false, mode: 'default', goal: '', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatMode: 'canned', socialMode: 'off', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
   Object.assign(settings, file);
   for (const [key, variable] of Object.values(FIELDS)) if (key !== 'configPath' && env[variable] !== undefined) settings[key] = env[variable];
   Object.assign(settings, Object.fromEntries(Object.entries(cli).filter(([key]) => key !== 'configPath')));
+  for (const key of ['modelLimits']) {
+    if (typeof settings[key] === 'string') { try { settings[key] = JSON.parse(settings[key]); } catch (_) { throw new Error('Invalid AI model limits JSON'); } }
+  }
   if (!['default', 'llm', 'hybrid', 'assisted'].includes(settings.mode)) throw new Error('Invalid agent mode');
   if (typeof settings.goal !== 'string') throw new Error('Goal must be a string');
   const follow = /^follow:([A-Za-z0-9_]{1,16})$/.exec(settings.goal);
@@ -66,12 +106,27 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (typeof settings.model !== 'string' || settings.model.length > 128 || /[\x00-\x1f\x7f]/.test(settings.model)) throw new Error('Invalid model');
   if (typeof settings.baseUrl !== 'string' || settings.baseUrl.length > 2048) throw new Error('Invalid AI base URL');
   if (typeof settings.apiKeyEnv !== 'string' || (settings.apiKeyEnv && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(settings.apiKeyEnv))) throw new Error('Invalid API key environment variable name');
+  if (!['off', 'warn', 'strict'].includes(settings.aiBudgetMode)) throw new Error('AI budget mode must be off, warn, or strict');
+  if (typeof settings.aiUsageDir !== 'string' || settings.aiUsageDir.length > 1024 || /[\x00-\x1f\x7f]/.test(settings.aiUsageDir)) throw new Error('Invalid AI usage directory');
+  if (!settings.modelLimits || typeof settings.modelLimits !== 'object' || Array.isArray(settings.modelLimits) || Object.keys(settings.modelLimits).length > 128) throw new Error('Invalid AI model limits');
+  for (const [model, limit] of Object.entries(settings.modelLimits)) {
+    if (!model || model.length > 128 || /[\x00-\x20\x7f]/u.test(model) || !limit || typeof limit !== 'object' || Array.isArray(limit) || Object.keys(limit).some(key => !['context', 'maxInput', 'maxOutput', 'margin'].includes(key)) ||
+        !Number.isSafeInteger(limit.context) || limit.context < 1 || limit.context > 10000000 || !Number.isSafeInteger(limit.maxInput) || limit.maxInput < 1 || limit.maxInput > limit.context ||
+        !Number.isSafeInteger(limit.maxOutput) || limit.maxOutput < 1 || limit.maxOutput > limit.context || (limit.margin !== undefined && (!Number.isSafeInteger(limit.margin) || limit.margin < 0 || limit.margin > limit.context))) throw new Error('Invalid context limit for AI model ' + model);
+  }
+  validateTokenBudgets(settings.aiBudgets);
+  validateRateLimits(settings.aiRateLimits);
+  if (settings.aiBudgetMode === 'strict') {
+    const scopes = [settings.aiBudgets.global || {}, ...Object.values(settings.aiBudgets.providers || {}), ...Object.values(settings.aiBudgets.models || {}), ...Object.values(settings.aiBudgets.categories || {})];
+    if (!scopes.some(scope => Object.values(scope).some(amount => Number.isSafeInteger(amount) && amount >= 0))) throw new Error('Strict AI budget mode requires at least one explicit numeric cap in aiBudgets');
+  }
   settings.timeoutMs = Number(settings.timeoutMs);
   settings.intervalMs = Number(settings.intervalMs);
   if (!Number.isInteger(settings.timeoutMs) || settings.timeoutMs < 100 || settings.timeoutMs > 60000) throw new Error('AI timeout must be 100–60000 ms');
   if (!Number.isInteger(settings.intervalMs) || settings.intervalMs < 1000 || settings.intervalMs > 300000) throw new Error('Decision interval must be 1000–300000 ms');
   if (settings.mode !== 'default' || settings.chatMode === 'ai') {
     if (!settings.model || !settings.baseUrl) throw new Error('AI agent modes or AI chat require --ai-model and --ai-base-url');
+    if (!Object.hasOwn(settings.modelLimits, settings.model)) throw new Error('AI generation requires explicit context, maxInput and maxOutput limits for the exact configured model in modelLimits');
     if (settings.apiKeyEnv && !env[settings.apiKeyEnv]) throw new Error('Configured API key environment variable is empty');
   }
   if (settings.baseUrl) {

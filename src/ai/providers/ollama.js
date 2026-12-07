@@ -2,6 +2,13 @@
 
 // Native Ollama client; no model pull or implicit provider switching. Responses
 // and error messages are bounded and raw provider bodies are never logged.
+function retryAfterMs(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(60000, Math.ceil(seconds * 1000));
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.min(60000, Math.max(0, date - Date.now())) : null;
+}
 function createOllamaProvider({ baseUrl = 'http://127.0.0.1:11434', apiKey = '', timeoutMs = 10000, fetchImpl = fetch } = {}) {
   if (typeof baseUrl !== 'string' || !baseUrl || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60000 || typeof fetchImpl !== 'function') throw new TypeError('Invalid Ollama configuration');
   const base = baseUrl.replace(/\/+$/, '');
@@ -17,7 +24,7 @@ function createOllamaProvider({ baseUrl = 'http://127.0.0.1:11434', apiKey = '',
       if (apiKey) headers.authorization = `Bearer ${apiKey}`;
       const response = await fetchImpl(base + path, { method: body ? 'POST' : 'GET', headers,
         body: body ? JSON.stringify(body) : undefined, signal: controller.signal, redirect: 'error' });
-      if (!response.ok) { const e = new Error(`Ollama HTTP ${response.status}`); e.status = response.status; throw e; }
+      if (!response.ok) { const e = new Error(`Ollama HTTP ${response.status}`); e.status = response.status; const retry = retryAfterMs(response.headers && response.headers.get('retry-after')); if (retry !== null) e.retryAfterMs = retry; throw e; }
       if (!response.body) throw new Error('Ollama response body unavailable');
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -67,4 +74,4 @@ function createOllamaProvider({ baseUrl = 'http://127.0.0.1:11434', apiKey = '',
     }
   };
 }
-module.exports = { createOllamaProvider };
+module.exports = { createOllamaProvider, retryAfterMs };

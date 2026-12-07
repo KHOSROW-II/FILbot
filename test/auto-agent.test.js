@@ -128,3 +128,42 @@ test('auto locks inventory through cancellation and refuses mode changes until s
   assert.equal(a.inventoryBusy(), true); assert.throws(() => a.setMode('hybrid'), /busy/);
   finish(); await new Promise(setImmediate); assert.equal(a.inventoryBusy(), false);
 });
+
+
+test('auto-agent goal selection uses the central request manager and shares it with child agents', async () => {
+  const w = world();
+  let calls = 0, captured;
+  const registry = { generate: async () => { throw new Error('direct registry must not be used'); } };
+  const requestManager = { generate: async (provider, request, options) => {
+    calls++; captured = { provider, request, options };
+    return { text: '{"version":1,"goal_id":"craft_sticks"}' };
+  } };
+  const a = createAutoAgent({ host: w.host, config: config('hybrid'), registry, requestManager });
+  await a.tick();
+  assert.equal(calls, 1);
+  assert.equal(captured.provider, 'mock');
+  assert.equal(captured.options.category, 'agent_decision');
+  assert.equal(captured.request.maxOutputTokens, 96);
+  assert.equal(a.snapshot().currentGoal, 'craft_sticks');
+  assert.deepEqual(w.actions, ['oak_planks']);
+  a.shutdown();
+});
+
+
+test('auto agent does not select or execute offline fallback after request manager degradation', async () => {
+  const w = world();
+  let paused = false, calls = 0;
+  const requestManager = {
+    hasModel: () => true,
+    status: () => ({ paused }),
+    async generate() { calls++; paused = true; throw Object.assign(new Error('ledger degraded'), { code: 'AI_LEDGER_UNAVAILABLE' }); }
+  };
+  const registry = { generate: async () => { throw new Error('direct provider path must not run'); } };
+  const agent = createAutoAgent({ host: w.host, config: config('hybrid'), registry, requestManager });
+  await agent.tick();
+  assert.equal(calls, 1);
+  assert.equal(agent.snapshot().paused, true);
+  assert.equal(agent.snapshot().currentGoal, null);
+  assert.deepEqual(w.actions, []);
+  agent.shutdown();
+});

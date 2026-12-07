@@ -1,6 +1,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const { createUsageLedger } = require('../src/ai/usage-ledger');
 const { createRequestManager } = require('../src/ai/request-manager');
 const { createTokenManager } = require('../src/ai/token-manager');
 const request = (text = 'hello') => ({ model: 'model-a', maxOutputTokens: 30, messages: [{ role: 'system', content: 'safety' }, { role: 'user', content: text }] });
@@ -39,6 +43,7 @@ test('context reduction preserves system and latest user; missing or impossible 
   let actual; const { manager } = fixture(async (_, request) => { actual = request; return response(); }, { modelLimits: { 'model-a': { context: 200, maxInput: 180, maxOutput: 30 } } });
   const input = { model: 'model-a', maxOutputTokens: 30, messages: [{ role: 'system', content: 'safety' }, { role: 'user', content: 'old conversation '.repeat(10) }, { role: 'assistant', content: 'old answer' }, { role: 'user', content: 'latest' }] };
   await manager.submit('ollama', input).promise; assert.equal(actual.messages[0].content, 'safety'); assert.equal(actual.messages.at(-1).content, 'latest'); assert.ok(actual.messages.length < input.messages.length);
+  assert.doesNotMatch(JSON.stringify(actual.messages), /old conversation|old answer/);
   assert.throws(() => manager.submit('ollama', { ...request('x'.repeat(300)) }), { code: 'AI_CONTEXT_LIMIT' });
   assert.throws(() => manager.submit('ollama', { ...request(), model: 'unknown' }), { code: 'AI_MODEL_LIMITS_REQUIRED' }); await manager.close();
 });
@@ -53,4 +58,257 @@ test('priority aging admits an older background request before new interactive t
   const order = [], gates = []; const { manager } = fixture(async (_, request) => { order.push(request.messages.at(-1).content); await new Promise(resolve => gates.push(resolve)); return response(); }, { maxActive: 1, maxPerModel: 1, agingMs: 1 });
   const a = manager.submit('ollama', request('first')); await tick(); const b = manager.submit('ollama', request('background'), { category: 'background' });
   await delay(85); const c = manager.submit('ollama', request('interactive')); gates.shift()(); await a.promise; await tick(); assert.deepEqual(order, ['first', 'background']); gates.shift()(); await b.promise; await tick(); gates.shift()(); await c.promise; await manager.close();
+});
+
+
+test('application-style generate path durably reserves, settles and hydrates token usage across restart', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-ai-accounting-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  let ledger = createUsageLedger({ directory });
+  const tokenManager = createTokenManager({ ledger, budgetMode: 'strict', budgets: { global: { total: 5000 } } });
+  await tokenManager.initialize();
+  const manager = createRequestManager({
+    invoke: async () => ({ text: 'ok', usage: { promptTokens: 8, completionTokens: 2 } }),
+    tokenManager,
+    modelLimits: { 'model-a': { context: 4096, maxInput: 4000, maxOutput: 100 } }
+  });
+  const result = await manager.generate('ollama', request(), { category: 'interactive_chat' });
+  assert.equal(result.text, 'ok');
+  const [row] = await ledger.recent();
+  assert.equal(row.state, 'succeeded');
+  assert.equal(row.inputTokens, 8);
+  assert.equal(row.outputTokens, 2);
+  assert.equal(tokenManager.status().persistent, true);
+  assert.equal(tokenManager.status().aggregates.global.total, 10);
+  await manager.close();
+  await ledger.close();
+
+  ledger = createUsageLedger({ directory });
+  const restored = createTokenManager({ ledger, budgetMode: 'strict', budgets: { global: { total: 5000 } } });
+  await restored.initialize();
+  assert.equal(restored.status().aggregates.global.total, 10);
+  assert.equal(restored.status().aggregates.global.actualInput, 8);
+  assert.equal(restored.status().aggregates.global.actualOutput, 2);
+  await ledger.close();
+});
+
+test('429 responses retry only with explicit Retry-After and retain one request reservation', async () => {
+  let calls = 0;
+  const { manager, tokenManager } = fixture(async () => {
+    calls++;
+    if (calls === 1) { const error = new Error('rate limited'); error.status = 429; error.retryAfterMs = 5; throw error; }
+    return response();
+  });
+  const result = await manager.generate('ollama', request(), { category: 'agent_decision' });
+  assert.equal(result.text, 'ok');
+  assert.equal(calls, 2);
+  assert.equal(manager.status().stats.retried, 1);
+  assert.equal(manager.status().stats.rate_limited, 1);
+  assert.equal(tokenManager.status().pendingReservations, 0);
+  await manager.close();
+});
+
+
+test('undispatched cancellation is not charged after ledger restart', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-ai-cancel-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  let ledger = createUsageLedger({ directory });
+  const tokenManager = createTokenManager({ ledger, budgetMode: 'strict', budgets: { global: { total: 5000 } } });
+  await tokenManager.initialize();
+  let release;
+  const manager = createRequestManager({
+    invoke: async () => { await new Promise(resolve => { release = resolve; }); return response(); },
+    tokenManager,
+    diagnostics,
+    modelLimits: { 'model-a': { context: 4096, maxInput: 4000, maxOutput: 100 } },
+    maxActive: 1,
+    maxPerModel: 1
+  });
+  const first = manager.generate('ollama', request('active'), { category: 'interactive_chat' });
+  await tick();
+  const second = manager.submit('ollama', request('queued'), { category: 'background' });
+  const cancelled = assert.rejects(second.promise, { code: 'AI_CANCELLED' });
+  assert.equal(manager.cancel(second.requestId), true);
+  await cancelled;
+  release();
+  await first;
+  assert.equal(tokenManager.status().pendingReservations, 0);
+  assert.equal(tokenManager.status().aggregates.global.pendingRequests, 0);
+  await manager.close();
+  const rows = await ledger.recent();
+  const cancelledRow = rows.find(row => row.requestId === second.requestId);
+  assert.equal(cancelledRow.state, 'cancelled');
+  assert.equal(cancelledRow.inputTokens, 0);
+  assert.equal(cancelledRow.outputTokens, 0);
+  await ledger.close();
+
+  ledger = createUsageLedger({ directory });
+  const restored = createTokenManager({ ledger, budgetMode: 'strict', budgets: { global: { total: 5000 } } });
+  await restored.initialize();
+  const aggregate = restored.status().aggregates.global;
+  assert.equal(aggregate.total, 10);
+  assert.equal(aggregate.pendingRequests, 0);
+  assert.equal(aggregate.unknownRequests, 0);
+  await ledger.close();
+});
+
+
+test('a single request larger than the configured TPM window is rejected before reservation', () => {
+  const { manager, tokenManager } = fixture(async () => response(), { rateLimits: { global: { tokensPerMinute: 20 } } });
+  assert.throws(() => manager.submit('ollama', request()), { code: 'AI_RATE_LIMIT_REQUEST_TOO_LARGE' });
+  assert.equal(tokenManager.status().pendingReservations, 0);
+});
+
+test('provider circuit breaker opens after repeated transient failures', async () => {
+  const { manager } = fixture(async () => { const error = new Error('temporary provider failure'); error.status = 503; throw error; },
+    { circuitBreakerThreshold: 2, circuitBreakerCooldownMs: 1000, queueTimeoutMs: 20, overallTimeoutMs: 100 });
+  await assert.rejects(manager.generate('ollama', request('one')), { message: 'temporary provider failure' });
+  await assert.rejects(manager.generate('ollama', request('two')), { message: 'temporary provider failure' });
+  const breaker = manager.status().providers.ollama;
+  assert.ok(breaker.openUntil > Date.now());
+  await assert.rejects(manager.generate('ollama', request('three')), { code: 'AI_QUEUE_TIMEOUT' });
+  await manager.close();
+});
+
+
+test('request lifecycle emits privacy-safe diagnostics without prompt or response content', async () => {
+  const events = [];
+  const diagnostics = Object.fromEntries(['info', 'warn', 'error'].map(level => [level, (event, context) => events.push({ level, event, context })]));
+  const { manager } = fixture(async () => ({ text: 'PRIVATE RESPONSE', usage: { promptTokens: 8, completionTokens: 2 } }), { diagnostics });
+  await manager.generate('ollama', request('PRIVATE PROMPT'), { category: 'interactive_chat' });
+  const names = events.map(row => row.event);
+  assert.ok(names.includes('AI_REQUEST_QUEUED'));
+  assert.ok(names.includes('AI_REQUEST_DISPATCHED'));
+  assert.ok(names.includes('AI_REQUEST_PROVIDER_SETTLED'));
+  assert.doesNotMatch(JSON.stringify(events), /PRIVATE PROMPT|PRIVATE RESPONSE/);
+  const settled = events.find(row => row.event === 'AI_REQUEST_PROVIDER_SETTLED');
+  assert.equal(settled.context.provider, 'ollama');
+  assert.equal(settled.context.category, 'interactive_chat');
+  assert.equal(settled.context.inputTokens, 8);
+  assert.equal(settled.context.outputTokens, 2);
+  await manager.close();
+});
+
+
+test('accounting degradation pauses queued dispatch and rejects new admissions', async () => {
+  const underlying = createTokenManager();
+  let accountingState = 'ready', providerCalls = 0;
+  const tokenManager = {
+    estimateInput: underlying.estimateInput,
+    reserve: value => underlying.reserve(value),
+    reconcile: (...args) => underlying.reconcile(...args),
+    status: () => ({ ...underlying.status(), state: accountingState, ledger: accountingState === 'ready' ? 'unavailable' : 'degraded' })
+  };
+  const manager = createRequestManager({
+    invoke: async () => { providerCalls++; return response(); },
+    tokenManager,
+    modelLimits: { 'model-a': { context: 4096, maxInput: 4000, maxOutput: 100 } }
+  });
+  const queued = manager.submit('ollama', request(), { category: 'background' });
+  accountingState = 'degraded';
+  await tick();
+  assert.equal(providerCalls, 0);
+  assert.equal(manager.status().paused, true);
+  assert.throws(() => manager.submit('ollama', request()), { code: 'AI_LEDGER_UNAVAILABLE' });
+  const cancelled = assert.rejects(queued.promise, { code: 'AI_CANCELLED' });
+  await manager.close();
+  await cancelled;
+  assert.equal(providerCalls, 0);
+});
+
+
+test('rate-window event capacity does not discard live events or undercount requests', async () => {
+  let calls = 0;
+  const { manager } = fixture(async () => { calls++; return response(); }, {
+    maxRateEvents: 2, maxActive: 1, maxPerModel: 1, queueTimeoutMs: 20, overallTimeoutMs: 100
+  });
+  await manager.generate('ollama', request('one'));
+  await manager.generate('ollama', request('two'));
+  await assert.rejects(manager.generate('ollama', request('three')), { code: 'AI_QUEUE_TIMEOUT' });
+  assert.equal(calls, 2);
+  assert.equal(manager.status().stats.timed_out, 1);
+  await manager.close();
+});
+
+
+test('dispatched cancellation keeps cancelled state while recording late provider-reported usage', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-ai-late-success-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const ledger = createUsageLedger({ directory });
+  const tokenManager = createTokenManager({ ledger, budgetMode: 'warn' });
+  await tokenManager.initialize();
+  let release;
+  const events = [];
+  const diagnostics = Object.fromEntries(['info', 'warn', 'error'].map(level => [level, (event, context) => events.push({ level, event, context })]));
+  const manager = createRequestManager({
+    invoke: async () => { await new Promise(resolve => { release = resolve; }); return response(); },
+    tokenManager,
+    diagnostics,
+    modelLimits: { 'model-a': { context: 4096, maxInput: 4000, maxOutput: 100 } },
+    maxActive: 1,
+    maxPerModel: 1
+  });
+  const requestInfo = manager.submit('ollama', request(), { category: 'interactive_chat' });
+  const dispatchDeadline = Date.now() + 2000;
+  while (!release && Date.now() < dispatchDeadline) await delay(5);
+  assert.equal(typeof release, 'function');
+  const cancelled = assert.rejects(requestInfo.promise, { code: 'AI_CANCELLED' });
+  assert.equal(manager.cancel(requestInfo.requestId), true);
+  await cancelled;
+  release();
+  const deadline = Date.now() + 2000;
+  while (manager.status().active.length && Date.now() < deadline) await delay(5);
+  assert.equal(manager.status().active.length, 0);
+  const [row] = await ledger.recent();
+  assert.equal(row.state, 'cancelled');
+  assert.equal(row.inputTokens, 8);
+  assert.equal(row.outputTokens, 2);
+  assert.equal(row.usageSource, 'provider_reported');
+  const settledEvent = events.find(item => item.event === 'AI_REQUEST_PROVIDER_SETTLED');
+  assert.equal(settledEvent.context.state, 'cancelled');
+  assert.equal(settledEvent.context.usageSource, 'provider_reported');
+  const [summary] = await ledger.summary(0);
+  assert.equal(summary.actualInput, 8);
+  assert.equal(summary.actualOutput, 2);
+  assert.equal(summary.unknownRequests, 0);
+  await manager.close();
+  await ledger.close();
+});
+
+test('dispatched cancellation with unknown provider usage remains counted as uncertain', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-ai-late-unknown-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const ledger = createUsageLedger({ directory });
+  const tokenManager = createTokenManager({ ledger, budgetMode: 'warn' });
+  await tokenManager.initialize();
+  let invoked = false;
+  const manager = createRequestManager({
+    invoke: async (_provider, input) => new Promise((_, reject) => {
+      invoked = true;
+      input.signal.addEventListener('abort', () => reject(Object.assign(new Error('provider aborted'), { code: 'AI_CANCELLED' })), { once: true });
+    }),
+    tokenManager,
+    modelLimits: { 'model-a': { context: 4096, maxInput: 4000, maxOutput: 100 } },
+    maxActive: 1,
+    maxPerModel: 1
+  });
+  const requestInfo = manager.submit('ollama', request(), { category: 'interactive_chat' });
+  const dispatchDeadline = Date.now() + 2000;
+  while (!invoked && Date.now() < dispatchDeadline) await delay(5);
+  assert.equal(invoked, true);
+  const cancelled = assert.rejects(requestInfo.promise, { code: 'AI_CANCELLED' });
+  assert.equal(manager.cancel(requestInfo.requestId), true);
+  await cancelled;
+  const deadline = Date.now() + 2000;
+  while (manager.status().active.length && Date.now() < deadline) await delay(5);
+  assert.equal(manager.status().active.length, 0);
+  const [row] = await ledger.recent();
+  assert.equal(row.state, 'cancelled');
+  assert.equal(row.inputTokens, null);
+  assert.equal(row.outputTokens, null);
+  assert.equal(row.usageSource, 'unknown');
+  const [summary] = await ledger.summary(0);
+  assert.equal(summary.unknownRequests, 1);
+  await manager.close();
+  await ledger.close();
 });

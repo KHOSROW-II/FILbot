@@ -6,7 +6,9 @@ const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const { validateReservation, validateSettlement } = require('./usage-record');
 const APP_ID = 0x46494c55; // FILU
+const MAX_LEDGER_ROWS = 1000000;
 let db = null;
+let rowCount = 0;
 function err(code, message) { const e = new Error(message); e.code = code; return e; }
 function initialize({ filename, create }) {
   if (db || typeof filename !== 'string' || typeof create !== 'boolean') throw err('AI_LEDGER_INVALID', 'Invalid ledger initialization');
@@ -25,10 +27,11 @@ function initialize({ filename, create }) {
       db.exec('PRAGMA journal_mode=DELETE; BEGIN IMMEDIATE');
       try {
         db.exec(`CREATE TABLE requests (request_id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, category TEXT NOT NULL, reserved_input INTEGER NOT NULL, reserved_output INTEGER NOT NULL, state TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER, usage_source TEXT, duration_ms INTEGER, attempts INTEGER); PRAGMA application_id=${APP_ID}; PRAGMA user_version=1; COMMIT`);
+      rowCount = 0;
       } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
     } else {
       if (appId !== APP_ID || version !== 1 || objects.length !== 1 || objects[0].name !== 'requests') throw err('AI_LEDGER_SCHEMA', 'Unsupported ledger schema');
-      validateStoredRows();
+      rowCount = validateStoredRows();
       db.exec('PRAGMA journal_mode=DELETE');
     }
     return { schemaVersion: 1 };
@@ -42,7 +45,7 @@ function record(row) {
 function validateStoredRows() {
   let count = 0;
   for (const row of db.prepare('SELECT * FROM requests').iterate()) {
-    if (++count > 1000000) throw err('AI_LEDGER_CORRUPT', 'Ledger exceeds the safe validation limit');
+    if (++count > MAX_LEDGER_ROWS) throw err('AI_LEDGER_CORRUPT', 'Ledger exceeds the safe validation limit');
     const value = record(row);
     const reservation = { requestId: value.requestId, timestamp: value.timestamp, provider: value.provider, model: value.model, category: value.category, reservedInput: value.reservedInput, reservedOutput: value.reservedOutput };
     if (!validateReservation(reservation)) throw err('AI_LEDGER_CORRUPT', 'Invalid ledger reservation');
@@ -50,6 +53,7 @@ function validateStoredRows() {
       if ([value.inputTokens, value.outputTokens, value.usageSource, value.durationMs, value.attempts].some(x => x !== null)) throw err('AI_LEDGER_CORRUPT', 'Invalid pending reservation');
     } else if (!validateSettlement({ requestId: value.requestId, state: value.state, inputTokens: value.inputTokens, outputTokens: value.outputTokens, usageSource: value.usageSource, durationMs: value.durationMs, attempts: value.attempts })) throw err('AI_LEDGER_CORRUPT', 'Invalid ledger settlement');
   }
+  return count;
 }
 function checkOpen() { if (!db) throw err('AI_LEDGER_CLOSED', 'Ledger is not open'); }
 function reserve(input) {
@@ -63,8 +67,9 @@ function reserve(input) {
       if (actual.timestamp !== input.timestamp || actual.provider !== input.provider || actual.model !== input.model || actual.category !== input.category || actual.reservedInput !== input.reservedInput || actual.reservedOutput !== input.reservedOutput) throw err('AI_LEDGER_CONFLICT', 'Request identifier conflicts with an existing reservation');
       db.exec('ROLLBACK'); return { replayed: true, state: actual.state };
     }
+    if (rowCount >= MAX_LEDGER_ROWS) throw err('AI_LEDGER_FULL', 'Usage ledger reached its maximum record count; archive or replace it before accepting more requests');
     db.prepare("INSERT INTO requests (request_id,timestamp,provider,model,category,reserved_input,reserved_output,state) VALUES (?,?,?,?,?,?,?,'reserved')").run(input.requestId, input.timestamp, input.provider, input.model, input.category, input.reservedInput, input.reservedOutput);
-    commitStarted = true; db.exec('COMMIT'); return { replayed: false, state: 'reserved' };
+    commitStarted = true; db.exec('COMMIT'); rowCount++; return { replayed: false, state: 'reserved' };
   } catch (e) { let rolledBack = false; try { db.exec('ROLLBACK'); rolledBack = true; } catch (_) {} if (commitStarted && !rolledBack) throw err('AI_LEDGER_INDETERMINATE', 'Ledger commit may have succeeded'); throw e; }
 }
 function settle(input) {
@@ -86,11 +91,32 @@ function recent({ limit = 100 } = {}) {
   checkOpen(); if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw err('AI_LEDGER_INVALID', 'Invalid history limit');
   return db.prepare('SELECT * FROM requests ORDER BY timestamp DESC, request_id DESC LIMIT ?').all(limit).map(record);
 }
+function summary({ since = 0 } = {}) {
+  checkOpen();
+  if (!Number.isSafeInteger(since) || since < 0) throw err('AI_LEDGER_INVALID', 'Invalid summary window');
+  return db.prepare(`SELECT provider, model, category,
+    SUM(CASE WHEN state='reserved' OR input_tokens IS NULL THEN reserved_input ELSE input_tokens END) AS inputTokens,
+    SUM(CASE WHEN state='reserved' OR output_tokens IS NULL THEN reserved_output ELSE output_tokens END) AS outputTokens,
+    SUM(CASE WHEN usage_source='provider_reported' AND input_tokens IS NOT NULL THEN input_tokens ELSE 0 END) AS actualInput,
+    SUM(CASE WHEN usage_source='provider_reported' AND output_tokens IS NOT NULL THEN output_tokens ELSE 0 END) AS actualOutput,
+    SUM(CASE WHEN state<>'reserved' AND (input_tokens IS NULL OR output_tokens IS NULL OR usage_source='unknown') THEN 1 ELSE 0 END) AS unknownRequests,
+    SUM(CASE WHEN state<>'reserved' THEN 1 ELSE 0 END) AS completedRequests,
+    SUM(CASE WHEN state='reserved' THEN 1 ELSE 0 END) AS pendingRequests,
+    COUNT(*) AS requests
+    FROM requests WHERE timestamp>=? GROUP BY provider,model,category ORDER BY provider,model,category`).all(since).map(row => ({
+      provider: row.provider, model: row.model, category: row.category,
+      inputTokens: row.inputTokens, outputTokens: row.outputTokens,
+      actualInput: row.actualInput, actualOutput: row.actualOutput,
+      unknownRequests: row.unknownRequests, completedRequests: row.completedRequests,
+      pendingRequests: row.pendingRequests, requests: row.requests
+    }));
+}
 function dispatch(method, input) {
   if (method === 'initialize') return initialize(input);
   if (method === 'reserve') return reserve(input);
   if (method === 'settle') return settle(input);
   if (method === 'recent') return recent(input);
+  if (method === 'summary') return summary(input);
   if (method === 'close') { if (db) db.close(); db = null; return null; }
   throw err('AI_LEDGER_INVALID', 'Unsupported ledger operation');
 }

@@ -1,37 +1,191 @@
-# AI request management — implementation in progress
+# AI request management
 
-**Phase 8.2.4 is not complete.** Existing application generation is not yet governed by a central request manager or persistent token ledger. Do not rely on token budgets, usage totals, request rate limiting, retries or circuit breakers until integration and recovery have been completed and tested. Player-linked persistent memory and proactive social features remain paused.
+**Phase 8.2.4 integration is implemented on the current follow-up branch, but still requires CI and runtime verification.** Do not treat this document or unit tests as evidence of live Minecraft/provider validation.
 
-## Dependency audit (before implementation)
+## Runtime architecture
 
-The checked-out application tree matches the tree at main merge `af310fe4c27495e5984ee3514ddb1403493ea8f0`. The working tree also contains incomplete, uncommitted Phase 8.2.3 structured-logging work; it is not part of main and is being preserved.
+All four active production generation paths are routed through the process-scoped request manager:
 
+```text
+Player conversation ─────────┐
+Follow-agent / follow advisor ┤
+Craft-agent ─────────────────┤
+Auto-agent goal selection ───┘
+             |
+             v
+       AI Request Manager
+       - admission / bounded queue
+       - priority aging
+       - model context checks
+       - concurrency limits
+       - per-minute rate limits
+       - timeout / cancellation
+       - controlled 429 retry
+       - provider circuit breaker
+             |
+             v
+        ProviderRegistry
+          /          \
+ OpenAI-compatible   Ollama
+          |
+          v
+   Token Manager
+   - conservative reservation
+   - configured budgets
+   - actual usage reconciliation
+          |
+          v
+  SQLite Usage Ledger
+  - durable reservation
+  - durable settlement
+  - daily aggregate hydration
 ```
-Minecraft chat → player-conversation.js → registry.generate
-Follow agent → follow-advisor.js → registry.generate
-Craft agent → craft-agent.js → registry.generate
-Auto agent goal selection → auto-agent.js → registry.generate
-Auto agent child craft → craft-agent.js → registry.generate
-                         ↓
-                  ProviderRegistry
-                    ↙        ↘
-      OpenAI-compatible      Ollama /api/chat
+
+The manager is process-scoped and remains in place across Minecraft reconnects. Provider reload cancels active and queued requests before swapping the provider adapter map. Application shutdown stops admission, cancels queued/active work, waits for provider settlement up to the configured deadline, and only closes the ledger after outstanding accounting reservations have settled. If a timeout or unresolved settlement occurs, the ledger lock is deliberately left for operator inspection.
+
+## Four production generation paths
+
+- Minecraft chat: `src/ai/player-conversation.js` → `requestManager.generate(..., {category: 'interactive_chat'})`
+- Follow decisions: `src/agents/follow-agent.js` → `src/ai/follow-advisor.js` → request manager.
+- Craft decisions: `src/agents/craft-agent.js` → request manager.
+- Auto-agent goal selection: `src/agents/auto-agent.js` → request manager; child craft-agent receives the same manager.
+
+The optional direct-registry branch in those small modules exists for isolated unit/provider-contract tests and compatibility fixtures. The application runtime injects a request manager into every production caller. Do not add a new production `registry.generate()` call outside the manager. The integration tests now inject a request-manager spy into each of the four consumers and assert that the direct registry path is not called.
+
+Ollama model discovery (`/api/tags`) is a provider administration request, not a generation request; it remains a direct non-generation health/discovery operation.
+
+## Other AI foundations: explicit connection status
+
+The following repository components remain intentionally outside the current request-manager execution path. They must not be described as active runtime features:
+
+- `ai/config.example.json` is a current-schema example, not an automatically loaded default. Copy it and pass `--agent-config ai/config.example.json` (or your copied path) to load it; CLI overrides environment variables, which override JSON values. Its default mode is `default` and chat mode is `canned`, so merely loading the sample does not enable AI generation. Replace `YOUR_EXACT_MODEL_TAG` and verify the actual model limits before switching to `--chat-mode ai` or an AI agent mode.
+- `ai/prompts/default-system.md` is now loaded by `src/ai/profile-registry.js` and compiled as the shared safety/identity base for live player-chat personas. `src/ai/player-conversation.js` adds the addressed-message, context and strict JSON-reply contract. Follow, craft and auto-agent intentionally retain their narrower task-specific proposal prompts rather than reusing a public-chat prompt.
+- `src/ai/bot-observation.js` exports a generic sanitized observation contract, but no current production caller consumes it. Follow advice builds its own follow-specific observation; auto-goal selection sends its validated candidate list and limited state directly. This helper is not a running global observation service.
+- `src/social/server-observer.js` receives world-mode and player join/leave events. Its bounded snapshot is now passed into player chat as sanitized game mode/dimension and event-type context; it never exposes player names or timestamps. It remains in-memory only, with no persistent player-linked memory writes.
+- Ollama may transport a response containing tool calls, but gameplay agents do not execute model tool calls. No general-purpose tool/function execution router is connected to AI output. All gameplay changes still pass through deterministic allowlisted agents and skills.
+- Ollama `/api/tags` model discovery and the dashboard's `ai models` command remain direct operator-only non-generation requests. They use provider timeouts but are not scheduled, token-accounted or circuit-broken by the generation request manager. The dashboard's `ai test` command now submits a short real inference prompt through the shared request manager under the `maintenance` category, so queueing, token accounting, budgets, timeouts, rate limits and provider circuit-breaker behavior apply.
+- The active persona profiles under `ai/profiles/` are loaded by `createProfileRegistry` and compiled into chat prompts. They are selected separately from the agent runtime settings in `ai/config.example.json`; neither mechanism creates a dynamic provider/plugin loader.
+
+These exclusions are intentional, not silently connected. Adding a new generation consumer requires a runtime injection test and must use the shared manager.
+
+## Structured diagnostics
+
+When `FILBOT_STRUCTURED_LOG_DIR` is enabled, the AI diagnostics stream records queue admission, dispatch, retry scheduling, pre/post-dispatch cancellation, provider settlement, token-settlement failure, budget warning and provider circuit-open events. The logger applies a positive metadata allowlist: it does not persist prompts, model output, chat text, player names, API credentials or request IDs. Existing provider-registry request events continue to be written. See [logging diagnostics](LOGGING.md) for all retention and coverage limits.
+
+## Configuration: explicit model limits are required
+
+The application intentionally does not guess model context sizes. Before enabling AI chat or an AI agent mode, configure the exact model identifier returned by the provider in the agent JSON configuration.
+
+Illustrative example only (the numbers below are not recommendations and are not guaranteed limits for any real model):
+
+```json
+{
+  "provider": "ollama",
+  "model": "YOUR_EXACT_INSTALLED_MODEL_TAG",
+  "baseUrl": "http://127.0.0.1:11434",
+  "modelLimits": {
+    "YOUR_EXACT_INSTALLED_MODEL_TAG": {
+      "context": 8192,
+      "maxInput": 7000,
+      "maxOutput": 1024,
+      "margin": 128
+    }
+  },
+  "aiBudgetMode": "warn",
+  "aiBudgets": {
+    "global": {
+      "total": 50000
+    },
+    "providers": {
+      "ollama": {
+        "total": 50000
+      }
+    }
+  },
+  "aiRateLimits": {
+    "global": {
+      "requestsPerMinute": 20,
+      "tokensPerMinute": 100000
+    },
+    "providers": {
+      "ollama": {
+        "requestsPerMinute": 20,
+        "tokensPerMinute": 100000
+      }
+    }
+  },
+  "aiUsageDir": "./data/ai-usage"
+}
 ```
 
-All four production generation call sites use the process-owned registry built in `src/scripts/connect.js`. Profile compilation supplies a system prompt to player conversation; it does not make an AI request. Progression and gather agents use deterministic skills and do not independently generate. `ai models` and `ai test` call Ollama's `listModels()` (`/api/tags`) through `registry.get`; these are non-generation network operations that still need independent lifecycle and rate considerations. No other production generation endpoint or direct provider `generate` call was found. Tests deliberately call adapters and registries directly as provider-contract tests.
+Replace the example model tag and limits with the model's real metadata. Incorrect context values can still cause provider-side context errors. Values are token counts, not characters.
 
-Today each caller implements its own timeout and cancellation: conversation tracks per-session pending requests, follow advisor races a timeout, and craft/auto agents abort a local controller and fall back on failure. Ollama also has a provider-local timeout. `reloadAgentProvider()` suspends the agent and replaces the registry's provider map; an already-dispatched registry request captured its adapter before the replacement, while queued requests do not yet exist. Reconnect clears player-conversation state but does not replace the process-owned registry. Application shutdown clears conversation and shuts down the agent; it has no central AI queue or usage-ledger flush.
+Alternatively, pass model limits through the CLI JSON option:
 
-Both adapters return `promptTokens` and `completionTokens` when available; Ollama additionally returns `totalDurationNs`. These values have not historically been centrally reconciled or persisted. Prompt, response and credential data must never be written to a usage ledger.
+```bash
+./start --host HOST --username FILbot --version 1.20.4 \
+  --ai-model YOUR_EXACT_MODEL_TAG \
+  --ai-model-limits '{"YOUR_EXACT_MODEL_TAG":{"context":8192,"maxInput":7000,"maxOutput":1024,"margin":128}}'
+```
 
-## Remaining requirements
+The CLI example is illustrative; its model-limit numbers must be independently verified. Existing API credentials must continue to be supplied through the configured environment-variable mechanism, never inline in the config.
 
-A bounded, fair, process-scoped request manager must mediate **all** four generation call sites and coordinate a separate token manager and durable non-player usage ledger. It must conservatively handle uncertain provider billing after dispatch, provider reload, cancellation, retries, model context limits, aggregate limits across restarts and ledger failure. The existing independent caller timeouts must not accidentally release reservations while a provider could still process a request. Operator management, bounded shutdown and actual application integration tests are also required. Until then, no usage or budget enforcement is claimed.
+### Budget modes
 
-## Experimental components, not application-integrated
+- `off`: accounting and persistent usage records still operate, but token-budget warnings/enforcement are disabled.
+- `warn`: records and warns as configured limits are approached/exceeded; requests continue.
+- `strict`: rejects reservations that would exceed configured daily token budgets. Strict mode requires the durable SQLite ledger to initialize successfully **and at least one numeric budget cap**; an empty strict configuration is rejected during startup.
 
-- `token-manager.js` separates provider-reported counts from unknown and estimated usage, estimates bounded input using UTF-8 byte counts plus overhead, tracks bounded in-memory reservations and reconciles unknown dispatched usage conservatively. A pluggable tokenizer may supply an exact count. Byte counts are only a heuristic; they are not proof of an upper bound, provider billing, or model context. UTC daily aggregates are in memory only. Strict mode intentionally rejects every reservation until durable accounting is integrated. The bounded in-memory duplicate detector and aggregate buckets can fill and then reject work; this is not a production retention strategy.
-- `request-manager.js` is a candidate bounded scheduler with global/per-model concurrency, priority aging, context pruning that preserves system and latest user messages, queued cancellation and conservative active-slot retention if a provider ignores abort. It requires explicitly supplied model limits; it does not invent context sizes. Timeouts after dispatch are uncertain, and there is no automatic retry. It does not yet implement configurable rate windows, circuit breakers, persistent usage reconciliation, or a graceful active-request shutdown period. It is not used by the application.
-- `usage-ledger.js` and its SQLite worker are an experimental separate operational ledger, not social memory. It accepts only bounded whitelisted metadata, stores durable reservations/settlements in a versioned database, and rejects conflicting replay. A reservation left pending after termination remains visible rather than being silently released. It owns a cooperative directory lock; no automatic stale-lock deletion or recovery from corrupt files occurs. The worker/queue are not connected to the scheduler or budget manager. There is no aggregate hydration, bounded retention policy, migration beyond schema version 1 or production recovery workflow yet. Do not use it as a complete billing ledger.
+Budgets support global, provider, model and request-category scopes, with `input`, `output` and/or `total` caps. Only fields explicitly configured are limited. Strict mode is rejected at startup unless at least one numeric cap is configured; a zero cap is valid and blocks all usage in that scope.
 
-The candidate scheduler, token manager and SQLite ledger are independently testable but **do not yet cooperate**. No application request passes through them; no usage dashboard or configuration is provided. Current provider results, errors and timeouts therefore retain their previous behavior. The remaining work includes admission/ledger atomicity, rate and token windows, configurable budgets and pricing, provider health and safe retry policy, cancellation/reload races, durable reconciliation and recovery, operator controls, shutdown integration and actual tests of all application callers. Never put prompts, responses, API keys, private chat or player identifiers into usage records.
+The request manager reserves estimated input tokens plus the requested maximum output tokens before dispatch. Provider-reported usage reconciles the reservation after completion. If a dispatched request has unknown usage, the reserved amount is retained conservatively. A request cancelled before dispatch is durably settled at zero usage. A post-dispatch cancellation remains `cancelled` in history and the ledger even if the provider later returns a response; reported usage is still recorded, and missing usage is counted as uncertain. Strict mode caps the estimated reservation at admission; because the default estimator is not guaranteed to be an upper bound and a provider can report more tokens than reserved, it is not a guaranteed hard cap on provider billing. When actual usage is reported, that amount is reflected in later same-day budget checks, but the request that exceeded the reservation may already have incurred the additional usage.
+
+The default estimator is UTF-8 byte-based with structural overhead. It is not a model tokenizer and is not guaranteed to be an upper bound. Distinguish all estimates from provider-reported numbers in operational decisions.
+
+## Current controls and limits
+
+Implemented:
+
+- Bounded queue (32 by default), four global active requests, two active requests per provider/model pair.
+- Priority aging across interactive chat, agent decisions, background and maintenance categories.
+- Per-minute request and estimated-token rate windows, configurable globally and per provider.
+- Provider circuit breaker with closed/open/half-open states.
+- Retry only for HTTP 429 responses carrying a valid `Retry-After` delay; maximum attempts are bounded.
+- Queue, execution and overall timeouts are aligned to the configured `--ai-timeout`; caller cancellation is also propagated. The same timeout is used for the manager's queue, execution and overall deadline, so total queue wait plus provider time cannot exceed the configured request timeout. Active slots and reservations remain until an abort-ignoring provider promise actually settles.
+- Model context admission using explicit `context`, `maxInput`, `maxOutput` and optional safety margin.
+- Old conversation turns are pruned as complete turns to fit, while system messages and the latest user message are preserved. Tool history is rejected rather than silently altered.
+- Persistent SQLite request reservations and settlements in a separate operational database. Prompt/response text, chat content, credentials and player identifiers are not written to the ledger.
+- Dashboard inspection and controls:
+  - `ai requests`
+  - `ai usage`
+  - `ai history`
+  - `ai limits`
+  - `ai pause` (aborts pending player-chat replies and pauses an AI-mode agent, preventing delayed public replies or silent offline fallback; completed in-memory history is preserved)
+  - `ai resume` (restarts only an agent that `ai pause` itself paused; any later manual pause/control action, including `stop`, movement, Escape, GTUI or an AntiBot pause, revokes that ownership and keeps the agent stopped)
+  - `ai cancel REQUEST_ID`
+
+### Deliberate limitations
+
+- Rate limiting currently covers per-minute request and estimated-token windows only. Hourly/daily provider request-rate windows are not implemented.
+- Rate-limit windows and circuit-breaker state are in-memory, local to one FILbot process, and reset on process restart. The bounded sliding event window fails closed at capacity rather than discarding still-live events. Daily token budgets are reconstructed from the persistent ledger in UTC.
+- No model pricing catalogue or monetary cost calculation is implemented. Do not infer spend from token counts without current provider pricing and an independently verified price configuration.
+- No automatic provider/model fallback exists.
+- Automatic retries are intentionally narrow: only 429 with Retry-After. A timeout/network failure after dispatch is treated as potentially billed and is not retried automatically.
+- The ledger retains request rows without automatic retention/pruning. It accepts at most 1,000,000 rows; after that, new reservations fail closed so the next restart can still validate the database within its bounded scan. Disk growth must be monitored and the operator must archive/replace the ledger before it reaches this limit; this is not automatic cleanup.
+- The ledger uses a cooperative lock and does not automatically clear stale locks. After a crash, inspect that the owning process is gone before manually removing the lock. A reserved row left by a crash is retained as potentially billed usage for the UTC day recorded on that row; older-day rows remain visible in history but do not consume the current day's budget. Startup initialization has a 30-second default deadline; if the worker does not settle, it is terminated before the lock can be released. A timeout during initial schema creation may leave an incomplete database, so the next start fails closed and requires operator inspection rather than replacing the file.
+- Database corruption or an uncertain transaction requires operator inspection; there is no automatic reconstruction of the accounting ledger.
+- The queue and in-memory reporting history are bounded; the SQLite history is the durable record.
+- Token estimates do not guarantee provider billing accuracy or exact context sizing.
+
+## Verification status
+
+Automated tests use mocked providers and real temporary SQLite files. They cover reservations, settlements, usage hydration after restart, pre-dispatch cancellation, queue scheduling, retries and fault behavior. These tests do not establish live provider behavior, live Minecraft behavior or actual power-loss durability.
+
+The current branch must pass GitHub Actions before it is considered CI-verified. A separate local/server smoke test is still required before enabling AI on a real Minecraft connection.
+
+Persistent player-linked memory, proactive greetings and player self-service memory features remain disabled.
+
+
+## Live server context connection
+
+The bounded server observer now supplies a small sanitized context to player conversations: game mode, dimension, a bounded online-player count, and up to eight recent event types (`join`, `leave`, `game_mode_changed`, `dimension_changed`). Event snapshots contain no usernames or timestamps and are cleared on connection end, kick and reconnect. Player chat still receives no player-list, location, coordinates, inventory, server address or unrelated chat text. Only the addressed public message itself is forwarded. The observer remains an in-memory context source; persistent player-linked memory and social retrieval remain paused.

@@ -40,8 +40,8 @@ function parseFollowProposal(text) {
   return { version: 1, action: value.action };
 }
 
-async function requestFollowProposal({ registry, provider, model = null, observation, timeoutMs = 15000, signal } = {}) {
-  if (!registry || typeof registry.generate !== 'function') throw new TypeError('Provider registry is required');
+async function requestFollowProposal({ registry, requestManager = null, provider, model = null, observation, timeoutMs = 15000, signal } = {}) {
+  if ((!registry || typeof registry.generate !== 'function') && (!requestManager || typeof requestManager.generate !== 'function')) throw new TypeError('AI generation manager is required');
   if (typeof provider !== 'string' || !provider) throw new TypeError('Provider id is required');
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60000) throw new RangeError('timeoutMs must be between 1 and 60000');
   const snapshot = createFollowObservation(observation);
@@ -59,16 +59,18 @@ async function requestFollowProposal({ registry, provider, model = null, observa
   });
   const request = Promise.resolve().then(() => {
     if (controller.signal.aborted) throw new Error('request aborted');
-    return registry.generate(provider, {
+    const input = {
       model,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: JSON.stringify(snapshot) }
       ],
       maxOutputTokens: 64,
-      temperature: 0,
-      signal: controller.signal
-    });
+      temperature: 0
+    };
+    return requestManager
+      ? requestManager.generate(provider, input, { category: 'agent_decision', signal: controller.signal })
+      : registry.generate(provider, { ...input, signal: controller.signal });
   }).then(response => {
     const proposal = parseFollowProposal(response && response.text);
     return proposal ? { status: 'ok', proposal } : { status: 'invalid', proposal: null };

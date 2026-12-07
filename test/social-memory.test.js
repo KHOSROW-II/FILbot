@@ -66,9 +66,16 @@ test('observation accepts only bounded known data and deduplicates events', t =>
   const f = fixture(t), a = f.store(), observer = createServerObserver({ memory: a, now: f.now });
   observer.world({ gameMode: 'creative', dimension: 'minecraft:the_end', rules: 'invented' });
   observer.world({ gameMode: 'owner', dimension: 'unknown' });
-  assert.equal(a.list().length, 2); assert.deepEqual(observer.snapshot(), { gameMode: 'creative', dimension: 'the_end', recentEventCount: 0 });
+  assert.equal(a.list().length, 2); assert.deepEqual(observer.snapshot(), { gameMode: 'creative', dimension: 'the_end', recentEventCount: 2, recentEvents: ['game_mode_changed', 'dimension_changed'] });
   assert.equal(observer.player('join', 'Alice'), true); assert.equal(observer.player('join', 'Alice'), false);
+  assert.deepEqual(observer.snapshot().recentEvents, ['game_mode_changed', 'dimension_changed', 'join']);
+  assert.doesNotMatch(JSON.stringify(observer.snapshot()), /Alice|invalid name/);
   assert.equal(observer.player('join', 'invalid name'), false); f.advance(5000); assert.equal(observer.player('join', 'Alice'), true);
+  for (let i = 0; i < 12; i++) { f.advance(5000); assert.equal(observer.player('join', 'P' + i), true); }
+  assert.equal(observer.snapshot().recentEvents.length, 8);
+  assert.doesNotMatch(JSON.stringify(observer.snapshot()), /P0|P1|P2|Alice/);
+  observer.clear();
+  assert.deepEqual(observer.snapshot(), { gameMode: null, dimension: null, recentEventCount: 0, recentEvents: [] });
 });
 test('only enumerated explicit player facts are captured and retrieval isolates players', t => {
   const f = fixture(t), a = f.store(), social = createSocialContext({ memory: a, now: f.now });
@@ -140,4 +147,19 @@ test('default cooldown permits only an explicit answer to a recently attempted q
   assert.equal(await c.respond({ ...input, message: 'I am talking to somebody else' }), null);
   assert.equal(await c.respond({ ...input, message: 'clans use teams' }), 'Are clans teams?');
   assert.equal(requests.length, 2); assert.equal(a.list({ category: 'clan_mechanic' })[0].content, 'teams');
+});
+
+
+test('server observer normalizes vanilla numeric game modes', () => {
+  const observer = createServerObserver();
+  observer.world({ gameMode: 2, dimension: 'minecraft:the_nether' });
+  assert.deepEqual(observer.snapshot(), {
+    gameMode: 'adventure',
+    dimension: 'the_nether',
+    recentEventCount: 2,
+    recentEvents: ['game_mode_changed', 'dimension_changed']
+  });
+  observer.world({ gameMode: 99, dimension: 'minecraft:unknown' });
+  assert.equal(observer.snapshot().gameMode, 'adventure');
+  assert.equal(observer.snapshot().dimension, 'the_nether');
 });

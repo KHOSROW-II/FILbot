@@ -103,3 +103,25 @@ test('malformed caller objects cannot crash logging', async t => {
   const { logger } = await fixture(t); const hostile = new Proxy({}, { ownKeys() { throw Error('secret'); } });
   assert.doesNotThrow(() => logger.chat.info('MESSAGE_RECEIVED', hostile)); await logger.close();
 });
+
+
+test('AI request diagnostics retain approved lifecycle metadata and redact unsafe error details', async t => {
+  const { logger } = await fixture(t);
+  const error = Object.assign(new Error('private prompt and credential=secret'), { code: 'AI_LEDGER_INDETERMINATE' });
+  logger.ai.warn('AI_REQUEST_PROVIDER_SETTLED', {
+    provider: 'ollama', category: 'agent_decision', state: 'indeterminate',
+    attempt: 2, durationMs: 120, inputTokens: 25, outputTokens: 7,
+    usageSource: 'provider_reported', reservedTokens: 64, error
+  });
+  await logger.close();
+  const [entry] = await events(logger, 'ai');
+  assert.equal(entry.context.provider, 'ollama');
+  assert.equal(entry.context.category, 'agent_decision');
+  assert.equal(entry.context.state, 'indeterminate');
+  assert.equal(entry.context.attempt, 2);
+  assert.equal(entry.context.inputTokens, 25);
+  assert.equal(entry.context.usageSource, 'provider_reported');
+  assert.equal(entry.error.code, 'AI_LEDGER_INDETERMINATE');
+  assert.equal(entry.error.message, '[redacted]');
+  assert.doesNotMatch(JSON.stringify(entry), /private prompt|credential=secret/);
+});

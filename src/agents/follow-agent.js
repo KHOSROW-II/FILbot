@@ -5,7 +5,7 @@ const { requestFollowProposal } = require('../ai/follow-advisor');
 // This initial agent controls only an owner-selected follow objective. Both
 // model and offline policies go through the same guarded executor. It never
 // handles packets, arbitrary commands, digging, containers, or building.
-function createFollowAgent({ host, registry = null, config, onEvent = () => {} }) {
+function createFollowAgent({ host, registry = null, requestManager = null, config, onEvent = () => {} }) {
   if (!host || typeof host.observe !== 'function' || typeof host.follow !== 'function' ||
       typeof host.stop !== 'function' || typeof host.repath !== 'function') throw new TypeError('Agent host is incomplete');
   let mode = config.mode;
@@ -21,6 +21,10 @@ function createFollowAgent({ host, registry = null, config, onEvent = () => {} }
   let lastResult = null;
   let lastRepathAt = 0;
   const emit = (type, detail = {}) => { try { onEvent({ type, ...detail }); } catch (_) {} };
+  function managerPaused() {
+    if (mode === 'default' || !requestManager) return false;
+    try { return typeof requestManager.status !== 'function' || requestManager.status().paused === true; } catch (_) { return true; }
+  }
   function invalidate() {
     generation++;
     if (controller) controller.abort();
@@ -54,6 +58,7 @@ function createFollowAgent({ host, registry = null, config, onEvent = () => {} }
   async function tick() {
     if (pendingApproval && Date.now() - pendingApproval.createdAt > 30000) pendingApproval = null;
     if (paused || pending || pendingApproval || !target) return;
+    if (managerPaused()) { pause(); return; }
     const observation = host.observe();
     if (!observation.ready) { status = 'waiting for game'; return; }
     if (observation.manualMovement) { status = 'manual movement active'; return; }
@@ -67,12 +72,13 @@ function createFollowAgent({ host, registry = null, config, onEvent = () => {} }
     try {
       if (mode !== 'default' && registry) {
         status = 'waiting for model';
-        const result = await requestFollowProposal({ registry, provider: config.provider, model: config.model,
+        const result = await requestFollowProposal({ registry, requestManager, provider: config.provider, model: config.model,
           observation: observation.follow, timeoutMs: config.timeoutMs, signal: controller.signal });
         if (result.status === 'ok') { action = result.proposal.action; source = 'model'; }
         else { source = 'fallback'; fallbackReason = result.status; }
       }
       if (generation !== currentGeneration || paused) return;
+      if (managerPaused()) { pause(); return; }
       if (fallbackReason) emit('fallback', { reason: fallbackReason });
       if (mode === 'assisted') {
         pendingApproval = { action, generation: currentGeneration, createdAt: Date.now() };
@@ -102,6 +108,7 @@ function createFollowAgent({ host, registry = null, config, onEvent = () => {} }
   function setMode(next) {
     if (!['default', 'llm', 'hybrid', 'assisted'].includes(next)) throw new Error('Invalid agent mode');
     if (next !== 'default' && (!registry || !config.model || !config.baseUrl)) throw new Error('AI provider configuration is required');
+    if (next !== 'default' && requestManager && !requestManager.hasModel(config.model)) throw new Error('Explicit AI model context limits are required');
     invalidate();
     mode = next;
     status = 'idle';

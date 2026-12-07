@@ -22,19 +22,20 @@ const FILES = Object.freeze({
 });
 // Positive allowlist: unknown values, including messages and HTTP objects, are
 // not serialized. No regular expression can recognize every possible secret.
-const NUMBERS = new Set(['durationMs', 'delayMs', 'messageLength', 'pathLength', 'visitedNodes', 'generatedNodes', 'revision', 'pending', 'queuedBytes', 'count', 'httpStatus', 'inputTokens', 'outputTokens', 'distance', 'x', 'y', 'z', 'rssBytes', 'heapUsedBytes', 'eventLoopDelayMs']);
+const NUMBERS = new Set(['durationMs', 'delayMs', 'messageLength', 'pathLength', 'visitedNodes', 'generatedNodes', 'revision', 'pending', 'queuedBytes', 'count', 'httpStatus', 'inputTokens', 'outputTokens', 'distance', 'x', 'y', 'z', 'rssBytes', 'heapUsedBytes', 'eventLoopDelayMs', 'attempt', 'attempts', 'queueDepth', 'activeCount', 'pendingPersistence', 'reservedTokens', 'queueWaitMs', 'failureCount']);
 const BOOLEANS = new Set(['ready', 'handled', 'sent', 'success', 'verified', 'writable', 'replayed']);
 const ENUMS = Object.freeze({
   mode: new Set(['off', 'canned', 'ai', 'ground', 'flight', 'unknown']),
   provider: new Set(['ollama', 'openai-compatible']),
   status: new Set(['success', 'partial', 'noPath', 'timeout', 'pending', 'reached', 'failed', 'ready', 'initializing', 'degraded', 'closed', 'synchronized', 'indeterminate']),
-  reason: new Set(['unbound', 'privacy', 'irrelevant', 'unavailable', 'cancelled', 'validation', 'timeout', 'connection_end', 'kicked', 'error', 'manual', 'shutdown']),
-  category: new Set(['public', 'system', 'unknown', 'operator']),
-  state: new Set(['ready', 'initializing', 'degraded', 'failed', 'closing', 'closed', 'new', 'fully_synchronized', 'database_committed_json_pending', 'indeterminate'])
+  reason: new Set(['unbound', 'privacy', 'irrelevant', 'unavailable', 'cancelled', 'validation', 'timeout', 'connection_end', 'kicked', 'error', 'manual', 'shutdown', 'admission_paused', 'queue_full', 'budget', 'ledger', 'context', 'rate_limit', 'provider_error', 'queue_timeout', 'request_timeout']),
+  category: new Set(['public', 'system', 'unknown', 'operator', 'interactive_chat', 'agent_decision', 'background', 'maintenance']),
+  usageSource: new Set(['provider_reported', 'tokenizer_exact', 'estimated', 'unknown']),
+  state: new Set(['ready', 'initializing', 'degraded', 'failed', 'closing', 'closed', 'new', 'fully_synchronized', 'database_committed_json_pending', 'indeterminate', 'queued', 'running', 'succeeded', 'cancelled', 'timed_out', 'rejected', 'open', 'half_open', 'paused'])
 });
 const ID = /^[a-f0-9]{32}$/u;
-const STACK_FILES = new Set(['connect.js', 'provider-registry.js', 'player-conversation.js', 'async-memory-store.js', 'sqlite-client.js', 'sqlite-worker.js', 'structured-logger.js', 'memory-commands.js']);
-const ERROR_CODES = new Set(['EACCES', 'EPERM', 'ENOENT', 'EEXIST', 'ENOSPC', 'EIO', 'EBUSY', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'MEMORY_LOCKED', 'MEMORY_CORRUPT', 'MEMORY_QUEUE_FULL', 'MEMORY_DB_INDETERMINATE', 'MEMORY_DB_WRITE_FAILED', 'MEMORY_DURABILITY_UNKNOWN', 'MEMORY_CLOSE_TIMEOUT']);
+const STACK_FILES = new Set(['connect.js', 'provider-registry.js', 'player-conversation.js', 'request-manager.js', 'token-manager.js', 'usage-ledger.js', 'usage-ledger-worker.js', 'async-memory-store.js', 'sqlite-client.js', 'sqlite-worker.js', 'structured-logger.js', 'memory-commands.js']);
+const ERROR_CODES = new Set(['EACCES', 'EPERM', 'ENOENT', 'EEXIST', 'ENOSPC', 'EIO', 'EBUSY', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'MEMORY_LOCKED', 'MEMORY_CORRUPT', 'MEMORY_QUEUE_FULL', 'MEMORY_DB_INDETERMINATE', 'MEMORY_DB_WRITE_FAILED', 'MEMORY_DURABILITY_UNKNOWN', 'MEMORY_CLOSE_TIMEOUT', 'AI_CANCELLED', 'AI_QUEUE_FULL', 'AI_ADMISSION_PAUSED', 'AI_QUEUE_TIMEOUT', 'AI_REQUEST_TIMEOUT', 'AI_SHUTDOWN_TIMEOUT', 'AI_MODEL_LIMITS_REQUIRED', 'AI_CONTEXT_LIMIT', 'AI_OUTPUT_LIMIT', 'AI_BUDGET_EXCEEDED', 'AI_LEDGER_UNAVAILABLE', 'AI_LEDGER_FAILED', 'AI_LEDGER_FULL', 'AI_LEDGER_LOCKED', 'AI_LEDGER_CORRUPT', 'AI_LEDGER_INDETERMINATE', 'AI_LEDGER_CONFLICT', 'AI_LEDGER_INVALID', 'AI_LEDGER_MISSING', 'AI_LEDGER_SCHEMA', 'AI_LEDGER_TIMEOUT', 'AI_LEDGER_CLOSED', 'AI_RATE_LIMIT_TIMEOUT', 'AI_RATE_LIMIT_REQUEST_TOO_LARGE', 'AI_USAGE_UNSETTLED', 'AI_ACCOUNTING_FULL', 'AI_RESERVATION_MISSING', 'AI_INVALID_REQUEST', 'AI_CLOCK_INVALID', 'AI_DUPLICATE_REQUEST']);
 function id() { return crypto.randomBytes(16).toString('hex'); }
 function safeContext(input) {
   const result = {};

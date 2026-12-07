@@ -2,6 +2,13 @@
 
 // The caller explicitly selects the endpoint. Do not follow redirects with
 // credentials or include response bodies in error messages.
+function retryAfterMs(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(60000, Math.ceil(seconds * 1000));
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.min(60000, Math.max(0, date - Date.now())) : null;
+}
 function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetch } = {}) {
   if (!baseUrl || typeof fetchImpl !== 'function') throw new TypeError('A base URL and fetch implementation are required');
   const endpoint = baseUrl.replace(/\/+$/, '') + '/chat/completions';
@@ -17,6 +24,8 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
       if (!response.ok) {
         const error = new Error(`AI provider HTTP ${response.status}`);
         error.status = response.status;
+        const retry = retryAfterMs(response.headers && response.headers.get('retry-after'));
+        if (retry !== null) error.retryAfterMs = retry;
         throw error;
       }
       // Bound response memory even for a misbehaving endpoint.
@@ -47,4 +56,4 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
     }
   };
 }
-module.exports = { createOpenAICompatibleProvider };
+module.exports = { createOpenAICompatibleProvider, retryAfterMs };
