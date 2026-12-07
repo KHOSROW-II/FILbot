@@ -228,9 +228,10 @@ explicitly enabled; they never authorize or choose gameplay skills.
 `--chat-mode` selects `off`, `canned` (the compatibility default), or `ai`.
 AI mode responds only when a player explicitly mentions the bot in public chat.
 It uses the selected profile, the current game mode and bounded online-player
-count, plus a short per-player in-memory conversation. Player names, server
-hostname, coordinates, inventory, credentials and unrelated server chat are not
-sent to the model. The addressed message itself is sent to the configured model
+count, plus a short per-player in-memory conversation. The sender username as
+metadata, server hostname, coordinates, inventory, credentials and unrelated
+server chat are not sent to the model. The addressed message text itself is
+sent to the configured model
 endpoint; use local Ollama by default, or enable an external endpoint only when
 you accept its data handling. Replies are validated plain text and cannot run
 commands or game actions. Replies have a global cooldown and a per-player
