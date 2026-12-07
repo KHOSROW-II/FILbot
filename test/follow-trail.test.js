@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   FollowTrailTracker,
+  createTrailWaypointProgress,
   DEFAULT_FOLLOW_TRAIL_MAX_DISTANCE,
   DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS,
   DEFAULT_FOLLOW_TRAIL_MAX_PROJECTION_MS,
@@ -179,4 +180,31 @@ test('recovery route prefers the most recent segment when a trail crosses itself
 
   const waypoints = trail.getRecoveryWaypoints({ x: 0, y: 64, z: 0 });
   assert.deepEqual(waypoints.map(point => point.x), [-1]);
+});
+
+test('stalled trail recovery tries a later recorded waypoint without modifying blocks', () => {
+  const progress = createTrailWaypointProgress();
+  const sample = { position: { x: 0, y: 64, z: 0 }, waypointIndex: 0,
+    waypointCount: 3, status: 'partial', onGround: true };
+  assert.equal(progress.shouldSkip({ ...sample, now: 1000 }), false);
+  assert.equal(progress.shouldSkip({ ...sample, status: 'noPath', now: 8999 }), false);
+  assert.equal(progress.shouldSkip({ ...sample, status: 'pending', now: 9000 }), true);
+  assert.equal(progress.shouldSkip({ ...sample, waypointIndex: 1, now: 9001 }), false);
+  assert.equal(progress.shouldSkip({ ...sample, waypointIndex: 2, now: 20000 }), false);
+});
+
+test('trail stall clock resets on real movement, airborne state, lifecycle changes and invalid input', () => {
+  const progress = createTrailWaypointProgress({ stallMs: 1000 });
+  const sample = { position: { x: 0, y: 64, z: 0 }, waypointIndex: 0,
+    waypointCount: 2, status: 'success', onGround: true };
+  assert.equal(progress.shouldSkip({ ...sample, now: 0 }), false);
+  assert.equal(progress.shouldSkip({ ...sample, now: 900, position: { x: 1, y: 64, z: 0 } }), false);
+  assert.equal(progress.shouldSkip({ ...sample, now: 1000, onGround: false }), false);
+  assert.equal(progress.shouldSkip({ ...sample, now: 1900 }), false);
+  progress.reset();
+  assert.equal(progress.shouldSkip({ ...sample, now: 2900 }), false);
+  assert.equal(progress.shouldSkip({ ...sample, now: 3000, position: null }), false);
+  assert.equal(progress.shouldSkip({ ...sample, now: 4000 }), false);
+  assert.equal(progress.shouldSkip({ ...sample, now: 5000 }), true);
+  assert.throws(() => createTrailWaypointProgress({ stallMs: 0 }), /positive/);
 });

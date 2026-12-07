@@ -64,7 +64,7 @@ const {
   shouldRequestInitialTargetTpa,
   shouldRequestTargetTpa
 } = require('../behavior/follow-recovery');
-const { FollowTrailTracker, DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS } = require('../behavior/follow-trail');
+const { FollowTrailTracker, createTrailWaypointProgress, DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS } = require('../behavior/follow-trail');
 const { flattenChatComponentText } = require('../behavior/chat-component-text');
 const { parseIncomingTpaRequest, shouldAcceptIncomingTpa } = require('../behavior/tpa-requests');
 const { BotBridge } = require('../gtui/bot-bridge');
@@ -159,6 +159,7 @@ let followAirborneSince = 0;
 let followTargetLifecycle = new FollowTargetLifecycle();
 let followFlightHeadingGated = null;
 let followTrailTracker = new FollowTrailTracker();
+const followTrailProgress = createTrailWaypointProgress();
 let followTrailLastGoal = null;
 let followTrailLastGoalAt = 0;
 let followTrailGoalActive = false;
@@ -902,6 +903,7 @@ function suspendMovementForLifecycle(reason) {
   followFlightMode = false;
   followFlightHeadingGated = null;
   followProgressSample = null;
+  followTrailProgress.reset();
   followLastPhysicsPosition = null;
   followProximityController.reset();
   followCorrectionTracker.reset();
@@ -1097,6 +1099,7 @@ function stopMovement(reason = 'follow_stopped', options = {}) {
   followAirborneSince = 0;
   followTargetLifecycle.reset();
   followTrailTracker.reset();
+  followTrailProgress.reset();
   followTrailLastGoal = null;
   followTrailLastGoalAt = 0;
   followTrailGoalActive = false;
@@ -1338,6 +1341,7 @@ function updateFollowTrailRecovery(now) {
     followTrailLastGoalAt = 0;
     followTrailWaypoints = [];
     followTrailWaypointIndex = 0;
+    followTrailProgress.reset();
     releaseFollowMovementControls();
     movement = `following ${followUsername} [waiting for target / TPA]`;
     return;
@@ -1362,6 +1366,28 @@ function updateFollowTrailRecovery(now) {
     );
     if (waypointDistance > FOLLOW_TRAIL_WAYPOINT_REACHED_DISTANCE) break;
     followTrailWaypointIndex += 1;
+  }
+
+  // An unreachable breadcrumb can otherwise trap recovery retrying the same
+  // point. Try the next recorded point after sustained, grounded lack of
+  // progress; A* still chooses only routes that need no digging or building.
+  const shouldSkipWaypoint = followTrailProgress.shouldSkip({
+    now,
+    position: ownPosition,
+    waypointIndex: followTrailWaypointIndex,
+    waypointCount: followTrailWaypoints.length,
+    status: followTrailGoalActive ? followLastPathStatus : null,
+    onGround: bot.entity.onGround === true && !followCorrectionTracker.isActive(now)
+  });
+  if (shouldSkipWaypoint) {
+    const skippedIndex = followTrailWaypointIndex;
+    followTrailWaypointIndex += 1;
+    const detail = { target: followUsername, skippedIndex, nextIndex: followTrailWaypointIndex,
+      waypointCount: followTrailWaypoints.length, reason: 'no_ground_progress' };
+    if (movementLogger && movementLogger.active) movementLogger.record('follow_trail_waypoint_skipped', detail);
+    if (sessionLogger) sessionLogger.write({ kind: 'follow', name: 'trail_waypoint_skipped',
+      state: bot._client && bot._client.state || 'unknown', detail });
+    log('WARN', `No progress toward recorded waypoint ${skippedIndex + 1}; trying the next recorded point without changing blocks.`);
   }
 
   const followingRecordedTrail = followTrailWaypointIndex < followTrailWaypoints.length;
@@ -1623,6 +1649,7 @@ function followPlayer(playerName) {
   followProgressSample = null;
   followTargetLifecycle.reset();
   followTrailTracker.reset();
+  followTrailProgress.reset();
   followTrailLastGoal = null;
   followTrailLastGoalAt = 0;
   followTrailGoalActive = false;
@@ -1760,6 +1787,7 @@ function followPlayer(playerName) {
       followTrailGoalActive = false;
       followTrailWaypoints = [];
       followTrailWaypointIndex = 0;
+      followTrailProgress.reset();
       if (movementLogger && movementLogger.active) {
         movementLogger.record('follow_target_visible', { target: followUsername });
       }
@@ -2452,6 +2480,7 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followFlightMode = false;
   followTargetLifecycle.reset();
   followTrailTracker.reset();
+  followTrailProgress.reset();
   followTrailLastGoal = null;
   followTrailLastGoalAt = 0;
   followTrailGoalActive = false;
