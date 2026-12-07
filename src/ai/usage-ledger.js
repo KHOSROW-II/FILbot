@@ -1,0 +1,132 @@
+'use strict';
+
+// Experimental dedicated usage ledger. Not yet connected to token admission.
+// One bounded queue and one cooperative lock own one SQLite worker.
+const fs = require('node:fs');
+const fsp = fs.promises;
+const path = require('node:path');
+const crypto = require('node:crypto');
+const os = require('node:os');
+const { Worker } = require('node:worker_threads');
+const { validateReservation, validateSettlement } = require('./usage-record');
+function fail(code, message) { const e = new Error(message); e.code = code; return e; }
+function createUsageLedger({ directory, queueLimit = 64, queueBytes = 128 * 1024 } = {}) {
+  if (typeof directory !== 'string' || !directory || /[\x00-\x1f\x7f]/u.test(directory) || !Number.isInteger(queueLimit) || queueLimit < 1 || queueLimit > 64 || !Number.isInteger(queueBytes) || queueBytes < 1024 || queueBytes > 128 * 1024) throw TypeError('Invalid usage ledger configuration');
+  const dir = path.resolve(directory), filename = path.join(dir, 'ai-usage.sqlite'), lockname = path.join(dir, '.ai-usage.lock'), token = crypto.randomBytes(24).toString('hex');
+  let state = 'new', fault = null, lock = null, worker = null, workerEnded = false, rpc = null, sequence = 0, bytes = 0, running = false, initPromise = null, closePromise = null, closing = false;
+  const queue = [];
+  async function syncDir() { const h = await fsp.open(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW); try { await h.sync(); } finally { await h.close(); } }
+  async function safeDir() {
+    if (!fs.constants.O_NOFOLLOW || !fs.constants.O_DIRECTORY) throw fail('AI_LEDGER_FAILED', 'Platform does not support safe file operations');
+    const root = path.parse(dir).root; let current = root;
+    for (const part of dir.slice(root.length).split(path.sep).filter(Boolean)) {
+      current = path.join(current, part);
+      try { await fsp.mkdir(current, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+      const st = await fsp.lstat(current); if (!st.isDirectory() || st.isSymbolicLink()) throw fail('AI_LEDGER_INVALID', 'Unsafe ledger directory');
+    }
+    if (((await fsp.lstat(dir)).mode & 0o022) !== 0) throw fail('AI_LEDGER_INVALID', 'Unsafe ledger directory permissions');
+  }
+  async function ownsLock() {
+    if (!lock) throw fail('AI_LEDGER_LOCKED', 'Ledger lock is not owned');
+    let h;
+    try {
+      h = await fsp.open(lockname, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); const st = await h.stat();
+      if (!st.isFile() || st.nlink !== 1 || st.size > 4096 || (st.mode & 0o077) || st.dev !== lock.dev || st.ino !== lock.ino) throw Error('unsafe lock');
+      const data = JSON.parse(await h.readFile('utf8')); if (data.token !== token || data.pid !== process.pid) throw Error('lock changed');
+    } catch (_) { throw fail('AI_LEDGER_LOCKED', 'Ledger lock ownership is uncertain'); }
+    finally { if (h) await h.close(); }
+  }
+  async function release() { if (!lock) return; await ownsLock(); await fsp.unlink(lockname); lock = null; await syncDir(); }
+  function startWorker() {
+    worker = new Worker(path.join(__dirname, 'usage-ledger-worker.js'));
+    function stopped() {
+      workerEnded = true;
+      if (rpc) { const item = rpc; rpc = null; item.reject(fail('AI_LEDGER_INDETERMINATE', 'Ledger worker stopped during an operation')); }
+    }
+    worker.on('error', stopped); worker.on('exit', () => { if (!workerEnded) stopped(); });
+    worker.on('message', message => {
+      if (!rpc || message.id !== rpc.id) { stopped(); void worker.terminate(); return; }
+      const item = rpc; rpc = null;
+      if (message.error) item.reject(fail(message.error.code, message.error.message)); else item.resolve(message.result);
+    });
+  }
+  function request(method, input = {}) {
+    if (!worker || workerEnded || rpc) return Promise.reject(fail('AI_LEDGER_FAILED', 'Ledger worker is unavailable or busy'));
+    const id = ++sequence;
+    return new Promise((resolve, reject) => { rpc = { id, resolve, reject }; try { worker.postMessage({ id, method, input }); } catch (_) { rpc = null; reject(fail('AI_LEDGER_INDETERMINATE', 'Ledger worker request failed')); } });
+  }
+  async function closeWorker() {
+    if (!worker) return;
+    // An error event may precede the worker's actual exit; never release the
+    // cooperative lock while it could still be executing SQLite operations.
+    if (!workerEnded) { await request('close'); workerEnded = true; }
+    await worker.terminate(); worker = null;
+  }
+  function initialize() {
+    if (initPromise) return initPromise;
+    if (state !== 'new') return Promise.reject(fail('AI_LEDGER_FAILED', 'Ledger cannot initialize'));
+    state = 'initializing';
+    initPromise = (async () => {
+      try {
+        await safeDir(); let h;
+        try { h = await fsp.open(lockname, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600); }
+        catch (e) { if (e.code === 'EEXIST') throw fail('AI_LEDGER_LOCKED', 'A ledger lock exists; manual inspection is required'); throw e; }
+        try { lock = await h.stat(); await h.writeFile(JSON.stringify({ pid: process.pid, hostname: os.hostname(), token })); await h.sync(); } finally { await h.close(); }
+        await syncDir(); await ownsLock();
+        let stat, create = false;
+        try { stat = await fsp.lstat(filename); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+        for (const suffix of ['-journal', '-wal', '-shm']) {
+          let side; try { side = await fsp.lstat(filename + suffix); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+          if (side && (!side.isFile() || side.isSymbolicLink() || side.nlink !== 1 || (side.mode & 0o077))) throw fail('AI_LEDGER_INVALID', 'Unsafe ledger sidecar');
+        }
+        if (!stat) {
+          await ownsLock(); h = await fsp.open(filename, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+          try { await h.sync(); } finally { await h.close(); } await syncDir(); create = true;
+        } else if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || (stat.mode & 0o077) || !stat.size) throw fail('AI_LEDGER_INVALID', 'Ledger file is unsafe or empty; operator inspection is required');
+        startWorker(); await ownsLock(); await request('initialize', { filename, create }); state = 'ready';
+      } catch (e) {
+        fault = e.code && e.code.startsWith('AI_LEDGER_') ? e : fail('AI_LEDGER_FAILED', 'Usage ledger initialization failed'); state = 'failed';
+        let stopped = !worker; try { await closeWorker(); stopped = true; } catch (_) {}
+        if (stopped) { try { await release(); } catch (_) {} } throw fault;
+      }
+      return status();
+    })(); return initPromise;
+  }
+  async function drain() {
+    if (running) return; running = true;
+    try {
+      while (queue.length) {
+        const item = queue.shift();
+        try {
+          if (fault) throw fault;
+          await ownsLock(); const result = await request(item.method, item.input); item.resolve(result);
+        } catch (e) {
+          fault = e.code && e.code.startsWith('AI_LEDGER_') ? e : fail('AI_LEDGER_FAILED', 'Usage ledger operation failed'); state = 'degraded'; item.reject(fault);
+        } finally { bytes -= item.size; }
+      }
+    } finally { running = false; }
+  }
+  function enqueue(method, input) {
+    if (state !== 'ready' || closing) return Promise.reject(fault || fail('AI_LEDGER_FAILED', 'Usage ledger is not ready'));
+    const size = Buffer.byteLength(JSON.stringify(input));
+    if (queue.length + Number(running) >= queueLimit || bytes + size > queueBytes) return Promise.reject(fail('AI_LEDGER_FULL', 'Usage ledger queue is full'));
+    bytes += size; const promise = new Promise((resolve, reject) => queue.push({ method, input, size, resolve, reject })); void drain(); return promise;
+  }
+  function reserve(input) { if (!validateReservation(input)) return Promise.reject(fail('AI_LEDGER_INVALID', 'Invalid usage reservation')); return enqueue('reserve', { ...input }); }
+  function settle(input) { if (!validateSettlement(input)) return Promise.reject(fail('AI_LEDGER_INVALID', 'Invalid usage settlement')); return enqueue('settle', { ...input }); }
+  function recent(limit = 100) { if (!Number.isInteger(limit) || limit < 1 || limit > 100) return Promise.reject(fail('AI_LEDGER_INVALID', 'Invalid history limit')); return enqueue('recent', { limit }); }
+  function status() { return { state, pending: queue.length + Number(running), queuedBytes: bytes, queueLimit, queueBytes, lock: lock ? 'owned_or_uncertain' : 'not_owned', lastError: fault && fault.code }; }
+  function close({ timeoutMs = 5000 } = {}) {
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) return Promise.reject(TypeError('Invalid ledger shutdown timeout'));
+    if (closePromise) return closePromise; closing = true;
+    const completion = (async () => {
+      if (initPromise) try { await initPromise; } catch (_) {}
+      while (running || queue.length) await new Promise(resolve => setTimeout(resolve, 1));
+      await closeWorker(); await release(); const previous = state; state = 'closed'; if (fault || previous !== 'ready') throw fault || fail('AI_LEDGER_FAILED', 'Ledger did not close normally');
+    })();
+    let timer; const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(fail('AI_LEDGER_TIMEOUT', 'Ledger close timed out; lock remains held until work settles')), timeoutMs); });
+    closePromise = Promise.race([completion, timeout]).finally(() => clearTimeout(timer)); return closePromise;
+  }
+  return { initialize, reserve, settle, recent, status, close };
+}
+module.exports = { createUsageLedger };

@@ -193,3 +193,11 @@ Dashboard `ai memory status|list|forget PLAYER CONFIRM|clear CONFIRM|export CONF
 SQLite and JSON updates are **not** a distributed transaction. SQLite FULL synchronization and JSON file/directory synchronization depend on the operating system, filesystem, storage controller and hardware; they do not prove survival of every power loss. Tests use actual SQLite/JSON temporary files, separate-process lock contention, a killed process during mirror synchronization, injected I/O/transaction failures, and the real dashboard process with local failed connection attempts. They do not establish actual power-loss safety, live Minecraft-server behavior, real account authentication, or a real AI provider.
 
 A local nonrepresentative smoke benchmark of 160 queued writes (four groups of 40; 12 batches) took 89.06 ms, with 78.37 ms aggregate persistence time, 956.12 ms summed queue wait, and 10.48 ms max/p99 event-loop delay at 10 ms sampling resolution. Hardware, filesystem, workload and scheduler materially affect these numbers; they are not a latency or durability guarantee.
+
+## Experimental structured diagnostics (incomplete)
+
+An opt-in structured logging manager is being integrated alongside the existing session and movement diagnostics; see [LOGGING.md](LOGGING.md) for its current coverage and limitations. This work does not change identity, memory or proactive-social policy. It does not yet replace legacy diagnostic files or provide full subsystem, storage-transaction and fatal-error coverage. Phase 8.2.3 remains incomplete.
+
+## AI request orchestration (in progress)
+
+The audited AI call graph and experimental accounting/scheduler components are described in [AI request management](AI-REQUEST-MANAGEMENT.md). They are not yet wired into the application: generation still calls the provider registry directly, and no application-level usage ledger or budget is enforced. Phase 8.2.4 remains incomplete.
