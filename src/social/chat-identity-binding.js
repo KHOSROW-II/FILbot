@@ -11,7 +11,7 @@ function escapeRegExp(value) {
 function cleanChatRemainder(value) {
   return String(value || '')
     .replace(/^\s*(?:says|said|whispers?|whispered)(?=$|\s)\s*/iu, '')
-    .replace(/^[\s:：>»›|!?.,\-–—•·]+/u, '')
+    .replace(/^[\s:：<>\[\](){}»›|!?.,\-–—•·]+/u, '')
     .replace(/\s+/gu, ' ')
     .trim();
 }
