@@ -110,7 +110,7 @@ async function discover(root, includeLegacy = false, maxFiles = MAX_FILES, { sel
   for (const [key, files] of groups) {
     if (files.length < 2) continue;
     const { verifySegment } = require('./segment-integrity');
-    const { readMetadata, sameMetadata } = require('./segment-archiver');
+    const { readEffectiveMetadata: readMetadata, sameMetadata } = require('./segment-archiver');
     const recoveredFiles = files.filter(file => /-recovered-[a-f0-9]{32}-[a-f0-9]{32}\.jsonl$/u.test(path.basename(file)));
     if (recoveredFiles.length) {
       const activeFiles = files.filter(file => /^[a-zA-Z]+-[a-f0-9]{32}-[a-f0-9]{32}\.jsonl$/u.test(path.basename(file)));
@@ -182,7 +182,7 @@ async function discover(root, includeLegacy = false, maxFiles = MAX_FILES, { sel
       catch (error) { if (!['SEGMENT_PARTIAL_LINE', 'EMPTY_SEGMENT'].includes(error.message)) throw error; }
     }
     if (skip.has(file) || !/^[a-zA-Z]+-v1-\d{13}-[a-f0-9]{32}\.jsonl(?:\.gz)?$/u.test(path.basename(file))) continue;
-    const { readMetadata } = require('./segment-archiver');
+    const { readEffectiveMetadata: readMetadata } = require('./segment-archiver');
     const { verifySegment } = require('./segment-integrity');
     const metadata = await readMetadata(file + '.meta.json');
     const filenameId = /-([a-f0-9]{32})\.jsonl(?:\.gz)?$/u.exec(file)[1];

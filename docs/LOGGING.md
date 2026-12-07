@@ -16,7 +16,7 @@ The manager has independent per-subsystem bounded queues and asynchronous files 
 
 Rotation now links a synchronized active segment into a uniquely identified sealed file and removes the old active name rather than truncating it. Its sidecar records the segment ID, application, subsystem, sequence range, byte and event counts, timestamps, state and SHA-256. A bounded background queue streams gzip compression and verifies the uncompressed data before source retirement. Queue saturation and compression failure preserve the sealed source and appear in status. Normal range discovery selects one verified representation when both raw and gzip copies exist.
 
-**This segment implementation is still under development and is not crash-safe in all required cases.** Startup attempts recovery only for new-format files with an unambiguously closed or stale local owner. Complete active files and some interrupted sealing and gzip-publication states are recovered. For a stale active file with a partial tail, a verified complete prefix can be published separately while the original and tail are retained; the missing event is not recovered, and inspection remains required. Unknown owners, missing or invalid metadata, leftover recovery claims and other ambiguous cases need manual inspection. Corrupt owned temporary archives and some corrupt duplicate archives are preserved in `quarantine/` with a reason file. Recovery does not yet cover all corruption, replacement and termination boundaries. Some temporary files and metadata sidecars can remain after interruption or retention. Old pre-segment active files and legacy logs are not automatically migrated. Accepted events still in memory at process termination are not durable. None of these tests proves hardware power-loss durability or correctness on all filesystems.
+**This segment implementation is still under development and is not crash-safe in all required cases.** Startup attempts recovery only for new-format files with an unambiguously closed or stale local owner. Complete active files and some interrupted sealing and gzip-publication states are recovered. For a stale active file with a partial tail, a verified complete prefix can be published separately while the original and tail are retained; the missing event is not recovered, and inspection remains required. Unknown owners, unsupported metadata, unresolved claims and other ambiguous cases need manual inspection. Some missing sealed sidecars are reconstructed separately after validation; original seal time remains unknown. Invalid readable sidecars are copied into quarantine without replacing the original. Corrupt owned temporary archives and some corrupt duplicate archives are preserved in `quarantine/` with a reason file. Recovery does not yet cover all corruption, replacement and termination boundaries. Some temporary files and metadata sidecars can remain after interruption or retention. Old pre-segment active files and legacy logs are not automatically migrated. Accepted events still in memory at process termination are not durable. None of these tests proves hardware power-loss durability or correctness on all filesystems.
 
 The event serializer uses an allowlist of numeric, boolean and enumerated fields; movement records also use a bounded nested schema. Arbitrary text, unknown objects, chat, prompts and response bodies are discarded. Exception messages are replaced with `[redacted]`; only selected application filenames and line numbers are retained. This avoids relying on a regex to catch every secret but limits error diagnosis. IDs are random rather than usernames. This policy does **not** sanitize existing legacy log files, dashboard display, server logs, provider logs or external data. Do not send passwords or private data through chat. No verbose content logging is currently offered.
 
@@ -106,18 +106,51 @@ segment. The archiver writes a temporary gzip, syncs and verifies it, links the
 archive name, then verifies and retires the raw source. Recovery checks owner
 identity, creates an exclusive per-application claim, reconstructs manifests for
 some complete stale active files and resumes safe sealed/archive work. A crash
-can happen between every one of these operations and directory syncs. Active-recovery claims contain host, PID and Linux process-start identity; older sealed-recovery claims contain only a PID. Partial-tail recovery appends synchronized journal transitions, but interrupted claims are not safely reclaimable or automatically resumed. Unsupported or invalid metadata is retained for inspection, not repaired. Recovered prefix metadata and its commit descriptor are exclusively created and synced, but are not atomically published via rename; interrupted publication fails closed. Path and unlink
-checks do not eliminate all races against a concurrent malicious directory
-replacement. These are blockers, not a complete crash-safety guarantee.
+can happen between every one of these operations and directory syncs. Active
+claims contain host, PID and Linux process-start identity; older sealed claims
+contain only a PID. Tail recovery maintains a synchronized append-only journal.
+A local stale tail claimant can be resumed once using an exclusive retained
+takeover claim after checking process start, owner, journal and source inode.
+If the takeover itself is interrupted, or any identity is ambiguous, manual
+inspection is required. The journal does not yet cover all recovery paths or
+provide the requested complete versioned transition chain.
 
+Recovery metadata is written to an exclusive, owner-only temporary file,
+synced and published using an atomic no-overwrite hard link. The temporary
+link is intentionally retained: Node's portable path API cannot safely unlink
+a name conditional on its inode. Readers accept two links only when the second
+is the expected staging name and inode. Interrupted staging files remain on
+disk. The raw source is retained during recovery archival; ordinary writer
+archival, sealing, retention and some older recovery cleanup paths still use
+path-based unlink and retain TOCTOU risk. Corrupt archives and readable invalid
+metadata are copied to quarantine without replacing their originals.
+
+A verified raw sealed segment with missing metadata may get a distinct
+reconstructed sidecar. Sequence range, count, bytes, digest and timestamp bounds
+come from the records; the original seal time is explicitly unknown. A retained
+exclusive reconstruction claim prevents competing publication; an interrupted
+claim is not automatically reclaimed. Invalid or future sidecars are never
+overwritten. Non-readable or unsafe sidecars are preserved for inspection but
+may not have a copied quarantine record.
 
 For recovered tails, `quarantine/<application>-<segment>/` contains the exact
 original, isolated tail, checksums, reason and an append-only operation journal.
 The source is not removed. Timeline verifies the recovered prefix and retained
 bytes, emits a degraded warning, and selects the prefix only if all checks pass.
-An interrupted recovery requires inspection; its claim is not automatically
-stolen based on age or PID alone. This journal does not yet cover every recovery
-path, and no automatic stale-claim reclamation is implemented.
+
+### Filesystem threat model
+
+Owner-only directories and no-follow opens protect against ordinary unprivileged
+processes that lack access, and exclusive claims coordinate cooperating local
+FILbot processes. Foreign or ambiguous claims are not reclaimed. Same-UID
+processes can modify these directories and can race path checks and mutations;
+cooperative claims are not a security boundary against them. Administrator/root
+and malicious filesystems are outside this protection model. In particular,
+Node v22 does not expose a portable inode-conditional unlink or descriptor-
+relative unlink API, so checks followed by path deletion cannot establish full
+same-UID race safety. Do not treat this implementation as an audit-grade or
+power-loss-safe transaction system.
+
 
 Runtime per-subsystem durability counters distinguish accepted, rejected,
 written, synchronized, lost-or-uncertain and synchronization failures.

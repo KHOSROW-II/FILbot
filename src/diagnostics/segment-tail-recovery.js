@@ -10,14 +10,11 @@ const crypto = require('node:crypto');
 const { describeActive, verifySegment, MAX_SEGMENT_BYTES } = require('./segment-integrity');
 const { readMetadata, syncDirectory } = require('./segment-archiver');
 const { safeDirectoryPath } = require('./log-timeline');
+const { linuxIdentity, ownerState, readOwner } = require('./log-ownership');
+const { publishJson, readPublishedFile } = require('./atomic-publication');
 
 const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW;
 async function openNew(file) { return fsp.open(file, flags, 0o600); }
-async function writeNew(file, bytes) {
-  const h = await openNew(file);
-  try { await h.writeFile(bytes); await h.sync(); } finally { await h.close(); }
-  await syncDirectory(path.dirname(file));
-}
 async function hashFile(file) {
   if (!await safeDirectoryPath(path.dirname(file))) throw Error('UNSAFE_SOURCE_DIRECTORY');
   const h = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); let stream;
@@ -48,13 +45,9 @@ async function copyRange(source, destination, start, length) {
   return hash.digest('hex');
 }
 async function readRecovery(file) {
-  const h = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-  try {
-    const st = await h.stat(); if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) || st.size > 8192) throw Error('UNSAFE_RECOVERY_METADATA');
-    const data = JSON.parse(await h.readFile('utf8'));
-    if (data.version !== 1 || data.algorithm !== 'verified-newline-prefix-v1' || !/^[a-f0-9]{32}$/u.test(data.recoveryId || '') || !/^[a-f0-9]{32}$/u.test(data.applicationId || '') || !/^[a-f0-9]{32}$/u.test(data.segmentId || '') || !/^[a-f0-9]{64}$/u.test(data.originalSha256 || '') || !/^[a-f0-9]{64}$/u.test(data.recoveredSha256 || '') || !/^[a-f0-9]{64}$/u.test(data.tailSha256 || '') || !Number.isSafeInteger(data.originalBytes) || !Number.isSafeInteger(data.tailBytes) || data.tailBytes <= 0 || data.tailBytes >= data.originalBytes) throw Error('INVALID_RECOVERY_METADATA');
-    return data;
-  } finally { await h.close(); }
+  const data = JSON.parse(await readPublishedFile(file));
+  if (data.version !== 1 || data.algorithm !== 'verified-newline-prefix-v1' || !/^[a-f0-9]{32}$/u.test(data.recoveryId || '') || !/^[a-f0-9]{32}$/u.test(data.applicationId || '') || !/^[a-f0-9]{32}$/u.test(data.segmentId || '') || !/^[a-f0-9]{64}$/u.test(data.originalSha256 || '') || !/^[a-f0-9]{64}$/u.test(data.recoveredSha256 || '') || !/^[a-f0-9]{64}$/u.test(data.tailSha256 || '') || !Number.isSafeInteger(data.originalBytes) || !Number.isSafeInteger(data.tailBytes) || data.tailBytes <= 0 || data.tailBytes >= data.originalBytes) throw Error('INVALID_RECOVERY_METADATA');
+  return data;
 }
 async function verifyRecovered(recovered, source, segmentId, applicationId) {
   const descriptor = await readRecovery(recovered + '.recovery.json');
@@ -111,7 +104,7 @@ async function recoverTail({ directory, source, archiveDir, name, applicationId,
     }
     if (!prefix || prefix === st.size) throw Error('NO_RECOVERABLE_PREFIX');
     const tailBytes = st.size - prefix, tailSha256 = await copyRange(input, path.join(operation, 'tail.data'), prefix, tailBytes);
-    await writeNew(path.join(operation, 'reason.json'), JSON.stringify({ version: 1, reason: 'INCOMPLETE_TRAILING_RECORD', recoveryId, applicationId, segmentId, originalBytes: st.size, originalSha256, tailBytes, tailSha256 }) + '\n');
+    await publishJson(path.join(operation, 'reason.json'), { version: 1, algorithmVersion: 'verified-newline-prefix-v1', reason: 'INCOMPLETE_TRAILING_RECORD', recoveryId, applicationId, segmentId, originalBytes: st.size, originalSha256, tailBytes, tailSha256 }, { faultHook, point: 'recovery_reason' });
     await step('TAIL_ISOLATED', { tailBytes, tailSha256 });
     await assertOwnership();
     const recoveredSha256 = await copyRange(input, recovered, 0, prefix);
@@ -122,10 +115,10 @@ async function recoverTail({ directory, source, archiveDir, name, applicationId,
     await assertOwnership();
     // Both files are exclusively created. The descriptor is the commit marker;
     // an interrupted write is never accepted as an authoritative recovery.
-    await writeNew(recovered + '.meta.json', JSON.stringify(metadata) + '\n');
+    await publishJson(recovered + '.meta.json', { ...metadata, recoveryVersion: 1, recoveryAlgorithm: 'verified-newline-prefix-v1' }, { faultHook, point: 'recovery_metadata' });
     await step('METADATA_PUBLISHED');
     const descriptor = { version: 1, algorithm: 'verified-newline-prefix-v1', recoveryId, operationId, applicationId, segmentId, source: path.relative(directory, source), originalSha256, originalBytes: st.size, recoveredSha256, tailSha256, tailBytes, firstSequence: metadata.firstSequence, lastSequence: metadata.lastSequence, eventCount: metadata.eventCount, createdAt: new Date().toISOString() };
-    await writeNew(recovered + '.recovery.json', JSON.stringify(descriptor) + '\n');
+    await publishJson(recovered + '.recovery.json', descriptor, { faultHook, point: 'recovery_descriptor' });
     await verifyRecovered(recovered, source, segmentId, applicationId);
     await step('VERIFIED'); await step('COMPLETED');
     return { already: false };
@@ -135,4 +128,71 @@ async function recoverTail({ directory, source, archiveDir, name, applicationId,
     throw error;
   } finally { if (input) await input.close(); await journal.close(); }
 }
-module.exports = { recoverTail, verifyRecovered, readRecovery, hashFile };
+async function hashRange(source, start, length) {
+  const hash = crypto.createHash('sha256'), buffer = Buffer.alloc(65536); let offset = start, remaining = length;
+  while (remaining) { const { bytesRead } = await source.read(buffer, 0, Math.min(buffer.length, remaining), offset); if (!bytesRead) throw Error('SOURCE_CHANGED'); hash.update(buffer.subarray(0, bytesRead)); offset += bytesRead; remaining -= bytesRead; }
+  return hash.digest('hex');
+}
+async function ensureRange(source, destination, start, length) {
+  const expected = await hashRange(source, start, length);
+  try { const existing = await hashFile(destination); if (existing.bytes !== length || existing.sha256 !== expected) throw Error('RESUME_ARTIFACT_CONFLICT'); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; if (await copyRange(source, destination, start, length) !== expected) throw Error('SOURCE_CHANGED'); }
+  return expected;
+}
+// Resume only an authenticated local stale claimant whose journal and source
+// fingerprints agree. A retained exclusive takeover claim serializes retries;
+// if a second takeover is interrupted, the next start fails closed.
+async function resumeTail({ directory, source, archiveDir, name, applicationId, segmentId, subsystem, ownerDirectory, originalOwner, oldClaim, faultHook = () => {} }) {
+  const operation = path.join(directory, 'quarantine', `${applicationId}-${segmentId}`), journalPath = path.join(operation, 'journal.jsonl');
+  if (!await safeDirectoryPath(operation)) throw Error('RESUME_JOURNAL_MISSING');
+  const journal = await fsp.open(journalPath, fs.constants.O_RDWR | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW);
+  let input, takeover;
+  try {
+    const js = await journal.stat(); if (!js.isFile() || js.nlink !== 1 || (js.mode & 0o077) || js.size > 131072) throw Error('UNSAFE_RECOVERY_JOURNAL');
+    const text = await journal.readFile('utf8'); if (!text.endsWith('\n')) throw Error('INCOMPLETE_RECOVERY_JOURNAL');
+    const steps = text.trim().split('\n').map(JSON.parse), first = steps[0];
+    if (!first || first.state !== 'CLAIMED' || first.applicationId !== applicationId || first.segmentId !== segmentId || first.ownerToken !== originalOwner.owner.token || first.claimantToken !== oldClaim.claim.token || !/^[a-f0-9]{32}$/u.test(first.recoveryId || '') || !/^[a-f0-9]{32}$/u.test(first.operationId || '') || steps.some(step => step.recoveryId !== first.recoveryId || step.operationId !== first.operationId || step.applicationId !== applicationId || step.segmentId !== segmentId) || steps.some(step => step.state === 'MANUAL_INSPECTION_REQUIRED')) throw Error('RESUME_JOURNAL_MISMATCH');
+    input = await fsp.open(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); const st = await input.stat();
+    if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) || st.size > MAX_SEGMENT_BYTES || first.sourceDevice !== st.dev || first.sourceInode !== st.ino || first.sourceBytes !== st.size) throw Error('RESUME_SOURCE_MISMATCH');
+    const recovered = path.join(archiveDir, `${name}-recovered-${applicationId}-${segmentId}.jsonl`);
+    try { await verifyRecovered(recovered, source, segmentId, applicationId); return { already: true }; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const identity = await linuxIdentity(process.pid); if (!identity || identity.missing) throw Error('RECOVERY_PROCESS_IDENTITY_UNKNOWN');
+    const takeoverPath = path.join(ownerDirectory, `${applicationId}.recovery.resume`);
+    takeover = await fsp.open(takeoverPath, fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600); const takeoverStat = await takeover.stat();
+    const token = crypto.randomBytes(16).toString('hex');
+    const takeoverBytes = Buffer.from(JSON.stringify({ version: 1, applicationId, segmentId, token, priorToken: oldClaim.claim.token, recoveryId: first.recoveryId, pid: process.pid, hostname: require('node:os').hostname(), ...identity }) + '\n');
+    await takeover.writeFile(takeoverBytes);
+    await takeover.sync(); await syncDirectory(ownerDirectory); faultHook('resume_claimed');
+    const assertOwnership = async () => {
+      const prior = await fsp.lstat(path.join(ownerDirectory, applicationId + '.recovery'));
+      const held = await oldClaim.handle.stat(), current = await fsp.lstat(takeoverPath), own = await takeover.stat(), owner = await readOwner(path.join(ownerDirectory, applicationId + '.owner'), applicationId), src = await input.stat(), sourcePath = await fsp.lstat(source), jpath = await fsp.lstat(journalPath);
+      const oldBytes = Buffer.alloc(oldClaim.bytes.length), newBytes = Buffer.alloc(takeoverBytes.length);
+      const oldRead = await oldClaim.handle.read(oldBytes, 0, oldBytes.length, 0), newRead = await takeover.read(newBytes, 0, newBytes.length, 0);
+      if (held.size !== oldBytes.length || own.size !== newBytes.length || oldRead.bytesRead !== oldBytes.length || newRead.bytesRead !== newBytes.length || !oldBytes.equals(oldClaim.bytes) || !newBytes.equals(takeoverBytes)) throw Error('RESUME_CLAIM_CHANGED');
+      if (prior.dev !== oldClaim.dev || prior.ino !== oldClaim.ino || held.dev !== oldClaim.dev || held.ino !== oldClaim.ino || prior.nlink !== 1 || current.dev !== takeoverStat.dev || current.ino !== takeoverStat.ino || own.dev !== current.dev || own.ino !== current.ino || current.nlink !== 1 || owner.dev !== originalOwner.dev || owner.ino !== originalOwner.ino || owner.owner.token !== originalOwner.owner.token || await ownerState(owner.owner, applicationId, ownerDirectory) !== 'stale' || await ownerState({ ...oldClaim.claim, version: 1 }, applicationId) !== 'stale' || src.dev !== st.dev || src.ino !== st.ino || src.size !== st.size || src.mtimeMs !== st.mtimeMs || src.ctimeMs !== st.ctimeMs || sourcePath.dev !== st.dev || sourcePath.ino !== st.ino || jpath.dev !== js.dev || jpath.ino !== js.ino || jpath.nlink !== 1) throw Error('RESUME_OWNERSHIP_CHANGED');
+    };
+    const step = async state => { await assertOwnership(); await journal.writeFile(JSON.stringify({ version: 1, recoveryId: first.recoveryId, operationId: first.operationId, applicationId, segmentId, ownerToken: first.ownerToken, claimantToken: token, algorithm: 'verified-newline-prefix-v1', state, time: new Date().toISOString() }) + '\n'); await journal.sync(); await syncDirectory(operation); faultHook('resume_' + state.toLowerCase()); };
+    await assertOwnership();
+    const originalSha256 = await ensureRange(input, path.join(operation, 'original.data'), 0, st.size);
+    const saved = steps.find(step => step.state === 'SOURCE_PRESERVED'); if (saved && saved.originalSha256 !== originalSha256) throw Error('RESUME_ORIGINAL_MISMATCH');
+    await step('RESUME_SOURCE_VERIFIED');
+    let offset = 0, prefix = 0; const buffer = Buffer.alloc(65536);
+    while (offset < st.size) { const { bytesRead } = await input.read(buffer, 0, Math.min(buffer.length, st.size - offset), offset); if (!bytesRead) throw Error('SOURCE_CHANGED'); const last = buffer.subarray(0, bytesRead).lastIndexOf(10); if (last >= 0) prefix = offset + last + 1; offset += bytesRead; }
+    if (!prefix || prefix === st.size) throw Error('NO_RECOVERABLE_PREFIX');
+    const tailBytes = st.size - prefix, tailSha256 = await ensureRange(input, path.join(operation, 'tail.data'), prefix, tailBytes);
+    const reason = { version: 1, algorithmVersion: 'verified-newline-prefix-v1', reason: 'INCOMPLETE_TRAILING_RECORD', recoveryId: first.recoveryId, applicationId, segmentId, originalBytes: st.size, originalSha256, tailBytes, tailSha256 };
+    await assertOwnership(); await publishJson(path.join(operation, 'reason.json'), reason); await step('RESUME_TAIL_VERIFIED');
+    const recoveredSha256 = await ensureRange(input, recovered, 0, prefix); await step('RESUME_REPRESENTATION_VERIFIED');
+    let metadata;
+    try { metadata = await readMetadata(recovered + '.meta.json'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; metadata = await describeActive(recovered, { segmentId, applicationId, subsystem, sealedAt: new Date().toISOString() }); await assertOwnership(); await publishJson(recovered + '.meta.json', { ...metadata, recoveryVersion: 1, recoveryAlgorithm: 'verified-newline-prefix-v1' }); }
+    if (metadata.sha256 !== recoveredSha256 || metadata.segmentId !== segmentId || metadata.applicationId !== applicationId || metadata.subsystem !== subsystem) throw Error('RESUME_METADATA_MISMATCH');
+    await verifySegment(recovered, metadata); await step('RESUME_METADATA_VERIFIED');
+    const descriptor = { version: 1, algorithm: 'verified-newline-prefix-v1', recoveryId: first.recoveryId, operationId: first.operationId, applicationId, segmentId, source: path.relative(directory, source), originalSha256, originalBytes: st.size, recoveredSha256, tailSha256, tailBytes, firstSequence: metadata.firstSequence, lastSequence: metadata.lastSequence, eventCount: metadata.eventCount, createdAt: new Date().toISOString() };
+    await assertOwnership(); await publishJson(recovered + '.recovery.json', descriptor);
+    await verifyRecovered(recovered, source, segmentId, applicationId); await step('COMPLETED');
+    return { already: false };
+  } finally { if (takeover) await takeover.close(); if (input) await input.close(); await journal.close(); }
+}
+module.exports = { recoverTail, resumeTail, verifyRecovered, readRecovery, hashFile };

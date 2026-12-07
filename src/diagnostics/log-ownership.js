@@ -68,6 +68,18 @@ async function readOwner(file, applicationId) {
     return { owner, dev: stat.dev, ino: stat.ino };
   } finally { await handle.close(); }
 }
+// Read a recovery claim without accepting its age as proof of death. The
+// descriptor stays open so callers can revalidate its identity during takeover.
+async function openRecoveryClaim(file, applicationId, segmentId) {
+  if (!await safeDirectoryPath(path.dirname(file))) throw Error('OWNER_DIRECTORY_MISSING');
+  const handle = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const st = await handle.stat(); if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) || st.size > 4096) throw Error('UNSAFE_RECOVERY_CLAIM');
+    const bytes = await handle.readFile(); const claim = JSON.parse(bytes.toString('utf8'));
+    if (claim.version !== 2 || claim.segmentId !== segmentId || !validOwner({ ...claim, version: 1 }, applicationId)) throw Error('INVALID_RECOVERY_CLAIM');
+    return { handle, claim, bytes, dev: st.dev, ino: st.ino };
+  } catch (error) { await handle.close(); throw error; }
+}
 async function isClosedOwner(directory, owner) {
   let h;
   try {
@@ -86,4 +98,4 @@ async function closeOwner(ownership) {
   const dh = await fsp.open(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
   try { await dh.sync(); } finally { await dh.close(); }
 }
-module.exports = { linuxIdentity, validOwner, ownerState, createOwner, readOwner, closeOwner };
+module.exports = { linuxIdentity, validOwner, ownerState, createOwner, readOwner, closeOwner, openRecoveryClaim };
