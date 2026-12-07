@@ -28,6 +28,7 @@ function parsePlayerConversationReply(content) {
 }
 
 function normalizeContext(context = {}) {
+  if (!context || typeof context !== 'object' || Array.isArray(context)) context = {};
   const gameMode = MODES.has(context.gameMode) ? context.gameMode : 'unknown';
   const onlinePlayers = Number.isSafeInteger(context.onlinePlayers)
     ? Math.max(0, Math.min(MAX_ONLINE_PLAYERS, context.onlinePlayers)) : null;
@@ -98,7 +99,7 @@ function createPlayerConversation({
 
     const mention = new RegExp('(?:^|\\s)@?' + escapeRegExp(botName) + '(?=$|[\\s,:!?])', 'iu');
     if (!mention.test(message)) return null;
-    const playerMessage = message.replace(mention, ' ').trim();
+    const playerMessage = message.replace(mention, ' ').replace(/\\s+([,!?])/gu, '$1').replace(/\\s{2,}/gu, ' ').trim();
     if (!playerMessage || playerMessage.length > MAX_INPUT_CHARS) return null;
 
     const playerKey = sender.toLowerCase();
@@ -120,8 +121,10 @@ function createPlayerConversation({
 
     const observed = normalizeContext(context);
     const history = conversations.get(playerKey) || [];
+    let systemPrompt;
+    try { systemPrompt = buildSystemPrompt(profile, observed); } catch (_) { return null; }
     const messages = [
-      { role: 'system', content: buildSystemPrompt(profile, observed) },
+      { role: 'system', content: systemPrompt },
       ...history,
       { role: 'user', content: JSON.stringify({ version: 1, game: observed, playerMessage }) }
     ];
