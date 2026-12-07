@@ -148,6 +148,7 @@ test('undispatched cancellation is not charged after ledger restart', async t =>
   const aggregate = restored.status().aggregates.global;
   assert.equal(aggregate.total, 10);
   assert.equal(aggregate.pendingRequests, 0);
+  assert.equal(aggregate.completedRequests, 1);
   assert.equal(aggregate.unknownRequests, 0);
   await ledger.close();
 });
