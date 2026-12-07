@@ -145,22 +145,52 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
     if (best < 0 && Number.isFinite(wake)) armRateWake(wake);
     return best;
   }
+  function hasRateCaps(job) {
+    const provider = configuredRates.providers[job.provider];
+    return [configuredRates.global, provider].some(scope => scope &&
+      (scope.requestsPerMinute !== null || scope.tokensPerMinute !== null));
+  }
   async function waitForRateCapacity(job) {
     for (;;) {
       if (job.controller.signal.aborted) throw failure('AI_CANCELLED', 'AI request cancelled before provider invocation.');
-      const wait = rateDelay(job);
-      if (wait <= 0) break;
-      if (Date.now() + wait >= job.deadlineAt) throw failure('AI_RATE_LIMIT_TIMEOUT', 'Request deadline expires before rate capacity becomes available.');
-      diagnostic('info', 'AI_RATE_WAIT', { provider: job.provider, category: job.category, state: 'queued', delayMs: wait, reservedTokens: job.reservedTokens });
-      await delayWithSignal(wait, job.controller.signal);
+      let wait = rateDelay(job);
+      if (wait > 0) {
+        if (Date.now() + wait >= job.deadlineAt) throw failure('AI_RATE_LIMIT_TIMEOUT', 'Request deadline expires before rate capacity becomes available.');
+        diagnostic('info', 'AI_RATE_WAIT', { provider: job.provider, category: job.category, state: 'queued', delayMs: wait, reservedTokens: job.reservedTokens });
+        await delayWithSignal(wait, job.controller.signal);
+        continue;
+      }
+      if (typeof tokenManager.admitRate === 'function' && hasRateCaps(job)) {
+        const decision = await tokenManager.admitRate({
+          timestamp: Date.now(),
+          provider: job.provider,
+          reservedTokens: job.reservedTokens,
+          globalLimits: configuredRates.global,
+          providerLimits: configuredRates.providers[job.provider] || null
+        });
+        if (!decision || typeof decision.admitted !== 'boolean') throw failure('AI_LEDGER_UNAVAILABLE', 'Durable rate admission returned an invalid result.');
+        if (!decision.admitted) {
+          wait = decision.retryAfterMs;
+          if (!integer(wait, 1, 120001)) throw failure('AI_LEDGER_UNAVAILABLE', 'Durable rate admission returned an invalid retry interval.');
+          if (Date.now() + wait >= job.deadlineAt) throw failure('AI_RATE_LIMIT_TIMEOUT', 'Request deadline expires before durable rate capacity becomes available.');
+          diagnostic('info', 'AI_RATE_WAIT', { provider: job.provider, category: job.category, state: 'queued', delayMs: wait, reservedTokens: job.reservedTokens, durable: true, reason: decision.reason || 'rate_limit' });
+          await delayWithSignal(wait, job.controller.signal);
+          continue;
+        }
+      }
+      if (job.controller.signal.aborted) throw failure('AI_CANCELLED', 'AI request cancelled before provider invocation.');
+      // The local cache keeps same-process queue scheduling efficient. The
+      // SQLite admission above is authoritative and records every retry too.
+      rateEvents.push({ at: Date.now(), provider: job.provider, tokens: job.reservedTokens });
+      return;
     }
-    rateEvents.push({ at: Date.now(), provider: job.provider, tokens: job.reservedTokens });
   }
   async function invokeWithRetry(job) {
     for (;;) {
       await waitForRateCapacity(job);
       if (job.controller.signal.aborted) throw failure('AI_CANCELLED', 'AI request cancelled before provider invocation.');
       try {
+        job.providerInvoked = true;
         return await invoke(job.provider, { ...job.request, signal: job.controller.signal });
       } catch (error) {
         if (error && error.status === 429) stats.rate_limited++;
@@ -232,7 +262,7 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
     job.providerMs = Math.max(0, performance.now() - job.startedMono);
     updateBreaker(job, error);
     let accountingError = null, accounting = null;
-    try { accounting = await finalizeReservation(job, true, result, error); }
+    try { accounting = await finalizeReservation(job, Boolean(job.providerInvoked), result, error); }
     catch (failureError) { accountingError = failureError; }
     if (accountingError) {
       paused = true;
@@ -353,7 +383,7 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
     if (reservation.warnings && reservation.warnings.length) diagnostic('warn', 'AI_TOKEN_BUDGET_WARNING', { provider, category, count: reservation.warnings.length, reservedTokens: prepared.estimate.inputTokens + request.maxOutputTokens });
     const job = { id, provider, model: request.model, category, state: 'created', createdAt: Date.now(), attempts: 0, queueWaitMs: null, providerMs: null,
       pair: provider + '\0' + request.model, request: { model: request.model, messages: prepared.messages, ...(prepared.tools === undefined ? {} : { tools: prepared.tools }), maxOutputTokens: request.maxOutputTokens, temperature: request.temperature, structured: request.structured },
-      signal, settled: false, sequence: ++seq, ready: false, estimate: prepared.estimate, reservedTokens: prepared.estimate.inputTokens + request.maxOutputTokens };
+      signal, settled: false, providerInvoked: false, sequence: ++seq, ready: false, estimate: prepared.estimate, reservedTokens: prepared.estimate.inputTokens + request.maxOutputTokens };
     transition(job, 'validated'); transition(job, 'queued'); job.queuedAt = Date.now(); job.enqueuedMono = performance.now(); job.deadlineAt = Date.now() + overallTimeoutMs;
     const promise = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
     queue.push(job);
