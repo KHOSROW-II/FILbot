@@ -3,11 +3,12 @@ const fs = require('node:fs');
 const fsp = fs.promises;
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { ownerState, readOwner, linuxIdentity } = require('./log-ownership');
-const { recoverTail } = require('./segment-tail-recovery');
+const { ownerState, readOwner, linuxIdentity, openRecoveryClaim } = require('./log-ownership');
+const { recoverTail, resumeTail, hashFile } = require('./segment-tail-recovery');
 const { readMetadata, syncDirectory, sameMetadata } = require('./segment-archiver');
-const { describeActive, verifySegment } = require('./segment-integrity');
+const { describeActive, verifySegment, MAX_LINE_BYTES } = require('./segment-integrity');
 const { safeDirectoryPath } = require('./log-timeline');
+const { publishJson, publishBytes, readPublishedFile } = require('./atomic-publication');
 
 async function makeSafeDirectory(dir) {
   const root = path.parse(dir).root; let current = root;
@@ -20,17 +21,26 @@ async function makeSafeDirectory(dir) {
 }
 
 async function quarantineFile(directory, file, metadata, reasonCode, status) {
-  const before = await fsp.lstat(file);
-  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || (before.mode & 0o077)) throw Error('UNSAFE_TEMPORARY_FILE');
+  // Copy instead of unlinking the original: Node cannot condition unlink on a
+  // checked inode. A conflicting or changed source remains for inspection.
+  const fingerprint = await hashFile(file);
   const folder = path.join(directory, 'quarantine'); await makeSafeDirectory(folder);
-  const stem = metadata.segmentId + '-' + crypto.randomBytes(16).toString('hex');
-  const target = path.join(folder, stem + '.data'), reason = path.join(folder, stem + '.reason.json');
-  const h = await fsp.open(reason, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
-  try { await h.writeFile(JSON.stringify({ reason: reasonCode, segmentId: metadata.segmentId, applicationId: metadata.applicationId }) + '\n'); await h.sync(); } finally { await h.close(); }
-  await syncDirectory(folder); await fsp.link(file, target); await syncDirectory(folder);
-  const current = await fsp.lstat(file);
-  if (current.dev !== before.dev || current.ino !== before.ino || current.nlink !== 2) throw Error('TEMPORARY_REPLACED');
-  await fsp.unlink(file); await syncDirectory(path.dirname(file)); status.quarantined++;
+  const stem = metadata.segmentId + '-' + fingerprint.sha256, target = path.join(folder, stem + '.data'), reason = path.join(folder, stem + '.reason.json');
+  let source, dest;
+  try {
+    source = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const st = await source.stat(); if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) || st.size !== fingerprint.bytes) throw Error('UNSAFE_TEMPORARY_FILE');
+    try {
+      dest = await fsp.open(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+      const buffer = Buffer.alloc(65536); let position = 0;
+      while (position < st.size) { const { bytesRead } = await source.read(buffer, 0, Math.min(buffer.length, st.size - position), position); if (!bytesRead) throw Error('SOURCE_CHANGED'); await dest.writeFile(buffer.subarray(0, bytesRead)); position += bytesRead; }
+      await dest.sync(); await dest.close(); dest = null; await syncDirectory(folder);
+    } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    const preserved = await hashFile(target), current = await hashFile(file);
+    if (preserved.sha256 !== fingerprint.sha256 || preserved.bytes !== fingerprint.bytes || current.sha256 !== fingerprint.sha256 || current.bytes !== fingerprint.bytes) throw Error('QUARANTINE_CONFLICT');
+    await publishJson(reason, { version: 1, algorithmVersion: 'copy-preserve-v1', reason: reasonCode, segmentId: metadata.segmentId, applicationId: metadata.applicationId, sha256: fingerprint.sha256, bytes: fingerprint.bytes });
+    status.quarantined++;
+  } finally { if (dest) await dest.close(); if (source) await source.close(); }
 }
 async function resumeTemporary(directory, raw, metadata, status) {
   const folder = path.dirname(raw), base = path.basename(raw) + '.gz.', archive = raw + '.gz';
@@ -58,10 +68,73 @@ async function resumeTemporary(directory, raw, metadata, status) {
   }
 }
 
+async function preserveInvalidMetadata(directory, file, segmentId, reason, status) {
+  const bytes = await readPublishedFile(file);
+  const checksum = crypto.createHash('sha256').update(bytes).digest('hex');
+  const folder = path.join(directory, 'quarantine', 'metadata'); await makeSafeDirectory(folder);
+  const stem = segmentId + '-' + checksum, data = path.join(folder, stem + '.data'), report = path.join(folder, stem + '.reason.json');
+  const originalPath = path.relative(directory, file), operationId = crypto.createHash('sha256').update(originalPath + ':' + checksum).digest('hex').slice(0, 32);
+  await publishBytes(data, bytes);
+  try {
+    const previous = JSON.parse(await readPublishedFile(report));
+    if (previous.originalSha256 !== checksum || previous.originalPath !== originalPath || previous.operationId !== operationId) throw Error('QUARANTINE_CONFLICT');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    await publishJson(report, { version: 1, algorithmVersion: 'sidecar-preservation-v1', operationId, segmentId, originalPath, originalSha256: checksum, byteCount: bytes.length, reason, detectedAt: new Date().toISOString(), reconstructionSucceeded: false, authoritativeRepresentation: null });
+  }
+  status.quarantined++;
+}
+
+// A v1 sidecar's original seal time is not present in event records. Publish a
+// distinct reconstructed manifest with an explicit unknown seal time instead
+// of fabricating it or overwriting an invalid sidecar. The source is retained.
+async function reconstructMissingSealed({ raw, segmentId, subsystem, ownerDirectory, status, faultHook }) {
+  const alternative = raw + '.meta.json.reconstructed.json';
+  try {
+    const old = await readMetadata(alternative);
+    if (old.state !== 'RECOVERED' || old.segmentId !== segmentId || old.subsystem !== subsystem) throw Error('RECONSTRUCTED_METADATA_CONFLICT');
+    await verifySegment(raw, old); status.inspectionRequired++; return;
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  // Do not guess between an archive and a raw source with absent metadata.
+  try { await fsp.lstat(raw + '.gz'); throw Error('RECONSTRUCTION_AMBIGUOUS_ARCHIVE'); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const source = await fsp.open(raw, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  let claim;
+  try {
+    const st = await source.stat();
+    if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077)) throw Error('UNSAFE_SEGMENT_FILE');
+    const buffer = Buffer.alloc(MAX_LINE_BYTES + 1), read = await source.read(buffer, 0, buffer.length, 0), newline = buffer.subarray(0, read.bytesRead).indexOf(10);
+    if (newline <= 0 || newline > MAX_LINE_BYTES) throw Error('INSUFFICIENT_RECORD_EVIDENCE');
+    let first; try { first = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, newline))); } catch (_) { throw Error('INSUFFICIENT_RECORD_EVIDENCE'); }
+    if (!first || first.segmentId !== segmentId || first.subsystem !== subsystem || !/^[a-f0-9]{32}$/u.test(first.applicationId || '')) throw Error('INSUFFICIENT_RECORD_EVIDENCE');
+    const applicationId = first.applicationId, ownerFile = path.join(ownerDirectory, applicationId + '.owner');
+    const owner = await readOwner(ownerFile, applicationId);
+    if (await ownerState(owner.owner, applicationId, ownerDirectory) !== 'stale') throw Error('RECONSTRUCTION_OWNER_UNCERTAIN');
+    const identity = await linuxIdentity(process.pid); if (!identity || identity.missing) throw Error('RECOVERY_PROCESS_IDENTITY_UNKNOWN');
+    const claimPath = path.join(ownerDirectory, `${applicationId}-${segmentId}.metadata-claim`);
+    try { claim = await fsp.open(claimPath, fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600); }
+    catch (error) { if (error.code === 'EEXIST') throw Error('RECONSTRUCTION_CLAIM_EXISTS'); throw error; }
+    const token = crypto.randomBytes(16).toString('hex');
+    await claim.writeFile(JSON.stringify({ version: 1, applicationId, segmentId, token, pid: process.pid, hostname: require('node:os').hostname(), boot: identity.boot, startTicks: identity.startTicks, sourceDevice: st.dev, sourceInode: st.ino, sourceBytes: st.size, algorithmVersion: 'sealed-jsonl-v1' }) + '\n');
+    await claim.sync(); await syncDirectory(ownerDirectory); faultHook('reconstruct_claimed');
+    const described = await describeActive(raw, { segmentId, applicationId, subsystem, sealedAt: new Date().toISOString() });
+    const current = await fsp.lstat(raw), after = await source.stat(), ownerAgain = await readOwner(ownerFile, applicationId), cs = await claim.stat(), cp = await fsp.lstat(claimPath);
+    if (current.dev !== st.dev || current.ino !== st.ino || after.dev !== st.dev || after.ino !== st.ino || after.size !== st.size || after.mtimeMs !== st.mtimeMs || after.ctimeMs !== st.ctimeMs || cs.dev !== cp.dev || cs.ino !== cp.ino || cs.nlink !== 1 || ownerAgain.dev !== owner.dev || ownerAgain.ino !== owner.ino || ownerAgain.owner.token !== owner.owner.token || await ownerState(ownerAgain.owner, applicationId, ownerDirectory) !== 'stale') throw Error('RECONSTRUCTION_OWNERSHIP_CHANGED');
+    const operationId = crypto.createHash('sha256').update('sealed-jsonl-v1:' + applicationId + ':' + segmentId + ':' + described.sha256).digest('hex').slice(0, 32);
+    const metadata = { ...described, sealedAt: null, state: 'RECOVERED', reconstruction: { version: 1, algorithmVersion: 'sealed-jsonl-v1', operationId, lastTimestamp: described.lastTimestamp, originalSealTime: 'unknown' } };
+    await verifySegment(raw, metadata); faultHook('reconstruct_validated');
+    await publishJson(alternative, metadata, { faultHook, point: 'reconstruct_metadata' });
+    await verifySegment(raw, await readMetadata(alternative));
+    status.reconstructed = (status.reconstructed || 0) + 1;
+    status.inspectionRequired++;
+    // A completed claim is retained: path-based unlink cannot be conditional on inode.
+  } finally { if (claim) await claim.close(); await source.close(); }
+}
+
 // Conservative recovery: only files with authenticated local owner metadata
 // and an immutable manifest can be queued. Ambiguous cases are reported and
 // retained intact. Legacy directories and files are never touched.
-async function recoverSealed({ directory, files, ownerDirectory, archiver, status }) {
+async function recoverSealed({ directory, files, ownerDirectory, archiver, status, faultHook = () => {} }) {
   for (const [name, relative] of Object.entries(files)) {
     const folder = path.join(directory, 'archive', relative);
     try { if (!await safeDirectoryPath(folder)) continue; }
@@ -76,7 +149,16 @@ async function recoverSealed({ directory, files, ownerDirectory, archiver, statu
         metadata = await readMetadata(raw + '.meta.json');
         if (metadata.segmentId !== match[1] || metadata.subsystem !== relative.replaceAll('/', '.') || metadata.state !== 'SEALED') throw Error('BAD_METADATA');
         observed = await readOwner(path.join(ownerDirectory, metadata.applicationId + '.owner'), metadata.applicationId); owner = observed.owner;
-      } catch (_) { status.inspectionRequired++; continue; }
+      } catch (error) {
+        if (error.code === 'ENOENT') {
+          try { await reconstructMissingSealed({ raw, segmentId: match[1], subsystem: relative.replaceAll('/', '.'), ownerDirectory, status, faultHook }); }
+          catch (_) { status.inspectionRequired++; }
+        } else {
+          status.inspectionRequired++;
+          try { await preserveInvalidMetadata(directory, raw + '.meta.json', match[1], 'INVALID_OR_UNSUPPORTED_METADATA', status); } catch (_) {}
+        }
+        continue;
+      }
       const state = await ownerState(owner, metadata.applicationId, ownerDirectory);
       if (state === 'active') { status.activeOwners++; continue; }
       if (state !== 'stale') { status.inspectionRequired++; continue; }
@@ -89,6 +171,12 @@ async function recoverSealed({ directory, files, ownerDirectory, archiver, statu
         await lock.writeFile(JSON.stringify({ version: 1, owner: process.pid }) + '\n'); await lock.sync();
         const current = await readOwner(path.join(ownerDirectory, metadata.applicationId + '.owner'), metadata.applicationId);
         if (current.dev !== observed.dev || current.ino !== observed.ino || current.owner.token !== owner.token || await ownerState(current.owner, metadata.applicationId, ownerDirectory) !== 'stale') { status.inspectionRequired++; continue; }
+        try { await verifySegment(raw, metadata); }
+        catch (_) {
+          status.inspectionRequired++;
+          try { await preserveInvalidMetadata(directory, raw + '.meta.json', match[1], 'METADATA_OR_SOURCE_INTEGRITY_MISMATCH', status); } catch (_) {}
+          continue;
+        }
         await resumeTemporary(directory, raw, metadata, status);
         // A corrupt archive must not prevent the intact sealed source from
         // being recovered. Preserve the bad bytes and a fixed reason first.
@@ -99,9 +187,16 @@ async function recoverSealed({ directory, files, ownerDirectory, archiver, statu
           catch (_) {
             await verifySegment(raw, metadata);
             await quarantineFile(directory, archive, metadata, 'CORRUPT_ARCHIVE', status);
+            status.inspectionRequired++; continue;
           }
+          try {
+            const archiveMeta = await readMetadata(archive + '.meta.json');
+            if (!sameMetadata(archiveMeta, metadata)) throw Error('ARCHIVE_METADATA_CONFLICT');
+            status.retainedDuplicates = (status.retainedDuplicates || 0) + 1;
+            continue;
+          } catch (error) { if (error.code !== 'ENOENT') { status.inspectionRequired++; continue; } }
         }
-        const job = archiver.enqueue({ source: raw, archive: raw + '.gz', metadata }, () => { status.failed++; });
+        const job = archiver.enqueue({ source: raw, archive: raw + '.gz', metadata, retainSource: true }, () => { status.failed++; });
         if (!job) { status.backlog++; continue; }
         const success = await job; if (success) status.recovered++;
         // Delete only our own claim, never a replacement installed by another process.
@@ -156,7 +251,19 @@ async function recoverActive({ directory, files, ownerDirectory, archiver, statu
       if (state !== 'stale') { status.inspectionRequired++; continue; }
       const claim = path.join(ownerDirectory, applicationId + '.recovery'); let lock, lockStat;
       try { lock = await fsp.open(claim, fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600); }
-      catch (error) { if (error.code === 'EEXIST') { status.inspectionRequired++; continue; } throw error; }
+      catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        let oldClaim;
+        try {
+          oldClaim = await openRecoveryClaim(claim, applicationId, segmentId);
+          if (await ownerState({ ...oldClaim.claim, version: 1 }, applicationId) !== 'stale') throw Error('RECOVERY_CLAIM_NOT_STALE');
+          const archiveDir = path.join(directory, 'archive', relative); await makeSafeDirectory(archiveDir);
+          const resumed = await resumeTail({ directory, source: file, archiveDir, name, applicationId, segmentId, subsystem: relative.replaceAll('/', '.'), ownerDirectory, originalOwner: observed, oldClaim, faultHook });
+          if (!resumed.already) status.recovered++;
+        } catch (_) {}
+        finally { if (oldClaim) await oldClaim.handle.close(); }
+        status.inspectionRequired++; continue;
+      }
       try {
         lockStat = await lock.stat(); const identity = await linuxIdentity(process.pid);
         if (!identity || identity.missing) throw Error('RECOVERY_PROCESS_IDENTITY_UNKNOWN');
@@ -182,7 +289,7 @@ async function recoverActive({ directory, files, ownerDirectory, archiver, statu
           const currentActive = await fsp.lstat(file);
           if (currentActive.dev !== activeStat.dev || currentActive.ino !== activeStat.ino || currentActive.nlink !== 2) throw Error('SEGMENT_REPLACED');
           await fsp.unlink(file); await syncDirectory(folder);
-          const job = archiver.enqueue({ source: linked, archive: linked + '.gz', metadata: meta }, () => { status.failed++; });
+          const job = archiver.enqueue({ source: linked, archive: linked + '.gz', metadata: meta, retainSource: true }, () => { status.failed++; });
           if (!job) status.backlog++; else if (await job) status.recovered++;
           continue;
         }
@@ -205,12 +312,10 @@ async function recoverActive({ directory, files, ownerDirectory, archiver, statu
           continue;
         }
         const raw = path.join(archiveDir, `${name}-v1-${Date.now()}-${segmentId}.jsonl`);
-        const metadataHandle = await fsp.open(raw + '.meta.json', fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
-        try { await metadataHandle.writeFile(JSON.stringify(metadata) + '\n'); await metadataHandle.sync(); } finally { await metadataHandle.close(); }
-        await syncDirectory(archiveDir);
+        await publishJson(raw + '.meta.json', { ...metadata, recoveryVersion: 1, recoveryAlgorithm: 'complete-active-v1' }, { faultHook, point: 'active_recovery_metadata' });
         await fsp.link(file, raw); await syncDirectory(archiveDir);
         await fsp.unlink(file); await syncDirectory(folder);
-        const job = archiver.enqueue({ source: raw, archive: raw + '.gz', metadata }, () => { status.failed++; });
+        const job = archiver.enqueue({ source: raw, archive: raw + '.gz', metadata, retainSource: true }, () => { status.failed++; });
         if (!job) status.backlog++; else if (await job) status.recovered++;
       } catch (_) { status.inspectionRequired++; }
       finally {

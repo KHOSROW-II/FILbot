@@ -14,7 +14,7 @@ const ID = /^[a-f0-9]{32}$/u;
 const SHA = /^[a-f0-9]{64}$/u;
 const SUBSYSTEM = /^[a-z][a-z0-9.-]{0,79}$/u;
 const DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
-const STATES = new Set(['ACTIVE', 'SEALED', 'COMPRESSING', 'ARCHIVED', 'RETIRED']);
+const STATES = new Set(['ACTIVE', 'SEALED', 'COMPRESSING', 'ARCHIVED', 'RETIRED', 'RECOVERED']);
 const MAX_LINE_BYTES = 256 * 1024;
 const MAX_SEGMENT_BYTES = 100 * 1024 * 1024;
 const validRecord = row => typeof row.event === 'string' && /^[A-Z][A-Z0-9_]{1,79}$/u.test(row.event) && ['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR', 'FATAL'].includes(row.level) && row.context && typeof row.context === 'object' && !Array.isArray(row.context);
@@ -26,11 +26,12 @@ function validateMetadata(meta) {
       !SUBSYSTEM.test(meta.subsystem || '') || meta.formatVersion !== 1 ||
       !validDate(meta.createdAt) ||
       (meta.sealedAt !== null && !validDate(meta.sealedAt)) ||
+      (meta.state === 'RECOVERED' && (meta.sealedAt !== null || !meta.reconstruction || meta.reconstruction.version !== 1 || meta.reconstruction.algorithmVersion !== 'sealed-jsonl-v1' || !validDate(meta.reconstruction.lastTimestamp))) ||
       !STATES.has(meta.state) || !Number.isSafeInteger(meta.eventCount) || meta.eventCount < 0 ||
       !Number.isSafeInteger(meta.uncompressedBytes) || meta.uncompressedBytes < 0 || meta.uncompressedBytes > MAX_SEGMENT_BYTES ||
       (meta.eventCount === 0 ? (meta.firstSequence !== null || meta.lastSequence !== null) :
         (!Number.isSafeInteger(meta.firstSequence) || meta.firstSequence < 1 || !Number.isSafeInteger(meta.lastSequence) || meta.lastSequence < meta.firstSequence)) ||
-      (meta.state !== 'ACTIVE' && (!SHA.test(meta.sha256 || '') || !meta.sealedAt))) throw Error('INVALID_SEGMENT_METADATA');
+      (meta.state !== 'ACTIVE' && (!SHA.test(meta.sha256 || '') || (meta.state !== 'RECOVERED' && !meta.sealedAt)))) throw Error('INVALID_SEGMENT_METADATA');
   return meta;
 }
 
@@ -70,7 +71,7 @@ async function verifySegment(file, metadata, { compressed = false, maxBytes = MA
     const after = await handle.stat();
     if (after.dev !== stat.dev || after.ino !== stat.ino || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) throw Error('SEGMENT_REPLACED');
     const digest = hash.digest('hex');
-    if (bytes !== metadata.uncompressedBytes || count !== metadata.eventCount || first !== metadata.firstSequence || last !== metadata.lastSequence || digest !== metadata.sha256) throw Error('SEGMENT_INTEGRITY_MISMATCH');
+    if (bytes !== metadata.uncompressedBytes || count !== metadata.eventCount || first !== metadata.firstSequence || last !== metadata.lastSequence || digest !== metadata.sha256 || (metadata.state === 'RECOVERED' && previous !== metadata.reconstruction.lastTimestamp)) throw Error('SEGMENT_INTEGRITY_MISMATCH');
     return { sha256: digest, uncompressedBytes: bytes, eventCount: count, firstSequence: first, lastSequence: last };
   } finally {
     if (decoded && decoded !== source) decoded.destroy();
@@ -108,8 +109,8 @@ async function describeActive(file, { segmentId, applicationId, subsystem, seale
     if (pending.length) throw Error('SEGMENT_PARTIAL_LINE');
     if (!count) throw Error('EMPTY_SEGMENT');
     const after = await handle.stat();
-    if (after.dev !== st.dev || after.ino !== st.ino || after.size !== st.size || after.mtimeMs !== st.mtimeMs || bytes !== st.size) throw Error('SEGMENT_REPLACED');
-    return validateMetadata({ segmentId, applicationId, subsystem, formatVersion: 1, createdAt, sealedAt, firstSequence: first, lastSequence: last, eventCount: count, uncompressedBytes: bytes, sha256: hash.digest('hex'), state: 'SEALED' });
+    if (after.dev !== st.dev || after.ino !== st.ino || after.size !== st.size || after.mtimeMs !== st.mtimeMs || after.ctimeMs !== st.ctimeMs || bytes !== st.size) throw Error('SEGMENT_REPLACED');
+    return validateMetadata({ segmentId, applicationId, subsystem, formatVersion: 1, createdAt, sealedAt, firstSequence: first, lastSequence: last, eventCount: count, uncompressedBytes: bytes, sha256: hash.digest('hex'), lastTimestamp: previous, state: 'SEALED' });
   } finally { if (source) source.destroy(); await handle.close(); }
 }
 module.exports = { validateMetadata, verifySegment, describeActive, MAX_SEGMENT_BYTES, MAX_LINE_BYTES };

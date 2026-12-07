@@ -128,7 +128,7 @@ function createStructuredLogger(options = {}) {
   const recoveryTask = ownerReady.then(async () => {
     recoveryStatus.state = 'running';
     await recoverActive({ directory, files: FILES, ownerDirectory, archiver, status: recoveryStatus, faultHook });
-    await recoverSealed({ directory, files: FILES, ownerDirectory, archiver, status: recoveryStatus });
+    await recoverSealed({ directory, files: FILES, ownerDirectory, archiver, status: recoveryStatus, faultHook });
     recoveryStatus.state = recoveryStatus.inspectionRequired || recoveryStatus.failed || recoveryStatus.backlog ? 'inspection_required' : 'ready';
   }).catch(() => { recoveryStatus.state = 'failed'; fallback('ERROR', 'recovery', 'LOG_RECOVERY_FAILED'); });
   function fallback(level, subsystem, event) {

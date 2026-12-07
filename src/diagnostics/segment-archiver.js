@@ -8,23 +8,23 @@ const { Transform } = require('node:stream');
 const { createGzip } = require('node:zlib');
 const { verifySegment, validateMetadata } = require('./segment-integrity');
 const { safeDirectoryPath } = require('./log-timeline');
+const { readPublishedFile } = require('./atomic-publication');
 
 async function syncDirectory(directory) {
   const h = await fsp.open(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
   try { await h.sync(); } finally { await h.close(); }
 }
 async function readMetadata(file) {
-  const h = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-  try {
-    const st = await h.stat();
-    if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) || st.size > 8192) throw Error('UNSAFE_SEGMENT_METADATA');
-    return validateMetadata(JSON.parse(await h.readFile('utf8')));
-  } finally { await h.close(); }
+  return validateMetadata(JSON.parse(await readPublishedFile(file)));
+}
+async function readEffectiveMetadata(file) {
+  try { return await readMetadata(file); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; return readMetadata(file + '.reconstructed.json'); }
 }
 function sameMetadata(a, b) {
   return ['segmentId', 'applicationId', 'subsystem', 'formatVersion', 'createdAt', 'sealedAt', 'firstSequence', 'lastSequence', 'eventCount', 'uncompressedBytes', 'sha256'].every(k => a[k] === b[k]);
 }
-async function archiveSegment({ source, archive, metadata, faultHook = () => {} }) {
+async function archiveSegment({ source, archive, metadata, faultHook = () => {}, retainSource = false }) {
   validateMetadata(metadata);
   const srcDir = path.dirname(source), destDir = path.dirname(archive);
   if (!await safeDirectoryPath(srcDir) || !await safeDirectoryPath(destDir)) throw Error('SEGMENT_DIRECTORY_MISSING');
@@ -73,7 +73,8 @@ async function archiveSegment({ source, archive, metadata, faultHook = () => {} 
     const after = await fsp.lstat(source);
     if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs) throw Error('SEGMENT_REPLACED');
     faultHook('before_source_retirement');
-    await fsp.unlink(source); await syncDirectory(srcDir); faultHook('after_source_retirement');
+    if (!retainSource) { await fsp.unlink(source); await syncDirectory(srcDir); }
+    faultHook('after_source_retirement');
     return archiveMetadata;
   } finally {
     if (output) await output.close();
@@ -103,4 +104,4 @@ function createArchiver({ concurrency = 1, maxPending = 64 } = {}) {
     flush() { return !active && !queue.length ? Promise.resolve() : new Promise(resolve => waiters.push(resolve)); }
   };
 }
-module.exports = { archiveSegment, createArchiver, readMetadata, sameMetadata, syncDirectory };
+module.exports = { archiveSegment, createArchiver, readMetadata, readEffectiveMetadata, sameMetadata, syncDirectory };

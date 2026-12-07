@@ -7,7 +7,7 @@ const { createGunzip } = require('node:zlib');
 const path = require('node:path');
 const { discover, configuredMaxFiles, boundedLines, safeDirectoryPath } = require('../src/diagnostics/log-timeline');
 const { loggingConfig } = require('../src/diagnostics/logging-config');
-const { readMetadata } = require('../src/diagnostics/segment-archiver');
+const { readMetadata, readEffectiveMetadata } = require('../src/diagnostics/segment-archiver');
 const { verifySegment } = require('../src/diagnostics/segment-integrity');
 const { ownerState } = require('../src/diagnostics/log-ownership');
 const os = require('node:os');
@@ -38,8 +38,8 @@ async function smallJson(file, max = 8192) {
   finally { await h.close(); }
 }
 async function recoveryInventory(root, files) {
-  const out = { recoveredSegments: 0, incompleteTails: 0, quarantinedTails: 0, missingMetadata: 0, invalidMetadata: 0, interruptedRecoveryJournals: 0,
-    activeClaims: 0, staleClaims: 0, foreignClaims: 0, ambiguousClaims: 0, duplicateRepresentations: 0, recoveryRequired: 0,
+  const out = { recoveredSegments: 0, incompleteTails: 0, quarantinedTails: 0, missingMetadata: 0, reconstructedMetadata: 0, invalidMetadata: 0, quarantinedMetadata: 0, interruptedRecoveryJournals: 0,
+    activeClaims: 0, staleClaims: 0, foreignClaims: 0, ambiguousClaims: 0, metadataClaims: 0, completedMetadataClaims: 0, interruptedMetadataClaims: 0, resumeClaims: 0, quarantinedArchives: 0, duplicateRepresentations: 0, recoveryRequired: 0,
     preservedOriginalBytes: 0, quarantineBytes: 0, unresolvedDurabilityFailures: null };
   const groups = new Map();
   for (const file of files) {
@@ -48,7 +48,7 @@ async function recoveryInventory(root, files) {
     const recovered = /-recovered-[a-f0-9]{32}-[a-f0-9]{32}\.jsonl$/u.test(basename);
     if (recovered) out.recoveredSegments++;
     if (recovered || /^[a-zA-Z]+-v1-\d{13}-[a-f0-9]{32}\.jsonl(?:\.gz)?$/u.test(basename)) {
-      try { await readMetadata(file + '.meta.json'); } catch (e) { if (e.code === 'ENOENT') out.missingMetadata++; else out.invalidMetadata++; }
+      try { await readMetadata(file + '.meta.json'); } catch (e) { if (e.code === 'ENOENT') { out.missingMetadata++; try { if ((await readEffectiveMetadata(file + '.meta.json')).state === 'RECOVERED') out.reconstructedMetadata++; } catch (_) {} } else out.invalidMetadata++; }
     }
     if (!file.endsWith('.gz')) { const inspection = await inspect(file); out.incompleteTails += inspection.partial; }
   }
@@ -56,6 +56,18 @@ async function recoveryInventory(root, files) {
   const owners = path.join(root, '.owners');
   if (await safeDirectoryPath(owners)) {
     for (const entry of await fs.readdir(owners, { withFileTypes: true })) {
+      if (entry.name.endsWith('.metadata-claim')) {
+        out.metadataClaims++;
+        try {
+          const claim = await smallJson(path.join(owners, entry.name));
+          const matching = files.filter(file => path.basename(file).endsWith('-' + claim.segmentId + '.jsonl'));
+          let complete = false;
+          for (const file of matching) { try { const meta = await readEffectiveMetadata(file + '.meta.json'); if (meta.state === 'RECOVERED' && meta.applicationId === claim.applicationId) { await verifySegment(file, meta); complete = true; } } catch (_) {} }
+          if (complete) out.completedMetadataClaims++; else out.interruptedMetadataClaims++;
+        } catch (_) { out.interruptedMetadataClaims++; }
+        continue;
+      }
+      if (entry.name.endsWith('.recovery.resume')) { out.resumeClaims++; continue; }
       if (!entry.name.endsWith('.recovery')) continue;
       try {
         const claim = await smallJson(path.join(owners, entry.name));
@@ -69,6 +81,11 @@ async function recoveryInventory(root, files) {
   if (await safeDirectoryPath(quarantine)) {
     for (const entry of await fs.readdir(quarantine, { withFileTypes: true })) {
       const folder = path.join(quarantine, entry.name);
+      if (entry.isFile() && entry.name.endsWith('.data')) { const st = await fs.lstat(folder); out.quarantinedArchives++; out.quarantineBytes += st.size; continue; }
+      if (entry.name === 'metadata' && entry.isDirectory()) {
+        for (const child of await fs.readdir(folder, { withFileTypes: true })) if (child.isFile() && child.name.endsWith('.data')) { const st = await fs.lstat(path.join(folder, child.name)); out.quarantinedMetadata++; out.quarantineBytes += st.size; }
+        continue;
+      }
       if (!entry.isDirectory() || entry.isSymbolicLink() || !await safeDirectoryPath(folder)) continue;
       for (const child of await fs.readdir(folder, { withFileTypes: true })) {
         if (!child.isFile() || child.isSymbolicLink()) continue;
@@ -85,7 +102,7 @@ async function recoveryInventory(root, files) {
       } catch (_) { out.interruptedRecoveryJournals++; }
     }
   }
-  out.recoveryRequired = out.incompleteTails + out.missingMetadata + out.invalidMetadata + out.interruptedRecoveryJournals + out.activeClaims + out.staleClaims + out.foreignClaims + out.ambiguousClaims;
+  out.recoveryRequired = out.incompleteTails + out.missingMetadata + out.invalidMetadata + out.interruptedRecoveryJournals + out.interruptedMetadataClaims + out.activeClaims + out.staleClaims + out.foreignClaims + out.ambiguousClaims;
   return out;
 }
 async function main(args = process.argv.slice(2)) {
@@ -109,7 +126,7 @@ async function main(args = process.argv.slice(2)) {
     result.incompleteLines += inspection.partial;
     let corrupt = inspection.corrupt;
     if (/^[a-zA-Z]+-v1-\d{13}-[a-f0-9]{32}\.jsonl(?:\.gz)?$/u.test(path.basename(file))) {
-      try { const meta = await readMetadata(file + '.meta.json'); await verifySegment(file, meta, { compressed: file.endsWith('.gz') }); }
+      try { const meta = await readEffectiveMetadata(file + '.meta.json'); await verifySegment(file, meta, { compressed: file.endsWith('.gz') }); }
       catch (_) { corrupt = true; }
     }
     if (corrupt) result.corruptFiles++;
