@@ -107,20 +107,25 @@ function createRequestManager({ invoke, tokenManager, modelLimits = {}, maxQueue
   function prepare(provider, input, category) {
     if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['model', 'messages', 'tools', 'maxOutputTokens', 'temperature', 'structured'].includes(k)) || typeof provider !== 'string' || typeof input.model !== 'string' || !Object.hasOwn(CATEGORIES, category)) throw failure('AI_INVALID_REQUEST', 'Invalid request metadata.');
     const limit = Object.hasOwn(modelLimits, input.model) ? modelLimits[input.model] : null;
-    if (!limit) throw failure('AI_MODEL_LIMITS_REQUIRED', 'Explicit model limits are required.');
-    if (!integer(input.maxOutputTokens, 1, limit.maxOutput)) throw failure('AI_OUTPUT_LIMIT', 'Invalid output token limit.');
+    if (Object.keys(modelLimits).length > 0 && !limit) throw failure('AI_MODEL_LIMITS_REQUIRED', 'No explicit context limit is configured for this model.');
+    const outputLimit = limit ? limit.maxOutput : 4096;
+    if (!integer(input.maxOutputTokens, 1, outputLimit)) throw failure('AI_OUTPUT_LIMIT', 'Invalid output token limit.');
     if (!Array.isArray(input.messages)) throw failure('AI_INVALID_REQUEST', 'Missing messages.');
     let messages = input.messages.map(item => item && { role: item.role, content: item.content });
     const latestUser = messages.findLastIndex(item => item && item.role === 'user');
     if (latestUser < 0 || !messages.some(item => item && item.role === 'system')) throw failure('AI_INVALID_REQUEST', 'System and latest user messages are required.');
     let estimate = tokenManager.estimateInput({ provider, model: input.model, messages, tools: input.tools });
-    const fits = () => estimate.inputTokens <= limit.maxInput && estimate.inputTokens + input.maxOutputTokens + (limit.margin || 0) <= limit.context;
-    while (!fits()) {
-      if (input.tools && input.tools.length || messages.some(item => item.role === 'tool')) throw failure('AI_CONTEXT_LIMIT', 'Tool history cannot be safely pruned.');
-      const latest = messages.findLastIndex(item => item.role === 'user');
-      const index = messages.findIndex((item, i) => item.role !== 'system' && i < latest);
-      if (index < 0) throw failure('AI_CONTEXT_LIMIT', 'System and latest user input do not fit.');
-      messages.splice(index, 1); estimate = tokenManager.estimateInput({ provider, model: input.model, messages, tools: input.tools });
+    // Context pruning is enabled only when the operator supplies real limits
+    // for the selected model. Never invent a model context window.
+    if (limit) {
+      const fits = () => estimate.inputTokens <= limit.maxInput && estimate.inputTokens + input.maxOutputTokens + (limit.margin || 0) <= limit.context;
+      while (!fits()) {
+        if (input.tools && input.tools.length || messages.some(item => item.role === 'tool')) throw failure('AI_CONTEXT_LIMIT', 'Tool history cannot be safely pruned.');
+        const latest = messages.findLastIndex(item => item.role === 'user');
+        const index = messages.findIndex((item, i) => item.role !== 'system' && i < latest);
+        if (index < 0) throw failure('AI_CONTEXT_LIMIT', 'System and latest user input do not fit.');
+        messages.splice(index, 1); estimate = tokenManager.estimateInput({ provider, model: input.model, messages, tools: input.tools });
+      }
     }
     let tools;
     if (input.tools !== undefined) {
