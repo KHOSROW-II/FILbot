@@ -223,10 +223,10 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
   async function finalizeReservation(job, dispatched, result, error) {
     const tokenResult = tokenManager.reconcile(job.id, {
       usage: result && result.usage, dispatched,
-      state: !dispatched ? (job.state === 'timed_out' ? 'timed_out' : 'cancelled') :
+      state: !dispatched ? (job.state === 'timed_out' ? 'timed_out' : (job.state === 'cancelled' ? 'cancelled' : 'failed')) :
         (job.state === 'cancelled' || job.state === 'timed_out' ? job.state : (error ? 'indeterminate' : 'succeeded')),
       durationMs: Math.max(0, Math.round(job.providerMs || 0)),
-      attempts: job.attempts
+      attempts: dispatched ? job.attempts : 0
     });
     if (tokenResult && tokenResult.durable) await tokenResult.durable;
     return tokenResult;
