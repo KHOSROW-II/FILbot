@@ -26,7 +26,10 @@ Options:
   --check           Check runtime dependencies and Minecraft data
   --diagnose        Check DNS and TCP reachability only (also allowlist-gated)
   --agent MODE      default, llm, hybrid, or assisted (default: default)
-  --goal GOAL       follow:PLAYER, craft:stick:N or craft:crafting_table:N (1–64); default none
+  --goal GOAL       auto, follow:PLAYER, craft:stick:N or craft:crafting_table:N (1–64)
+  --profile ID      default, boy, cool-girl, man, cool-boy, or a custom profile
+  --profile-dir DIR Load additional validated JSON profiles from DIR
+  --chat-cooldown MS  Minimum reply interval (10000–600000; default 60000)
   --agent-config FILE  JSON agent settings file
   --ai-provider ID  ollama (default) or openai-compatible
   --ai-model MODEL  Model identifier for AI modes (models are not downloaded)
@@ -75,7 +78,7 @@ else
       --force-auth)
         (($# >= 2)) || { echo "Missing value for --force-auth (login|register)" >&2; exit 2; }
         FORCE_AUTH="$2"; shift 2 ;;
-      --agent|--goal|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--decision-interval)
+      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--decision-interval)
         (($# >= 2)) && [[ "$2" != --* ]] || { echo "Missing value for $1" >&2; exit 2; }
         AGENT_ARGS+=("$1" "$2"); shift 2 ;;
       --check) MODE="check"; shift ;;

@@ -88,7 +88,7 @@ function createCraftAgent({ host, config, registry, onEvent = () => {} }) {
       const choice = await decide(plan, state.inventory, signal);
       if (generation !== current || paused) return;
       if (mode === 'assisted') {
-        approval = { ...choice, createdAt: Date.now(), generation: current };
+        approval = { ...choice, createdAt: Date.now(), generation: current, state: JSON.stringify(host.observe()) };
         status = 'awaiting approval'; emit('proposal', { action: choice.action ? choice.action.skill : 'wait', item: choice.action && choice.action.input.item });
         return;
       }
@@ -107,7 +107,7 @@ function createCraftAgent({ host, config, registry, onEvent = () => {} }) {
   }
   function setTarget(next) { if (next !== null) throw new Error('Restart with --goal follow:PLAYER to switch objective type'); invalidate(); goal = null; status = 'idle'; }
   function approve() {
-    if (!approval || approval.generation !== generation || mode !== 'assisted' || Date.now() - approval.createdAt > 30000 || !context.isReady()) { approval = null; return false; }
+    if (!approval || approval.generation !== generation || mode !== 'assisted' || Date.now() - approval.createdAt > 30000 || !context.isReady() || JSON.stringify(host.observe()) !== approval.state) { approval = null; return false; }
     const chosen = approval; approval = null; pending = true; controller = new AbortController();
     void execute(chosen.action, 'approved', controller.signal).finally(() => { pending = false; controller = null; });
     return true;

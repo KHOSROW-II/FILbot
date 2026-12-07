@@ -184,3 +184,51 @@ Dashboard cleanup now avoids duplicate input focus entries. Panel content viewpo
 ## AI integration foundation
 
 FILbot includes offline follow and limited inventory-crafting agents. Optional `llm`, `hybrid`, and `assisted` modes default to local Ollama; OpenAI-compatible endpoints remain available. No provider is contacted in default mode. This is not yet a general-purpose Minecraft autonomous agent. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md) for goals, flags, runtime commands, privacy, and limitations.
+
+### Experimental autonomous crafting and personalities
+
+The autonomous goal engine is **limited to inventory crafting**; it cannot gather,
+build, fight, eat, or navigate to resources. For example:
+
+```sh
+./start --help
+# Use your usual connection options and an explicitly authorized server:
+FILBOT_ALLOWED_SERVERS="example.org:25565" ./start --host example.org --username FILbot --goal auto --profile cool-girl
+# Optional: --agent hybrid --ai-model <installed-ollama-model>
+```
+
+Check `./start --help` for the exact positional arguments and connection options.
+`--goal auto` prioritizes one crafting table and then four sticks when the bot
+already has the required logs/planks and a valid inventory recipe. It stays idle
+when there is no feasible goal and suspends for low/unknown health or hunger,
+manual movement, following, or a nearby observed mob. This is not a complete
+hazard detector or survival system. It does not break/place blocks. Success is
+checked against Mineflayer's local inventory; because clicks may be optimistic,
+this is **not proof of server-side confirmation**.
+
+`--profile` (or `FILBOT_PROFILE`) selects `default`, `boy`, `cool-girl`, `man`,
+or `cool-boy`. `--profile-dir` / `FILBOT_PROFILE_DIR` loads additional validated
+JSON files named after their unique IDs; use a built-in profile as a template.
+Profile prompts are private and are not used to authorize or choose gameplay
+skills. Personality currently changes canned bot-identifying replies to direct
+English greetings/questions only, not open-ended generated conversation.
+Replies have a global cooldown, plus a per-sender cooldown; set
+`--chat-cooldown` / `FILBOT_CHAT_COOLDOWN` to 10000–600000 milliseconds.
+
+Dashboard commands include `agent profile [list|show|set ID]`, `agent goal
+[show|auto|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none]`, `agent
+status`, `agent goals`, `agent plan`, `agent explain`, `agent memory [clear]`,
+`agent pause`, `agent resume`, `agent stop`, and `agent approve`. Memory is
+bounded and session-only. Switching objectives is refused while an inventory
+operation remains in flight. Pausing does not interrupt Mineflayer's underlying
+inventory click; its lock is held until that operation settles.
+
+In `default` mode decisions are deterministic and never call a provider.
+`hybrid` asks the configured model to select only among currently feasible goal
+IDs, then plans/executes deterministically. `llm` also asks the model to select
+or wait on each already-planned craft step; the skill executor revalidates it.
+`assisted` requires approval of the proposed goal **and each crafting step**;
+proposals expire after 30 seconds and are rechecked against the observation.
+Invalid or unavailable model responses fall back to deterministic choices,
+which still require approval in assisted mode. Local Ollama remains the default;
+models are never downloaded automatically and there is no remote fallback.
