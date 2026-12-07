@@ -99,8 +99,8 @@ function summary({ since = 0 } = {}) {
     SUM(CASE WHEN state='reserved' OR output_tokens IS NULL THEN reserved_output ELSE output_tokens END) AS outputTokens,
     SUM(CASE WHEN usage_source='provider_reported' AND input_tokens IS NOT NULL THEN input_tokens ELSE 0 END) AS actualInput,
     SUM(CASE WHEN usage_source='provider_reported' AND output_tokens IS NOT NULL THEN output_tokens ELSE 0 END) AS actualOutput,
-    SUM(CASE WHEN state<>'reserved' AND (input_tokens IS NULL OR output_tokens IS NULL OR usage_source='unknown') THEN 1 ELSE 0 END) AS unknownRequests,
-    SUM(CASE WHEN state<>'reserved' THEN 1 ELSE 0 END) AS completedRequests,
+    SUM(CASE WHEN state<>'reserved' AND attempts>0 AND (input_tokens IS NULL OR output_tokens IS NULL OR usage_source='unknown') THEN 1 ELSE 0 END) AS unknownRequests,
+    SUM(CASE WHEN state<>'reserved' AND attempts>0 THEN 1 ELSE 0 END) AS completedRequests,
     SUM(CASE WHEN state='reserved' THEN 1 ELSE 0 END) AS pendingRequests,
     COUNT(*) AS requests
     FROM requests WHERE timestamp>=? GROUP BY provider,model,category ORDER BY provider,model,category`).all(since).map(row => ({
