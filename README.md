@@ -262,6 +262,10 @@ Invalid or unavailable model responses fall back to deterministic choices,
 which still require approval in assisted mode. Local Ollama remains the default;
 models are never downloaded automatically and there is no remote fallback.
 
+### Storage reliability work in progress (Phase 8.2.2)
+
+An independent asynchronous storage prototype is under test, but it is **not connected to the dashboard or Minecraft runtime**. The active legacy memory store and operator export still perform synchronous filesystem I/O and have no writer lock. Do not assume the prototype protects a store opened by the running application or an older executable. Continue to use only one process per memory directory. Phase 8.2.2 is **not complete**; the application lifecycle, asynchronous operator commands, corrupt-store recovery, and all historical social-store consumers still require migration and integration tests. Player-linked persistent memory and proactive greetings remain paused.
+
 ### Experimental session-only conversation continuity (Phase 8.2.1)
 
 AI chat history is **off by default**. To opt in for a single connection, use `--social-identity-policy session`, `FILBOT_SOCIAL_IDENTITY_POLICY=session`, or JSON `socialIdentityPolicy: "session"` (CLI overrides environment, which overrides JSON). This is independent of `--social-memory-dir`; it does not read or write persistent personal memory. Only a vanilla public chat packet whose sender UUID matches exactly one current player-list entry can get a random per-connection history key. Missing sender metadata can still receive a history-free, addressed one-off response; ambiguous, malformed, unmatched or rejected signature metadata is dropped. A disconnect, chat-mode change or player leave clears the relevant history and pending work; a rejoin starts fresh.
