@@ -208,9 +208,9 @@ if [[ -n "${GNOME_TERMINAL_SCREEN:-}" ]] && command -v gsettings >/dev/null 2>&1
   fi
 fi
 set +e
-# Node prints the built-in SQLite ExperimentalWarning directly to the TTY. That bypasses
-# Blessed rendering and corrupts the dashboard; suppress this warning type only.
-node --disable-warning=ExperimentalWarning src/scripts/connect.js "$HOST" "$PORT" "$USERNAME" "$MC_VERSION" "$SPACES" "$AUTO_AUTH" "$FORCE_AUTH" "${AGENT_ARGS[@]}"
+# Keep Node warnings out of Blessed's terminal stream while retaining them on disk.
+mkdir -p logs
+node --redirect-warnings=logs/node-warnings.log src/scripts/connect.js "$HOST" "$PORT" "$USERNAME" "$MC_VERSION" "$SPACES" "$AUTO_AUTH" "$FORCE_AUTH" "${AGENT_ARGS[@]}"
 STATUS=$?
 set -e
 exit "$STATUS"
