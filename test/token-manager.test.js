@@ -95,9 +95,11 @@ test('late settlement from a previous UTC day cannot recreate obsolete aggregate
   timestamp += 120000;
   m.reserve(reservation(2));
   assert.equal(m.status().aggregates.global.total, 150);
+  assert.equal(m.status().aggregateBucketCount, 4);
   m.reconcile(id(1), { usage: { promptTokens: 90, completionTokens: 10 } });
   assert.equal(m.status().aggregates.global.total, 150);
   assert.equal(m.status().pendingReservations, 1);
+  assert.equal(m.status().aggregateBucketCount, 4);
 });
 
 
