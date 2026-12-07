@@ -1,0 +1,194 @@
+'use strict';
+
+// Experimental opt-in diagnostics. File I/O and compression are asynchronous;
+// callers can never pass raw chat, prompts, credentials or arbitrary objects to disk.
+const fs = require('node:fs');
+const fsp = fs.promises;
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { AsyncLocalStorage } = require('node:async_hooks');
+const { promisify } = require('node:util');
+const { gzip } = require('node:zlib');
+const compress = promisify(gzip);
+
+const LEVELS = Object.freeze({ TRACE: 0, DEBUG: 1, INFO: 2, WARN: 3, ERROR: 4, FATAL: 5 });
+const FILES = Object.freeze({
+  system: 'application/system', errors: 'application/errors', performance: 'application/performance',
+  connection: 'minecraft/connection', chat: 'minecraft/chat', gameplay: 'minecraft/gameplay',
+  movement: 'minecraft/movement', pathfinding: 'minecraft/pathfinding',
+  ai: 'ai/requests', memory: 'storage/memory', database: 'storage/database',
+  mirror: 'storage/json-mirror', recovery: 'storage/recovery',
+  dashboard: 'administration/dashboard', security: 'administration/security'
+});
+// Positive allowlist: unknown values, including messages and HTTP objects, are
+// not serialized. No regular expression can recognize every possible secret.
+const NUMBERS = new Set(['durationMs', 'delayMs', 'messageLength', 'pathLength', 'visitedNodes', 'generatedNodes', 'revision', 'pending', 'queuedBytes', 'count', 'httpStatus', 'inputTokens', 'outputTokens', 'distance', 'x', 'y', 'z', 'rssBytes', 'heapUsedBytes', 'eventLoopDelayMs']);
+const BOOLEANS = new Set(['ready', 'handled', 'sent', 'success', 'verified', 'writable', 'replayed']);
+const ENUMS = Object.freeze({
+  mode: new Set(['off', 'canned', 'ai', 'ground', 'flight', 'unknown']),
+  provider: new Set(['ollama', 'openai-compatible']),
+  status: new Set(['success', 'partial', 'noPath', 'timeout', 'pending', 'reached', 'failed', 'ready', 'initializing', 'degraded', 'closed', 'synchronized', 'indeterminate']),
+  reason: new Set(['unbound', 'privacy', 'irrelevant', 'unavailable', 'cancelled', 'validation', 'timeout', 'connection_end', 'kicked', 'error', 'manual', 'shutdown']),
+  category: new Set(['public', 'system', 'unknown', 'operator']),
+  state: new Set(['ready', 'initializing', 'degraded', 'failed', 'closing', 'closed', 'new', 'fully_synchronized', 'database_committed_json_pending', 'indeterminate'])
+});
+const ID = /^[a-f0-9]{32}$/u;
+const STACK_FILES = new Set(['connect.js', 'provider-registry.js', 'player-conversation.js', 'async-memory-store.js', 'sqlite-client.js', 'sqlite-worker.js', 'structured-logger.js', 'memory-commands.js']);
+const ERROR_CODES = new Set(['EACCES', 'EPERM', 'ENOENT', 'EEXIST', 'ENOSPC', 'EIO', 'EBUSY', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'MEMORY_LOCKED', 'MEMORY_CORRUPT', 'MEMORY_QUEUE_FULL', 'MEMORY_DB_INDETERMINATE', 'MEMORY_DB_WRITE_FAILED', 'MEMORY_DURABILITY_UNKNOWN', 'MEMORY_CLOSE_TIMEOUT']);
+function id() { return crypto.randomBytes(16).toString('hex'); }
+function safeContext(input) {
+  const result = {};
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return result;
+  for (const key of Object.keys(input).slice(0, 64)) {
+    let value;
+    try { value = input[key]; } catch (_) { continue; }
+    if (NUMBERS.has(key) && typeof value === 'number' && Number.isFinite(value)) result[key] = value;
+    else if (BOOLEANS.has(key) && typeof value === 'boolean') result[key] = value;
+    else if (Object.hasOwn(ENUMS, key) && ENUMS[key].has(value)) result[key] = value;
+  }
+  return result;
+}
+function safeError(error) {
+  if (!error || typeof error !== 'object') return null;
+  const safeCode = typeof error.code === 'string' && ERROR_CODES.has(error.code) ? error.code : null;
+  const name = ['Error', 'TypeError', 'RangeError', 'AbortError', 'SyntaxError'].includes(error.name) ? error.name : 'Error';
+  // Exception messages can contain response bodies, credentials, or raw chat.
+  // Do not attempt to preserve them with incomplete regex-based redaction.
+  const frames = typeof error.stack === 'string' ? error.stack.split('\n').slice(1, 9).map(line => {
+    const match = /^\s*at\s+(?:[A-Za-z0-9_$.<>]+\s+\()?([^\s():]+\.(?:js|cjs|mjs)):(\d+):(\d+)\)?$/u.exec(line);
+    return match && STACK_FILES.has(path.basename(match[1])) ? `${path.basename(match[1])}:${match[2]}:${match[3]}` : null;
+  }).filter(Boolean) : [];
+  return { name, code: safeCode, message: '[redacted]', stack: frames };
+}
+async function secureDirectory(directory) {
+  const root = path.parse(directory).root;
+  let current = root;
+  for (const segment of directory.slice(root.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, segment);
+    try { await fsp.mkdir(current, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    const st = await fsp.lstat(current);
+    if (!st.isDirectory() || st.isSymbolicLink()) throw new Error('unsafe directory');
+  }
+  const st = await fsp.lstat(directory);
+  if ((st.mode & 0o022) !== 0) throw new Error('unsafe directory permissions');
+}
+function createStructuredLogger(options = {}) {
+  const directory = path.resolve(options.directory || './logs/structured');
+  const applicationId = id(), contextStore = new AsyncLocalStorage();
+  const maxEvents = options.maxEvents ?? 128, maxBytes = options.maxBytes ?? 256 * 1024;
+  const maxFileBytes = options.maxFileBytes ?? 20 * 1024 * 1024, retentionDays = options.retentionDays ?? 14;
+  const defaultLevel = options.defaultLevel || 'INFO', configured = options.subsystems || {};
+  if (!Number.isInteger(maxEvents) || maxEvents < 1 || maxEvents > 4096 || !Number.isInteger(maxBytes) || maxBytes < 1024 || maxBytes > 4 * 1024 * 1024 ||
+      !Number.isInteger(maxFileBytes) || maxFileBytes < 1024 || maxFileBytes > 100 * 1024 * 1024 || !Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365 ||
+      !Object.hasOwn(LEVELS, defaultLevel) || !configured || typeof configured !== 'object' || Object.keys(configured).some(k => !Object.hasOwn(FILES, k) || !Object.hasOwn(LEVELS, configured[k]))) throw TypeError('Invalid structured logger configuration');
+  let closing = false, closed = false, sequence = 0;
+  const streams = new Map();
+  function fallback(level, subsystem, event) {
+    if (LEVELS[level] >= LEVELS.ERROR) { try { process.stderr.write(`[structured-log] ${level} ${subsystem} ${event} not persisted\n`); } catch (_) {} }
+  }
+  function stateFor(name) {
+    if (!streams.has(name)) {
+      const file = path.join(directory, FILES[name] + '-' + applicationId + '.jsonl');
+      streams.set(name, { name, file, queue: [], bytes: 0, dropped: 0, writing: false, task: null, error: null, lastWrite: null, rotations: 0, level: configured[name] || defaultLevel, size: 0, day: null });
+    }
+    return streams.get(name);
+  }
+  async function archive(s) {
+    // Keep the checked file descriptor across compression and truncation so a
+    // path replacement cannot redirect the operation to a different file.
+    const source = await fsp.open(s.file, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW);
+    try {
+      const stat = await source.stat();
+      if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.size > maxFileBytes + 4096) throw new Error('unsafe log file');
+      const data = await source.readFile();
+      const archiveDir = path.join(directory, 'archive'); await secureDirectory(archiveDir);
+      const compressed = await compress(data);
+      const stamp = Date.now();
+      const target = path.join(archiveDir, `${s.name}-${stamp}-${id()}.jsonl.gz`);
+      const stage = target + '.tmp';
+      const h = await fsp.open(stage, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+      try { await h.writeFile(compressed); await h.sync(); } finally { await h.close(); }
+      await fsp.rename(stage, target);
+      const dirHandle = await fsp.open(archiveDir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+      try { await dirHandle.sync(); } finally { await dirHandle.close(); }
+      await source.truncate(0); await source.sync(); s.size = 0; s.rotations++;
+      const cutoff = Date.now() - retentionDays * 86400000;
+      for (const name of await fsp.readdir(archiveDir)) {
+        const match = /^([a-z]+)-(\d{13})-([a-f0-9]{32})\.jsonl\.gz$/u.exec(name);
+        if (!match || !Object.hasOwn(FILES, match[1]) || Number(match[2]) >= cutoff) continue;
+        const file = path.join(archiveDir, name), st = await fsp.lstat(file);
+        if (st.isFile() && !st.isSymbolicLink() && st.nlink === 1) await fsp.unlink(file);
+      }
+    } finally { await source.close(); }
+  }
+  async function append(s, item) {
+    await secureDirectory(path.dirname(s.file));
+    const handle = await fsp.open(s.file, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW, 0o600);
+    try {
+      const st = await handle.stat();
+      if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) !== 0) throw new Error('unsafe log file');
+      s.size = st.size;
+      const day = item.timestamp.slice(0, 10);
+      if (s.size && (s.size + item.bytes > maxFileBytes || (s.day && s.day !== day))) { await handle.close(); await archive(s); return append(s, item); }
+      await handle.writeFile(item.line); s.size += item.bytes; s.day = day; s.lastWrite = new Date().toISOString();
+    } finally { try { await handle.close(); } catch (_) {} }
+  }
+  function schedule(s) {
+    if (s.writing) return;
+    s.writing = true;
+    s.task = (async () => {
+      while (s.queue.length) {
+        const item = s.queue.shift(); s.bytes -= item.bytes;
+        try { await append(s, item); s.error = null; }
+        catch (_) { s.error = 'WRITE_OR_ROTATION_FAILED'; s.dropped++; fallback(item.level, s.name, item.event); }
+      }
+    })().finally(() => { s.writing = false; if (s.queue.length) schedule(s); });
+  }
+  function write(name, level, event, details = {}, binding = {}) {
+    if (!Object.hasOwn(FILES, name) || !Object.hasOwn(LEVELS, level) || typeof event !== 'string' || !/^[A-Z][A-Z0-9_]{1,79}$/u.test(event)) return false;
+    const s = stateFor(name);
+    if (closed || (closing && LEVELS[level] < LEVELS.WARN) || LEVELS[level] < LEVELS[s.level]) return false;
+    const trace = contextStore.getStore() || {};
+    const timestamp = new Date().toISOString();
+    const record = { timestamp, level, subsystem: name, event, applicationId, sessionId: ID.test(binding.sessionId || trace.sessionId || '') ? (binding.sessionId || trace.sessionId) : null,
+      traceId: ID.test(binding.traceId || trace.traceId || '') ? (binding.traceId || trace.traceId) : null,
+      operationId: ID.test(binding.operationId || trace.operationId || '') ? (binding.operationId || trace.operationId) : null,
+      sequence: ++sequence, context: safeContext(details), error: safeError(details && details.error) };
+    const line = JSON.stringify(record) + '\n', bytes = Buffer.byteLength(line);
+    while (s.queue.length >= maxEvents || s.bytes + bytes > maxBytes) {
+      const index = s.queue.findIndex(item => LEVELS[item.level] < LEVELS[level]);
+      if (index < 0) { s.dropped++; fallback(level, name, event); return false; }
+      const [removed] = s.queue.splice(index, 1); s.bytes -= removed.bytes; s.dropped++; fallback(removed.level, name, removed.event);
+    }
+    s.queue.push({ line, bytes, timestamp, level, event }); s.bytes += bytes; schedule(s); return true;
+  }
+  function child(name, binding = {}) {
+    if (!Object.hasOwn(FILES, name)) throw TypeError('Unknown logging subsystem');
+    const result = { child: extra => child(name, { ...binding, ...extra }) };
+    for (const level of Object.keys(LEVELS)) result[level.toLowerCase()] = (event, details) => {
+      try { return write(name, level, event, details, binding); }
+      catch (_) { fallback(level, name, typeof event === 'string' && /^[A-Z][A-Z0-9_]{1,79}$/u.test(event) ? event : 'INVALID_EVENT'); return false; }
+    };
+    return result;
+  }
+  function status() {
+    return { applicationId, closing, closed, subsystems: Object.fromEntries([...streams].map(([name, s]) => [name, { level: s.level, file: s.file, queued: s.queue.length, queuedBytes: s.bytes, dropped: s.dropped, lastWrite: s.lastWrite, error: s.error, rotations: s.rotations }])) };
+  }
+  async function flush() { while ([...streams.values()].some(s => s.writing || s.queue.length)) await Promise.all([...streams.values()].map(s => s.task).filter(Boolean)); }
+  async function close({ timeoutMs = 5000 } = {}) {
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) throw TypeError('Invalid logger timeout');
+    closing = true;
+    let timer;
+    try { await Promise.race([flush(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Logging shutdown timed out')), timeoutMs); })]); closed = true; }
+    finally { clearTimeout(timer); }
+  }
+  function withTrace(fn, binding = {}) {
+    const parent = contextStore.getStore() || {};
+    return contextStore.run({ ...parent, ...binding, traceId: binding.traceId || parent.traceId || id(), operationId: binding.operationId || parent.operationId || id() }, fn);
+  }
+  function setLevel(name, level) { if (!Object.hasOwn(FILES, name) || !Object.hasOwn(LEVELS, level)) throw TypeError('Invalid logging level'); stateFor(name).level = level; }
+  const api = { applicationId, child, withTrace, flush, close, status, setLevel, newId: id };
+  for (const name of Object.keys(FILES)) api[name] = child(name);
+  return api;
+}
+module.exports = { createStructuredLogger, safeContext, safeError, LEVELS, FILES };

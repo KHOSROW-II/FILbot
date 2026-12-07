@@ -1,0 +1,30 @@
+# Structured diagnostics — work in progress
+
+**Phase 8.2.3 is not complete.** The opt-in logger runs alongside, not instead of, existing `SessionLogger` and `MovementLogger`. Those legacy files do not use this logger's privacy policy, format, bounds or retention; they can contain server addresses, player references, kick reasons and other potentially sensitive data. Protect and review the entire log directory. Do not rely on this experimental logger as a complete audit trail.
+
+Set `FILBOT_STRUCTURED_LOG_DIR` to an owner-controlled directory to enable it. For example:
+
+```sh
+FILBOT_STRUCTURED_LOG_DIR=./logs/structured ./start --host example.org
+```
+
+The server must still be explicitly allowed through `FILBOT_ALLOWED_SERVERS`. In the local dashboard, `logging status` reports active files, thresholds, queue depth/bytes, drops, last write, rotation count and last error; `logging level movement DEBUG` changes one running process's level. These commands are local operator commands, not player-chat commands. Subsystem thresholds and queue/size/retention bounds are configurable through the manager's constructor, but application configuration for them is not yet implemented. The default threshold is INFO.
+
+Events are JSON Lines with UTC timestamp, severity, subsystem, stable event name, random application/session/trace/operation IDs where available, sequence, bounded context and a sanitized error. Severity is TRACE, DEBUG, INFO, WARN, ERROR or FATAL. AsyncLocalStorage carries a trace through the currently instrumented chat/provider and dashboard/memory-command paths. Follow requests and path updates use a shared movement trace. A new connection gets a new session ID; reconnect retains the application logger.
+
+The manager has independent per-subsystem bounded queues and asynchronous files under `application/`, `minecraft/`, `ai/`, `storage/` and `administration/`. An individual file is created only when that subsystem emits an event. An overflow evicts an older lower-severity queued event when possible or drops the incoming event; drops are counted, and lost ERROR/FATAL events use a minimal stderr fallback. Write failures degrade only the logger and are visible in status. Shutdown attempts a five-second flush; the existing memory manager is closed first. This is an ordinary file-write flush, not a guarantee of disk durability.
+
+Rotation occurs on the next write after the UTC day changes or the active file reaches 20 MiB (constructor configurable), and compresses the previous content to an owner-only gzip in `archive/` asynchronously. Recognized archives older than 14 days are deleted during rotation. **Retention is not yet complete:** an inactive subsystem may not rotate or clean up, and active files left after crashes are not automatically removed. Each application uses uniquely named active files to avoid cross-process write collisions. Compression currently reads one bounded log file into memory. Rotation/cleanup behavior has not been validated on all filesystems; keep separate disk quotas and retention controls. No automatic cleanup may delete an active file.
+
+The new event serializer uses a small allowlist of numeric, boolean and enumerated fields, and discards arbitrary text, unknown objects, chat, prompts and response bodies. Exception messages are replaced with `[redacted]`; only selected application filenames and line numbers are retained. This avoids relying on a regex to catch every secret but limits error diagnosis. IDs are random rather than usernames. This policy does **not** sanitize existing legacy log files, dashboard display, server logs, provider logs or external data. Do not send passwords or private data through chat. No verbose content logging is currently offered.
+
+## Current investigation examples
+
+- **Disconnect:** find `CONNECTION_ATTEMPT`, `CONNECTION_ACCEPTED`, `PLAYER_SPAWNED`, `CONNECTION_ERROR`, `CONNECTION_KICKED` and `CONNECTION_ENDED` in `minecraft/connection-<application-id>.jsonl`, filtered by session ID. Raw server address and kick/error text are intentionally omitted. Reconnect scheduling/delay and authenticated failure detail are not yet covered.
+- **AI:** find `REQUEST_STARTED`, `REQUEST_COMPLETED` or `REQUEST_FAILED` in `ai/requests-<application-id>.jsonl`, then join to `minecraft/chat-*.jsonl` by trace ID. Provider and timing are recorded; prompts and responses are not. This currently covers the provider registry, not every validation/ignore/cancellation reason.
+- **Movement:** join `FOLLOW_REQUESTED`, `PATH_UPDATED` and `GOAL_REACHED` by trace ID across `minecraft/movement-*` and `minecraft/pathfinding-*`. This does not yet capture all movement, cancellation, position, recovery or gameplay paths.
+- **Database:** `INITIALIZATION_STARTED`, `INITIALIZATION_COMPLETED` and `INITIALIZATION_FAILED` appear in `storage/database-*`; `OPERATOR_REQUEST_STARTED`/`FINISHED` are in `storage/memory-*` and share a trace with the dashboard command. Transaction, mirror, recovery and per-operation commit outcomes are not yet instrumented.
+
+## Remaining blockers before completion
+
+Full application instrumentation (including storage worker, JSON mirror, gameplay, detailed chat/privacy and error lifecycle), trace coverage, configurable performance sampling, configuration exposure, complete retention/crash recovery, compression/rotation failure injection, bounded-shutdown failure injection and a thorough privacy audit of the legacy loggers remain outstanding. Existing tests use actual local files and a dashboard subprocess but do not prove live Minecraft, a real AI provider or power-loss behavior. Do not open a release PR or mark the phase complete until all acceptance criteria have been verified.

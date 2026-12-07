@@ -72,6 +72,7 @@ const { createPrivacyGuard } = require('../social/privacy-guard');
 const { createChatIdentityBinding } = require('../social/chat-identity-binding');
 const { WOODS, WOOD_INPUTS } = require('../skills/inventory-crafting');
 const { ProviderRegistry } = require('../ai/provider-registry');
+const { createStructuredLogger } = require('../diagnostics/structured-logger');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
 const { createOllamaProvider } = require('../ai/providers/ollama');
 const { FollowIntent } = require('../behavior/follow-intent');
@@ -161,6 +162,13 @@ if (!serverAuthorization.allowed) {
 }
 host = serverAuthorization.target.host;
 port = serverAuthorization.target.port;
+// Experimental opt-in; the legacy diagnostics remain separate and unchanged.
+const structuredLog = process.env.FILBOT_STRUCTURED_LOG_DIR ? createStructuredLogger({ directory: process.env.FILBOT_STRUCTURED_LOG_DIR }) : null;
+let connectionSessionId = null, movementTraceId = null;
+function diagnostic(subsystem, level, event, context = {}, binding = {}) {
+  try { if (structuredLog) structuredLog.child(subsystem, binding)[level](event, context); } catch (_) {}
+}
+function traced(fn, binding = {}) { return structuredLog ? structuredLog.withTrace(fn, binding) : fn(); }
 
 let bot = null;
 let agent = null;
@@ -1655,6 +1663,8 @@ function followPlayer(playerName) {
   if (!bot.pathfinder || !followMovements) return log('ERROR', 'Pathfinding is not initialized; wait for the bot to finish spawning.');
 
   stopMovement();
+  movementTraceId = structuredLog ? structuredLog.newId() : null;
+  diagnostic('movement', 'info', 'FOLLOW_REQUESTED', {}, { traceId: movementTraceId, sessionId: connectionSessionId });
   followUsername = playerName;
   followIntent.remember(playerName);
   rememberFollowPhysicsPosition();
@@ -2232,6 +2242,13 @@ function cleanDashboard() {
 async function executeCommand(raw) {
   const text = raw.trim();
   if (!text) return;
+  diagnostic('dashboard', 'info', 'COMMAND_RECEIVED', { category: 'operator' });
+  if (text === 'logging status') return log('INFO', structuredLog ? JSON.stringify(structuredLog.status()) : 'Structured logging is disabled.');
+  const loggingLevel = /^logging level ([a-z]+) (TRACE|DEBUG|INFO|WARN|ERROR|FATAL)$/u.exec(text);
+  if (loggingLevel) {
+    try { if (!structuredLog) return log('WARN', 'Structured logging is disabled.'); structuredLog.setLevel(loggingLevel[1], loggingLevel[2]); return log('INFO', 'Logging level changed.'); }
+    catch (_) { return log('WARN', 'Invalid logging subsystem or level.'); }
+  }
   const cleanCommand = text.toLowerCase();
   if (cleanCommand === 'clean' || cleanCommand === '.clean' ||
       cleanCommand === 'clear' || cleanCommand === '.clear') {
@@ -2314,10 +2331,17 @@ async function executeCommand(raw) {
     }
     if (sub === 'memory') {
       const args = rest.split(/\s+/).slice(1);
-      return runMemoryCommand({ memory: socialMemory, args, log, clearSession: () => {
+      diagnostic('memory', 'info', 'OPERATOR_REQUEST_STARTED', { category: 'operator' });
+      const memoryStarted = performance.now();
+      try { return await runMemoryCommand({ memory: socialMemory, args, log, clearSession: () => {
         if (socialInitiative) socialInitiative.cancel();
         playerConversation.clear(); if (socialContext) socialContext.clear();
-      } });
+      } }); } finally {
+        try {
+          const memoryStatus = structuredLog && socialMemory && socialMemory.status();
+          diagnostic('memory', 'info', 'OPERATOR_REQUEST_FINISHED', { durationMs: performance.now() - memoryStarted, state: memoryStatus && memoryStatus.state, revision: memoryStatus && memoryStatus.databaseRevision, pending: memoryStatus && memoryStatus.pending });
+        } catch (_) {}
+      }
     }
     if (sub === 'chat') {
       const chatMode = value || 'status';
@@ -2491,6 +2515,11 @@ async function shutdown() {
       try { console.error('Memory shutdown incomplete (' + (error.code || 'MEMORY_ERROR') + '): durability=' + status.durability + ', databaseRevision=' + status.databaseRevision + ', mirror=' + status.mirrorState + ', pending=' + status.pending + '. Inspect the store before restarting.'); } catch (_) {}
     }
   }
+  if (structuredLog) {
+    diagnostic('system', 'info', 'APPLICATION_SHUTDOWN', { success: exitCode === 0 });
+    try { await structuredLog.close({ timeoutMs: 5000 }); }
+    catch (_) { exitCode = 1; try { process.stderr.write('Structured logging shutdown incomplete.\n'); } catch (_) {} }
+  }
   try { screen.destroy(); } catch (_) {}
   process.exitCode = exitCode;
   // Give terminal/log streams the same grace period as before. Never force
@@ -2504,7 +2533,7 @@ input.on('submit', value => {
   commandLineEditor.clear();
   input.focus();
   completionState = null;
-  if (submitted) executeCommand(submitted).catch(error => log('ERROR', error.stack || error.message));
+  if (submitted) traced(() => executeCommand(submitted).catch(error => { diagnostic('errors', 'error', 'DASHBOARD_COMMAND_FAILED', { error }); log('ERROR', error.stack || error.message); }), { sessionId: connectionSessionId });
   screen.render();
 });
 
@@ -2651,6 +2680,8 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
 }
 
 function connect() {
+  connectionSessionId = structuredLog ? structuredLog.newId() : null;
+  diagnostic('connection', 'info', 'CONNECTION_ATTEMPT', {}, { sessionId: connectionSessionId });
   sessionLogger = new SessionLogger({
     target: host + ':' + port,
     username,
@@ -2697,6 +2728,7 @@ function connect() {
     bot.on('path_update', result => {
       if (!followUsername || !result) return;
       followLastPathStatus = result.status || 'unknown';
+      diagnostic('pathfinding', 'info', 'PATH_UPDATED', { status: result.status, pathLength: Array.isArray(result.path) ? result.path.length : 0, visitedNodes: result.visitedNodes, generatedNodes: result.generatedNodes }, { traceId: movementTraceId, sessionId: connectionSessionId });
       if (movementLogger && movementLogger.active) {
         movementLogger.record('path_update', {
           followTarget: followUsername,
@@ -2732,6 +2764,7 @@ function connect() {
       }
     });
     bot.on('goal_reached', () => {
+      diagnostic('movement', 'info', 'GOAL_REACHED', {}, { traceId: movementTraceId, sessionId: connectionSessionId });
       if (followUsername) followLastPathStatus = 'reached';
       if (movementLogger && movementLogger.active && followUsername) {
         movementLogger.record('goal_reached', { followTarget: followUsername });
@@ -2793,6 +2826,7 @@ function connect() {
   movementTickEndCleanup = tickEndCompatibility.cleanup || null;
 
   bot.on('login', () => {
+    diagnostic('connection', 'info', 'CONNECTION_ACCEPTED', {}, { sessionId: connectionSessionId });
     attachNetworkDiagnostics();
     ready = true;
     log('CONNECTED', `Minecraft login accepted by ${host}:${port}`);
@@ -2800,6 +2834,7 @@ function connect() {
   });
 
   bot.on('spawn', () => {
+    diagnostic('connection', 'info', 'PLAYER_SPAWNED', {}, { sessionId: connectionSessionId });
     ready = true;
     initializePathfinding();
     authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'spawn', dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
@@ -2826,15 +2861,17 @@ function connect() {
     renderStatus();
   });
 
-  bot.on('chat', (sender, message, translation, jsonMsg) => {
+  bot.on('chat', (sender, message, translation, jsonMsg) => traced(() => {
     if (connectionBot !== bot) return;
+    diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: typeof message === 'string' ? message.length : 0 });
     const chatReady = Boolean(ready && !shuttingDown && !authSession.antibotPaused);
     if (agentConfig.chatMode === 'ai') {
       const event = chatIdentityBinding.consume({ sender, message, translation, jsonMsg });
-      if (!event) return;
+      if (!event) { diagnostic('security', 'warn', 'IDENTITY_BINDING_REJECTED', { reason: 'unbound' }); return; }
+      diagnostic('chat', 'info', 'MESSAGE_ROUTED', { mode: 'ai' });
       const identityContext = agentConfig.socialIdentityPolicy === 'session' ? event.identityContext : null;
       const privacy = privacyGuard.handle({ ...event, identityContext, botName: connectionBot.username, ready: chatReady });
-      if (privacy.handled) { if (privacy.reply) sendChat(privacy.reply); return; }
+      if (privacy.handled) { diagnostic('security', 'info', 'PRIVACY_GUARD_HANDLED', { handled: true }); if (privacy.reply) sendChat(privacy.reply); return; }
       const rawMode = connectionBot.game ? connectionBot.game.gameMode : null;
       const modeNames = ['survival', 'creative', 'adventure', 'spectator'];
       const gameMode = typeof rawMode === 'number' ? (modeNames[rawMode] || 'unknown') : (modeNames.includes(rawMode) ? rawMode : 'unknown');
@@ -2843,6 +2880,7 @@ function connect() {
         ready: chatReady, identityContext, context: { gameMode, onlinePlayers } }).then(reply => {
         if (reply && connectionBot === bot && ready && !shuttingDown && !authSession.antibotPaused &&
             agentConfig.chatMode === 'ai' && (!identityContext || identityResolver.isCurrent(identityContext)) && sendChat(reply)) {
+          diagnostic('chat', 'info', 'REPLY_SENT', { sent: true });
           playerConversation.delivered({ sender: event.sender, botName: connectionBot.username, message: event.message, reply });
         }
       }).catch(() => log('WARN', 'AI conversation failed; no reply was sent.'));
@@ -2853,7 +2891,7 @@ function connect() {
     if (privacy.handled) { if (privacy.reply) sendChat(privacy.reply); return; }
     const reply = profileResponder.respond({ sender, botName: connectionBot.username, message, ready: chatReady });
     if (reply) sendChat(reply);
-  });
+  }, { sessionId: connectionSessionId }));
 
   bot.on('message', (message, position, sender, verified) => {
     if (connectionBot !== bot) return;
@@ -2896,6 +2934,7 @@ function connect() {
 
   bot.on('kicked', reason => {
     if (connectionBot !== bot) return;
+    diagnostic('connection', 'warn', 'CONNECTION_KICKED', {}, { sessionId: connectionSessionId });
     playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
     ready = false;
     stopGtuiBridge('Bot was kicked from the server');
@@ -2933,6 +2972,7 @@ function connect() {
 
   bot.on('error', error => {
     if (connectionBot !== bot) return;
+    diagnostic('connection', 'error', 'CONNECTION_ERROR', { error }, { sessionId: connectionSessionId });
     playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
     if (error && /client timed out after \d+ milliseconds/i.test(String(error.message || error))) {
       log('WARN', networkTimeoutDiagnostics());
@@ -2951,6 +2991,7 @@ function connect() {
 
   bot.on('end', reason => {
     if (connectionBot !== bot) return;
+    diagnostic('connection', 'warn', 'CONNECTION_ENDED', {}, { sessionId: connectionSessionId });
     playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
     if (movementLogger && movementLogger.active) {
       movementLogger.record('connection_end', { reason: reason || 'connection_ended' });
@@ -2985,7 +3026,7 @@ reconnectController = createReconnectController({
   disconnectTimeoutMs: 3000
 });
 
-let agentRegistry = new ProviderRegistry();
+let agentRegistry = new ProviderRegistry({ diagnostics: structuredLog && structuredLog.ai });
 function reloadAgentProvider() {
   if (agent) agent.suspend();
   const registry = new ProviderRegistry();
@@ -3001,7 +3042,8 @@ function reloadAgentProvider() {
 reloadAgentProvider();
 const socialMemory = agentConfig.socialMemoryDir ? createAsyncMemoryStore({ directory: agentConfig.socialMemoryDir, server: scopeForServer(host, port) }) : null;
 if (socialMemory) {
-  void socialMemory.initialize().then(() => log('AI', 'Memory storage initialized.')).catch(error => log('WARN', 'Memory storage initialization failed (' + (error.code || 'MEMORY_ERROR') + '); operator inspection is required.'));
+  diagnostic('database', 'info', 'INITIALIZATION_STARTED');
+  void socialMemory.initialize().then(() => { diagnostic('database', 'info', 'INITIALIZATION_COMPLETED', { revision: socialMemory.status().databaseRevision }); log('AI', 'Memory storage initialized.'); }).catch(error => { diagnostic('database', 'error', 'INITIALIZATION_FAILED', { error }); log('WARN', 'Memory storage initialization failed (' + (error.code || 'MEMORY_ERROR') + '); operator inspection is required.'); });
 }
 // The legacy chat event does not carry a reliably authenticated sender. Never
 // bind player memories or proactive contact to its formatted username.

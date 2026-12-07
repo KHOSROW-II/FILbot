@@ -308,3 +308,11 @@ Returning-player greetings and player-memory retrieval are currently **paused**,
 Previously FILbot could remember a limited player-stated project such as `FILbot I'm building a castle`, alongside supported interests. That automatic retrieval and greeting is paused. Project corrections through player chat are currently unavailable. Player self-service memory preferences are not available without reliable identity; proactive greetings are currently disabled for everyone.
 
 Use `ai identity status` for assurance counts and `ai social status` or `ai social mode off|quiet|balanced|active` in the local dashboard. Configuring a mode does not enable greetings while identity is unverified. Mode changes there last only for the current process. Memory is still opt-in, and `ai memory forget PLAYER CONFIRM` deletes records associated with that exact legacy name; exports, backups and logs must be handled separately. It does not establish account ownership. See [AI architecture](docs/AI-ARCHITECTURE.md) for timing, privacy, and incomplete features.
+
+### Experimental structured logging (incomplete)
+
+Set `FILBOT_STRUCTURED_LOG_DIR` to opt in to the in-progress structured diagnostics, and use the local dashboard command `logging status`. This does **not** replace the older session/movement logs, nor does it yet cover every subsystem or guarantee complete retention after a crash. Treat all log directories as sensitive. See [logging diagnostics](docs/LOGGING.md) for current coverage, privacy limitations, and known gaps. Phase 8.2.3 is not complete.
+
+### AI request and token management (in progress)
+
+Phase 8.2.4 is **not integrated or complete**. The existing AI callers still use the provider registry directly; the new accounting and scheduling components are not enabled in the application. Do not rely on them for budgets, provider limits or usage persistence. See [AI request management](docs/AI-REQUEST-MANAGEMENT.md) for the dependency audit and remaining work.
