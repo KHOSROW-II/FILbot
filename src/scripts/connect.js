@@ -63,6 +63,9 @@ const { createCraftingHost } = require('../world/crafting-host');
 const { safetyReason } = require('../cognition/goal-catalog');
 const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
 const { createPlayerConversation } = require('../ai/player-conversation');
+const { createMemoryStore, scopeForServer } = require('../social/memory-store');
+const { createSocialContext } = require('../social/social-context');
+const { createServerObserver } = require('../social/server-observer');
 const { WOODS, WOOD_INPUTS } = require('../skills/inventory-crafting');
 const { ProviderRegistry } = require('../ai/provider-registry');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
@@ -2051,6 +2054,7 @@ function sendChat(message) {
   try {
     bot.chat(message);
     log('OUT', `Chat sent: ${message}`);
+    return true;
   } catch (error) {
     log('ERROR', `Chat send failed: ${error.message}`);
   }
@@ -2133,6 +2137,7 @@ function showHelp() {
     '  agent goals|plan|explain|memory [clear]|pause|resume|stop|approve|mode MODE',
     '  ai status|providers    Inspect AI provider configuration',
     '  ai chat [status|off|canned|ai|clear]  Control player conversations',
+    '  ai memory status|list|forget PLAYER CONFIRM|clear CONFIRM|export CONFIRM',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
     '  .behavior [trace [n]] Inspect protocol phases, packet flow and Mineflayer physics',
@@ -2287,13 +2292,36 @@ async function executeCommand(raw) {
   }
   if (command === 'ai' || command === '.ai') {
     const [sub = 'status', value] = rest.split(/\s+/);
+    if (sub === 'memory') {
+      if (!socialMemory) return log('AI', 'Persistent social memory is disabled; configure --social-memory-dir to opt in.');
+      const args = rest.split(/\s+/).slice(1);
+      const action = args[0] || 'status';
+      try {
+        if (action === 'status') return log('AI', JSON.stringify(socialMemory.status()));
+        if (action === 'list') return log('AI', JSON.stringify(socialMemory.list({ includeExpired: true })));
+        if (action === 'forget' && args.length === 3 && args[2] === 'CONFIRM') {
+          socialMemory.forgetPlayer(args[1]); playerConversation.clear(); socialContext.clear();
+          return log('AI', 'Player records and session conversations removed; existing exports/backups are not deleted.');
+        }
+        if (action === 'clear' && args.length === 2 && args[1] === 'CONFIRM') {
+          socialMemory.clear(); playerConversation.clear(); socialContext.clear();
+          return log('AI', 'Social memory cleared; existing exports and preserved corrupt files are not deleted.');
+        }
+        if (action === 'export' && args.length === 2 && args[1] === 'CONFIRM') {
+          const filename = socialMemory.status().filename + '.export-' + Date.now() + '.json';
+          fs.writeFileSync(filename, JSON.stringify({ version: 1, records: socialMemory.list({ includeExpired: true }) }, null, 2), { flag: 'wx', mode: 0o600 });
+          return log('AI', 'Export written to ' + filename + '; manage and delete copies separately.');
+        }
+        return log('WARN', 'Usage: ai memory status|list|forget PLAYER CONFIRM|clear CONFIRM|export CONFIRM');
+      } catch (_) { return log('WARN', 'Social memory operation failed; inspect memory status.'); }
+    }
     if (sub === 'chat') {
       const chatMode = value || 'status';
       if (chatMode === 'status') return log('AI', `chatMode=${agentConfig.chatMode}; rememberedPlayers=${playerConversation.snapshot().rememberedPlayers}`);
-      if (chatMode === 'clear') { playerConversation.clear(); return log('AI', 'Local player conversation memory cleared.'); }
+      if (chatMode === 'clear') { playerConversation.clear(); if (socialContext) socialContext.clear(); return log('AI', 'Local player conversation memory cleared.'); }
       if (!['off', 'canned', 'ai'].includes(chatMode)) return log('WARN', 'Usage: ai chat [status|off|canned|ai|clear]');
       if (chatMode === 'ai' && (!agentConfig.model || !agentConfig.baseUrl || !agentRegistry.has(agentConfig.provider))) return log('WARN', 'AI chat requires a configured model and available AI provider.');
-      playerConversation.clear();
+      playerConversation.clear(); if (socialContext) socialContext.clear();
       agentConfig.chatMode = chatMode;
       return log('AI', 'Player chat mode set to ' + chatMode);
     }
@@ -2398,6 +2426,7 @@ function stopGtuiBridge(reason) {
 function shutdown() {
   if (shuttingDown) return;
   if (agent) agent.shutdown();
+  playerConversation.clear(); if (socialContext) socialContext.clear();
   shuttingDown = true;
   closeMovementLogger('dashboard_shutdown');
   if (reconnectController) reconnectController.cancel();
@@ -2539,6 +2568,7 @@ function networkTimeoutDiagnostics() {
 
 
 function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
+  playerConversation.clear(); if (socialContext) socialContext.clear();
   if (agent) agent.suspend();
   ready = false;
   if (followUsername) followIntent.remember(followUsername);
@@ -2785,9 +2815,12 @@ function connect() {
     renderStatus();
   });
 
-  bot.on('chat', (sender, message) => {
+  bot.on('chat', (sender, message, translation) => {
     const chatReady = Boolean(ready && !shuttingDown && !authSession.antibotPaused);
     if (agentConfig.chatMode === 'ai') {
+      // Only the vanilla public-chat translation is accepted; custom/unknown
+      // plugin and private-message formats are not forwarded to a provider.
+      if (translation !== 'chat.type.text') return;
       const requestBot = bot;
       const rawMode = requestBot && requestBot.game ? requestBot.game.gameMode : null;
       const modeNames = ['survival', 'creative', 'adventure', 'spectator'];
@@ -2795,7 +2828,9 @@ function connect() {
       const onlinePlayers = requestBot && requestBot.players ? Object.keys(requestBot.players).length : 0;
       void playerConversation.respond({ sender, botName: requestBot && requestBot.username, message, ready: chatReady,
         context: { gameMode, onlinePlayers } }).then(reply => {
-        if (reply && requestBot === bot && ready && !shuttingDown && !authSession.antibotPaused && agentConfig.chatMode === 'ai') sendChat(reply);
+        if (reply && requestBot === bot && ready && !shuttingDown && !authSession.antibotPaused && agentConfig.chatMode === 'ai' && sendChat(reply)) {
+          playerConversation.delivered({ sender, botName: requestBot.username, message, reply });
+        }
       }).catch(() => log('WARN', 'AI conversation failed; no reply was sent.'));
       return;
     }
@@ -2815,10 +2850,12 @@ function connect() {
 
   // Player join/leave traffic belongs to the server/player feed, not bot logs.
   // Refresh the status panel without polluting the bot event log.
-  bot.on('playerJoined', () => { observePlayerPopulation(false); renderStatus(); });
-  bot.on('playerLeft', () => { observePlayerPopulation(false); renderStatus(); });
+  bot.on('game', () => { if (bot && bot.game) serverObserver.world(bot.game); });
+  bot.on('playerJoined', player => { serverObserver.player('join', player && player.username); observePlayerPopulation(false); renderStatus(); });
+  bot.on('playerLeft', player => { serverObserver.player('leave', player && player.username); observePlayerPopulation(false); renderStatus(); });
 
   bot.on('kicked', reason => {
+    playerConversation.clear(); if (socialContext) socialContext.clear();
     ready = false;
     stopGtuiBridge('Bot was kicked from the server');
     let rawDetail;
@@ -2854,6 +2891,7 @@ function connect() {
   });
 
   bot.on('error', error => {
+    playerConversation.clear(); if (socialContext) socialContext.clear();
     if (error && /client timed out after \d+ milliseconds/i.test(String(error.message || error))) {
       log('WARN', networkTimeoutDiagnostics());
     }
@@ -2870,7 +2908,7 @@ function connect() {
   });
 
   bot.on('end', reason => {
-    playerConversation.clear();
+    playerConversation.clear(); if (socialContext) socialContext.clear();
     if (movementLogger && movementLogger.active) {
       movementLogger.record('connection_end', { reason: reason || 'connection_ended' });
     }
@@ -2918,6 +2956,10 @@ function reloadAgentProvider() {
   agentRegistry.providers = registry.providers;
 }
 reloadAgentProvider();
+const socialMemory = agentConfig.socialMemoryDir ? createMemoryStore({ directory: agentConfig.socialMemoryDir, server: scopeForServer(host, port) }) : null;
+if (socialMemory && socialMemory.status().fault) log('WARN', socialMemory.status().fault);
+const socialContext = socialMemory ? createSocialContext({ memory: socialMemory, followupWindowMs: agentConfig.chatCooldownMs * 3, onError: () => log('WARN', 'Social memory write failed; inspect ai memory status.') }) : null;
+const serverObserver = createServerObserver({ memory: socialMemory, onError: () => log('WARN', 'Social observation could not be saved.') });
 const playerConversation = createPlayerConversation({
   registry: agentRegistry,
   getProvider: () => agentConfig.provider,
@@ -2925,6 +2967,7 @@ const playerConversation = createPlayerConversation({
   getProfile: () => activeProfile,
   cooldownMs: agentConfig.chatCooldownMs,
   timeoutMs: agentConfig.timeoutMs,
+  socialContext,
   onError: () => log('WARN', 'AI conversation request failed; no reply was sent.')
 });
 const lastAgentEvents = new Map();
