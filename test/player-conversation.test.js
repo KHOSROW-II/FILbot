@@ -8,12 +8,14 @@ const profile = {
   id: 'test',
   version: 1,
   displayName: 'Test',
+  description: 'Test conversation persona.',
   identity: { summary: 'An automated Minecraft bot.' },
   personality: { traits: ['helpful'], communicationStyle: 'Short and clear.' },
   behavior: { initiative: 'reactive', riskTolerance: 'low' },
-  speech: { language: 'English', tone: 'friendly' },
+  speech: { language: 'English', tone: 'friendly', humor: 'low', responseLength: 'short', social: 'responsive' },
   boundaries: { neverDo: ['Never claim to be human.'], requiresApproval: ['World changes.'] },
-  prompt: { version: 1, text: 'Be concise.' }
+  prompt: { version: 1, text: 'Be concise.' },
+  messages: { greeting: 'Hi, I am FILbot, a bot.', response: 'I am FILbot, a bot.' }
 };
 
 function makeConversation({ generate, now = () => 100000, cooldownMs = 10000, timeoutMs = 1000 } = {}) {
