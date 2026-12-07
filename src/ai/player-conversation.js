@@ -182,7 +182,7 @@ function createPlayerConversation({
         temperature: 0.65,
         maxOutputTokens: 80,
         signal: controller.signal
-      });
+      }, { category: 'interactive_chat' });
       const result = await Promise.race([request, aborted]);
       if (controller.signal.aborted || (signal && signal.aborted) || (bound && !validateIdentity(identityContext))) return null;
       const parsed = parsePlayerConversationReply(result && result.text);
