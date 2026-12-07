@@ -264,7 +264,7 @@ models are never downloaded automatically and there is no remote fallback.
 
 ### Storage reliability work in progress (Phase 8.2.2)
 
-An independent asynchronous storage prototype is under test, but it is **not connected to the dashboard or Minecraft runtime**. The active legacy memory store and operator export still perform synchronous filesystem I/O and have no writer lock. Do not assume the prototype protects a store opened by the running application or an older executable. Continue to use only one process per memory directory. Phase 8.2.2 is **not complete**; the application lifecycle, asynchronous operator commands, corrupt-store recovery, and all historical social-store consumers still require migration and integration tests. Player-linked persistent memory and proactive greetings remain paused.
+An independent asynchronous storage prototype and a preliminary SQLite worker are under test, but neither is **connected to the dashboard or Minecraft runtime**. The worker uses the experimental `node:sqlite` built into supported Node 22 releases (without a flag from Node 22.13); its tests are skipped when unavailable. The active legacy memory store and operator export still perform synchronous filesystem I/O and have no writer lock. Do not assume the prototype protects a store opened by the running application or an older executable. Continue to use only one process per memory directory. Phase 8.2.2 is **not complete**; the application lifecycle, asynchronous operator commands, corrupt-store recovery, and all historical social-store consumers still require migration and integration tests. Player-linked persistent memory and proactive greetings remain paused.
 
 ### Experimental session-only conversation continuity (Phase 8.2.1)
 
