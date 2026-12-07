@@ -30,12 +30,6 @@
     "global": {
       "requestsPerMinute": 20,
       "tokensPerMinute": 100000
-    },
-    "providers": {
-      "ollama": {
-        "requestsPerMinute": 20,
-        "tokensPerMinute": 100000
-      }
     }
   },
   "aiUsageDir": "./data/ai-usage",
