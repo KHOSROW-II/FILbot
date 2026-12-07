@@ -59,9 +59,10 @@ const { createFollowAgent } = require('../agents/follow-agent');
 const { createCraftAgent } = require('../agents/craft-agent');
 const { createAutoAgent } = require('../agents/auto-agent');
 const { createResourceHost } = require('../world/resource-host');
+const { createCraftingHost } = require('../world/crafting-host');
 const { safetyReason } = require('../cognition/goal-catalog');
 const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
-const { WOODS } = require('../skills/inventory-crafting');
+const { WOODS, WOOD_INPUTS } = require('../skills/inventory-crafting');
 const { ProviderRegistry } = require('../ai/provider-registry');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
 const { createOllamaProvider } = require('../ai/providers/ollama');
@@ -2261,7 +2262,7 @@ async function executeCommand(raw) {
       }
       if (subcommand === 'status' || subcommand === 'plan' || subcommand === 'explain' || (subcommand === 'goal' && (!value || value === 'show'))) {
         const state = agent.snapshot();
-        return log('AGENT', `profile=${activeProfile.id}; mode=${state.mode}; goal=${state.goal || (state.target ? 'follow:' + state.target : 'none')}; current=${state.currentGoal || 'none'}; state=${state.status}; paused=${state.paused}; pending=${state.pending}; approval=${state.pendingApproval}; reason=${state.reason || 'none'}; plan=${state.plan ? JSON.stringify(state.plan) : 'none'}; last=${state.lastResult ? state.lastResult.action + '/' + state.lastResult.status : 'none'}`);
+        return log('AGENT', `profile=${activeProfile.id}; worldChanges=${agentConfig.allowWorldChanges}; mode=${state.mode}; goal=${state.goal || (state.target ? 'follow:' + state.target : 'none')}; current=${state.currentGoal || 'none'}; state=${state.status}; paused=${state.paused}; pending=${state.pending}; approval=${state.pendingApproval}; reason=${state.reason || 'none'}; plan=${state.plan ? JSON.stringify(state.plan) : 'none'}; last=${state.lastResult ? state.lastResult.action + '/' + state.lastResult.status : 'none'}`);
       }
       if (subcommand === 'goals') return log('AGENT', agent.getGoals ? JSON.stringify(agent.getGoals()) : 'Auto goal is not active.');
       if (subcommand === 'memory') {
@@ -2275,7 +2276,7 @@ async function executeCommand(raw) {
       if (subcommand === 'approve') return log('AGENT', agent.approve() ? 'Proposal approved.' : 'No executable proposal to approve.');
       if (subcommand === 'mode' && value) { agent.setMode(value); return log('AGENT', 'Mode set to ' + value); }
       if (subcommand === 'goal' && value) {
-        if (value !== 'auto' && value !== 'collect_logs' && value !== 'none' && !/^follow:[A-Za-z0-9_]{1,16}$/.test(value) && !/^craft:(stick|crafting_table):(?:[1-9]|[1-5][0-9]|6[0-4])$/.test(value)) return log('WARN', 'Usage: agent goal auto|collect_logs|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none');
+        if (value !== 'auto' && value !== 'collect_logs' && value !== 'obtain_wooden_pickaxe' && value !== 'none' && !/^follow:[A-Za-z0-9_]{1,16}$/.test(value) && !/^craft:(stick|crafting_table):(?:[1-9]|[1-5][0-9]|6[0-4])$/.test(value)) return log('WARN', 'Usage: agent goal auto|collect_logs|obtain_wooden_pickaxe|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none');
         switchAgentGoal(value);
         return log('AGENT', 'Goal set to ' + value);
       }
@@ -2898,7 +2899,7 @@ const agentHost = {
       const ownPosition = bot && bot.entity && bot.entity.position;
       const distance = targetPosition && ownPosition
         ? Math.hypot(targetPosition.x - ownPosition.x, targetPosition.y - ownPosition.y, targetPosition.z - ownPosition.z) : null;
-      const names = new Set(['stick', 'crafting_table', ...WOODS.flatMap(wood => [wood + '_log', wood + '_planks'])]);
+      const names = new Set(['stick', 'crafting_table', 'cobblestone', 'wooden_pickaxe', 'wooden_axe', 'wooden_shovel', 'stone_pickaxe', 'stone_axe', 'stone_shovel', ...Object.keys(WOOD_INPUTS), ...WOODS.map(wood => wood + '_planks')]);
       const inventory = {};
       if (bot && bot.inventory && typeof bot.inventory.items === 'function') {
         for (const item of bot.inventory.items()) {
@@ -2943,7 +2944,7 @@ const agentHost = {
       } catch (_) { return false; }
     }
   };
-const resourceHost = createResourceHost({ getBot: () => bot, isSafe: () => Boolean(bot && bot.inventory && !bot.currentWindow && !bot.inventory.selectedItem && !safetyReason(agentHost.observe())) });
+const resourceHost = createResourceHost({ getBot: () => bot, allowWorldChanges: () => agentConfig.allowWorldChanges === true, isSafe: () => Boolean(bot && bot.inventory && !bot.currentWindow && !bot.inventory.selectedItem && !safetyReason(agentHost.observe())) });
 const basicAgentObserve = agentHost.observe;
 agentHost.observe = () => {
   const state = basicAgentObserve();
@@ -2952,6 +2953,16 @@ agentHost.observe = () => {
 };
 agentHost.findLogs = resourceHost.findLogs;
 agentHost.gatherLog = resourceHost.gatherLog;
+agentHost.approachStation = resourceHost.approachStation;
+const craftingHost = createCraftingHost({ getBot: () => bot, allowWorldChanges: () => agentConfig.allowWorldChanges === true, isSafe: () => Boolean(bot && bot.inventory && !bot.currentWindow && !bot.inventory.selectedItem && !safetyReason(agentHost.observe())) });
+Object.assign(agentHost, craftingHost);
+agentHost.progressionFeasible = state => {
+  if (!state.world || !state.world.dimension) return false;
+  if ((state.inventory.wooden_pickaxe || 0) > 0) return agentHost.canEquip('wooden_pickaxe');
+  const materialsPossible = Object.entries(state.inventory).some(([name, count]) => count > 0 && (Object.hasOwn(WOOD_INPUTS, name) || name.endsWith('_planks'))) || (agentConfig.allowWorldChanges && agentHost.findLogs().length > 0);
+  const stationPossible = Boolean(agentHost.findStation()) || (agentConfig.allowWorldChanges && (state.inventory.crafting_table > 0 || materialsPossible));
+  return Boolean(stationPossible && materialsPossible);
+};
 function onAgentEvent(event) {
     const signature = JSON.stringify(event);
     if (signature === lastAgentEvents.get(event.type)) return;
@@ -2964,7 +2975,7 @@ function onAgentEvent(event) {
       state: bot && bot._client && bot._client.state || 'unknown', detail: event });
   }
 function makeAgent(config) {
-  const factory = ['auto', 'collect_logs'].includes(config.goal) ? createAutoAgent : config.craftGoal ? createCraftAgent : createFollowAgent;
+  const factory = ['auto', 'collect_logs', 'obtain_wooden_pickaxe'].includes(config.goal) ? createAutoAgent : config.craftGoal ? createCraftAgent : createFollowAgent;
   return factory({ config, registry: agentRegistry, host: agentHost, onEvent: onAgentEvent });
 }
 function switchAgentGoal(value) {

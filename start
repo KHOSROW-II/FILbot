@@ -26,7 +26,8 @@ Options:
   --check           Check runtime dependencies and Minecraft data
   --diagnose        Check DNS and TCP reachability only (also allowlist-gated)
   --agent MODE      default, llm, hybrid, or assisted (default: default)
-  --goal GOAL       auto, collect_logs, follow:PLAYER, craft:stick:N or craft:crafting_table:N (1–64)
+  --goal GOAL       auto, collect_logs, obtain_wooden_pickaxe, follow:PLAYER, craft:stick:N or craft:crafting_table:N (1–64)
+  --allow-world-changes  Permit automated block breaking and placement (default: disabled)
   --profile ID      default, boy, cool-girl, man, cool-boy, or a custom profile
   --profile-dir DIR Load additional validated JSON profiles from DIR
   --chat-cooldown MS  Minimum reply interval (10000–600000; default 60000)
@@ -81,6 +82,7 @@ else
       --agent|--goal|--profile|--profile-dir|--chat-cooldown|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--decision-interval)
         (($# >= 2)) && [[ "$2" != --* ]] || { echo "Missing value for $1" >&2; exit 2; }
         AGENT_ARGS+=("$1" "$2"); shift 2 ;;
+      --allow-world-changes) AGENT_ARGS+=("$1"); shift ;;
       --check) MODE="check"; shift ;;
       --diagnose) MODE="diagnose"; shift ;;
       -h|--help) usage; exit 0 ;;

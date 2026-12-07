@@ -20,6 +20,7 @@ const FIELDS = {
 function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSync) {
   const cli = {};
   for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--allow-world-changes') { cli.allowWorldChanges = true; continue; }
     const field = FIELDS[args[i]];
     if (!field || i + 1 >= args.length || args[i + 1].startsWith('--')) throw new Error('Invalid agent option or missing value: ' + args[i]);
     cli[field[0]] = args[++i];
@@ -32,7 +33,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     const allowed = new Set(Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'));
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { mode: 'default', goal: '', profile: 'default', profileDir: '', chatCooldownMs: 60000, provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000 };
+  const settings = { allowWorldChanges: false, mode: 'default', goal: '', profile: 'default', profileDir: '', chatCooldownMs: 60000, provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000 };
   Object.assign(settings, file);
   for (const [key, variable] of Object.values(FIELDS)) if (key !== 'configPath' && env[variable] !== undefined) settings[key] = env[variable];
   Object.assign(settings, Object.fromEntries(Object.entries(cli).filter(([key]) => key !== 'configPath')));
@@ -40,8 +41,8 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (typeof settings.goal !== 'string') throw new Error('Goal must be a string');
   const follow = /^follow:([A-Za-z0-9_]{1,16})$/.exec(settings.goal);
   const craft = /^craft:(stick|crafting_table):([1-9][0-9]?)$/.exec(settings.goal);
-  if (settings.goal && !['auto', 'collect_logs'].includes(settings.goal) && !(follow && isValidPlayerName(follow[1])) && !(craft && Number(craft[2]) <= 64)) {
-    throw new Error('Goal must be empty, auto, collect_logs, follow:PLAYER, craft:stick:1..64, or craft:crafting_table:1..64; tool progression goals are not implemented');
+  if (settings.goal && !['auto', 'collect_logs', 'obtain_wooden_pickaxe'].includes(settings.goal) && !(follow && isValidPlayerName(follow[1])) && !(craft && Number(craft[2]) <= 64)) {
+    throw new Error('Goal must be empty, auto, collect_logs, obtain_wooden_pickaxe, follow:PLAYER, craft:stick:1..64, or craft:crafting_table:1..64; other tool progression goals are not implemented');
   }
   if (typeof settings.profile !== 'string' || !/^[a-z0-9][a-z0-9_-]{1,47}$/.test(settings.profile)) throw new Error('Invalid profile id');
   if (typeof settings.profileDir !== 'string' || settings.profileDir.length > 1024) throw new Error('Invalid profile directory');
