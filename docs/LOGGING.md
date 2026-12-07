@@ -28,3 +28,18 @@ The new event serializer uses a small allowlist of numeric, boolean and enumerat
 ## Remaining blockers before completion
 
 Full application instrumentation (including storage worker, JSON mirror, gameplay, detailed chat/privacy and error lifecycle), trace coverage, configurable performance sampling, configuration exposure, complete retention/crash recovery, compression/rotation failure injection, bounded-shutdown failure injection and a thorough privacy audit of the legacy loggers remain outstanding. Existing tests use actual local files and a dashboard subprocess but do not prove live Minecraft, a real AI provider or power-loss behavior. Do not open a release PR or mark the phase complete until all acceptance criteria have been verified.
+
+### Addressed chat identity diagnostics
+
+In AI chat mode the local bot event panel reports the resolved online username,
+UUID, identity-resolution source, message length, routing outcome and delivery
+status. It does **not** add the player's unredacted message to that event log;
+the existing chat panel still displays server chat normally. Structured log
+files use their existing allowlist and do not persist the username, UUID or raw
+message. A `system_chat_roster_resolved` name is a best-effort match against the
+current server player list, not proof of who authored the message; it permits
+only a one-off response and cannot authorize player-linked conversation history,
+persistent memory, privacy changes or proactive contact. Server operators and
+proxies can spoof formatted system chat. A `player_chat_packet` identity is also
+server-supplied and must not be interpreted as globally authenticated account
+ownership.

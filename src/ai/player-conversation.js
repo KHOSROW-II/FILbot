@@ -59,6 +59,7 @@ function createPlayerConversation({
   timeoutMs = 10000,
   now = Date.now,
   onError = () => {},
+  onSkip = () => {},
   socialContext = null,
   validateIdentity = () => false
 } = {}) {
@@ -67,7 +68,7 @@ function createPlayerConversation({
       typeof getProfile !== 'function' || !Number.isInteger(cooldownMs) ||
       cooldownMs < 1000 || cooldownMs > 600000 ||
       !Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 60000 ||
-      typeof now !== 'function' || typeof onError !== 'function' || typeof validateIdentity !== 'function') {
+      typeof now !== 'function' || typeof onError !== 'function' || typeof onSkip !== 'function' || typeof validateIdentity !== 'function') {
     throw new TypeError('Invalid player conversation configuration');
   }
 
@@ -108,28 +109,30 @@ function createPlayerConversation({
     ready = false,
     context = {},
     signal = null,
-    identityContext = null
+    identityContext = null,
+    onOutcome = onSkip
   } = {}, initiative = false) {
+    const skip = reason => { try { if (typeof onOutcome === 'function') onOutcome(reason); } catch (_) {} return null; };
     if (!ready || typeof sender !== 'string' || !PLAYER_NAME.test(sender) ||
         typeof botName !== 'string' || !PLAYER_NAME.test(botName) ||
         sender.toLowerCase() === botName.toLowerCase() ||
         typeof message !== 'string' || message.length > MAX_INPUT_CHARS ||
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(message) ||
-        (signal && signal.aborted)) return null;
+        (signal && signal.aborted)) return skip('invalid_request');
 
     const mention = new RegExp('(?:^|\\s)@?' + escapeRegExp(botName) + '(?=$|[\\s,:!?])', 'iu');
     const mentioned = mention.test(message);
     const followup = !initiative && !mentioned && Boolean(socialContext && socialContext.canContinue(sender, message));
-    if (!initiative && !mentioned && !followup) return null;
+    if (!initiative && !mentioned && !followup) return skip('not_addressed');
     const playerMessage = initiative ? '' : message.replace(mention, ' ').replace(/^[\s,:!?]+/u, '').replace(/\s+([,!?])/gu, '$1').replace(/\s{2,}/gu, ' ').trim();
-    if (!initiative && (!playerMessage || playerMessage.length > MAX_INPUT_CHARS)) return null;
-    if (!initiative && socialContext && typeof socialContext.control === 'function' && socialContext.control({ sender, message: playerMessage })) return null;
+    if (!initiative && (!playerMessage || playerMessage.length > MAX_INPUT_CHARS)) return skip('invalid_message');
+    if (!initiative && socialContext && typeof socialContext.control === 'function' && socialContext.control({ sender, message: playerMessage })) return skip('privacy_guard');
 
     let bound = false;
     try { bound = Boolean(identityContext && identityContext.assurance === 'session_bound' && identityContext.binding === 'matched_current_player' && identityContext.username === sender && /^[a-f0-9]{32}$/u.test(identityContext.sessionKey || '') && validateIdentity(identityContext)); } catch (_) {}
-    if (identityContext !== null && !bound) return null;
+    if (identityContext !== null && !bound) return skip('stale_identity');
     const playerKey = bound ? 'session:' + identityContext.sessionKey : 'unbound:' + sender;
-    if (pendingPlayers.has(playerKey)) return null;
+    if (pendingPlayers.has(playerKey)) return skip('already_pending');
     const time = now();
     // A single narrowly recognized answer gets a shorter turn-taking delay;
     // unsolicited messages still use the configured full cooldown.
@@ -138,7 +141,7 @@ function createPlayerConversation({
     if (!Number.isFinite(time) || (lastGlobalReplyAt !== null &&
         (time < lastGlobalReplyAt || time - lastGlobalReplyAt < globalDelay)) ||
         (lastReplyByPlayer.has(playerKey) &&
-        (time < lastReplyByPlayer.get(playerKey) || time - lastReplyByPlayer.get(playerKey) < playerDelay))) return null;
+        (time < lastReplyByPlayer.get(playerKey) || time - lastReplyByPlayer.get(playerKey) < playerDelay))) return skip('cooldown');
 
     if (!initiative && /^(?:are you (?:an? )?(?:ai|bot|human)(?: or (?:an? )?(?:ai|bot|human))?|are you (?:a )?real (?:person|human)|are you real)[?!. ]*$/iu.test(playerMessage)) {
       lastGlobalReplyAt = time; rememberPlayer(lastReplyByPlayer, playerKey, time);
@@ -147,17 +150,17 @@ function createPlayerConversation({
 
     const provider = getProvider();
     const model = getModel();
-    if (typeof provider !== 'string' || !provider || typeof model !== 'string' || !model) return null;
-    if (typeof registry.has === 'function' && !registry.has(provider)) return null;
+    if (typeof provider !== 'string' || !provider || typeof model !== 'string' || !model) return skip('provider_unavailable');
+    if (typeof registry.has === 'function' && !registry.has(provider)) return skip('provider_unavailable');
 
     let profile;
-    try { profile = getProfile(); } catch (_) { return null; }
-    if (!profile) return null;
+    try { profile = getProfile(); } catch (_) { return skip('profile_unavailable'); }
+    if (!profile) return skip('profile_unavailable');
 
     const observed = normalizeContext(context);
     const history = bound ? (conversations.get(playerKey) || []) : [];
     let systemPrompt;
-    try { systemPrompt = buildSystemPrompt(profile, observed); } catch (_) { return null; }
+    try { systemPrompt = buildSystemPrompt(profile, observed); } catch (_) { return skip('profile_unavailable'); }
     let social = null;
     if (socialContext) { try { social = socialContext.prepare({ sender, message: playerMessage, initiative }); } catch (_) {} }
     const messages = [
@@ -185,9 +188,9 @@ function createPlayerConversation({
         ? requestManager.generate(provider, { model, messages, structured: true, temperature: 0.65, maxOutputTokens: 80 }, { category: 'interactive_chat', signal: controller.signal })
         : registry.generate(provider, { model, messages, structured: true, temperature: 0.65, maxOutputTokens: 80, signal: controller.signal });
       const result = await Promise.race([request, aborted]);
-      if (controller.signal.aborted || (signal && signal.aborted) || (bound && !validateIdentity(identityContext))) return null;
+      if (controller.signal.aborted || (signal && signal.aborted) || (bound && !validateIdentity(identityContext))) return skip('cancelled_or_stale');
       const parsed = parsePlayerConversationReply(result && result.text);
-      if (!parsed) return null;
+      if (!parsed) return skip('invalid_provider_response');
 
       if (initiative) return parsed.reply;
       const updated = [
@@ -204,7 +207,7 @@ function createPlayerConversation({
       if (!controller.signal.aborted && !(signal && signal.aborted)) {
         try { onError(error); } catch (_) {}
       }
-      return null;
+      return skip(controller.signal.aborted || (signal && signal.aborted) ? 'cancelled_or_timeout' : 'provider_error');
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', abort);
