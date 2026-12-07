@@ -3,6 +3,7 @@ const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
 const MODES = new Set(['survival', 'creative', 'adventure', 'spectator']);
 const DIMS = new Set(['overworld', 'the_nether', 'the_end']);
 function createServerObserver({ memory = null, now = Date.now, onError = () => {} } = {}) {
+  if (memory && memory.asyncOperations === true) throw TypeError('Persistent observer writes remain paused.');
   const state = { gameMode: null, dimension: null, players: new Map(), events: [] };
   function record(category, content) {
     if (!memory) return;

@@ -6,6 +6,7 @@ const MODES = Object.freeze({ quiet: { player: 7 * 24 * HOUR, global: HOUR, abse
 // A single pending join, no queued messages or speculative future timers. All
 // generated text goes through the existing conversation provider and validator.
 function createSocialInitiative({ memory, social, getMode, isAvailable, generate, send, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, onError = () => {} } = {}) {
+  if (memory && memory.asyncOperations === true) throw TypeError('Persistent social initiative remains paused.');
   if (!memory || !social || typeof getMode !== 'function' || typeof isAvailable !== 'function' || typeof generate !== 'function' || typeof send !== 'function') throw TypeError('Invalid social initiative configuration');
   let timer = null, pending = false, epoch = 0, lastGlobal = null, disabled = false;
   const lastAttempt = new Map(), lastActivity = new Map();

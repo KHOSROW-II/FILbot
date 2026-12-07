@@ -34,6 +34,7 @@ Options:
   --chat-mode MODE   off, canned, or ai (default: canned; ai requires a model)
   --social-identity-policy POLICY  disabled (default) or session-only
   --social-mode MODE  off, quiet, balanced, or active (default: off)
+  --memory-shutdown-timeout MS  Memory shutdown deadline (1000–120000; default 10000)
   --social-memory-dir DIR  Opt in to persistent structured social memory
   --agent-config FILE  JSON agent settings file
   --ai-provider ID  ollama (default) or openai-compatible
@@ -83,7 +84,7 @@ else
       --force-auth)
         (($# >= 2)) || { echo "Missing value for --force-auth (login|register)" >&2; exit 2; }
         FORCE_AUTH="$2"; shift 2 ;;
-      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-mode|--social-identity-policy|--social-mode|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--decision-interval)
+      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-mode|--social-identity-policy|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--decision-interval)
         (($# >= 2)) && [[ "$2" != --* ]] || { echo "Missing value for $1" >&2; exit 2; }
         AGENT_ARGS+=("$1" "$2"); shift 2 ;;
       --allow-world-changes) AGENT_ARGS+=("$1"); shift ;;
@@ -139,8 +140,8 @@ if [[ -s "$NVM_DIR/nvm.sh" ]]; then
 fi
 
 command -v node >/dev/null 2>&1 || { echo "Node.js is missing. Run: bash ./install.sh" >&2; exit 1; }
-NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
-(( NODE_MAJOR >= 22 )) || { echo "Node.js 22+ required; found $(node -v). Run: bash ./install.sh" >&2; exit 1; }
+NODE_OK="$(node -p 'const [major,minor]=process.versions.node.split(".").map(Number); Number(major>22 || (major===22 && minor>=13))')"
+(( NODE_OK == 1 )) || { echo "Node.js 22.13+ required; found $(node -v). Run: bash ./install.sh" >&2; exit 1; }
 
 if [[ ! -d node_modules/mineflayer || ! -d node_modules/blessed ]]; then
   echo "Dependencies are missing. Run: bash ./install.sh" >&2

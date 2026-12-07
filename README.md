@@ -6,7 +6,7 @@ FILbot is a Mineflayer-based Minecraft bot with a Blessed terminal dashboard.
 
 - Linux or macOS (the installer uses Bash).
 - Internet access for the first installation.
-- Node.js 22 or newer. The installer can install Node.js 22 through NVM when the available Node.js is too old.
+- Node.js 22.13 or newer. The installer can install Node.js 22 through NVM when the available Node.js is too old.
 - A Minecraft Java server where bot automation is permitted and a username accepted by that server.
 - An explicit `FILBOT_ALLOWED_SERVERS` allowlist entry for each server FILbot or its diagnostic tool may contact.
 
@@ -140,7 +140,7 @@ The repository tracks `package-lock.json`. Run `npm ci` from the repository root
 ## Troubleshooting
 
 - **Unsupported protocol version:** run `./start --check`, then `npm install`. Confirm that the selected version is supported by the installed Mineflayer/minecraft-data packages.
-- **Node.js engine warning:** use Node.js 22 or newer. Run `bash ./install.sh` again; it will select the project Node version when NVM is installed.
+- **Node.js engine warning:** use Node.js 22.13 or newer. Run `bash ./install.sh` again; it will select the project Node version when NVM is installed.
 - **Permission denied for ./start:** run `chmod +x start` or rerun the installer with `bash ./install.sh`.
 - **Connection timeout/refused:** verify the hostname, port, server status, routing, and server-side network rules.
 
@@ -262,9 +262,19 @@ Invalid or unavailable model responses fall back to deterministic choices,
 which still require approval in assisted mode. Local Ollama remains the default;
 models are never downloaded automatically and there is no remote fallback.
 
-### Storage reliability work in progress (Phase 8.2.2)
+### Asynchronous memory storage (Phase 8.2.2)
 
-An independent asynchronous storage prototype is under test, but it is **not connected to the dashboard or Minecraft runtime**. The active legacy memory store and operator export still perform synchronous filesystem I/O and have no writer lock. Do not assume the prototype protects a store opened by the running application or an older executable. Continue to use only one process per memory directory. Phase 8.2.2 is **not complete**; the application lifecycle, asynchronous operator commands, corrupt-store recovery, and all historical social-store consumers still require migration and integration tests. Player-linked persistent memory and proactive greetings remain paused.
+When `--social-memory-dir DIR` is set, the local operator's structured memory store uses **SQLite as the authority** and a revisioned JSON mirror. The memory manager owns one bounded FIFO queue and one directory-wide lock; SQLite runs on a worker thread. Persistent player-memory reads/writes, proactive greetings, player self-service and identity migration remain paused. This is not a social-feature activation.
+
+```
+Local dashboard → bounded memory queue → SQLite transaction → JSON mirror
+```
+
+Memory storage requires Node.js **22.13 or newer** with the experimental built-in `node:sqlite` module; no separate database service or npm native module is needed. Initialization happens asynchronously; memory commands fail safely until it completes. A valid legacy v0/v1 `<server-hash>.json` is imported transactionally into `<server-hash>.sqlite`, with a preserved `.legacy-<hash>.json` source and an import-intent file to resume interrupted imports. The primary JSON then becomes a v2 mirror with revision and generation timestamp. No username or identity reassignment occurs.
+
+`ai memory status` shows readiness, queue, lock, database revision, mirror state and errors. `list`, `forget PLAYER CONFIRM`, `clear CONFIRM`, and `export CONFIRM` are local operator commands. A normal success means SQLite committed and the mirror reached its fsync/rename/directory-fsync boundary. If SQLite commits but mirror synchronization fails, the command reports **database committed, JSON pending**, and writes are disabled until recovery. Restart with the lock safely released: the manager verifies SQLite and rebuilds a missing, stale or malformed mirror, preserving mismatched JSON in a `.recovery-*` file. A corrupt database or a conflicting legacy file is never replaced automatically; stop and inspect backups. Exports and backups are separate files, not erased by forget or clear.
+
+Only one cooperating writer may use a directory. `.filbot-memory.lock` is never automatically removed as stale; after a crash, stop all possible writers, verify ownership and back up the directory before an operator removes it. If ownership is uncertain, do not remove it. Older versions and non-cooperating processes ignore this lock. `--memory-shutdown-timeout MS` (or `FILBOT_MEMORY_SHUTDOWN_TIMEOUT`, JSON `memoryShutdownTimeoutMs`) bounds shutdown to 1–120 seconds, default 10 seconds; timeouts report failure and can leave the lock behind. Reconnect does not close storage. Filesystem fsync cannot guarantee survival of every hardware or power failure. See [AI architecture](docs/AI-ARCHITECTURE.md) for recovery and limitations.
 
 ### Experimental session-only conversation continuity (Phase 8.2.1)
 
