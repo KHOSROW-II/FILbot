@@ -170,6 +170,7 @@ let followFlightSprintAllowed = false;
 let incomingTpaLastAcceptedAt = 0;
 const followTpaLastSentAtByTarget = new Map();
 const followTpaServerCooldownUntilByTarget = new Map();
+const MAX_TRACKED_FOLLOW_TPA_TARGETS = 128;
 let followLookAtAt = 0;
 let behaviorMonitor = null;
 let movementTickEndCleanup = null;
@@ -280,11 +281,33 @@ function handleAuthMessage(rawMessage) {
 }
 
 
+function getFollowTpaTargetValue(map, playerName) {
+  if (typeof playerName !== 'string') return 0;
+  const key = playerName.toLowerCase();
+  if (!map.has(key)) return 0;
+  const value = map.get(key);
+  // Keep the bounded target history least-recently-used rather than letting a
+  // frequently followed player age out while other names are tried.
+  map.delete(key);
+  map.set(key, value);
+  return value;
+}
+
+function setFollowTpaTargetValue(map, playerName, value) {
+  if (typeof playerName !== 'string') return;
+  const key = playerName.toLowerCase();
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > MAX_TRACKED_FOLLOW_TPA_TARGETS) {
+    map.delete(map.keys().next().value);
+  }
+}
+
 function handleFollowTpaCooldownMessage(rawMessage) {
   if (!followUsername) return;
 
   const now = Date.now();
-  const lastSentAt = followTpaLastSentAtByTarget.get(followUsername) || 0;
+  const lastSentAt = getFollowTpaTargetValue(followTpaLastSentAtByTarget, followUsername);
   // Only associate a cooldown response with a recent TPA we actually sent.
   // This avoids treating an unrelated player's chat as a server rejection.
   if (!lastSentAt || now - lastSentAt > 10 * 60 * 1000) return;
@@ -293,10 +316,10 @@ function handleFollowTpaCooldownMessage(rawMessage) {
   if (!cooldown) return;
 
   const retryAt = Math.max(
-    followTpaServerCooldownUntilByTarget.get(followUsername) || 0,
+    getFollowTpaTargetValue(followTpaServerCooldownUntilByTarget, followUsername),
     now + cooldown.retryAfterMs
   );
-  followTpaServerCooldownUntilByTarget.set(followUsername, retryAt);
+  setFollowTpaTargetValue(followTpaServerCooldownUntilByTarget, followUsername, retryAt);
 
   const detail = {
     target: followUsername,
@@ -320,6 +343,63 @@ function handleFollowTpaCooldownMessage(rawMessage) {
 
   const waitSeconds = Math.ceil(detail.retryAfterMs / 1000);
   log('WARN', `Server TPA cooldown detected for ${followUsername}; next request is blocked for about ${waitSeconds}s (${cooldown.durationSource}).`);
+}
+
+function trySendFollowTpaRequest(reason, now = Date.now()) {
+  if (!bot || !followUsername) return false;
+  if (!isValidPlayerName(followUsername)) {
+    log('WARN', `Cannot send TPA for invalid Minecraft player name: ${followUsername}.`);
+    return false;
+  }
+
+  const lastSentAt = getFollowTpaTargetValue(followTpaLastSentAtByTarget, followUsername);
+  const blockedUntil = getFollowTpaTargetValue(followTpaServerCooldownUntilByTarget, followUsername);
+  if (!shouldRequestInitialTargetTpa({ now, lastSentAt, blockedUntil })) {
+    if (reason === 'follow_started') {
+      const waitMs = blockedUntil > now
+        ? blockedUntil - now
+        : Math.max(0, DEFAULT_TARGET_TPA_COOLDOWN_MS - (now - lastSentAt));
+      const cooldownType = blockedUntil > now ? 'server' : 'per-target';
+      log('INFO', `Skipping initial /tpa ${followUsername}; ${cooldownType} cooldown remains for about ${Math.ceil(waitMs / 1000)}s.`);
+    }
+    return false;
+  }
+
+  const command = `/tpa ${followUsername}`;
+  try {
+    bot.chat(command);
+  } catch (error) {
+    log('WARN', `Could not send TPA request for ${followUsername}: ${error.message}`);
+    return false;
+  }
+
+  setFollowTpaTargetValue(followTpaLastSentAtByTarget, followUsername, now);
+  const detail = {
+    target: followUsername,
+    command,
+    reason,
+    cooldownMs: DEFAULT_TARGET_TPA_COOLDOWN_MS
+  };
+  if (movementLogger && movementLogger.active) {
+    movementLogger.record('follow_tpa_request', detail);
+  }
+  if (sessionLogger) {
+    sessionLogger.write({
+      kind: 'follow',
+      name: 'tpa_request',
+      state: bot._client && bot._client.state || 'unknown',
+      detail
+    });
+  }
+
+  if (reason === 'follow_started') {
+    log('INFO', `Sent initial ${command} as follow started; continuing to pathfind if the target remains visible.`);
+  } else if (reason === 'target_never_acquired') {
+    log('INFO', `Target ${followUsername} is outside visibility and has no recoverable trail; sent initial ${command}.`);
+  } else {
+    log('INFO', `Target ${followUsername} has been missing for at least 60 seconds; sent ${command}.`);
+  }
+  return true;
 }
 
 function handleIncomingTpaRequest(rawMessage) {
@@ -1555,7 +1635,8 @@ function followPlayer(playerName) {
   followAirborneSince = 0;
   followLookAtAt = 0;
   movement = `following ${playerName}`;
-  log('INFO', `Following ${playerName}. Waiting for the first sighting; the 60-second recovery and TPA timer start only after the target has been seen and then lost. Use stop or .unfollow to cancel.`);
+  trySendFollowTpaRequest('follow_started');
+  log('INFO', `Following ${playerName}. An initial TPA is attempted immediately when per-target and server cooldowns allow; pathfinding continues if the target remains visible. The 60-second recovery delay applies only after an acquired target goes missing. Use stop or .unfollow to cancel.`);
 
   followTimer = setInterval(() => {
     if (!ready || !bot || !followUsername) {
@@ -1583,47 +1664,9 @@ function followPlayer(playerName) {
       const targetVisibility = followTargetLifecycle.observe(false, now);
       if (targetVisibility === 'searching') {
         // There is no recorded trail to recover when the target has never
-        // entered render distance. Request a teleport immediately instead of
-        // waiting for the post-acquisition 60-second trail-recovery window.
-        const lastTpaAt = followTpaLastSentAtByTarget.get(followUsername) || 0;
-        const blockedUntil = followTpaServerCooldownUntilByTarget.get(followUsername) || 0;
-        if (!isValidPlayerName(followUsername)) {
-          log('WARN', `Cannot send initial TPA for invalid Minecraft player name: ${followUsername}.`);
-        } else if (shouldRequestInitialTargetTpa({
-          now,
-          lastSentAt: lastTpaAt,
-          blockedUntil
-        })) {
-          try {
-            const command = `/tpa ${followUsername}`;
-            bot.chat(command);
-            followTpaLastSentAtByTarget.set(followUsername, now);
-            if (followTpaLastSentAtByTarget.size > 128) {
-              const oldestTarget = followTpaLastSentAtByTarget.keys().next().value;
-              followTpaLastSentAtByTarget.delete(oldestTarget);
-            }
-            const detail = {
-              target: followUsername,
-              command,
-              reason: 'target_never_acquired',
-              cooldownMs: DEFAULT_TARGET_TPA_COOLDOWN_MS
-            };
-            if (movementLogger && movementLogger.active) {
-              movementLogger.record('follow_tpa_request', detail);
-            }
-            if (sessionLogger) {
-              sessionLogger.write({
-                kind: 'follow',
-                name: 'tpa_request',
-                state: bot._client && bot._client.state || 'unknown',
-                detail
-              });
-            }
-            log('INFO', `Target ${followUsername} is outside visibility and has no recoverable trail; sent initial ${command}.`);
-          } catch (error) {
-            log('WARN', `Could not send initial TPA request for ${followUsername}: ${error.message}`);
-          }
-        }
+        // entered render distance. The follow-start attempt is subject to the
+        // same per-target and server cooldowns, then retried here when due.
+        trySendFollowTpaRequest('target_never_acquired', now);
         releaseFollowMovementControls();
         movement = `following ${followUsername} [searching / initial TPA fallback]`;
         return;
@@ -1665,38 +1708,17 @@ function followPlayer(playerName) {
       }
 
       updateFollowTrailRecovery(now);
-      const lastTpaAt = followTpaLastSentAtByTarget.get(followUsername) || 0;
+      const lastTpaAt = getFollowTpaTargetValue(followTpaLastSentAtByTarget, followUsername);
+      const blockedUntil = getFollowTpaTargetValue(followTpaServerCooldownUntilByTarget, followUsername);
       if (!isValidPlayerName(followUsername)) {
         log('WARN', `Cannot send TPA for invalid Minecraft player name: ${followUsername}.`);
       } else if (shouldRequestTargetTpa({
         lostSince: followTargetLifecycle.lostSince,
         now,
         lastSentAt: lastTpaAt,
-        blockedUntil: followTpaServerCooldownUntilByTarget.get(followUsername) || 0
+        blockedUntil
       })) {
-        try {
-          const command = `/tpa ${followUsername}`;
-          bot.chat(command);
-          followTpaLastSentAtByTarget.set(followUsername, now);
-          if (followTpaLastSentAtByTarget.size > 128) {
-            const oldestTarget = followTpaLastSentAtByTarget.keys().next().value;
-            followTpaLastSentAtByTarget.delete(oldestTarget);
-          }
-          if (movementLogger && movementLogger.active) {
-            movementLogger.record('follow_tpa_request', { target: followUsername, command });
-          }
-          if (sessionLogger) {
-            sessionLogger.write({
-              kind: 'follow',
-              name: 'tpa_request',
-              state: bot._client && bot._client.state || 'unknown',
-              detail: { target: followUsername, command }
-            });
-          }
-          log('INFO', `Target ${followUsername} has been missing for at least 60 seconds; sent ${command}.`);
-        } catch (error) {
-          log('WARN', `Could not send TPA request for ${followUsername}: ${error.message}`);
-        }
+        trySendFollowTpaRequest('target_missing_after_recovery_delay', now);
       }
 
       return;
