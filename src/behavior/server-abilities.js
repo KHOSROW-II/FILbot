@@ -41,6 +41,9 @@ function installServerAbilities(bot) {
 
   const syncEntity = () => {
     if (!bot.entity || !bot.abilities || !bot._filbotAbilitiesKnown) return;
+    // This is the authoritative server snapshot. A subsequent client flight
+    // toggle may optimistically change entity.flying (vanilla behavior); any
+    // later server abilities packet always wins and can revoke that state.
     bot.entity.flying = bot.abilities.flying;
     bot.entity.flyingSpeed = bot.abilities.flyingSpeed;
   };

@@ -6,7 +6,7 @@ const minecraftProtocol = require('minecraft-protocol');
 const mineflayer = require('mineflayer');
 const { installServerAbilities } = require('../src/behavior/server-abilities');
 const { createMovementLifecycle } = require('../src/behavior/movement-lifecycle');
-const { requestCreativeFlight } = require('../src/behavior/creative-flight');
+const { createFlightRequestController } = require('../src/behavior/flight-request-controller');
 const { installMovementTickEnd } = require('../src/behavior/movement-tick-end');
 
 function delay(ms) {
@@ -22,7 +22,7 @@ async function waitFor(predicate, label, timeoutMs = 5000) {
   throw new Error(`Timed out waiting for ${label}`);
 }
 
-test('Mineflayer 4.39.0 completes movement/ability protocol exchange with a local 1.20.4 peer', {
+test('authorized Creative flight works with a local 1.20.4 peer that does not echo ability toggles', {
   timeout: 10000
 }, async () => {
   const version = '1.20.4';
@@ -53,17 +53,10 @@ test('Mineflayer 4.39.0 completes movement/ability protocol exchange with a loca
     client.on('error', error => { serverError = error; });
     client.on('teleport_confirm', packet => { teleportConfirm = packet.teleportId; });
     client.on('abilities', packet => {
+      // The serverbound flight toggle does not require an abilities echo. Model
+      // a peer that leaves the last server snapshot untouched until it has a
+      // separate reason to send another clientbound abilities packet.
       flightRequests.push(packet.flags);
-      const flying = (packet.flags & 0x02) !== 0;
-      setTimeout(() => {
-        if (!client.ended) {
-          client.write('abilities', {
-            flags: 0x04 | (flying ? 0x02 : 0),
-            flyingSpeed: 0.05,
-            walkingSpeed: 0.1
-          });
-        }
-      }, 100);
     });
 
     client.write('login', {
@@ -93,6 +86,7 @@ test('Mineflayer 4.39.0 completes movement/ability protocol exchange with a loca
 
   let bot = null;
   let abilityTracking = null;
+  let flightController = null;
   let movementLifecycle = null;
   let tickEndCompatibility = null;
   try {
@@ -106,6 +100,7 @@ test('Mineflayer 4.39.0 completes movement/ability protocol exchange with a loca
       physicsEnabled: false
     });
     abilityTracking = installServerAbilities(bot);
+    flightController = createFlightRequestController(bot);
     movementLifecycle = createMovementLifecycle(bot);
     bot.on('error', error => { botError = error; });
     tickEndCompatibility = installMovementTickEnd(bot);
@@ -123,24 +118,33 @@ test('Mineflayer 4.39.0 completes movement/ability protocol exchange with a loca
     assert.equal(bot.entity.flying, false);
     assert.equal(bot._filbotAbilitiesKnown, true);
 
-    const enable = requestCreativeFlight(bot, true);
+    const enable = flightController.request(true);
     assert.equal(enable.ok, true);
-    assert.equal(enable.requestedFlying, true);
-    assert.equal(bot.entity.flying, false, 'the local physics state stays unchanged until the server ability response');
-    await waitFor(() => bot.entity.flying === true, 'server-confirmed flight enable');
+    assert.equal(enable.ready, true, 'a server-granted client toggle immediately enables local flight physics');
+    assert.equal(enable.pending, true, 'the optional server ability update can still confirm or override the request');
+    assert.equal(bot.entity.flying, true);
+    assert.equal(bot.abilities.flying, false, 'the last server-reported state is not fabricated');
+    await waitFor(() => flightRequests.length === 1, 'flight enable packet');
     assert.equal(flightRequests[0], 0x02);
 
-    const disable = requestCreativeFlight(bot, false);
+    const repeatedEnable = flightController.request(true, Date.now() + 50);
+    assert.equal(repeatedEnable.ready, true);
+    assert.equal(repeatedEnable.sent, false);
+    assert.equal(flightRequests.length, 1, 'no ability echo is required and the toggle is not spammed');
+
+    const disable = flightController.request(false);
     assert.equal(disable.ok, true);
-    assert.equal(disable.requestedFlying, false);
-    assert.equal(bot.entity.flying, true, 'the local physics state stays flying until the server response');
-    await waitFor(() => bot.entity.flying === false, 'server-confirmed flight disable');
+    assert.equal(disable.ready, true);
+    assert.equal(bot.entity.flying, false);
+    assert.equal(bot.abilities.flying, false);
+    await waitFor(() => flightRequests.length === 2, 'flight disable packet');
     assert.equal(flightRequests[1], 0x00);
 
     assert.equal(serverError, null);
     assert.equal(botError, null);
   } finally {
     if (tickEndCompatibility && tickEndCompatibility.cleanup) tickEndCompatibility.cleanup();
+    if (flightController) flightController.cleanup();
     if (movementLifecycle) movementLifecycle.cleanup();
     if (abilityTracking && abilityTracking.cleanup) abilityTracking.cleanup();
     if (bot && bot._client && !bot._client.ended) {

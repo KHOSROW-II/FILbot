@@ -110,7 +110,7 @@ The evidence-driven authentication design, state model, AntiBot pause behavior, 
 - `.move <direction>` — toggle forward/back/left/right/jump/sprint/sneak.
 - `stop` — release all movement controls.
 - `.players` — show players currently known to Mineflayer.
-- `.follow <player>` — A* pathfinding follow: route around obstacles, use safe jumps/parkour and mirror sprinting. If the target appears to be airborne for a sustained period and the server has granted this Creative bot flight permission, it requests flight and waits for server-reported abilities before using flight controls. Target airborne status is a heuristic, not a server-provided flight flag or a claim of vanilla-client equivalence. The bot never teleports or locally overrides gravity/velocity, and never breaks or places blocks.
+- `.follow <player>` — A* pathfinding follow: route around obstacles, use safe jumps/parkour and mirror sprinting. If the target appears to be airborne for a sustained period and the server has granted this Creative bot `mayFly`, it sends the vanilla flight toggle and applies that client-side toggle for local physics; later server ability updates and position corrections remain authoritative. Target airborne status is a heuristic, not a server-provided flight flag or a claim of vanilla-client equivalence. The bot never fabricates flight permission, teleports, writes movement velocity directly, or breaks/places blocks.
 - `.unfollow` — stop following.
 - `.item <name> [count] [slot]` — put an item into a slot in Creative mode; default slot is 36 (first hotbar slot).
 - `.plugins` — query tab-completion suggestions; this is not a guaranteed plugin list.
