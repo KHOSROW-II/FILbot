@@ -1,7 +1,7 @@
 'use strict';
 
-// Experimental, not wired to application consumers. No retry, persistent
-// ledger, rolling-window limits or circuit breaker is implemented here yet.
+// Process-level bounded scheduler used by the managed application registry.
+// No durable ledger, retry, rolling-window limit or circuit breaker is wired yet.
 const crypto = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 const CATEGORIES = Object.freeze({ interactive_chat: 100, agent_decision: 70, background: 30, maintenance: 10 });
