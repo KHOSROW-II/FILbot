@@ -15,6 +15,7 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
   // Do not duplicate unredacted player chat into the bot event log.
   log('CHAT', 'Message received (' + event.body.length + ' characters); routing to AI conversation.');
   diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: event.message.length });
+  diagnostic('chat', 'info', 'IDENTITY_RESOLVED', { source: event.source });
   diagnostic('chat', 'info', 'MESSAGE_ROUTED', { mode: 'ai' });
   const privacy = privacyGuard.handle({ ...event, identityContext, botName, ready: true });
   if (privacy.handled) {
@@ -24,6 +25,7 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
   }
   let reply, skipReason = 'unknown';
   try {
+    diagnostic('chat', 'info', 'CONVERSATION_STARTED', {});
     reply = await conversation.respond({ sender: event.sender, botName, message: event.message,
       ready: true, identityContext, context: getContext(), onOutcome: reason => { skipReason = reason; } });
   } catch (_) {
@@ -38,8 +40,9 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
     log('WARN', 'AI reply discarded because the connection or player record changed.');
     return { status: 'stale_identity' };
   }
+  diagnostic('chat', 'info', 'AI_RESPONSE_RECEIVED', {});
   log('CHAT', 'AI response generated');
-  if (!send(reply)) { log('WARN', 'AI reply could not be sent.'); return { status: 'send_failed' }; }
+  if (!send(reply)) { diagnostic('chat', 'warn', 'REPLY_FAILED', { sent: false }); log('WARN', 'AI reply could not be sent.'); return { status: 'send_failed' }; }
   diagnostic('chat', 'info', 'REPLY_SENT', { sent: true });
   log('CHAT', 'Reply sent');
   conversation.delivered({ sender: event.sender, botName, message: event.message, reply });

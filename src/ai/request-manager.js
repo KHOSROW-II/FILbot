@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const { performance } = require('node:perf_hooks');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const CATEGORIES = Object.freeze({ interactive_chat: 100, agent_decision: 70, background: 30, maintenance: 10 });
 const MAX_RATE_EVENTS = 65536;
 const VALID_STATES = Object.freeze({
@@ -248,6 +249,9 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
   }
   function cancel(job, state = 'cancelled') {
     if (!job || job.state === 'missing') return false;
+    return job.runInContext ? job.runInContext(() => cancelInContext(job, state)) : cancelInContext(job, state);
+  }
+  function cancelInContext(job, state) {
     if (job.state === 'queued') { void cancelQueued(job, state); return true; }
     if (job.state === 'running') {
       transition(job, state); clearJobTimers(job); job.controller.abort();
@@ -295,12 +299,14 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
       // Claim the single half-open probe only after all other admission checks pass.
       const breakerClaim = breakerDelay(job.provider, true);
       if (breakerClaim > 0 || !Number.isFinite(breakerClaim)) { queue.unshift(job); if (Number.isFinite(breakerClaim)) armRateWake(breakerClaim); break; }
-      transition(job, 'admitted'); transition(job, 'running'); job.attempts = 0;
-      job.dispatchedAt = Date.now(); job.queueWaitMs = Math.max(0, performance.now() - job.enqueuedMono); job.startedMono = performance.now();
-      job.controller = new AbortController(); active.set(job.id, job); pairCounts.set(job.pair, (pairCounts.get(job.pair) || 0) + 1);
-      diagnostic('info', 'AI_REQUEST_DISPATCHED', { provider: job.provider, category: job.category, state: 'running', attempt: job.attempts, activeCount: active.size, queueDepth: queue.length, reservedTokens: job.reservedTokens, queueWaitMs: Math.max(0, Math.round(job.queueWaitMs)) });
-      job.executionTimer = setTimeout(() => cancel(job, 'timed_out'), executionTimeoutMs);
-      void invokeWithRetry(job).then(result => finish(job, null, result), error => finish(job, error));
+      job.runInContext(() => {
+        transition(job, 'admitted'); transition(job, 'running'); job.attempts = 0;
+        job.dispatchedAt = Date.now(); job.queueWaitMs = Math.max(0, performance.now() - job.enqueuedMono); job.startedMono = performance.now();
+        job.controller = new AbortController(); active.set(job.id, job); pairCounts.set(job.pair, (pairCounts.get(job.pair) || 0) + 1);
+        diagnostic('info', 'AI_REQUEST_DISPATCHED', { provider: job.provider, category: job.category, state: 'running', attempt: job.attempts, activeCount: active.size, queueDepth: queue.length, reservedTokens: job.reservedTokens, queueWaitMs: Math.max(0, Math.round(job.queueWaitMs)) });
+        job.executionTimer = setTimeout(() => cancel(job, 'timed_out'), executionTimeoutMs);
+        void invokeWithRetry(job).then(result => finish(job, null, result), error => finish(job, error));
+      });
     }
   }
   function prepare(provider, input, category) {
@@ -382,6 +388,7 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
     catch (error) { stats.rejected++; diagnostic('warn', 'AI_REQUEST_REJECTED', { reason: error && error.code === 'AI_BUDGET_EXCEEDED' ? 'budget' : 'ledger', error }); throw error; }
     if (reservation.warnings && reservation.warnings.length) diagnostic('warn', 'AI_TOKEN_BUDGET_WARNING', { provider, category, count: reservation.warnings.length, reservedTokens: prepared.estimate.inputTokens + request.maxOutputTokens });
     const job = { id, provider, model: request.model, category, state: 'created', createdAt: Date.now(), attempts: 0, queueWaitMs: null, providerMs: null,
+      runInContext: AsyncLocalStorage.snapshot(),
       pair: provider + '\0' + request.model, request: { model: request.model, messages: prepared.messages, ...(prepared.tools === undefined ? {} : { tools: prepared.tools }), maxOutputTokens: request.maxOutputTokens, temperature: request.temperature, structured: request.structured },
       signal, settled: false, providerInvoked: false, sequence: ++seq, ready: false, estimate: prepared.estimate, reservedTokens: prepared.estimate.inputTokens + request.maxOutputTokens };
     transition(job, 'validated'); transition(job, 'queued'); job.queuedAt = Date.now(); job.enqueuedMono = performance.now(); job.deadlineAt = Date.now() + overallTimeoutMs;

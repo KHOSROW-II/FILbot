@@ -2982,37 +2982,39 @@ function connect() {
     handleIncomingTpaRequest(messageText);
 
     if (agentConfig.chatMode !== 'ai') return;
-    const { event, reason } = chatIdentityBinding.consumeIncoming({ message, position, senderUuid: sender, verified });
-    if (!event) {
-      const addressed = typeof messageText === 'string' && /^[A-Za-z0-9_]{1,16}$/u.test(connectionBot.username || '') &&
-        new RegExp('(?:^|[^A-Za-z0-9_])@?' + connectionBot.username + '(?=$|[^A-Za-z0-9_])', 'iu').test(messageText);
-      if (addressed && !['mention_missing', 'unsupported_position', 'unsupported_chat_type'].includes(reason)) {
-        diagnostic('security', 'warn', 'IDENTITY_BINDING_REJECTED', { reason: 'unbound' });
-        const explanations = { sender_not_found: 'sender not found in the current online player registry',
-          uuid_missing: 'player record has no UUID', invalid_uuid: 'player record has an invalid UUID',
-          invalid_packet_uuid: 'player-chat packet has no valid UUID', ambiguous_sender: 'sender identity is ambiguous or stale',
-          sender_header_unavailable: 'sender header could not be identified', body_unavailable: 'message body could not be extracted',
-          duplicate_event: 'duplicate message event', invalid_signature: 'player-chat signature was rejected',
-          invalid_message: 'message format is invalid or too large', roster_unavailable: 'online player registry is unavailable',
-          bot_not_ready: 'bot identity is unavailable', self_message: 'message is from this bot',
-          player_chat_unbound_or_unaddressed: 'player-chat identity or addressed message could not be resolved' };
-        log('WARN', 'AI chat ignored: ' + (explanations[reason] || 'identity could not be resolved') + '.');
+    traced(() => {
+      const { event, reason } = chatIdentityBinding.consumeIncoming({ message, position, senderUuid: sender, verified });
+      if (!event) {
+        const addressed = typeof messageText === 'string' && /^[A-Za-z0-9_]{1,16}$/u.test(connectionBot.username || '') &&
+          new RegExp('(?:^|[^A-Za-z0-9_])@?' + connectionBot.username + '(?=$|[^A-Za-z0-9_])', 'iu').test(messageText);
+        if (addressed && !['mention_missing', 'unsupported_position', 'unsupported_chat_type'].includes(reason)) {
+          diagnostic('security', 'warn', 'IDENTITY_BINDING_REJECTED', { reason: 'unbound' });
+          const explanations = { sender_not_found: 'sender not found in the current online player registry',
+            uuid_missing: 'player record has no UUID', invalid_uuid: 'player record has an invalid UUID',
+            invalid_packet_uuid: 'player-chat packet has no valid UUID', ambiguous_sender: 'sender identity is ambiguous or stale',
+            sender_header_unavailable: 'sender header could not be identified', body_unavailable: 'message body could not be extracted',
+            duplicate_event: 'duplicate message event', invalid_signature: 'player-chat signature was rejected',
+            invalid_message: 'message format is invalid or too large', roster_unavailable: 'online player registry is unavailable',
+            bot_not_ready: 'bot identity is unavailable', self_message: 'message is from this bot',
+            player_chat_unbound_or_unaddressed: 'player-chat identity or addressed message could not be resolved' };
+          log('WARN', 'AI chat ignored: ' + (explanations[reason] || 'identity could not be resolved') + '.');
+        }
+        return;
       }
-      return;
-    }
-    const chatReady = () => Boolean(connectionBot === bot && ready && !shuttingDown && !authSession.antibotPaused);
-    const context = () => {
-      const rawMode = connectionBot.game ? connectionBot.game.gameMode : null;
-      const names = ['survival', 'creative', 'adventure', 'spectator'];
-      const gameMode = typeof rawMode === 'number' ? (names[rawMode] || 'unknown') : (names.includes(rawMode) ? rawMode : 'unknown');
-      const serverContext = serverObserver.snapshot();
-      return { gameMode, onlinePlayers: connectionBot.players ? Object.keys(connectionBot.players).length : 0,
-        dimension: serverContext.dimension, recentServerEvents: serverContext.recentEvents };
-    };
-    void routeAiChat({ event, binding: chatIdentityBinding, conversation: playerConversation, privacyGuard,
-      botName: connectionBot.username, identityPolicy: agentConfig.socialIdentityPolicy, isReady: chatReady,
-      isEnabled: () => agentConfig.chatMode === 'ai', getContext: context, send: sendChat, log, diagnostic })
-      .catch(() => log('WARN', 'AI chat routing failed; no reply was sent.'));
+      const chatReady = () => Boolean(connectionBot === bot && ready && !shuttingDown && !authSession.antibotPaused);
+      const context = () => {
+        const rawMode = connectionBot.game ? connectionBot.game.gameMode : null;
+        const names = ['survival', 'creative', 'adventure', 'spectator'];
+        const gameMode = typeof rawMode === 'number' ? (names[rawMode] || 'unknown') : (names.includes(rawMode) ? rawMode : 'unknown');
+        const serverContext = serverObserver.snapshot();
+        return { gameMode, onlinePlayers: connectionBot.players ? Object.keys(connectionBot.players).length : 0,
+          dimension: serverContext.dimension, recentServerEvents: serverContext.recentEvents };
+      };
+      void routeAiChat({ event, binding: chatIdentityBinding, conversation: playerConversation, privacyGuard,
+        botName: connectionBot.username, identityPolicy: agentConfig.socialIdentityPolicy, isReady: chatReady,
+        isEnabled: () => agentConfig.chatMode === 'ai', getContext: context, send: sendChat, log, diagnostic })
+        .catch(() => log('WARN', 'AI chat routing failed; no reply was sent.'));
+    }, { sessionId: connectionSessionId });
   });
 
   // Player join/leave traffic belongs to the server/player feed, not bot logs.

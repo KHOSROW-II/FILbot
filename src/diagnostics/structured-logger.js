@@ -27,6 +27,7 @@ const BOOLEANS = new Set(['ready', 'handled', 'sent', 'success', 'verified', 'wr
 const ENUMS = Object.freeze({
   mode: new Set(['off', 'canned', 'ai', 'ground', 'flight', 'unknown']),
   provider: new Set(['ollama', 'openai-compatible']),
+  source: new Set(['player_chat_packet', 'system_chat_roster_resolved']),
   status: new Set(['success', 'partial', 'noPath', 'timeout', 'pending', 'reached', 'failed', 'ready', 'initializing', 'degraded', 'closed', 'synchronized', 'indeterminate']),
   reason: new Set(['unbound', 'privacy', 'irrelevant', 'unavailable', 'cancelled', 'validation', 'timeout', 'connection_end', 'kicked', 'error', 'manual', 'shutdown', 'admission_paused', 'queue_full', 'budget', 'ledger', 'context', 'rate_limit', 'provider_error', 'queue_timeout', 'request_timeout']),
   category: new Set(['public', 'system', 'unknown', 'operator', 'interactive_chat', 'agent_decision', 'background', 'maintenance']),
@@ -77,10 +78,10 @@ function createStructuredLogger(options = {}) {
   const directory = path.resolve(options.directory || './logs/structured');
   const applicationId = id(), contextStore = new AsyncLocalStorage();
   const maxEvents = options.maxEvents ?? 128, maxBytes = options.maxBytes ?? 256 * 1024;
-  const maxFileBytes = options.maxFileBytes ?? 20 * 1024 * 1024, retentionDays = options.retentionDays ?? 14;
+  const maxFileBytes = options.maxFileBytes ?? 20 * 1024 * 1024, maxFileEvents = options.maxFileEvents ?? 10000, retentionDays = options.retentionDays ?? 14;
   const defaultLevel = options.defaultLevel || 'INFO', configured = options.subsystems || {};
   if (!Number.isInteger(maxEvents) || maxEvents < 1 || maxEvents > 4096 || !Number.isInteger(maxBytes) || maxBytes < 1024 || maxBytes > 4 * 1024 * 1024 ||
-      !Number.isInteger(maxFileBytes) || maxFileBytes < 1024 || maxFileBytes > 100 * 1024 * 1024 || !Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365 ||
+      !Number.isInteger(maxFileBytes) || maxFileBytes < 1024 || maxFileBytes > 100 * 1024 * 1024 || !Number.isInteger(maxFileEvents) || maxFileEvents < 1 || maxFileEvents > 100000 || !Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365 ||
       !Object.hasOwn(LEVELS, defaultLevel) || !configured || typeof configured !== 'object' || Object.keys(configured).some(k => !Object.hasOwn(FILES, k) || !Object.hasOwn(LEVELS, configured[k]))) throw TypeError('Invalid structured logger configuration');
   let closing = false, closed = false, sequence = 0;
   const streams = new Map();
@@ -90,7 +91,7 @@ function createStructuredLogger(options = {}) {
   function stateFor(name) {
     if (!streams.has(name)) {
       const file = path.join(directory, FILES[name] + '-' + applicationId + '.jsonl');
-      streams.set(name, { name, file, queue: [], bytes: 0, dropped: 0, writing: false, task: null, error: null, lastWrite: null, rotations: 0, level: configured[name] || defaultLevel, size: 0, day: null });
+      streams.set(name, { name, file, queue: [], bytes: 0, dropped: 0, writing: false, task: null, error: null, lastWrite: null, rotations: 0, level: configured[name] || defaultLevel, size: 0, fileEvents: 0, day: null });
     }
     return streams.get(name);
   }
@@ -112,7 +113,7 @@ function createStructuredLogger(options = {}) {
       await fsp.rename(stage, target);
       const dirHandle = await fsp.open(archiveDir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
       try { await dirHandle.sync(); } finally { await dirHandle.close(); }
-      await source.truncate(0); await source.sync(); s.size = 0; s.rotations++;
+      await source.truncate(0); await source.sync(); s.size = 0; s.fileEvents = 0; s.rotations++;
       const cutoff = Date.now() - retentionDays * 86400000;
       for (const name of await fsp.readdir(archiveDir)) {
         const match = /^([a-z]+)-(\d{13})-([a-f0-9]{32})\.jsonl\.gz$/u.exec(name);
@@ -130,8 +131,9 @@ function createStructuredLogger(options = {}) {
       if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) !== 0) throw new Error('unsafe log file');
       s.size = st.size;
       const day = item.timestamp.slice(0, 10);
-      if (s.size && (s.size + item.bytes > maxFileBytes || (s.day && s.day !== day))) { await handle.close(); await archive(s); return append(s, item); }
-      await handle.writeFile(item.line); s.size += item.bytes; s.day = day; s.lastWrite = new Date().toISOString();
+      if (item.bytes > maxFileBytes) throw new Error('log event exceeds file limit');
+      if (s.size && (s.size + item.bytes > maxFileBytes || s.fileEvents >= maxFileEvents || (s.day && s.day !== day))) { await handle.close(); await archive(s); return append(s, item); }
+      await handle.writeFile(item.line); s.size += item.bytes; s.fileEvents++; s.day = day; s.lastWrite = new Date().toISOString();
     } finally { try { await handle.close(); } catch (_) {} }
   }
   function schedule(s) {
