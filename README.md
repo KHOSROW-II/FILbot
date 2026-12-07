@@ -315,4 +315,4 @@ Set `FILBOT_STRUCTURED_LOG_DIR` to opt in to the in-progress structured diagnost
 
 ### AI request and token management (in progress)
 
-Phase 8.2.4 is **not integrated or complete**. The existing AI callers still use the provider registry directly; the new accounting and scheduling components are not enabled in the application. Do not rely on them for budgets, provider limits or usage persistence. See [AI request management](docs/AI-REQUEST-MANAGEMENT.md) for the dependency audit and remaining work.
+Phase 8.2.4 is **not complete**. Production AI generation now passes through a bounded process-level scheduler, but token totals remain in-memory only; the SQLite usage ledger, budgets, request-rate limits, circuit breakers and full operator controls are not integrated. Do not rely on this slice for durable billing or budget enforcement. See [AI request management](docs/AI-REQUEST-MANAGEMENT.md) for current behavior and remaining work.
