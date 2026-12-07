@@ -14,12 +14,18 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
   const endpoint = baseUrl.replace(/\/+$/, '') + '/chat/completions';
   return {
     async generate(request) {
+      if (Array.isArray(request.tools) && request.tools.length) {
+        const error = new TypeError('OpenAI-compatible tool execution is not connected for this adapter');
+        error.code = 'AI_PROVIDER_TOOLS_UNSUPPORTED';
+        throw error;
+      }
       const headers = { 'content-type': 'application/json' };
       if (apiKey) headers.authorization = `Bearer ${apiKey}`;
       const response = await fetchImpl(endpoint, {
         method: 'POST', headers, redirect: 'error', signal: request.signal,
         body: JSON.stringify({ model: request.model, messages: request.messages,
-          temperature: request.temperature, max_tokens: request.maxOutputTokens, stream: false })
+          temperature: request.temperature, max_tokens: request.maxOutputTokens, stream: false,
+          ...(request.structured === false ? {} : { response_format: { type: 'json_object' } }) })
       });
       if (!response.ok) {
         const error = new Error(`AI provider HTTP ${response.status}`);
