@@ -54,3 +54,14 @@ test('priority aging admits an older background request before new interactive t
   const a = manager.submit('ollama', request('first')); await tick(); const b = manager.submit('ollama', request('background'), { category: 'background' });
   await delay(85); const c = manager.submit('ollama', request('interactive')); gates.shift()(); await a.promise; await tick(); assert.deepEqual(order, ['first', 'background']); gates.shift()(); await b.promise; await tick(); gates.shift()(); await c.promise; await manager.close();
 });
+
+test('can schedule bounded requests without inventing an unknown model context window', async () => {
+  const tokenManager = createTokenManager({ budgetMode: 'off' });
+  const manager = createRequestManager({ invoke: async () => response(), tokenManager });
+  const task = manager.submit('ollama', request());
+  const result = await task.promise;
+  assert.equal(result.text, 'ok');
+  assert.equal(manager.status().stats.succeeded, 1);
+  assert.equal(tokenManager.status().pendingReservations, 0);
+  await manager.close();
+});
