@@ -100,7 +100,7 @@ async function discover(root, includeLegacy = false, maxFiles = MAX_FILES, { sel
   // during publication or after a crash. Verify identities and hashes before
   // selecting exactly one; if neither is provably safe, fail visibly.
   const groups = new Map();
-  const pattern = /^([a-zA-Z]+)-(?:[a-f0-9]{32}|(?:v1-)?\d{13})-([a-f0-9]{32})\.jsonl(?:\.gz)?$/u;
+  const pattern = /^([a-zA-Z]+)-(?:recovered-[a-f0-9]{32}|[a-f0-9]{32}|(?:v1-)?\d{13})-([a-f0-9]{32})\.jsonl(?:\.gz)?$/u;
   for (const file of result) {
     const match = pattern.exec(path.basename(file)); if (!match) continue;
     const key = match[1] + ':' + match[2];
@@ -111,6 +111,17 @@ async function discover(root, includeLegacy = false, maxFiles = MAX_FILES, { sel
     if (files.length < 2) continue;
     const { verifySegment } = require('./segment-integrity');
     const { readMetadata, sameMetadata } = require('./segment-archiver');
+    const recoveredFiles = files.filter(file => /-recovered-[a-f0-9]{32}-[a-f0-9]{32}\.jsonl$/u.test(path.basename(file)));
+    if (recoveredFiles.length) {
+      const activeFiles = files.filter(file => /^[a-zA-Z]+-[a-f0-9]{32}-[a-f0-9]{32}\.jsonl$/u.test(path.basename(file)));
+      if (files.length !== 2 || recoveredFiles.length !== 1 || activeFiles.length !== 1) throw Error('Ambiguous recovered segment: ' + key);
+      const match = /-recovered-([a-f0-9]{32})-([a-f0-9]{32})\.jsonl$/u.exec(recoveredFiles[0]);
+      const { verifyRecovered } = require('./segment-tail-recovery');
+      const descriptor = await verifyRecovered(recoveredFiles[0], activeFiles[0], match[2], match[1]);
+      if (descriptor.source !== path.relative(path.resolve(root), activeFiles[0])) throw Error('RECOVERY_SOURCE_MISMATCH');
+      process.stderr.write('[logs] recovered segment has an incomplete quarantined tail: ' + key + '\n');
+      skip.add(activeFiles[0]); continue;
+    }
     if (files.length === 2 && files.every(file => !file.endsWith('.gz'))) {
       const stats = await Promise.all(files.map(file => fsp.lstat(file)));
       if (stats.every(st => st.isFile() && st.nlink === 2) && stats[0].dev === stats[1].dev && stats[0].ino === stats[1].ino) {
@@ -153,6 +164,23 @@ async function discover(root, includeLegacy = false, maxFiles = MAX_FILES, { sel
     }
   }
   for (const file of result) {
+    if (!skip.has(file) && /-recovered-[a-f0-9]{32}-[a-f0-9]{32}\.jsonl$/u.test(path.basename(file))) {
+      const match = /-recovered-([a-f0-9]{32})-([a-f0-9]{32})\.jsonl$/u.exec(file);
+      const { readRecovery, verifyRecovered } = require('./segment-tail-recovery');
+      const descriptor = await readRecovery(file + '.recovery.json');
+      const original = path.resolve(root, descriptor.source || '');
+      if (!original.startsWith(path.resolve(root) + path.sep) || !result.includes(original)) throw Error('RECOVERY_SOURCE_MISSING');
+      await verifyRecovered(file, original, match[2], match[1]);
+    }
+    const active = /^([a-zA-Z]+)-([a-f0-9]{32})-([a-f0-9]{32})\.jsonl$/u.exec(path.basename(file));
+    if (!skip.has(file) && active) {
+      const { describeActive } = require('./segment-integrity');
+      // Complete invalid managed records are never silently skipped. A trailing
+      // incomplete line remains reported by the normal reader until recovered.
+      const subsystem = path.relative(path.resolve(root), path.dirname(file)).split(path.sep).join('.');
+      try { await describeActive(file, { applicationId: active[2], segmentId: active[3], subsystem, sealedAt: new Date().toISOString() }); }
+      catch (error) { if (!['SEGMENT_PARTIAL_LINE', 'EMPTY_SEGMENT'].includes(error.message)) throw error; }
+    }
     if (skip.has(file) || !/^[a-zA-Z]+-v1-\d{13}-[a-f0-9]{32}\.jsonl(?:\.gz)?$/u.test(path.basename(file))) continue;
     const { readMetadata } = require('./segment-archiver');
     const { verifySegment } = require('./segment-integrity');

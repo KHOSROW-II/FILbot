@@ -12,11 +12,11 @@ The server must still be explicitly allowed through `FILBOT_ALLOWED_SERVERS`. In
 
 Events are JSON Lines with UTC timestamp, severity, subsystem, stable event name, random application/session/trace/operation IDs where available, sequence, bounded context and a sanitized error. Severity is TRACE, DEBUG, INFO, WARN, ERROR or FATAL. AsyncLocalStorage carries a trace through the currently instrumented chat/provider and dashboard/memory-command paths. Follow requests and path updates use a shared movement trace. A new connection gets a new session ID; reconnect retains the application logger.
 
-The manager has independent per-subsystem bounded queues and asynchronous files under `application/`, `minecraft/`, `ai/`, `gameplay/`, `storage/`, `administration/` and `security/`. An individual file is created only when that subsystem emits an event. Queues of at least four events reserve a small portion of event and byte capacity for ERROR/FATAL. An overflow evicts an older lower-severity queued event when possible or drops the incoming event; drops are counted, and lost ERROR/FATAL events use a minimal stderr fallback. Write failures degrade only the logger and are visible in status. Shutdown attempts a five-second flush; the existing memory manager is closed first. This is an ordinary file-write flush, not a guarantee of disk durability.
+The manager has independent per-subsystem bounded queues and asynchronous files under `application/`, `minecraft/`, `ai/`, `gameplay/`, `storage/`, `administration/` and `security/`. An individual file is created only when that subsystem emits an event. Queues of at least four events reserve a small portion of event and byte capacity for ERROR/FATAL. An overflow evicts an older lower-severity queued event when possible or drops the incoming event; drops are counted, and lost ERROR/FATAL events use a minimal stderr fallback. Write failures degrade only the logger and are visible in status. Shutdown attempts a five-second flush; the existing memory manager is closed first. Explicit flush synchronizes the active files and relevant directories, subject to the filesystem and hardware limitations below.
 
 Rotation now links a synchronized active segment into a uniquely identified sealed file and removes the old active name rather than truncating it. Its sidecar records the segment ID, application, subsystem, sequence range, byte and event counts, timestamps, state and SHA-256. A bounded background queue streams gzip compression and verifies the uncompressed data before source retirement. Queue saturation and compression failure preserve the sealed source and appear in status. Normal range discovery selects one verified representation when both raw and gzip copies exist.
 
-**This segment implementation is still under development and is not crash-safe in all required cases.** Startup attempts recovery only for new-format files with an unambiguously closed or stale local owner. Complete active files and some interrupted sealing and gzip-publication states are recovered; unknown owners, incomplete active records, missing or invalid metadata, leftover recovery claims and other ambiguous cases need manual inspection. Corrupt owned temporary archives and some corrupt duplicate archives are preserved in `quarantine/` with a reason file. Recovery does not yet cover all corruption, replacement and termination boundaries. Some temporary files and metadata sidecars can remain after interruption or retention. Old pre-segment active files and legacy logs are not automatically migrated. Accepted events still in memory at process termination are not durable. None of these tests proves hardware power-loss durability or correctness on all filesystems.
+**This segment implementation is still under development and is not crash-safe in all required cases.** Startup attempts recovery only for new-format files with an unambiguously closed or stale local owner. Complete active files and some interrupted sealing and gzip-publication states are recovered. For a stale active file with a partial tail, a verified complete prefix can be published separately while the original and tail are retained; the missing event is not recovered, and inspection remains required. Unknown owners, missing or invalid metadata, leftover recovery claims and other ambiguous cases need manual inspection. Corrupt owned temporary archives and some corrupt duplicate archives are preserved in `quarantine/` with a reason file. Recovery does not yet cover all corruption, replacement and termination boundaries. Some temporary files and metadata sidecars can remain after interruption or retention. Old pre-segment active files and legacy logs are not automatically migrated. Accepted events still in memory at process termination are not durable. None of these tests proves hardware power-loss durability or correctness on all filesystems.
 
 The event serializer uses an allowlist of numeric, boolean and enumerated fields; movement records also use a bounded nested schema. Arbitrary text, unknown objects, chat, prompts and response bodies are discarded. Exception messages are replaced with `[redacted]`; only selected application filenames and line numbers are retained. This avoids relying on a regex to catch every secret but limits error diagnosis. IDs are random rather than usernames. This policy does **not** sanitize existing legacy log files, dashboard display, server logs, provider logs or external data. Do not send passwords or private data through chat. No verbose content logging is currently offered.
 
@@ -106,9 +106,23 @@ segment. The archiver writes a temporary gzip, syncs and verifies it, links the
 archive name, then verifies and retires the raw source. Recovery checks owner
 identity, creates an exclusive per-application claim, reconstructs manifests for
 some complete stale active files and resumes safe sealed/archive work. A crash
-can happen between every one of these operations and directory syncs. Claims
-currently contain only a PID, have no durable operation journal, and are not
-safely reclaimable after a recovery process dies. Partial tails and unsupported
-or invalid metadata are retained for inspection, not repaired. Path and unlink
+can happen between every one of these operations and directory syncs. Active-recovery claims contain host, PID and Linux process-start identity; older sealed-recovery claims contain only a PID. Partial-tail recovery appends synchronized journal transitions, but interrupted claims are not safely reclaimable or automatically resumed. Unsupported or invalid metadata is retained for inspection, not repaired. Recovered prefix metadata and its commit descriptor are exclusively created and synced, but are not atomically published via rename; interrupted publication fails closed. Path and unlink
 checks do not eliminate all races against a concurrent malicious directory
 replacement. These are blockers, not a complete crash-safety guarantee.
+
+
+For recovered tails, `quarantine/<application>-<segment>/` contains the exact
+original, isolated tail, checksums, reason and an append-only operation journal.
+The source is not removed. Timeline verifies the recovered prefix and retained
+bytes, emits a degraded warning, and selects the prefix only if all checks pass.
+An interrupted recovery requires inspection; its claim is not automatically
+stolen based on age or PID alone. This journal does not yet cover every recovery
+path, and no automatic stale-claim reclamation is implemented.
+
+Runtime per-subsystem durability counters distinguish accepted, rejected,
+written, synchronized, lost-or-uncertain and synchronization failures.
+`degraded` remains set after a loss or sync failure. These counters are
+process-local aggregates. Runtime status also retains the latest 256 sequence
+states per subsystem; older individual states are unknown. This is not a durable
+ledger: a crash loses it, and offline inventory cannot infer a running process's queue or failure count.
+A successful later flush does not undo a previously reported loss.

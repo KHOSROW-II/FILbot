@@ -3,7 +3,8 @@ const fs = require('node:fs');
 const fsp = fs.promises;
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { ownerState, readOwner } = require('./log-ownership');
+const { ownerState, readOwner, linuxIdentity } = require('./log-ownership');
+const { recoverTail } = require('./segment-tail-recovery');
 const { readMetadata, syncDirectory, sameMetadata } = require('./segment-archiver');
 const { describeActive, verifySegment } = require('./segment-integrity');
 const { safeDirectoryPath } = require('./log-timeline');
@@ -137,7 +138,7 @@ async function recoverSealed({ directory, files, ownerDirectory, archiver, statu
     }
   }
 }
-async function recoverActive({ directory, files, ownerDirectory, archiver, status }) {
+async function recoverActive({ directory, files, ownerDirectory, archiver, status, faultHook = () => {} }) {
   for (const [name, relative] of Object.entries(files)) {
     const folder = path.join(directory, relative);
     try { if (!await safeDirectoryPath(folder)) continue; }
@@ -154,10 +155,14 @@ async function recoverActive({ directory, files, ownerDirectory, archiver, statu
       if (state === 'active') { status.activeOwners++; continue; }
       if (state !== 'stale') { status.inspectionRequired++; continue; }
       const claim = path.join(ownerDirectory, applicationId + '.recovery'); let lock, lockStat;
-      try { lock = await fsp.open(claim, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600); }
+      try { lock = await fsp.open(claim, fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600); }
       catch (error) { if (error.code === 'EEXIST') { status.inspectionRequired++; continue; } throw error; }
       try {
-        lockStat = await lock.stat(); await lock.writeFile(JSON.stringify({ version: 1, owner: process.pid }) + '\n'); await lock.sync();
+        lockStat = await lock.stat(); const identity = await linuxIdentity(process.pid);
+        if (!identity || identity.missing) throw Error('RECOVERY_PROCESS_IDENTITY_UNKNOWN');
+        const claimant = { version: 2, owner: process.pid, pid: process.pid, hostname: require('node:os').hostname(), boot: identity.boot, startTicks: identity.startTicks, token: crypto.randomBytes(16).toString('hex'), applicationId, segmentId };
+        const claimBytes = Buffer.from(JSON.stringify(claimant) + '\n');
+        await lock.writeFile(claimBytes); await lock.sync(); await syncDirectory(ownerDirectory);
         const current = await readOwner(path.join(ownerDirectory, applicationId + '.owner'), applicationId);
         if (current.dev !== observed.dev || current.ino !== observed.ino || current.owner.token !== observed.owner.token || await ownerState(current.owner, applicationId, ownerDirectory) !== 'stale') { status.inspectionRequired++; continue; }
         const archiveDir = path.join(directory, 'archive', relative);
@@ -181,7 +186,24 @@ async function recoverActive({ directory, files, ownerDirectory, archiver, statu
           if (!job) status.backlog++; else if (await job) status.recovered++;
           continue;
         }
-        const metadata = await describeActive(file, { segmentId, applicationId, subsystem: relative.replaceAll('/', '.'), sealedAt: new Date().toISOString() });
+        let metadata;
+        try { metadata = await describeActive(file, { segmentId, applicationId, subsystem: relative.replaceAll('/', '.'), sealedAt: new Date().toISOString() }); }
+        catch (error) {
+          if (!['SEGMENT_PARTIAL_LINE', 'SEGMENT_LINE_TOO_LONG'].includes(error.message)) throw error;
+          const assertOwnership = async () => {
+            const held = await lock.stat(), currentClaim = await fsp.lstat(claim);
+            if (!currentClaim.isFile() || currentClaim.nlink !== 1 || held.dev !== currentClaim.dev || held.ino !== currentClaim.ino || held.size !== claimBytes.length) throw Error('RECOVERY_CLAIM_REPLACED');
+            const contents = Buffer.alloc(claimBytes.length); const read = await lock.read(contents, 0, contents.length, 0);
+            if (read.bytesRead !== contents.length || !contents.equals(claimBytes)) throw Error('RECOVERY_CLAIM_REPLACED');
+            const currentOwner = await readOwner(path.join(ownerDirectory, applicationId + '.owner'), applicationId);
+            if (currentOwner.dev !== observed.dev || currentOwner.ino !== observed.ino || currentOwner.owner.token !== observed.owner.token || await ownerState(currentOwner.owner, applicationId, ownerDirectory) !== 'stale') throw Error('RECOVERY_OWNER_CHANGED');
+          };
+          const result = await recoverTail({ directory, source: file, archiveDir, name, applicationId, segmentId, subsystem: relative.replaceAll('/', '.'), owner: observed.owner, claimant, assertOwnership, faultHook });
+          if (!result.already) { status.recovered++; status.quarantined++; }
+          // The incomplete event is not recovered, and the original remains for inspection.
+          status.inspectionRequired++;
+          continue;
+        }
         const raw = path.join(archiveDir, `${name}-v1-${Date.now()}-${segmentId}.jsonl`);
         const metadataHandle = await fsp.open(raw + '.meta.json', fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
         try { await metadataHandle.writeFile(JSON.stringify(metadata) + '\n'); await metadataHandle.sync(); } finally { await metadataHandle.close(); }
