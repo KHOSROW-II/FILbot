@@ -32,6 +32,7 @@ Options:
   --profile-dir DIR Load additional validated JSON profiles from DIR
   --chat-cooldown MS  Minimum reply interval (10000–600000; default 60000)
   --chat-mode MODE   off, canned, or ai (default: canned; ai requires a model)
+  --social-mode MODE  off, quiet, balanced, or active (default: off)
   --social-memory-dir DIR  Opt in to persistent structured social memory
   --agent-config FILE  JSON agent settings file
   --ai-provider ID  ollama (default) or openai-compatible
@@ -81,7 +82,7 @@ else
       --force-auth)
         (($# >= 2)) || { echo "Missing value for --force-auth (login|register)" >&2; exit 2; }
         FORCE_AUTH="$2"; shift 2 ;;
-      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-mode|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--decision-interval)
+      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-mode|--social-mode|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--decision-interval)
         (($# >= 2)) && [[ "$2" != --* ]] || { echo "Missing value for $1" >&2; exit 2; }
         AGENT_ARGS+=("$1" "$2"); shift 2 ;;
       --allow-world-changes) AGENT_ARGS+=("$1"); shift ;;

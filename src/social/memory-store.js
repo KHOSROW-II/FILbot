@@ -6,6 +6,10 @@ const crypto = require('node:crypto');
 const CATEGORIES = Object.freeze({
   player_language: ['english', 'persian', 'swedish', 'spanish', 'french', 'german'],
   player_interest: ['building', 'mining', 'crafting', 'pvp', 'redstone', 'farming', 'exploration'],
+  player_project: ['castle', 'house', 'farm', 'village', 'base'],
+  interaction_topic: ['interests', 'projects', 'clans'],
+  proactive_contact: ['return'],
+  proactive_preference: ['opted_out'],
   player_seen: ['present'],
   clan_mechanic: ['teams', 'individuals'],
   server_mode_claim: ['survival', 'creative', 'adventure', 'minigames'],
@@ -16,7 +20,7 @@ const CATEGORIES = Object.freeze({
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
 const HASH = /^[a-f0-9]{64}$/u;
 const CONFIDENCE = new Set(['unverified', 'provisional', 'observed', 'confirmed', 'contradicted']);
-const PLAYER_CATEGORIES = new Set(['player_language', 'player_interest', 'player_seen', 'question_clans']);
+const PLAYER_CATEGORIES = new Set(['player_language', 'player_interest', 'player_seen', 'question_clans', 'player_project', 'interaction_topic', 'proactive_contact', 'proactive_preference']);
 const MAX_RECORDS = 512, MAX_FILE_BYTES = 512 * 1024;
 const REVIEW_MS = 30 * 86400000;
 function scopeForServer(host, port) {
@@ -30,12 +34,13 @@ function validateRecord(r, scope) {
     (PLAYER_CATEGORIES.has(r.category) ? typeof r.player === 'string' && PLAYER.test(r.player) : r.player === null) &&
     typeof r.source === 'string' && (r.source === 'observation' || r.source === 'operator' || r.source === 'system' || /^player:[A-Za-z0-9_]{1,16}$/u.test(r.source)) &&
     CONFIDENCE.has(r.confidence) && (!r.source.startsWith('player:') || ['unverified', 'provisional', 'contradicted'].includes(r.confidence)) &&
-    (!['player_language', 'player_interest'].includes(r.category) || r.source === 'player:' + r.player) &&
+    (!['player_language', 'player_interest', 'player_project', 'proactive_preference'].includes(r.category) || r.source === 'player:' + r.player) &&
     (!['observed_game_mode', 'observed_dimension', 'player_seen'].includes(r.category) || r.source === 'observation') &&
     (!['server_mode_claim', 'clan_mechanic'].includes(r.category) || r.source.startsWith('player:')) &&
     (r.category !== 'question_clans' || (r.content === 'open' ? r.source === 'system' : r.source === 'player:' + r.player)) &&
     (r.source !== 'observation' || (r.confidence === 'observed' && r.explicitlyConfirmed === false)) &&
-    (r.source !== 'system' || r.category === 'question_clans') &&
+    (r.source !== 'system' || ['question_clans', 'interaction_topic', 'proactive_contact'].includes(r.category)) &&
+    (!['interaction_topic', 'proactive_contact'].includes(r.category) || (r.source === 'system' && r.confidence === 'observed' && r.explicitlyConfirmed === false)) &&
     typeof r.explicitlyConfirmed === 'boolean' &&
     Number.isSafeInteger(r.createdAt) && Number.isSafeInteger(r.lastConfirmedAt) && r.lastConfirmedAt >= r.createdAt &&
     Number.isSafeInteger(r.reviewAt) && r.reviewAt >= r.lastConfirmedAt);
@@ -71,23 +76,28 @@ function createMemoryStore({ directory, server, now = Date.now } = {}) {
   function put({ category, player = null, content, source, confidence, explicitlyConfirmed = false }) {
     if (fault) throw Error(fault);
     const time = now();
-    const sample = { id: crypto.randomBytes(16).toString('hex'), server, category, player, content, source, confidence, explicitlyConfirmed, createdAt: time, lastConfirmedAt: time, reviewAt: time + REVIEW_MS };
+    const sample = { id: crypto.randomBytes(16).toString('hex'), server, category, player, content, source, confidence, explicitlyConfirmed, createdAt: time, lastConfirmedAt: time, reviewAt: category === 'proactive_preference' ? Number.MAX_SAFE_INTEGER : time + (['player_interest', 'player_language', 'player_project', 'interaction_topic', 'proactive_contact'].includes(category) ? 365 * 86400000 : REVIEW_MS) };
     if (!validateRecord(sample, server)) throw TypeError('Invalid memory record');
     // Same source can refresh its own statement, never promote its confidence.
     const existing = records.find(r => r.category === category && r.player === player && r.content === content && r.source === source);
-    const next = records.filter(r => category !== 'question_clans' || r.category !== category || r.player !== player || r.content === content).map(r => ({ ...r }));
+    const singleValue = ['question_clans', 'player_language', 'player_project'].includes(category);
+    const next = records.filter(r => !singleValue || r.category !== category || r.player !== player || r.content === content).map(r => ({ ...r }));
     if (existing) {
       const item = next.find(r => r.id === existing.id);
       if (time < item.lastConfirmedAt) throw Error('Invalid memory clock');
-      item.lastConfirmedAt = time; item.reviewAt = time + REVIEW_MS;
+      item.lastConfirmedAt = time; item.reviewAt = sample.reviewAt;
     } else next.push(sample);
-    while (next.length > MAX_RECORDS) next.shift();
+    while (next.length > MAX_RECORDS) {
+      const evict = next.findIndex(r => r.category !== 'proactive_preference');
+      if (evict < 0) throw Error('Memory capacity exhausted');
+      next.splice(evict, 1);
+    }
     save(next);
   }
   function list({ player, category, includeExpired = false } = {}) {
     const time = now();
     return records.filter(r => (player === undefined || r.player === player) && (!category || r.category === category) && (includeExpired || r.reviewAt > time)).map(r => {
-      const conflict = !['question_clans', 'player_interest'].includes(r.category) && records.some(other => other.category === r.category && other.player === r.player && other.content !== r.content && other.reviewAt > time);
+      const conflict = !['question_clans', 'player_interest', 'interaction_topic', 'proactive_contact'].includes(r.category) && records.some(other => other.category === r.category && other.player === r.player && other.content !== r.content && other.reviewAt > time);
       return { ...r, confidence: r.reviewAt <= time ? 'expired' : r.confidence, conflict };
     });
   }
