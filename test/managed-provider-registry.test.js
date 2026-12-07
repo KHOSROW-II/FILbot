@@ -34,7 +34,11 @@ test('routes generation through the process request manager with category and ca
   assert.equal(result.text, 'managed');
   assert.equal(observed.length, 1);
   assert.equal(observed[0].provider, 'ollama');
-  assert.equal(observed[0].request, request);
+  assert.notEqual(observed[0].request, request);
+  assert.deepEqual(observed[0].request, {
+    model: 'model-a',
+    messages: [{ role: 'user', content: 'private' }]
+  });
   assert.equal(observed[0].options.category, 'interactive_chat');
   assert.equal(observed[0].options.signal, controller.signal);
 });
@@ -77,9 +81,11 @@ test('real ProviderRegistry generation is invoked only by the shared scheduler',
   const { createTokenManager } = require('../src/ai/token-manager');
   const registry = new ProviderRegistry();
   let providerCalls = 0;
+  let providerSignal = null;
   registry.register('ollama', {
     async generate(request) {
       providerCalls++;
+      providerSignal = request.signal;
       return { text: 'provider result', model: request.model, usage: { promptTokens: 11, completionTokens: 3 } };
     }
   });
@@ -89,15 +95,19 @@ test('real ProviderRegistry generation is invoked only by the shared scheduler',
     tokenManager
   });
   const facade = createManagedProviderRegistry({ registry, getRequestManager: () => manager });
+  const callerController = new AbortController();
   const result = await facade.generate('ollama', {
     model: 'model-a',
     messages: [{ role: 'system', content: 'System rules' }, { role: 'user', content: 'Hello' }],
     maxOutputTokens: 32,
     temperature: 0,
-    structured: true
+    structured: true,
+    signal: callerController.signal
   }, { category: 'interactive_chat' });
   assert.equal(result.text, 'provider result');
   assert.equal(providerCalls, 1);
+  assert.ok(providerSignal instanceof AbortSignal);
+  assert.notEqual(providerSignal, callerController.signal);
   assert.equal(manager.status().stats.succeeded, 1);
   assert.equal(manager.status().recent[0].category, 'interactive_chat');
   assert.equal(tokenManager.status().pendingReservations, 0);
