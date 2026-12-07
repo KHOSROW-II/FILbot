@@ -2962,33 +2962,9 @@ function connect() {
     renderStatus();
   });
 
-  bot.on('chat', (sender, message, translation, jsonMsg) => traced(() => {
+  bot.on('chat', (sender, message, translation) => traced(() => {
     if (connectionBot !== bot) return;
-    diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: typeof message === 'string' ? message.length : 0 });
     const chatReady = Boolean(ready && !shuttingDown && !authSession.antibotPaused);
-    if (agentConfig.chatMode === 'ai') {
-      const event = chatIdentityBinding.consume({ sender, message, translation, jsonMsg });
-      if (!event) { diagnostic('security', 'warn', 'IDENTITY_BINDING_REJECTED', { reason: 'unbound' }); return; }
-      diagnostic('chat', 'info', 'MESSAGE_ROUTED', { mode: 'ai' });
-      const identityContext = agentConfig.socialIdentityPolicy === 'session' ? event.identityContext : null;
-      const privacy = privacyGuard.handle({ ...event, identityContext, botName: connectionBot.username, ready: chatReady });
-      if (privacy.handled) { diagnostic('security', 'info', 'PRIVACY_GUARD_HANDLED', { handled: true }); if (privacy.reply) sendChat(privacy.reply); return; }
-      const rawMode = connectionBot.game ? connectionBot.game.gameMode : null;
-      const modeNames = ['survival', 'creative', 'adventure', 'spectator'];
-      const gameMode = typeof rawMode === 'number' ? (modeNames[rawMode] || 'unknown') : (modeNames.includes(rawMode) ? rawMode : 'unknown');
-      const onlinePlayers = connectionBot.players ? Object.keys(connectionBot.players).length : 0;
-      const serverContext = serverObserver.snapshot();
-      void playerConversation.respond({ sender: event.sender, botName: connectionBot.username, message: event.message,
-        ready: chatReady, identityContext, context: { gameMode, onlinePlayers,
-          dimension: serverContext.dimension, recentServerEvents: serverContext.recentEvents } }).then(reply => {
-        if (reply && connectionBot === bot && ready && !shuttingDown && !authSession.antibotPaused &&
-            agentConfig.chatMode === 'ai' && (!identityContext || identityResolver.isCurrent(identityContext)) && sendChat(reply)) {
-          diagnostic('chat', 'info', 'REPLY_SENT', { sent: true });
-          playerConversation.delivered({ sender: event.sender, botName: connectionBot.username, message: event.message, reply });
-        }
-      }).catch(() => log('WARN', 'AI conversation failed; no reply was sent.'));
-      return;
-    }
     if (agentConfig.chatMode !== 'canned') return;
     const privacy = privacyGuard.handle({ sender, botName: connectionBot.username, message, translation, ready: chatReady });
     if (privacy.handled) { if (privacy.reply) sendChat(privacy.reply); return; }
@@ -2998,12 +2974,70 @@ function connect() {
 
   bot.on('message', (message, position, sender, verified) => {
     if (connectionBot !== bot) return;
-    chatIdentityBinding.capture(message, position, sender, verified);
     const messageText = message && typeof message.toString === 'function' ? message.toString() : String(message);
     chat(message);
     handleAuthMessage(messageText);
     handleFollowTpaCooldownMessage(messageText);
     handleIncomingTpaRequest(messageText);
+
+    // Do not wait for Mineflayer's legacy "chat" pattern: custom server
+    // prefixes and rank decorations often prevent that event from firing.
+    // The raw player-chat packet carries the sender UUID independently of
+    // the server's display format.
+    if (agentConfig.chatMode !== 'ai') return;
+    if (position !== 'chat') {
+      const botMention = new RegExp('(?:^|[^A-Za-z0-9_])@?' + connectionBot.username + '(?=$|[^A-Za-z0-9_])', 'iu');
+      if (botMention.test(messageText)) {
+        diagnostic('security', 'warn', 'SYSTEM_CHAT_IDENTITY_UNAVAILABLE', { position: position || 'unknown' });
+        log('WARN', `An addressed message arrived as ${position || 'unknown'} chat without a player UUID; ignored rather than trusting a formatted name.`);
+      }
+      return;
+    }
+    const event = chatIdentityBinding.consumeMessage({ message, position, senderUuid: sender, verified });
+    if (!event) {
+      diagnostic('security', 'warn', 'IDENTITY_BINDING_REJECTED', { reason: 'player_chat_unbound_or_unaddressed' });
+      const botMention = new RegExp('(?:^|[^A-Za-z0-9_])@?' + connectionBot.username + '(?=$|[^A-Za-z0-9_])', 'iu');
+      if (botMention.test(messageText)) {
+        log('WARN', 'Ignored an addressed chat message because its protocol UUID could not be matched to a current online player.');
+      }
+      return;
+    }
+
+    diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: event.message.length });
+    diagnostic('chat', 'info', 'MESSAGE_ROUTED', { mode: 'ai', source: 'player_chat_packet' });
+    log('INFO', `AI chat mention received from ${event.sender}; processing.`);
+    const chatReady = Boolean(ready && !shuttingDown && !authSession.antibotPaused);
+    const identityContext = agentConfig.socialIdentityPolicy === 'session' ? event.identityContext : null;
+    const privacy = privacyGuard.handle({ ...event, identityContext, botName: connectionBot.username, ready: chatReady });
+    if (privacy.handled) {
+      diagnostic('security', 'info', 'PRIVACY_GUARD_HANDLED', { handled: true });
+      if (privacy.reply) sendChat(privacy.reply);
+      return;
+    }
+    const rawMode = connectionBot.game ? connectionBot.game.gameMode : null;
+    const modeNames = ['survival', 'creative', 'adventure', 'spectator'];
+    const gameMode = typeof rawMode === 'number' ? (modeNames[rawMode] || 'unknown') : (modeNames.includes(rawMode) ? rawMode : 'unknown');
+    const onlinePlayers = connectionBot.players ? Object.keys(connectionBot.players).length : 0;
+    const serverContext = serverObserver.snapshot();
+    void playerConversation.respond({
+      sender: event.sender,
+      botName: connectionBot.username,
+      message: event.message,
+      ready: chatReady,
+      identityContext,
+      context: {
+        gameMode,
+        onlinePlayers,
+        dimension: serverContext.dimension,
+        recentServerEvents: serverContext.recentEvents
+      }
+    }).then(reply => {
+      if (reply && connectionBot === bot && ready && !shuttingDown && !authSession.antibotPaused &&
+          agentConfig.chatMode === 'ai' && (!identityContext || identityResolver.isCurrent(identityContext)) && sendChat(reply)) {
+        diagnostic('chat', 'info', 'REPLY_SENT', { sent: true });
+        playerConversation.delivered({ sender: event.sender, botName: connectionBot.username, message: event.message, reply });
+      }
+    }).catch(() => log('WARN', 'AI conversation failed; no reply was sent.'));
   });
 
   // Player join/leave traffic belongs to the server/player feed, not bot logs.
