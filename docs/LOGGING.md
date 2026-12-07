@@ -1,6 +1,6 @@
 # Structured diagnostics — work in progress
 
-**Phase 8.2.3 is not complete.** Logging is enabled by default and the session and movement adapters now route through the shared structured logger, with bounded file size and event count. The segment recovery model, live follow, full producer instrumentation, and further long-history validation still require work. Historical legacy files retain their original privacy risks; they may contain server addresses, player references, kick reasons and other sensitive data. Protect and review the entire log directory. Do not rely on this logger as a complete audit trail.
+**Phase 8.2.3 is not complete.** Logging is enabled by default and the session and movement adapters now route through the shared structured logger, with bounded file size and event count. The segment recovery model, full producer instrumentation, and further long-history validation still require work. The logs:follow command streams active structured files across subsystems; it does not replay archived history or compensate for producers that are not instrumented. Historical legacy files retain their original privacy risks; they may contain server addresses, player references, kick reasons and other sensitive data. Protect and review the entire log directory. Do not rely on this logger as a complete audit trail.
 
 Logging defaults to `./logs`. Set `FILBOT_LOG_ROOT` to an owner-controlled directory; it takes precedence over the legacy `FILBOT_STRUCTURED_LOG_DIR`. For example:
 
@@ -159,3 +159,23 @@ process-local aggregates. Runtime status also retains the latest 256 sequence
 states per subsystem; older individual states are unknown. This is not a durable
 ledger: a crash loses it, and offline inventory cannot infer a running process's queue or failure count.
 A successful later flush does not undo a previously reported loss.
+
+
+## Live log following
+
+The npm logs:follow command follows the active JSONL file for every configured subsystem. It detects newly created segment files and drains an already-open file descriptor after rotation, so events written just before a segment is sealed are not lost merely because the active pathname disappears. It follows active files only; historical and compressed segments remain the responsibility of logs:range.
+
+Examples:
+
+```sh
+npm run logs:follow
+npm run logs:follow -- --subsystem minecraft.connection,ai.requests --min-level WARN
+npm run logs:follow -- --trace 0123456789abcdef0123456789abcdef --format jsonl
+npm run logs:follow -- --tail 0
+npm run logs:follow -- --once --tail 50 --format jsonl
+npm run logs:movement-report -- movement-file.jsonl
+```
+
+By default, startup prints the last 10 complete records per active file, then streams new records. The --tail 0 option starts at the current end without replaying existing records. Files created after startup are read from their beginning. --once performs one bounded scan and exits. --context opts into allowlisted structured context; text output omits it by default. Supported filters are subsystem (comma-separated, with top-level subsystem groups), minimum level, session, trace, operation and event. Polling is used rather than relying solely on filesystem notifications; the interval defaults to 250 ms and is configurable from 50–5000 ms. Partial lines are held until their newline arrives. A line buffer is capped at 256 KiB and the active-file discovery set is capped at 512 files. The former movement-report command remains available as logs:movement-report; it is no longer aliased to live follow.
+
+Live-follow output is still a diagnostic view, not an audit guarantee. It cannot show events that were never emitted, accepted only into a process queue and lost before disk write, or data removed before the follower opened the active file. Use the incident timeline for historical queries and preserve the log root as sensitive operational data.
