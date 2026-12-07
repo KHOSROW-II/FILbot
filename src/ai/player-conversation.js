@@ -99,7 +99,7 @@ function createPlayerConversation({
 
     const mention = new RegExp('(?:^|\\s)@?' + escapeRegExp(botName) + '(?=$|[\\s,:!?])', 'iu');
     if (!mention.test(message)) return null;
-    const playerMessage = message.replace(mention, ' ').replace(/\\s+([,!?])/gu, '$1').replace(/\\s{2,}/gu, ' ').trim();
+    const playerMessage = message.replace(mention, ' ').replace(/\s+([,!?])/gu, '$1').replace(/\s{2,}/gu, ' ').trim();
     if (!playerMessage || playerMessage.length > MAX_INPUT_CHARS) return null;
 
     const playerKey = sender.toLowerCase();
