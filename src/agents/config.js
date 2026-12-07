@@ -8,6 +8,7 @@ const FIELDS = {
   '--profile': ['profile', 'FILBOT_PROFILE'],
   '--profile-dir': ['profileDir', 'FILBOT_PROFILE_DIR'],
   '--chat-cooldown': ['chatCooldownMs', 'FILBOT_CHAT_COOLDOWN'],
+  '--chat-mode': ['chatMode', 'FILBOT_CHAT_MODE'],
   '--ai-provider': ['provider', 'FILBOT_AI_PROVIDER'],
   '--ai-model': ['model', 'FILBOT_AI_MODEL'],
   '--ai-base-url': ['baseUrl', 'FILBOT_AI_BASE_URL'],
@@ -33,7 +34,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     const allowed = new Set(Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'));
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mode: 'default', goal: '', profile: 'default', profileDir: '', chatCooldownMs: 60000, provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000 };
+  const settings = { allowWorldChanges: false, mode: 'default', goal: '', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatMode: 'canned', provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000 };
   Object.assign(settings, file);
   for (const [key, variable] of Object.values(FIELDS)) if (key !== 'configPath' && env[variable] !== undefined) settings[key] = env[variable];
   Object.assign(settings, Object.fromEntries(Object.entries(cli).filter(([key]) => key !== 'configPath')));
@@ -48,6 +49,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (typeof settings.profileDir !== 'string' || settings.profileDir.length > 1024) throw new Error('Invalid profile directory');
   settings.chatCooldownMs = Number(settings.chatCooldownMs);
   if (!Number.isInteger(settings.chatCooldownMs) || settings.chatCooldownMs < 10000 || settings.chatCooldownMs > 600000) throw new Error('Chat cooldown must be 10000–600000 ms');
+  if (!['off', 'canned', 'ai'].includes(settings.chatMode)) throw new Error('Chat mode must be off, canned, or ai');
   settings.target = follow ? follow[1] : null;
   settings.craftGoal = craft ? { item: craft[1], count: Number(craft[2]) } : null;
   if (!['ollama', 'openai-compatible'].includes(settings.provider)) throw new Error('Provider must be ollama or openai-compatible');
@@ -59,8 +61,8 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   settings.intervalMs = Number(settings.intervalMs);
   if (!Number.isInteger(settings.timeoutMs) || settings.timeoutMs < 100 || settings.timeoutMs > 60000) throw new Error('AI timeout must be 100–60000 ms');
   if (!Number.isInteger(settings.intervalMs) || settings.intervalMs < 1000 || settings.intervalMs > 300000) throw new Error('Decision interval must be 1000–300000 ms');
-  if (settings.mode !== 'default') {
-    if (!settings.model || !settings.baseUrl) throw new Error('AI modes require --ai-model and --ai-base-url');
+  if (settings.mode !== 'default' || settings.chatMode === 'ai') {
+    if (!settings.model || !settings.baseUrl) throw new Error('AI agent modes or AI chat require --ai-model and --ai-base-url');
     if (settings.apiKeyEnv && !env[settings.apiKeyEnv]) throw new Error('Configured API key environment variable is empty');
   }
   if (settings.baseUrl) {

@@ -183,7 +183,7 @@ Dashboard cleanup now avoids duplicate input focus entries. Panel content viewpo
 
 ## AI integration foundation
 
-FILbot includes offline follow and experimental autonomous wooden-pickaxe progression. Optional `llm`, `hybrid`, and `assisted` modes default to local Ollama; OpenAI-compatible endpoints remain available. No provider is contacted in default mode. This is not yet a general-purpose Minecraft autonomous agent. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md) for goals, flags, runtime commands, privacy, and limitations.
+FILbot includes offline follow, experimental autonomous wooden-pickaxe progression, and opt-in AI conversations with players who mention the bot in public chat. Optional `llm`, `hybrid`, and `assisted` gameplay modes and `--chat-mode ai` use the configured model (local Ollama by default); OpenAI-compatible endpoints remain available. No provider is contacted by default. AI chat is text-only: model output cannot issue commands or directly control gameplay. FILbot is not yet a general-purpose Minecraft autonomous agent. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md) for goals, flags, runtime commands, privacy, and limitations.
 
 ### Experimental autonomous gathering, crafting and personalities
 
@@ -222,13 +222,29 @@ settles, which may require reconnecting if it hangs.
 `--profile` (or `FILBOT_PROFILE`) selects `default`, `boy`, `cool-girl`, `man`,
 or `cool-boy`. `--profile-dir` / `FILBOT_PROFILE_DIR` loads additional validated
 JSON files named after their unique IDs; use a built-in profile as a template.
-Profile prompts are private and are not used to authorize or choose gameplay
-skills. Personality currently changes canned bot-identifying replies to direct
-English greetings/questions only, not open-ended generated conversation.
-Replies have a global cooldown, plus a per-sender cooldown; set
-`--chat-cooldown` / `FILBOT_CHAT_COOLDOWN` to 10000–600000 milliseconds.
+Profile prompts are passed to the conversation model only when AI chat is
+explicitly enabled; they never authorize or choose gameplay skills.
 
-Dashboard commands include `agent profile [list|show|set ID]`, `agent goal
+`--chat-mode` selects `off`, `canned` (the compatibility default), or `ai`.
+AI mode responds only when a player explicitly mentions the bot in public chat.
+It uses the selected profile, the current game mode and bounded online-player
+count, plus a short per-player in-memory conversation. The sender username as
+metadata, server hostname, coordinates, inventory, credentials and unrelated
+server chat are not sent to the model. The addressed message text itself is
+sent to the configured model
+endpoint; use local Ollama by default, or enable an external endpoint only when
+you accept its data handling. Replies are validated plain text and cannot run
+commands or game actions. Replies have a global cooldown and a per-player
+cooldown; set `--chat-cooldown` / `FILBOT_CHAT_COOLDOWN` to 10000–600000 ms.
+
+```sh
+# Mention-triggered AI conversation using an installed local Ollama model.
+./start --host mc.example.net --agent default --chat-mode ai --ai-model YOUR_MODEL
+# Dashboard runtime controls:
+# ai chat status | ai chat ai | ai chat canned | ai chat off | ai chat clear
+```
+
+Dashboard commands include `ai chat [status|off|canned|ai|clear]`, `agent profile [list|show|set ID]`, `agent goal
 [show|auto|collect_logs|obtain_wooden_pickaxe|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none]`, `agent
 status`, `agent goals`, `agent plan`, `agent explain`, `agent memory [clear]`,
 `agent pause`, `agent resume`, `agent stop`, and `agent approve`. Memory is
