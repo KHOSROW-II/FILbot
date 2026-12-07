@@ -183,35 +183,41 @@ Dashboard cleanup now avoids duplicate input focus entries. Panel content viewpo
 
 ## AI integration foundation
 
-FILbot includes offline follow, limited inventory-crafting and experimental log-gathering agents. Optional `llm`, `hybrid`, and `assisted` modes default to local Ollama; OpenAI-compatible endpoints remain available. No provider is contacted in default mode. This is not yet a general-purpose Minecraft autonomous agent. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md) for goals, flags, runtime commands, privacy, and limitations.
+FILbot includes offline follow and experimental autonomous wooden-pickaxe progression. Optional `llm`, `hybrid`, and `assisted` modes default to local Ollama; OpenAI-compatible endpoints remain available. No provider is contacted in default mode. This is not yet a general-purpose Minecraft autonomous agent. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md) for goals, flags, runtime commands, privacy, and limitations.
 
 ### Experimental autonomous gathering, crafting and personalities
 
-**World changes:** `--goal auto` and `--goal collect_logs` can navigate to and
-break nearby tree logs in Survival. Use them only on a server and in an area
-where you have explicit permission to harvest. Log-and-leaf proximity is only
-a heuristic; it cannot determine ownership or protected builds. The bot cannot
-yet craft tools, place blocks, build, fight or eat. For example:
+**World changes are disabled by default.** `--allow-world-changes` explicitly
+opts into automated log breaking and crafting-table placement. Use it only on a
+server **and in a region** where you are authorized to modify blocks. The
+connection allowlist, nearby leaves, and the opt-in flag do not prove ownership
+or bypass server claims. Refusal or an unexplained action failure pauses the
+agent for inspection.
 
 ```sh
 ./start --help
-# Use your usual connection options and an explicitly authorized server:
-FILBOT_ALLOWED_SERVERS="example.org:25565" ./start --host example.org --username FILbot --goal auto --profile cool-girl
-# Optional: --agent hybrid --ai-model <installed-ollama-model>
+# Example only: replace with your authorized endpoint and area.
+FILBOT_ALLOWED_SERVERS="example.org:25565" ./start --host example.org \
+  --agent default --goal obtain_wooden_pickaxe --allow-world-changes
 ```
 
-Check `./start --help` for the exact positional arguments and connection options.
-`--goal auto` can gather one nearby log when needed, then craft a table or
-sticks from inventory. `--goal collect_logs` stops after one verified pickup.
-Gathering requires a Survival-mode tree-like log, inventory space, a safe
-movement state, and an observed increase in the corresponding inventory item.
-It suspends for low/unknown health or hunger, manual movement, following,
-nearby observed mobs or certain local hazards. These checks do **not** provide
-complete hazard detection or protection-claim awareness. Pathfinder does not
-break or place blocks while navigating. Mineflayer may optimistically update
-blocks or crafting inventory, so local verification is **not proof of
-server-side confirmation**. This experimental slice has not been validated
-on a live server.
+`--goal obtain_wooden_pickaxe` experimentally gathers tree logs, crafts planks,
+sticks and a table, places or reuses a nearby table, crafts a pickaxe with the
+3×3 table recipe, then equips and checks it. `--goal auto` can select that
+objective and then another feasible goal; `--goal collect_logs` collects one
+verified log. Without the opt-in, existing inventory crafting and use of an
+already available table remain possible, but autonomous breaking and placing
+are blocked. The table placement search requires nearby air, solid full-block
+support, and no detected local hazards; it cannot guarantee a safe area or
+recognize protection claims.
+
+This progression has a deterministic simulated integration test, **not a
+live-server gameplay test**. Mineflayer's local inventory can be optimistic;
+a local verification is not proof of server acceptance. The bot does not yet
+gather stone, manage inventory space, fight, eat, or autonomously progress to a
+stone pickaxe. A blocked or cancelled Mineflayer crafting/placement operation
+may be non-cancellable; its lock stays held until the underlying operation
+settles, which may require reconnecting if it hangs.
 
 `--profile` (or `FILBOT_PROFILE`) selects `default`, `boy`, `cool-girl`, `man`,
 or `cool-boy`. `--profile-dir` / `FILBOT_PROFILE_DIR` loads additional validated
@@ -223,7 +229,7 @@ Replies have a global cooldown, plus a per-sender cooldown; set
 `--chat-cooldown` / `FILBOT_CHAT_COOLDOWN` to 10000–600000 milliseconds.
 
 Dashboard commands include `agent profile [list|show|set ID]`, `agent goal
-[show|auto|collect_logs|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none]`, `agent
+[show|auto|collect_logs|obtain_wooden_pickaxe|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none]`, `agent
 status`, `agent goals`, `agent plan`, `agent explain`, `agent memory [clear]`,
 `agent pause`, `agent resume`, `agent stop`, and `agent approve`. Memory is
 bounded and session-only. Switching objectives is refused while an inventory
@@ -234,7 +240,7 @@ In `default` mode decisions are deterministic and never call a provider.
 `hybrid` asks the configured model to select only among currently feasible goal
 IDs, then plans/executes deterministically. `llm` also asks the model to select
 or wait on each already-planned craft step; the skill executor revalidates it.
-`assisted` requires approval of the proposed goal **and each crafting or gathering step**;
+`assisted` requires approval of the proposed goal **and each progression action**, including breaking and placement;
 proposals expire after 30 seconds and are rechecked against the observation.
 Invalid or unavailable model responses fall back to deterministic choices,
 which still require approval in assisted mode. Local Ollama remains the default;

@@ -37,7 +37,7 @@ function simulatedWorld({ pickup = true, full = false } = {}) {
     });
   } };
   const state = () => ({ inventory: { ...inventory }, ready: safe, manualMovement: false, followTarget: null, health: 20, food: 20, world: resource.observation() });
-  const resource = createResourceHost({ getBot: () => bot, isSafe: () => safe });
+  const resource = createResourceHost({ getBot: () => bot, isSafe: () => safe, allowWorldChanges: () => true });
   function recipe(item) { const def = md.itemsByName[item]; return def && Recipe.find(def.id, null).find(r => !r.requiresTable && r.delta.every(d => d.count >= 0 || (inventory[md.items[d.id].name] || 0) + d.count >= 0)); }
   const host = { observe: state, findLogs: resource.findLogs, gatherLog: resource.gatherLog, canCraft: item => Boolean(recipe(item)), async craftOne(item) {
     const r = recipe(item); if (!r) throw Error('recipe unavailable'); actions.push('craft:' + item);
@@ -126,5 +126,12 @@ test('full inventory never invokes Mineflayer unequip, which could drop the held
   w.inventory.oak_log = 2; w.bot.heldItem = { name: 'diamond_pickaxe' };
   w.bot.unequip = async () => { throw Error('must not unequip'); };
   await assert.rejects(w.resource.gatherLog(w.resource.findLogs()[0], new AbortController().signal), /no safe empty slot/);
+  assert.deepEqual(w.actions, []);
+});
+test('world changes are denied by default even if a caller supplies a target', async () => {
+  const w = simulatedWorld(); const target = w.resource.findLogs()[0];
+  const denied = createResourceHost({ getBot: () => w.bot, isSafe: () => true });
+  assert.deepEqual(denied.findLogs(), []);
+  await assert.rejects(denied.gatherLog(target, new AbortController().signal), /not authorized/);
   assert.deepEqual(w.actions, []);
 });

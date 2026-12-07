@@ -151,7 +151,7 @@ test('connect.js craft host invokes Mineflayer recipe and craft APIs for the pla
   const fs = require('node:fs');
   const path = require('node:path');
   const vm = require('node:vm');
-  const { WOODS } = require('../src/skills/inventory-crafting');
+  const { WOODS, WOOD_INPUTS } = require('../src/skills/inventory-crafting');
   const source = fs.readFileSync(path.join(__dirname, '../src/scripts/connect.js'), 'utf8');
   const agentStart = source.indexOf('const agentHost = {');
   const start = agentStart + 'const agentHost = '.length;
@@ -166,7 +166,7 @@ test('connect.js craft host invokes Mineflayer recipe and craft APIs for the pla
   };
   const scope = { bot, ready: true, followMovements: {}, shuttingDown: false, authSession: { antibotPaused: false },
     isMovementReady: () => true, followUsername: null, movement: null, gtuiBridge: null, followFlightMode: false,
-    followLastPathStatus: null, WOODS, followPlayer() {}, stopMovement() {} };
+    followLastPathStatus: null, WOODS, WOOD_INPUTS, followPlayer() {}, stopMovement() {} };
   const host = vm.runInNewContext('(' + source.slice(start, end) + '\n})', scope);
   const agent = createCraftAgent({ host, config: config() });
   for (let i = 0; i < 4; i++) await agent.tick();

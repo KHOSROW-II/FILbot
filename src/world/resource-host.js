@@ -4,9 +4,9 @@
 // It never sets positions, fabricates physics, or allows Pathfinder to dig.
 const { Vec3 } = require('vec3');
 const { goals: { GoalLookAtBlock, GoalNear } } = require('mineflayer-pathfinder');
-const { WOODS } = require('../skills/inventory-crafting');
-const LOGS = new Set(WOODS.map(name => name + '_log'));
-const LEAVES = new Set(WOODS.map(name => name + '_leaves'));
+const { TREE_WOODS } = require('../skills/inventory-crafting');
+const LOGS = new Set(TREE_WOODS.map(name => name + '_log'));
+const LEAVES = new Set(TREE_WOODS.map(name => name + '_leaves'));
 const HAZARDS = new Set(['lava', 'fire', 'soul_fire', 'cactus', 'magma_block', 'campfire', 'soul_campfire']);
 function pos(p) { return p && [p.x, p.y, p.z].every(Number.isFinite) ? { x: p.x, y: p.y, z: p.z } : null; }
 function distance(a, b) { return a && b ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) : Infinity; }
@@ -15,8 +15,9 @@ function hasSpace(bot, item) {
   const def = bot.registry.itemsByName[item];
   return Boolean(def && (bot.inventory.firstEmptyInventorySlot() !== null || bot.inventory.items().some(x => x.name === item && x.count < (def.stackSize || 64))));
 }
-function createResourceHost({ getBot, isSafe }) {
-  function checked(bot, signal, dimension) {
+function createResourceHost({ getBot, isSafe, allowWorldChanges = () => false }) {
+  function checked(bot, signal, dimension, needsWorldChange = true) {
+    if (needsWorldChange && !allowWorldChanges()) throw Error('world changes not authorized');
     if (!bot || bot !== getBot() || signal.aborted || !isSafe() || !bot.game || bot.game.dimension !== dimension || bot.game.gameMode !== 'survival') throw Error('world operation unavailable');
   }
   function observation() {
@@ -37,7 +38,7 @@ function createResourceHost({ getBot, isSafe }) {
   }
   function findLogs() {
     const bot = getBot();
-    if (!bot || !bot.game || bot.game.gameMode !== 'survival' || !bot.entity || !bot.entity.position || !bot.inventory || !bot.registry || typeof bot.findBlocks !== 'function' || !isSafe()) return [];
+    if (!allowWorldChanges() || !bot || !bot.game || bot.game.gameMode !== 'survival' || !bot.entity || !bot.entity.position || !bot.inventory || !bot.registry || typeof bot.findBlocks !== 'function' || !isSafe()) return [];
     const ids = [...LOGS].map(name => bot.registry.blocksByName[name]?.id).filter(Number.isInteger);
     if (!ids.length) return [];
     return bot.findBlocks({ matching: ids, maxDistance: 16, count: 24 }).flatMap(p => {
@@ -53,7 +54,7 @@ function createResourceHost({ getBot, isSafe }) {
       return [{ name: block.name, position: pos(p), distance: distance(bot.entity.position, p), dimension: bot.game.dimension }];
     }).slice(0, 8);
   }
-  function navigation(bot, goal, signal, dimension, validTarget) {
+  function navigation(bot, goal, signal, dimension, validTarget, needsWorldChange = true) {
     return new Promise((resolve, reject) => {
       let finished = false;
       const finish = error => {
@@ -70,11 +71,11 @@ function createResourceHost({ getBot, isSafe }) {
       // goal on the next turn so a synchronous listener cannot leave a stale path.
       const pathUpdate = result => { if (result && (result.status === 'noPath' || result.status === 'timeout')) setImmediate(() => finish(Error('navigation unavailable'))); };
       const updated = next => { if (next !== goal) finish(Error('navigation ownership lost')); };
-      const monitor = setInterval(() => { try { checked(bot, signal, dimension); if (!validTarget()) throw Error('target changed'); } catch (err) { finish(err); } }, 250);
+      const monitor = setInterval(() => { try { checked(bot, signal, dimension, needsWorldChange); if (!validTarget()) throw Error('target changed'); } catch (err) { finish(err); } }, 250);
       const timeout = setTimeout(() => finish(Error('navigation timeout')), 20000);
       signal.addEventListener('abort', abort, { once: true });
       bot.on('goal_reached', reached); bot.on('path_update', pathUpdate); bot.on('goal_updated', updated);
-      try { checked(bot, signal, dimension); bot.pathfinder.setGoal(goal); } catch (error) { finish(error); }
+      try { checked(bot, signal, dimension, needsWorldChange); bot.pathfinder.setGoal(goal); } catch (error) { finish(error); }
     });
   }
   async function gatherLog(target, signal, progress = () => {}) {
@@ -134,6 +135,15 @@ function createResourceHost({ getBot, isSafe }) {
     checked(bot, signal, target.dimension);
     if (itemCount(bot, target.name) <= before) throw Error('drop not collected');
   }
-  return { observation, findLogs, gatherLog };
+  async function approachStation(target, signal) {
+    const bot = getBot(); checked(bot, signal, target.dimension, false);
+    const p = new Vec3(target.position.x, target.position.y, target.position.z);
+    const valid = () => bot.blockAt(p)?.name === 'crafting_table';
+    if (!valid()) throw Error('station disappeared');
+    await navigation(bot, new GoalLookAtBlock(p, bot.world, { reach: 3 }), signal, target.dimension, valid, false);
+    checked(bot, signal, target.dimension, false);
+    if (!valid() || distance(bot.entity.position, p) > 3.5 || !bot.canSeeBlock(bot.blockAt(p))) throw Error('station not reached');
+  }
+  return { observation, findLogs, gatherLog, approachStation };
 }
 module.exports = { createResourceHost, LOGS, distance };

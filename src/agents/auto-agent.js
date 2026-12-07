@@ -2,6 +2,7 @@
 
 const { createCraftAgent } = require('./craft-agent');
 const { createGatherAgent } = require('./gather-agent');
+const { createProgressionAgent } = require('./progression-agent');
 const { candidateGoals, inventoryFingerprint, stateFingerprint, safetyReason } = require('../cognition/goal-catalog');
 
 function createAutoAgent({ host, config, registry, onEvent = () => {}, now = Date.now }) {
@@ -13,13 +14,13 @@ function createAutoAgent({ host, config, registry, onEvent = () => {}, now = Dat
   function record(type, detail = {}) { history.push({ type, ...detail }); if (history.length > 32) history.shift(); emit(type, detail); }
   function invalidate() { generation++; if (controller) controller.abort(); controller = null; approval = null; if (child) child.suspend(); }
   function candidates(state = host.observe()) {
-    const result = candidateGoals(state, { canCraft: item => host.canCraft(item), findLogs: host.findLogs, includeLogs: config.goal === 'collect_logs', failed });
-    return config.goal === 'collect_logs' ? result.filter(goal => goal.id === 'collect_logs') : result;
+    const result = candidateGoals(state, { canCraft: item => host.canCraft(item), findLogs: host.findLogs, progressionFeasible: host.progressionFeasible, includeCompleted: config.goal === 'obtain_wooden_pickaxe', includeLogs: config.goal === 'collect_logs', failed });
+    return ['collect_logs', 'obtain_wooden_pickaxe'].includes(config.goal) ? result.filter(goal => goal.id === config.goal) : result;
   }
   function select(candidate, selectionSource) {
     current = candidate; source = selectionSource; reason = candidate.reason; status = 'selected';
     const safeHost = { ...host, observe() { const state = host.observe(); return { ...state, ready: !safetyReason(state) }; } };
-    child = (candidate.worldGoal ? createGatherAgent : createCraftAgent)({ host: safeHost, registry, config: { ...config, mode: mode === 'assisted' ? 'assisted' : mode === 'llm' ? 'llm' : 'default', craftGoal: candidate.goal },
+    child = (candidate.progressionGoal ? createProgressionAgent : candidate.worldGoal ? createGatherAgent : createCraftAgent)({ host: safeHost, registry, config: { ...config, mode: mode === 'assisted' ? 'assisted' : mode === 'llm' ? 'llm' : 'default', craftGoal: candidate.goal },
       onEvent: event => emit('skill_' + event.type, { ...event, type: 'skill_' + event.type }) });
     record('goal_selected', { id: candidate.id, priority: candidate.priority, source: selectionSource, reason });
   }
@@ -68,7 +69,7 @@ function createAutoAgent({ host, config, registry, onEvent = () => {}, now = Dat
     try {
       if (!current) {
         const options = candidates(state);
-        if (!options.length) { status = 'no feasible goal'; return; }
+        if (!options.length) { status = config.goal === 'obtain_wooden_pickaxe' ? 'no feasible goal; verify resources, station and --allow-world-changes authorization' : 'no feasible goal'; return; }
         status = mode === 'default' ? 'selecting' : 'waiting for model';
         const choice = mode === 'default' ? { candidate: options[0], source: 'default' } : await chooseWithModel(options, state, controller.signal);
         if (generation !== epoch || paused) return;
@@ -90,15 +91,21 @@ function createAutoAgent({ host, config, registry, onEvent = () => {}, now = Dat
       const result = child.snapshot();
       if (result.status === 'complete') {
         status = 'completed'; record('goal_completed', { id: current.id });
-        if (config.goal === 'collect_logs') done = true;
+        if (['collect_logs', 'obtain_wooden_pickaxe'].includes(config.goal)) done = true;
         child.shutdown(); child = null; current = null;
       } else if (result.status.startsWith('blocked')) {
+        // Never discard a child while its non-cancellable operation holds a
+        // lock, even when the outer skill has timed out.
+        if (child.inventoryBusy()) { status = 'inventory busy: waiting for operation to settle'; return; }
         // A failure is suppressed only for this inventory; a changed inventory
         // permits a later retry without repeatedly consuming the same resources.
         failed.add(current.failureKey || current.id + ':' + inventoryFingerprint(host.observe().inventory));
         while (failed.size > 32) failed.delete(failed.values().next().value);
         record('goal_blocked', { id: current.id, reason: result.status });
-        child.shutdown(); child = null; current = null; status = 'blocked';
+        const possiblyDenied = /action failed or denied|operation failed or denied/.test(result.status);
+        child.shutdown(); child = null; current = null;
+        if (possiblyDenied) { paused = true; status = 'paused: operation failed or denied; inspect server permissions'; }
+        else status = 'blocked';
       } else status = result.status === 'success' ? 'verifying' : result.status;
     } catch (_) { if (generation === epoch) status = 'error'; }
     finally { pending = false; controller = null; }
@@ -127,7 +134,7 @@ function createAutoAgent({ host, config, registry, onEvent = () => {}, now = Dat
     child = null; current = null; mode = next; status = 'idle';
   }
   function snapshot() {
-    return { mode, goal: config.goal === 'collect_logs' ? 'collect_logs' : 'auto', target: null, paused, pending, pendingApproval: Boolean(approval || (child && child.snapshot().pendingApproval)), status,
+    return { mode, goal: ['collect_logs', 'obtain_wooden_pickaxe'].includes(config.goal) ? config.goal : 'auto', target: null, paused, pending, pendingApproval: Boolean(approval || (child && child.snapshot().pendingApproval)), status,
       currentGoal: current && current.id, priority: current && current.priority, reason, source,
       plan: child ? child.snapshot() : null, lastResult: child && child.snapshot().lastResult };
   }

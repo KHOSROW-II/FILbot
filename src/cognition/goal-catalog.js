@@ -18,9 +18,9 @@ function inventoryFingerprint(inventory) {
 }
 function stateFingerprint(state) {
   return JSON.stringify([inventoryFingerprint(state.inventory), state.ready, state.manualMovement, state.followTarget,
-    state.health, state.food, Boolean(state.threatNearby), Boolean(state.dangerNearby), state.world && state.world.dimension, state.world && state.world.position]);
+    state.health, state.food, Boolean(state.threatNearby), Boolean(state.dangerNearby), state.world && state.world.dimension, state.world && state.world.position, state.world && state.world.equipment]);
 }
-function candidateGoals(state, { canCraft, findLogs, includeLogs = false, skillIds = ['craft_item'], failed = new Set() } = {}) {
+function candidateGoals(state, { canCraft, findLogs, progressionFeasible, includeCompleted = false, includeLogs = false, skillIds = ['craft_item'], failed = new Set() } = {}) {
   if (safetyReason(state) || typeof canCraft !== 'function' || !skillIds.includes('craft_item')) return [];
   const fingerprint = inventoryFingerprint(state.inventory);
   const candidates = GOALS.flatMap(def => {
@@ -31,6 +31,7 @@ function candidateGoals(state, { canCraft, findLogs, includeLogs = false, skillI
     return [{ ...def, requiredSkills: [...def.requiredSkills], goal, next: plan.action,
       reason: `${def.benefit}; ${plan.reason}` }];
   });
+  if (typeof progressionFeasible === 'function' && (includeCompleted || state.world?.equipment?.name !== 'wooden_pickaxe') && progressionFeasible(state) && !failed.has('obtain_wooden_pickaxe:' + fingerprint)) candidates.push({ id: 'obtain_wooden_pickaxe', description: 'Gather materials and craft and equip a wooden pickaxe', priority: 90, risk: 'world_change', benefit: 'usable pickaxe', difficulty: 'multi-step', requiredSkills: ['collect_log', 'craft_item', 'place_crafting_table', 'craft_table_item', 'equip_item'], reason: 'initial tool progression is feasible', progressionGoal: true });
   const logs = Object.entries(state.inventory || {}).some(([name, amount]) => name.endsWith('_log') && amount > 0);
   if ((!logs || includeLogs) && typeof findLogs === 'function') {
     const targets = findLogs();
