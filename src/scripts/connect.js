@@ -18,6 +18,7 @@ const authEngine = require('../auth/auth-engine');
 const commandCompletion = require('../terminal/command-completion');
 const vanillaClient = require('../behavior/vanilla-client');
 const { installServerAbilities } = require('../behavior/server-abilities');
+const { createMovementLifecycle } = require('../behavior/movement-lifecycle');
 const {
   isCreativeFlightTarget,
   isEntitySprinting,
@@ -28,9 +29,9 @@ const {
 const { installMovementTickEnd } = require('../behavior/movement-tick-end');
 const {
   isCreativeFlightAllowed,
-  getBotFlyingState,
-  requestCreativeFlight
+  getBotFlyingState
 } = require('../behavior/creative-flight');
+const { createFlightRequestController } = require('../behavior/flight-request-controller');
 const {
   DEFAULT_FOLLOW_RANGE,
   configureSafeFollowMovements,
@@ -54,7 +55,7 @@ const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
 const { FollowIntent } = require('../behavior/follow-intent');
-const { shouldRequestTargetTpa, shouldRequestInitialTargetTpa, isValidPlayerName, parseTpaCooldownMessage, DEFAULT_TARGET_LOST_TPA_DELAY_MS, DEFAULT_TARGET_TPA_COOLDOWN_MS, FollowTargetLifecycle } = require('../behavior/follow-recovery');
+const { isValidPlayerName, FollowTargetLifecycle } = require('../behavior/follow-recovery');
 const { FollowTrailTracker, DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS } = require('../behavior/follow-trail');
 const { flattenChatComponentText } = require('../behavior/chat-component-text');
 const { parseIncomingTpaRequest, shouldAcceptIncomingTpa } = require('../behavior/tpa-requests');
@@ -68,14 +69,19 @@ const { buildMineflayerOptions } = require('../terminal/mineflayer-options');
 const { computeDashboardLayout } = require('../terminal/dashboard-layout');
 const { isCtrlCKey } = require('../terminal/dashboard-input');
 const { CommandLineEditor } = require('../terminal/command-line-editor');
+const {
+  ALLOWLIST_ENVIRONMENT_VARIABLE,
+  authorizeServer,
+  formatAuthorizationFailure
+} = require('../behavior/server-authorization');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
   process.exit(1);
 }
 
-const host = process.argv[2];
-const port = Number.parseInt(process.argv[3], 10);
+let host = process.argv[2];
+let port = Number(process.argv[3]);
 const username = process.argv[4];
 const version = process.argv[5];
 const spaces = process.argv[6] || '0';
@@ -97,6 +103,20 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   console.error('Invalid port.');
   process.exit(1);
 }
+
+let serverAuthorization;
+try {
+  serverAuthorization = authorizeServer(host, port, process.env[ALLOWLIST_ENVIRONMENT_VARIABLE]);
+} catch (error) {
+  console.error(`Invalid ${ALLOWLIST_ENVIRONMENT_VARIABLE} configuration: ${error.message}`);
+  process.exit(2);
+}
+if (!serverAuthorization.allowed) {
+  console.error(formatAuthorizationFailure(serverAuthorization));
+  process.exit(3);
+}
+host = serverAuthorization.target.host;
+port = serverAuthorization.target.port;
 
 let bot = null;
 let ready = false;
@@ -121,10 +141,11 @@ let followLastStallRepathAt = 0;
 let followProgressSample = null;
 let followLastPhysicsPosition = null;
 let followFlightMode = false;
-let followFlightPending = null;
-let followFlightRequestedAt = 0;
-let followFlightRetryAt = 0;
+let followFlightController = null;
 let followFlightWarningShown = false;
+let movementLifecycle = null;
+let movementControlsNeedRelease = false;
+let serverAbilitiesCleanup = null;
 let followFlightDecisionSignature = null;
 let followAirborneSince = 0;
 let followTargetLifecycle = new FollowTargetLifecycle();
@@ -731,6 +752,18 @@ function renderStatus() {
   screen.render();
 }
 
+function getFlightRequestPending() {
+  return followFlightController ? followFlightController.pending : null;
+}
+
+function hasFlightRequestPending() {
+  return getFlightRequestPending() !== null;
+}
+
+function isMovementReady() {
+  return Boolean(movementLifecycle && movementLifecycle.isReady());
+}
+
 function getFollowDiagnosticsSnapshot() {
   if (!bot || !followUsername) return null;
   try {
@@ -738,7 +771,7 @@ function getFollowDiagnosticsSnapshot() {
       bot,
       followUsername,
       followFlightMode,
-      followFlightPending,
+      followFlightPending: getFlightRequestPending(),
       movement,
       pathStatus: followLastPathStatus,
       lastGoalPosition: followLastGoalPosition,
@@ -761,55 +794,111 @@ function releaseFollowMovementControls() {
   }
 }
 
+function releaseAllMovementOwners() {
+  stopGroundFollowPath();
+  releaseFollowMovementControls();
+  if (gtuiBridge) gtuiBridge.releaseAllControls({ force: true });
+}
+
+function suspendMovementForLifecycle(reason) {
+  const canSendMovementPackets = Boolean(bot && bot._client && bot._client.state === 'play');
+  if (canSendMovementPackets) {
+    releaseAllMovementOwners();
+    movementControlsNeedRelease = false;
+  } else {
+    // Do not emit Play-state entity_action packets during configuration. Defer
+    // clearing Pathfinder and GTUI state until Mineflayer applies the next
+    // position correction and resumes physics in Play.
+    movementControlsNeedRelease = true;
+  }
+  followFlightMode = false;
+  followFlightHeadingGated = null;
+  followProgressSample = null;
+  followLastPhysicsPosition = null;
+  followProximityController.reset();
+  followCorrectionTracker.reset();
+  movement = followUsername
+    ? `following ${followUsername} [movement suspended: ${reason}]`
+    : null;
+  const detail = { reason, followActive: Boolean(followUsername), deferredRelease: movementControlsNeedRelease };
+  if (movementLogger && movementLogger.active) {
+    movementLogger.record('movement_lifecycle_suspended', detail);
+  }
+  if (sessionLogger) {
+    sessionLogger.write({
+      kind: 'movement',
+      name: 'lifecycle_suspended',
+      state: bot && bot._client && bot._client.state || 'unknown',
+      detail
+    });
+  }
+}
+
+function resumeMovementAfterLifecycle(reason) {
+  if (!movementControlsNeedRelease) return;
+  releaseAllMovementOwners();
+  movementControlsNeedRelease = false;
+  if (!followUsername) stopFollowFlight();
+  const detail = { reason, followActive: Boolean(followUsername) };
+  if (movementLogger && movementLogger.active) {
+    movementLogger.record('movement_lifecycle_resumed', detail);
+  }
+  if (sessionLogger) {
+    sessionLogger.write({
+      kind: 'movement',
+      name: 'lifecycle_resumed',
+      state: bot && bot._client && bot._client.state || 'unknown',
+      detail
+    });
+  }
+}
+
+function cleanupMovementIntegrations() {
+  movementControlsNeedRelease = false;
+  if (followFlightController) {
+    followFlightController.cleanup();
+    followFlightController = null;
+  }
+  if (movementLifecycle) {
+    movementLifecycle.cleanup();
+    movementLifecycle = null;
+  }
+  if (serverAbilitiesCleanup) {
+    serverAbilitiesCleanup();
+    serverAbilitiesCleanup = null;
+  }
+}
+
 function requestFollowFlight(enabled, now = Date.now()) {
-  const desired = Boolean(enabled);
-  const current = getBotFlyingState(bot);
-
-  // A Player Abilities request is not guaranteed to be echoed by the server.
-  // Mirror the vanilla client's local prediction instead of waiting for an ACK.
-  if (current === desired) return true;
-  if (!isCreativeFlightAllowed(bot)) return false;
-  if (now < followFlightRetryAt) return false;
-
-  const request = requestCreativeFlight(bot, desired, { force: true });
-  if (!request.ok) {
-    followFlightRetryAt = now + 2000;
+  if (!followFlightController) return false;
+  const result = followFlightController.request(enabled, now);
+  if (!result.ok) {
     if (!followFlightWarningShown) {
-      const reason = request.reason === 'creative_flight_not_allowed'
+      const reason = result.reason === 'creative_flight_not_allowed'
         ? 'the server has not granted Creative flight to this bot'
-        : request.reason === 'protocol_client_unavailable'
+        : result.reason === 'protocol_client_unavailable'
           ? 'the Minecraft protocol client is unavailable'
-          : request.error ? request.error.message : request.reason;
+          : result.error ? result.error.message : result.reason;
       log('WARN', `Creative flight was not requested: ${reason}.`);
       followFlightWarningShown = true;
     }
     return false;
   }
-
-  followFlightPending = null;
-  followFlightRequestedAt = now;
-  followFlightRetryAt = 0;
-  log('INFO', `Requested Creative flight ${desired ? 'on' : 'off'}; local physics toggled immediately while server permissions remain authoritative.`);
+  if (!result.ready) return false;
   return true;
 }
 
 function stopFollowFlight() {
-  const wasFlyingOrPending = getBotFlyingState(bot) || followFlightPending === true;
+  const wasFlyingOrPending = getBotFlyingState(bot) ||
+    Boolean(followFlightController && followFlightController.pending === true);
   followFlightMode = false;
   followFlightHeadingGated = null;
-  if (!wasFlyingOrPending || !bot || !isCreativeFlightAllowed(bot)) return false;
-
-  // If an enable request is still in flight, write the off flag after it.
-  // Minecraft processes packets in order, so the final server state is off.
-  const result = requestCreativeFlight(bot, false, { force: true });
-  if (result.ok && result.changed) {
-    followFlightPending = null;
-    followFlightRequestedAt = Date.now();
-    followFlightRetryAt = 0;
-    log('INFO', 'Requested Creative flight off while stopping follow.');
-  } else if (!result.ok && result.reason !== 'creative_flight_not_allowed') {
-    log('WARN', 'Could not request Creative flight release: ' +
-      (result.error ? result.error.message : result.reason));
+  if (!wasFlyingOrPending || !followFlightController) return false;
+  const result = followFlightController.request(false);
+  if (!result.ok) {
+    log('WARN', 'Could not request Creative flight release: ' + result.reason);
+  } else if (result.sent) {
+    log('INFO', 'Requested Creative flight off while stopping follow; waiting for server confirmation.');
   }
   return true;
 }
@@ -817,7 +906,7 @@ function stopFollowFlight() {
 function updateCreativeFlightFollow(target, targetSprinting, now) {
   if (!requestFollowFlight(true, now)) {
     releaseFollowMovementControls();
-    movement = `following ${followUsername} [double-jump flight pending]`;
+    movement = `following ${followUsername} [flight confirmation pending]`;
     return false;
   }
 
@@ -935,14 +1024,20 @@ function stopMovement(reason = 'follow_stopped', options = {}) {
   followLookAtAt = 0;
   followProximityController.reset();
   followCorrectionTracker.reset();
-  stopGroundFollowPath();
-  stopFollowFlight();
   if (!bot) {
-    followFlightPending = null;
     movement = null;
     return;
   }
-  releaseFollowMovementControls();
+  if (bot._client && bot._client.state === 'play') {
+    stopGroundFollowPath();
+    stopFollowFlight();
+    releaseFollowMovementControls();
+    if (gtuiBridge) gtuiBridge.releaseAllControls({ force: true });
+  } else {
+    movementControlsNeedRelease = true;
+    followFlightMode = false;
+    followFlightHeadingGated = null;
+  }
   movement = null;
   renderStatus();
 }
@@ -950,6 +1045,10 @@ function stopMovement(reason = 'follow_stopped', options = {}) {
 function setMovement(control) {
   if (!ready || !bot) {
     log('WARN', 'Bot is not connected yet.');
+    return;
+  }
+  if (!isMovementReady()) {
+    log('WARN', 'Movement is suspended until the bot is spawned, unmounted, alive, and back in the Play state.');
     return;
   }
   const allowed = ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak'];
@@ -1038,7 +1137,7 @@ function recoverStalledGroundFollow(target, targetDistance, now, targetSprinting
 
   if (!ready || !bot || !ownPosition || !targetPosition ||
       !goal || goal.entity !== target || followFlightMode ||
-      followFlightPending === true || followProximityController.paused ||
+      hasFlightRequestPending() || followProximityController.paused ||
       serverCorrectionBurst || !Number.isFinite(targetDistance) ||
       followLastPathStatus === 'noPath') {
     followProgressSample = null;
@@ -1312,7 +1411,7 @@ function handleFollowServerCorrection() {
   const now = Date.now();
   const correctionBurst = followCorrectionTracker.record(correctionDistance, now);
   const inFlightMode = followFlightMode ||
-    followFlightPending === true ||
+    hasFlightRequestPending() ||
     getBotFlyingState(bot);
 
   if (!shouldRepathAfterServerCorrection({
@@ -1445,7 +1544,6 @@ function followPlayer(playerName) {
   followFlightHeadingGated = null;
   followProximityController.reset();
   followCorrectionTracker.reset();
-  followFlightRetryAt = 0;
   followAirborneSince = 0;
   followLookAtAt = 0;
   movement = `following ${playerName}`;
@@ -1454,6 +1552,15 @@ function followPlayer(playerName) {
   followTimer = setInterval(() => {
     if (!ready || !bot || !followUsername) {
       stopMovement();
+      return;
+    }
+
+    if (!isMovementReady()) {
+      followProgressSample = null;
+      // Lifecycle suspension already cleared controls in Play or deferred the
+      // release until a fresh Play position update. Avoid setControlState here:
+      // sprint/sneak changes write entity_action packets immediately.
+      movement = `following ${followUsername} [movement suspended]`;
       return;
     }
 
@@ -1644,16 +1751,12 @@ function followPlayer(playerName) {
       followAirborneSince = 0;
     }
 
-    // Remote-player Creative flight is inferred from a sustained airborne
-    // state. The bot itself only starts flying when the server has granted
-    // mayFly and receives the vanilla abilities toggle; no coordinates are
-    // changed locally and no gravity/velocity values are spoofed.
-    // A normal Creative jump also leaves the support block for several ticks.
-    // Require a much longer uninterrupted airborne interval, and reject entities
-    // Mineflayer still reports as grounded, before switching away from A* routes.
+    // Java does not broadcast another player's flight ability. Treat this as a
+    // heuristic only: the target must be Creative, unsupported, and airborne
+    // continuously beyond the short-jump window. Mineflayer's remote entity
+    // onGround field is not authoritative and is deliberately not used here.
+    // The bot's own flight physics still follows the server abilities packet.
     const targetFlying = targetAirborne && hasSustainedCreativeFlight(followAirborneSince, now);
-    const alreadyFlyingOrPending = followFlightMode ||
-      getBotFlyingState(bot) || followFlightPending === true;
     const useCreativeFlight = shouldMirrorCreativeFlight(
       targetFlying
     );
@@ -1662,8 +1765,10 @@ function followPlayer(playerName) {
     const targetY = target.position && target.position.y;
     const verticalDelta = Number.isFinite(ownY) && Number.isFinite(targetY)
       ? Math.abs(targetY - ownY) : null;
-    const flightHoldRemainingMs = alreadyFlyingOrPending && followFlightRequestedAt > 0
-      ? Math.max(0, 1200 - (now - followFlightRequestedAt)) : 0;
+    const flightRequestPending = getFlightRequestPending();
+    const flightAckRemainingMs = flightRequestPending !== null &&
+      followFlightController && followFlightController.retryAt > now
+      ? followFlightController.retryAt - now : 0;
     const botIsCreative = Boolean(bot.game &&
       (bot.game.gameMode === 1 || String(bot.game.gameMode).trim().toLowerCase() === 'creative'));
     const abilitiesKnown = bot._filbotAbilitiesKnown === true;
@@ -1673,7 +1778,7 @@ function followPlayer(playerName) {
         ? 'server_abilities_unknown'
         : bot.abilities?.mayFly !== true
           ? 'server_mayFly_not_granted'
-          : targetFlying ? 'target_sustained_flight_confirmed' : 'target_not_sustained_flight';
+          : targetFlying ? 'target_sustained_airborne_heuristic' : 'target_not_sustained_airborne';
     const flightDecision = {
       action: useCreativeFlight && flightAllowed ? 'creative_flight' : 'ground_follow',
       reason: flightReason,
@@ -1685,12 +1790,15 @@ function followPlayer(playerName) {
         ? bot.abilities.flying : null,
       targetGameMode: targetPlayer.gamemode ?? null,
       targetAirborne,
-      targetOnGround: typeof target.onGround === 'boolean' ? target.onGround : null,
+      targetOnGround: null,
+      targetOnGroundField: typeof target.onGround === 'boolean' ? target.onGround : null,
+      targetGroundStateReliable: false,
       targetFlying,
       verticalDelta,
-      flightHoldRemainingMs,
+      flightRequestPending,
+      flightAckRemainingMs,
+      flightDetection: 'sustained_unsupported_creative_target_heuristic',
       flightMirroringEnabled: true,
-      elevationEligible: false,
       flightAllowed,
       useCreativeFlight
     };
@@ -1698,8 +1806,10 @@ function followPlayer(playerName) {
       flightDecision.action, flightDecision.reason, flightDecision.botGameMode,
       flightDecision.abilitiesKnown, flightDecision.mayFly, flightDecision.flying,
       flightDecision.serverReportedFlying, flightDecision.targetGameMode,
-      flightDecision.targetAirborne, flightDecision.targetOnGround, flightDecision.targetFlying,
-      flightDecision.flightMirroringEnabled, flightDecision.useCreativeFlight
+      flightDecision.targetAirborne, flightDecision.targetOnGround,
+      flightDecision.targetOnGroundField, flightDecision.targetFlying,
+      flightDecision.flightRequestPending, flightDecision.flightMirroringEnabled,
+      flightDecision.useCreativeFlight
     ]);
     if (flightSignature !== followFlightDecisionSignature) {
       followFlightDecisionSignature = flightSignature;
@@ -1725,7 +1835,7 @@ function followPlayer(playerName) {
       followFlightWarningShown = true;
     }
 
-    if (followFlightMode || getBotFlyingState(bot) || followFlightPending === true) {
+    if (followFlightMode || getBotFlyingState(bot) || hasFlightRequestPending()) {
       if (!requestFollowFlight(false, now)) {
         releaseFollowMovementControls();
         movement = `following ${followUsername} [landing / flight-off pending]`;
@@ -2082,6 +2192,7 @@ function startGtuiBridge() {
   if (!ready || !bot || !bot.entity || shuttingDown || gtuiBridge) return;
   const bridge = new BotBridge(bot, {
     isReady: () => ready && !shuttingDown,
+    canMove: isMovementReady,
     onLog: message => log('GTUI', message),
     onViewerConnected: () => {
       stopMovement();
@@ -2139,12 +2250,16 @@ function shutdown() {
   followUsername = null;
   followIntent.clear();
   followAirborneSince = 0;
-  stopGroundFollowPath();
-  stopFollowFlight();
+  const canSendMovementPackets = Boolean(bot && bot._client && bot._client.state === 'play');
+  if (canSendMovementPackets) {
+    stopGroundFollowPath();
+    stopFollowFlight();
+  }
   stopGtuiBridge('FILbot dashboard is shutting down');
 
-  // Release every control before closing the socket.
-  if (bot) {
+  // Release every control before closing the socket, but never emit Play-only
+  // entity_action / abilities packets during a configuration transition.
+  if (canSendMovementPackets) {
     for (const control of ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak']) {
       try { bot.setControlState(control, false); } catch (_) {}
     }
@@ -2271,6 +2386,7 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followLookSmoothingCleanup = null;
 
   stopGtuiBridge('Minecraft connection is being restarted');
+  cleanupMovementIntegrations();
   if (behaviorMonitor) {
     try { behaviorMonitor.destroy(); } catch (_) {}
   }
@@ -2294,7 +2410,6 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followCorrectionTracker.reset();
   followLastNoPathLogAt = 0;
   followFlightMode = false;
-  followFlightPending = null;
   followTargetLifecycle.reset();
   followTrailTracker.reset();
   followTrailLastGoal = null;
@@ -2302,8 +2417,6 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followTrailGoalActive = false;
   followFlightSprintAllowed = false;
   followFlightHeadingGated = null;
-  followFlightRequestedAt = 0;
-  followFlightRetryAt = 0;
   followFlightWarningShown = false;
   followAirborneSince = 0;
   followLookAtAt = 0;
@@ -2327,7 +2440,7 @@ function connect() {
   loadAuthStore();
   log('INFO', `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
-  log('INFO', 'Creative follow flight mirroring: enabled; sustained target flight confirmation and server-granted mayFly are required.');
+  log('INFO', 'Creative follow flight uses a sustained unsupported-target heuristic and waits for server-reported flight state; vanilla equivalence is not established.');
   log('INFO', 'Follow intent is retained across manual reconnects; kicks never trigger an automatic reconnect.');
   if (forceAuthMode) log('WARN', `Forced authentication mode: ${forceAuthMode.toUpperCase()} after 5 seconds from spawn.`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
@@ -2340,7 +2453,24 @@ function connect() {
     }));
     // Mineflayer 4.39.0 does not expose bot.abilities. Read the protocol
     // ability packet directly so Creative flight follows server-granted state.
-    installServerAbilities(bot);
+    const abilityTracking = installServerAbilities(bot);
+    serverAbilitiesCleanup = abilityTracking.cleanup || null;
+    followFlightController = createFlightRequestController(bot, {
+      onUpdate: update => {
+        if (movementLogger && movementLogger.active) {
+          movementLogger.record('flight_request_state', update);
+        }
+        if (sessionLogger) {
+          sessionLogger.write({
+            kind: 'movement',
+            name: 'flight_request_state',
+            state: bot && bot._client && bot._client.state || 'unknown',
+            detail: update
+          });
+        }
+      }
+    });
+    movementLifecycle = createMovementLifecycle(bot, suspendMovementForLifecycle, resumeMovementAfterLifecycle);
     bot.loadPlugin(pathfinderPlugin);
     bot.on('physicsTick', rememberFollowPhysicsPosition);
     bot.on('forcedMove', handleFollowServerCorrection);
@@ -2553,6 +2683,7 @@ function connect() {
     stopGtuiBridge(reason || 'Minecraft connection ended');
     observeAuthLifecycle('disconnect', reason || 'connection ended');
     stopMovement(reason || 'connection_ended', { preserveFollowIntent: true });
+    cleanupMovementIntegrations();
     log('DISCONNECTED', reason || 'Connection ended');
     renderStatus();
   });

@@ -143,7 +143,9 @@ class MovementLogger {
       target: target ? {
         username: this.target, entityId: Number.isInteger(target.id) ? target.id : this.targetEntityId,
         position: targetPosition, velocity: finiteVector(target.velocity), bodyYaw: angleSnapshot(target.yaw),
-        headYaw: angleSnapshot(target.headYaw), onGround: typeof target.onGround === 'boolean' ? target.onGround : null,
+        headYaw: angleSnapshot(target.headYaw), onGround: null,
+        onGroundField: typeof target.onGround === 'boolean' ? target.onGround : null,
+        groundStateReliable: false,
         sprinting: context && context.target ? context.target.sprinting : null,
         gameMode: targetPlayer.gamemode ?? null, distance: targetDistance
       } : { username: this.target, entityId: this.targetEntityId, unavailable: true },

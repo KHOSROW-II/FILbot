@@ -15,51 +15,47 @@ function isCreativeFlightAllowed(bot) {
 }
 
 function getBotFlyingState(bot) {
-  if (!bot) return false;
-  // Mineflayer physics reads entity.flying. This may be a local prediction
-  // immediately after a vanilla flight toggle; server abilities packets
-  // overwrite it when the authoritative state changes.
-  if (bot.entity && typeof bot.entity.flying === 'boolean') {
-    return bot.entity.flying;
+  // Flight is an authoritative server ability, not a local movement prediction.
+  // Until the ability packet is observed, treat the state as unknown/off.
+  if (!bot || bot._filbotAbilitiesKnown !== true ||
+      !bot.abilities || typeof bot.abilities.flying !== 'boolean') {
+    return false;
   }
-  return Boolean(bot.abilities && bot.abilities.flying);
+  return bot.abilities.flying;
 }
 
 function requestCreativeFlight(bot, enabled, options = {}) {
   const desired = Boolean(enabled);
-  if (!isCreativeFlightAllowed(bot)) {
+  if (desired && !isCreativeFlightAllowed(bot)) {
     return { ok: false, changed: false, reason: 'creative_flight_not_allowed' };
   }
 
   const current = getBotFlyingState(bot);
   if (!options.force && current === desired) {
-    return { ok: true, changed: false, flying: current };
+    return { ok: true, changed: false, flying: current, requestedFlying: desired };
   }
 
-  if (!bot._client || typeof bot._client.write !== 'function') {
+  if (!bot || !bot._client || typeof bot._client.write !== 'function') {
     return { ok: false, changed: false, reason: 'protocol_client_unavailable' };
   }
 
   try {
-    // Serverbound Player Abilities carries the client's flying intent. Vanilla
-    // predicts this locally so physics switches immediately; the server's next
-    // clientbound abilities packet remains authoritative and can overwrite it.
+    // Send only the requested flying flag. Do not change the physics entity or
+    // the last server-reported ability; Mineflayer physics changes mode only
+    // after the clientbound abilities packet updates authoritative state.
     bot._client.write('abilities', {
       flags: desired ? SERVERBOUND_FLYING_FLAG : 0
     });
-    if (bot.entity) {
-      bot.entity.flying = desired;
-      if (bot.abilities && Number.isFinite(bot.abilities.flyingSpeed)) {
-        bot.entity.flyingSpeed = bot.abilities.flyingSpeed;
-      }
-    }
-    bot._filbotFlightPrediction = {
+    bot._filbotFlightRequest = {
       flying: desired,
-      requestedAt: Date.now(),
-      lastServerAbilitiesAt: Number.isFinite(bot._filbotLastAbilitiesAt)
-        ? bot._filbotLastAbilitiesAt : null
+      requestedAt: Date.now()
     };
-    return { ok: true, changed: true, flying: desired };
+    return {
+      ok: true,
+      changed: true,
+      flying: current,
+      requestedFlying: desired
+    };
   } catch (error) {
     return { ok: false, changed: false, reason: 'packet_write_failed', error };
   }

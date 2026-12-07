@@ -9,7 +9,7 @@ const {
   requestCreativeFlight
 } = require('../src/behavior/creative-flight');
 
-test('only Creative bots with server-granted mayFly can request flight', () => {
+test('only Creative bots with server-granted mayFly can request flight on', () => {
   assert.equal(SERVERBOUND_FLYING_FLAG, 0x02);
   assert.equal(isCreativeFlightAllowed({ game: { gameMode: 1 }, _filbotAbilitiesKnown: true, abilities: { mayFly: true } }), true);
   assert.equal(isCreativeFlightAllowed({ game: { gameMode: 'creative' }, _filbotAbilitiesKnown: true, abilities: { mayFly: true } }), true);
@@ -18,7 +18,7 @@ test('only Creative bots with server-granted mayFly can request flight', () => {
   assert.equal(isCreativeFlightAllowed({ game: { gameMode: 'survival' }, abilities: { mayFly: true } }), false);
 });
 
-test('flight activation sends the vanilla double-jump abilities packet', () => {
+test('flight activation sends the vanilla abilities request but leaves physics server-authoritative', () => {
   const packets = [];
   const bot = {
     game: { gameMode: 'creative' },
@@ -30,36 +30,37 @@ test('flight activation sends the vanilla double-jump abilities packet', () => {
 
   assert.equal(getBotFlyingState(bot), false);
   assert.deepEqual(requestCreativeFlight(bot, true), {
-    ok: true, changed: true, flying: true
+    ok: true, changed: true, flying: false, requestedFlying: true
   });
-  assert.deepEqual(packets, [{ name: 'abilities', packet: { flags: 0x02 } }]);
-  assert.equal(bot.entity.flying, true, 'Mineflayer physics must switch to flight immediately');
-  assert.equal(bot.abilities.flying, false, 'the server-reported ability state must not be fabricated');
+  assert.deepEqual(packets, [{ name: 'abilities', packet: { flags: SERVERBOUND_FLYING_FLAG } }]);
+  assert.equal(bot.entity.flying, false, 'local physics must not predict an unconfirmed flight state');
+  assert.equal(bot.abilities.flying, false, 'the server-reported state remains unchanged');
+  assert.deepEqual(bot._filbotFlightRequest.flying, true);
 
   bot.abilities.flying = true;
+  bot.entity.flying = true;
   assert.equal(getBotFlyingState(bot), true);
   assert.deepEqual(requestCreativeFlight(bot, true), {
-    ok: true, changed: false, flying: true
+    ok: true, changed: false, flying: true, requestedFlying: true
   });
   assert.equal(packets.length, 1);
 });
 
-test('flight release sends flags zero and can cancel a pending double-jump request', () => {
+test('flight release sends flags zero even if permission was revoked', () => {
   const packets = [];
   const bot = {
-    game: { gameMode: 1 },
+    game: { gameMode: 'survival' },
     _filbotAbilitiesKnown: true,
-    abilities: { mayFly: true, flying: false },
+    abilities: { mayFly: false, flying: true },
+    entity: { flying: true },
     _client: { write(name, packet) { packets.push({ name, packet }); } }
   };
 
   assert.deepEqual(requestCreativeFlight(bot, false), {
-    ok: true, changed: false, flying: false
-  });
-  assert.deepEqual(requestCreativeFlight(bot, false, { force: true }), {
-    ok: true, changed: true, flying: false
+    ok: true, changed: true, flying: true, requestedFlying: false
   });
   assert.deepEqual(packets, [{ name: 'abilities', packet: { flags: 0 } }]);
+  assert.equal(bot.entity.flying, true, 'the physics state waits for the next server abilities packet');
 });
 
 test('server permission is never fabricated for survival or non-flying Creative bots', () => {
@@ -87,16 +88,17 @@ test('server permission is never fabricated for survival or non-flying Creative 
   assert.equal(packets.length, 0);
 });
 
-test('effective flying state follows the physics entity while permission remains server-owned', () => {
+test('flying state is unknown/off until a server abilities packet has been observed', () => {
   const bot = {
     game: { gameMode: 'creative' },
-    _filbotAbilitiesKnown: true,
+    _filbotAbilitiesKnown: false,
     abilities: { mayFly: true, flying: true },
-    entity: { flying: false }
+    entity: { flying: true }
   };
   assert.equal(getBotFlyingState(bot), false);
-  bot.entity.flying = true;
+  bot._filbotAbilitiesKnown = true;
   assert.equal(getBotFlyingState(bot), true);
-  bot.abilities.mayFly = false;
-  assert.equal(requestCreativeFlight(bot, false).reason, 'creative_flight_not_allowed');
+  bot.abilities.flying = false;
+  bot.entity.flying = true;
+  assert.equal(getBotFlyingState(bot), false, 'server-reported abilities, not local entity state, are authoritative');
 });
