@@ -70,3 +70,36 @@ test('provider reload mutates the live underlying map without replacing the faca
   assert.deepEqual(facade.list(), ['openai-compatible']);
   assert.equal(facade.get('openai-compatible').name, 'second');
 });
+
+test('real ProviderRegistry generation is invoked only by the shared scheduler', async () => {
+  const { ProviderRegistry } = require('../src/ai/provider-registry');
+  const { createRequestManager } = require('../src/ai/request-manager');
+  const { createTokenManager } = require('../src/ai/token-manager');
+  const registry = new ProviderRegistry();
+  let providerCalls = 0;
+  registry.register('ollama', {
+    async generate(request) {
+      providerCalls++;
+      return { text: 'provider result', model: request.model, usage: { promptTokens: 11, completionTokens: 3 } };
+    }
+  });
+  const tokenManager = createTokenManager({ budgetMode: 'off' });
+  const manager = createRequestManager({
+    invoke: (provider, request) => registry.generate(provider, request),
+    tokenManager
+  });
+  const facade = createManagedProviderRegistry({ registry, getRequestManager: () => manager });
+  const result = await facade.generate('ollama', {
+    model: 'model-a',
+    messages: [{ role: 'system', content: 'System rules' }, { role: 'user', content: 'Hello' }],
+    maxOutputTokens: 32,
+    temperature: 0,
+    structured: true
+  }, { category: 'interactive_chat' });
+  assert.equal(result.text, 'provider result');
+  assert.equal(providerCalls, 1);
+  assert.equal(manager.status().stats.succeeded, 1);
+  assert.equal(manager.status().recent[0].category, 'interactive_chat');
+  assert.equal(tokenManager.status().pendingReservations, 0);
+  await manager.close();
+});
