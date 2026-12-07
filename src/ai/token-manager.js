@@ -199,10 +199,12 @@ function createTokenManager({ budgetMode = 'warn', budgets = {}, now = Date.now,
     }
     const settlementState = finalState || (!dispatched ? 'cancelled' : (normalized.usageSource === 'unknown' ? 'indeterminate' : 'succeeded'));
     const finalize = () => {
-      add(entry.meta, entry.day, { input: chargedInput - entry.input, output: chargedOutput - entry.output }, dispatched ? normalized : null);
-      for (const key of keys(entry.meta, entry.day)) {
-        const current = { ...get(key), pendingRequests: Math.max(0, get(key).pendingRequests - 1) };
-        aggregates.set(key, current);
+      if (activeDay === entry.day) {
+        add(entry.meta, entry.day, { input: chargedInput - entry.input, output: chargedOutput - entry.output }, dispatched ? normalized : null);
+        for (const key of keys(entry.meta, entry.day)) {
+          const current = { ...get(key), pendingRequests: Math.max(0, get(key).pendingRequests - 1) };
+          aggregates.set(key, current);
+        }
       }
       reservations.delete(requestId);
       return { ...normalized, requestId, chargedInput, chargedOutput, dispatched };
@@ -226,7 +228,7 @@ function createTokenManager({ budgetMode = 'warn', budgets = {}, now = Date.now,
     return { state, budgetMode, ledger: ledger ? (ledger.status().state || 'unknown') : 'unavailable',
       persistent: Boolean(ledger && state === 'ready'), day: current, pendingReservations: reservations.size,
       ledgerPendingReservations: Math.max(0, (global && global.pendingRequests || 0) - reservations.size),
-      warningCount, fault: fault ? fault.code || 'AI_LEDGER_ERROR' : null, aggregates: data };
+      warningCount, aggregateBucketCount: aggregates.size, fault: fault ? fault.code || 'AI_LEDGER_ERROR' : null, aggregates: data };
   }
   return { initialize, estimateInput, normalizeUsage, reserve, reconcile, status };
 }
