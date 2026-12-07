@@ -132,3 +132,16 @@ test('cancel invalidates a scheduled reconnect before it starts', () => {
   assert.equal(events.filter(event => event[0] === 'connect').length, 0);
   assert.equal(controller.pending, false);
 });
+
+test('reconnect exposes safe lifecycle diagnostics without raw connection reasons', () => {
+  const clock = createFakeClock(), events = [], bot = new FakeBot();
+  const controller = createReconnectController({
+    getBot: () => bot, cleanup: () => {}, connect: () => {},
+    onDiagnostic: (event, context) => events.push({ event, context }),
+    setTimeoutFn: clock.setTimeout.bind(clock), clearTimeoutFn: clock.clearTimeout.bind(clock), delayMs: 25
+  });
+  assert.equal(controller.request(), true); clock.runAll();
+  assert.deepEqual(events.map(e => e.event), ['RECONNECT_REQUESTED', 'RECONNECT_SCHEDULED', 'RECONNECT_DISPATCHED']);
+  assert.deepEqual(events[1].context, { delayMs: 25 });
+  assert.doesNotMatch(JSON.stringify(events), /socketClosed|Manual reconnect/);
+});

@@ -83,6 +83,7 @@ const { createUsageLedger } = require('../ai/usage-ledger');
 const { runProviderSmokeTest } = require('../ai/provider-smoke-test');
 const { createStructuredLogger } = require('../diagnostics/structured-logger');
 const { loggingConfig } = require('../diagnostics/logging-config');
+const { startPerformanceMonitor } = require('../diagnostics/performance-monitor');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
 const { createOllamaProvider } = require('../ai/providers/ollama');
 const { FollowIntent } = require('../behavior/follow-intent');
@@ -183,6 +184,7 @@ function diagnostic(subsystem, level, event, context = {}, binding = {}) {
 }
 function traced(fn, binding = {}) { return structuredLog ? structuredLog.withTrace(fn, binding) : fn(); }
 diagnostic('system', 'info', 'APP_START');
+const performanceMonitor = startPerformanceMonitor(structuredLog, { intervalMs: logConfig.performanceSampleMs });
 
 let bot = null;
 let agent = null;
@@ -311,6 +313,7 @@ function performAuthAction(action, force = false) {
     diagnostic('authentication', 'info', 'AUTH_COMMAND_SENT', {}, { sessionId: connectionSessionId });
     log('AUTH', action === 'login' ? 'Login command sent; waiting for explicit server confirmation.' : 'Registration command sent once; waiting for explicit server confirmation.');
   } catch (error) {
+    diagnostic('authentication', 'warn', 'AUTH_COMMAND_FAILED', {}, { sessionId: connectionSessionId });
     authEngine.applyLifecycleEvent(record, authSession, { type: 'error', reason: 'auth command send failed' }, authProfile);
     persistAuthState();
     log('ERROR', 'Authentication command could not be sent: ' + error.message);
@@ -526,6 +529,7 @@ function scheduleForcedAuth() {
 }
 
 function observeAuthLifecycle(type, reason = '') {
+  if (['respawn', 'kick', 'error', 'disconnect'].includes(type)) diagnostic('authentication', 'info', 'AUTH_LIFECYCLE_' + type.toUpperCase(), {}, { sessionId: connectionSessionId });
   authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type, reason, dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
   persistAuthState();
 }
@@ -2621,6 +2625,7 @@ async function shutdown() {
       try { console.error('Memory shutdown incomplete (' + (error.code || 'MEMORY_ERROR') + '): durability=' + status.durability + ', databaseRevision=' + status.databaseRevision + ', mirror=' + status.mirrorState + ', pending=' + status.pending + '. Inspect the store before restarting.'); } catch (_) {}
     }
   }
+  performanceMonitor.stop();
   if (structuredLog) {
     diagnostic('system', 'info', 'APPLICATION_SHUTDOWN', { success: exitCode === 0 });
     try { await structuredLog.close({ timeoutMs: 5000 }); }
@@ -3147,6 +3152,7 @@ reconnectController = createReconnectController({
     if (!shuttingDown) connect();
   },
   isActive: () => !shuttingDown,
+  onDiagnostic: (event, context) => diagnostic('connection', event.endsWith('_FAILED') || event.endsWith('_TIMEOUT') ? 'warn' : 'info', event, context, { sessionId: connectionSessionId }),
   log: (message, level = 'INFO') => log(level === 'WARN' ? 'WARN' : 'RECONNECT', message),
   delayMs: 1000,
   disconnectTimeoutMs: 3000

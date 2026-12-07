@@ -45,7 +45,7 @@ test('bounded priority queue drops lower-priority entries and rotates compressed
   const { logger, directory } = await fixture(t, { maxEvents: 3, maxFileBytes: 1024, defaultLevel: 'TRACE' });
   for (let i = 0; i < 100; i++) logger.movement.trace('POSITION_SAMPLE', { x: i });
   logger.movement.error('MOVEMENT_FAILED', { error: new Error('secret') });
-  await logger.flush(); assert.ok(logger.status().subsystems.movement.dropped > 0);
+  await assert.rejects(logger.flush(), { code: 'LOG_FLUSH_FAILED' }); assert.ok(logger.status().subsystems.movement.dropped > 0);
   for (let i = 0; i < 12; i++) { logger.movement.info('GOAL_CREATED', { x: i }); await logger.flush(); }
   await logger.close(); const archives = await fs.readdir(path.join(directory, 'archive', 'gameplay', 'movement'));
   assert.ok(archives.length > 0); const parsed = (await gunzip(await fs.readFile(path.join(directory, 'archive', 'gameplay', 'movement', archives[0])))).toString('utf8').trim().split('\n').map(JSON.parse);
@@ -55,7 +55,7 @@ test('invalid logging directory degrades without throwing into gameplay', async 
   const { directory } = await fixture(t); const target = path.join(directory, 'outside'); await fs.mkdir(target);
   const link = path.join(directory, 'link'); await fs.symlink(target, link);
   const logger = createStructuredLogger({ directory: link });
-  assert.doesNotThrow(() => logger.connection.info('CONNECTION_ATTEMPT', {})); await logger.flush();
+  assert.doesNotThrow(() => logger.connection.info('CONNECTION_ATTEMPT', {})); await assert.rejects(logger.flush(), { code: 'LOG_FLUSH_FAILED' });
   assert.equal(logger.status().subsystems.connection.error, 'WRITE_OR_ROTATION_FAILED'); assert.equal(logger.status().subsystems.connection.dropped, 1); await logger.close();
   assert.deepEqual(await fs.readdir(target), []);
 });
@@ -64,7 +64,7 @@ test('actual dashboard emits connection and local-command logs, retains logger a
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-log-app-')); t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const logDir = path.join(directory, 'structured');
   const child = spawn(process.execPath, [path.resolve('src/scripts/connect.js'), '127.0.0.1', '25678', 'FILbot', '1.20.4', '0', '0', '', '--social-memory-dir', path.join(directory, 'memory')], {
-    cwd: directory, env: { ...process.env, TERM: 'xterm', FILBOT_ALLOWED_SERVERS: '127.0.0.1:25678', FILBOT_STRUCTURED_LOG_DIR: logDir }, stdio: ['pipe', 'pipe', 'pipe']
+    cwd: directory, env: { ...process.env, TERM: 'xterm', FILBOT_ALLOWED_SERVERS: '127.0.0.1:25678', FILBOT_STRUCTURED_LOG_DIR: logDir, FILBOT_LOG_PERFORMANCE_SAMPLE_MS: '1000' }, stdio: ['pipe', 'pipe', 'pipe']
   }); child.stdout.resume(); child.stderr.resume(); t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
   async function waitFor(fn) { const until = Date.now() + 8000; while (Date.now() < until) { try { const value = await fn(); if (value) return value; } catch (_) {} await new Promise(resolve => setTimeout(resolve, 50)); } throw Error('dashboard log timeout'); }
   const connectionDir = path.join(logDir, 'minecraft', 'connection');
@@ -78,6 +78,9 @@ test('actual dashboard emits connection and local-command logs, retains logger a
   await waitFor(async () => (await fs.readdir(dashDir)).find(name => name.startsWith('dashboard-')));
   child.stdin.write('reconnect\r');
   await waitFor(async () => (await fs.readFile(path.join(connectionDir, connectionFile), 'utf8')).split('CONNECTION_ATTEMPT').length >= 3);
+  const perfDir = path.join(logDir, 'application', 'performance');
+  const perfFile = await waitFor(async () => (await fs.readdir(perfDir)).find(name => name.startsWith('performance-')));
+  await waitFor(async () => (await fs.readFile(path.join(perfDir, perfFile), 'utf8')).includes('PERFORMANCE_SAMPLE'));
   child.kill('SIGTERM'); const [code] = await once(child, 'exit'); assert.equal(code, 0);
   const rows = (await fs.readFile(path.join(connectionDir, connectionFile), 'utf8')).trim().split('\n').map(JSON.parse);
   const attempts = rows.filter(row => row.event === 'CONNECTION_ATTEMPT'); assert.equal(attempts.length, 2); assert.notEqual(attempts[0].sessionId, attempts[1].sessionId); assert.equal(attempts[0].applicationId, attempts[1].applicationId);
@@ -90,7 +93,7 @@ test('actual dashboard emits connection and local-command logs, retains logger a
 });
 test('rotation removes only expired recognized archives, never active files', async t => {
   const { logger, directory } = await fixture(t, { maxFileBytes: 1024, retentionDays: 1 });
-  const archiveDir = path.join(directory, 'archive', 'gameplay', 'movement'); await fs.mkdir(archiveDir, { recursive: true });
+  const archiveDir = path.join(directory, 'archive', 'gameplay', 'movement'); await fs.mkdir(archiveDir, { recursive: true, mode: 0o700 });
   const old = `movement-${Date.now() - 2 * 86400000}-${'a'.repeat(32)}.jsonl.gz`;
   await fs.writeFile(path.join(archiveDir, old), 'old'); await fs.writeFile(path.join(archiveDir, 'unrelated.jsonl.gz'), 'keep');
   for (let i = 0; i < 8; i++) { logger.movement.info('GOAL_CREATED', { x: i }); await logger.flush(); }

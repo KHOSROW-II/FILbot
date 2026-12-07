@@ -69,7 +69,7 @@ test('archive path failure retains the source and reports the failed write', asy
   const engine = createStructuredLogger({ directory, maxFileEvents: 1 });
   engine.movement.info('MOVEMENT_FIRST', { count: 1 }); await engine.flush();
   const file = engine.status().subsystems.movement.file, before = await fs.readFile(file, 'utf8');
-  engine.movement.info('MOVEMENT_SECOND', { count: 2 }); await engine.flush();
+  engine.movement.info('MOVEMENT_SECOND', { count: 2 }); await assert.rejects(engine.flush(), { code: 'LOG_FLUSH_FAILED' });
   assert.equal(await fs.readFile(file, 'utf8'), before); assert.equal(engine.status().subsystems.movement.error, 'WRITE_OR_ROTATION_FAILED');
   assert.ok(engine.status().subsystems.movement.dropped >= 1); assert.deepEqual(await fs.readdir(outside), []); await engine.close();
 });
@@ -130,4 +130,19 @@ test('low-priority floods reserve queue space for errors', async t => {
   assert.equal(logger.movement.error('MOVEMENT_FAILED', {}), true); await logger.close();
   const entries = await rows(logger.status().subsystems.movement.file);
   assert.ok(entries.some(row => row.event === 'MOVEMENT_FAILED')); assert.ok(logger.status().subsystems.movement.dropped > 0);
+});
+
+test('offline inventory reports corrupt, partial and legacy logs without modifying them', async t => {
+  const directory = await fixture(t), sub = path.join(directory, 'minecraft', 'chat'), arch = path.join(directory, 'archive', 'minecraft', 'chat');
+  await fs.mkdir(sub, { recursive: true }); await fs.mkdir(arch, { recursive: true });
+  await fs.writeFile(path.join(sub, 'sample.jsonl'), '{"timestamp":"2026-01-01T00:00:00Z"}\ninvalid\npartial');
+  await fs.writeFile(path.join(arch, 'bad.jsonl.gz'), 'not a gzip');
+  await fs.writeFile(path.join(directory, 'session-old.jsonl'), '{"kind":"old"}\n');
+  const { spawnSync } = require('node:child_process');
+  const result = spawnSync(process.execPath, [path.resolve('tools/logs-status.js'), '--root', directory], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr); const value = JSON.parse(result.stdout);
+  assert.equal(value.corruptFiles, 1); assert.equal(value.malformedLines, 1); assert.equal(value.incompleteLines, 1);
+  assert.equal(value.legacyFiles, 1); assert.equal(value.legacyContentsInspected, false);
+  assert.equal(await fs.readFile(path.join(arch, 'bad.jsonl.gz'), 'utf8'), 'not a gzip');
+  assert.ok(value.limits.maxFileBytes > 0);
 });

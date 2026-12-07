@@ -26,7 +26,8 @@ test('session adapter routes bounded summaries, packets and lifecycle to shared 
   assert.equal(sessions[1].context.count, 3); assert.ok(sessions.every(x => x.sessionId === sessionId));
   assert.equal((await fs.stat(logger.filePath)).mode & 0o077, 0);
   assert.doesNotMatch(JSON.stringify([sessions, packets, connection]), /private-server|private-player|secret|private chat|private reason/);
-  assert.deepEqual((await fs.readdir(directory)).sort(), ['application', 'minecraft']);
+  assert.deepEqual((await fs.readdir(directory)).sort(), ['.owners', 'application', 'minecraft']);
+  assert.equal((await fs.stat(path.join(directory, '.owners'))).mode & 0o077, 0);
 });
 
 test('reconnecting sessions share an application ID and use distinct session IDs', async t => {
