@@ -1,0 +1,164 @@
+'use strict';
+
+// Read-only incident timeline for current structured logs and the legacy
+// session/movement formats. Each input must be ordered by timestamp; refusing
+// disorder is safer than producing a silently incorrect incident timeline.
+const fs = require('node:fs');
+const fsp = fs.promises;
+const path = require('node:path');
+const zlib = require('node:zlib');
+const { StringDecoder } = require('node:string_decoder');
+
+const LEVELS = Object.freeze({ TRACE: 0, DEBUG: 1, INFO: 2, WARN: 3, ERROR: 4, FATAL: 5 });
+const ALIASES = Object.freeze({ system: 'application.system', errors: 'application.errors', performance: 'application.performance',
+  connection: 'minecraft.connection', chat: 'minecraft.chat', gameplay: 'gameplay.actions', movement: 'gameplay.movement',
+  pathfinding: 'gameplay.pathfinding', ai: 'ai.requests', memory: 'storage.memory', database: 'storage.database',
+  mirror: 'storage.json-mirror', recovery: 'storage.recovery', dashboard: 'administration.dashboard', security: 'security' });
+const DIRECTORIES = new Set(['application', 'minecraft', 'ai', 'gameplay', 'storage', 'administration', 'security', 'archive', 'structured']);
+const MAX_FILES = 256;
+const MAX_LINE = 256 * 1024;
+const MAX_DEPTH = 8;
+const ID = /^[a-f0-9]{32}$/u;
+const ISO = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?(Z|[+-]\d\d:\d\d)?$/u;
+
+function parseInstant(value, timezone) {
+  if (typeof value !== 'string') throw Error('Timestamp must be an ISO 8601 value');
+  const m = ISO.exec(value);
+  if (!m) throw Error('Invalid timestamp: use ISO 8601 with an offset');
+  const [, y, mo, d, h, mi, sec = '00', fraction = '0', zone] = m;
+  const fields = [y, mo, d, h, mi, sec].map(Number), ms = Number(fraction.padEnd(3, '0'));
+  const utc = Date.UTC(fields[0], fields[1] - 1, fields[2], fields[3], fields[4], fields[5], ms);
+  const check = new Date(utc);
+  if (fields[0] < 100 || check.getUTCFullYear() !== fields[0] || check.getUTCMonth() + 1 !== fields[1] || check.getUTCDate() !== fields[2] ||
+      check.getUTCHours() !== fields[3] || check.getUTCMinutes() !== fields[4] || check.getUTCSeconds() !== fields[5]) throw Error('Invalid calendar timestamp');
+  if (zone) {
+    if (zone === 'Z') return utc;
+    const zh = Number(zone.slice(1, 3)), zm = Number(zone.slice(4, 6));
+    if (zh > 14 || zm > 59 || (zh === 14 && zm !== 0)) throw Error('Invalid timezone offset');
+    return utc - (zone[0] === '+' ? 1 : -1) * (zh * 60 + zm) * 60000;
+  }
+  if (!timezone) throw Error('Local timestamps require --timezone');
+  let fmt;
+  try { fmt = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }); }
+  catch (_) { throw Error('Invalid IANA timezone'); }
+  const matches = [];
+  // Offsets are considered at minute precision, covering contemporary civil
+  // timezones. Ambiguous or nonexistent wall times are explicitly rejected.
+  for (let offset = -14 * 60; offset <= 14 * 60; offset++) {
+    const instant = utc - offset * 60000;
+    const parts = Object.fromEntries(fmt.formatToParts(new Date(instant)).map(p => [p.type, p.value]));
+    if (Number(parts.year) === fields[0] && Number(parts.month) === fields[1] && Number(parts.day) === fields[2] &&
+        Number(parts.hour) === fields[3] && Number(parts.minute) === fields[4] && Number(parts.second) === fields[5]) matches.push(instant);
+  }
+  if (matches.length !== 1) throw Error(matches.length ? 'Ambiguous local time: provide an explicit offset' : 'Nonexistent local time or unsupported historical offset');
+  return matches[0];
+}
+
+async function discover(root, includeLegacy = false) {
+  const result = [];
+  async function walk(dir, depth) {
+    if (depth > MAX_DEPTH) throw Error('Log directory nesting limit exceeded');
+    let entries;
+    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch (e) { if (e.code === 'ENOENT' && depth === 0) return; throw e; }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      if (depth === 0 && entry.isDirectory() && !DIRECTORIES.has(entry.name)) continue;
+      const filename = path.join(dir, entry.name);
+      if (entry.isDirectory()) { await walk(filename, depth + 1); continue; }
+      if (!entry.isFile() || !/\.jsonl(?:\.gz)?$/u.test(entry.name)) continue;
+      if (depth === 0 && (!includeLegacy || !/^(?:session|movement)-.+\.jsonl$/u.test(entry.name))) continue;
+      if (result.length >= MAX_FILES) throw Error(`Too many log files (limit ${MAX_FILES}); narrow the log root`);
+      result.push(filename);
+    }
+  }
+  await walk(path.resolve(root), 0);
+  return result;
+}
+
+// Never retain an unbounded line, even if a corrupt file has no newline.
+async function *boundedLines(stream, stats) {
+  const decoder = new StringDecoder('utf8'); let pending = '', oversized = false;
+  function *consume(text) {
+    let start = 0;
+    for (;;) {
+      const end = text.indexOf('\n', start), tail = end < 0 ? text.slice(start) : text.slice(start, end);
+      if (!oversized) {
+        if (pending.length + tail.length > MAX_LINE) { pending = ''; oversized = true; }
+        else pending += tail;
+      }
+      if (end < 0) break;
+      if (oversized) { stats.malformed++; oversized = false; } else yield pending.replace(/\r$/u, '');
+      pending = ''; start = end + 1;
+    }
+  }
+  for await (const chunk of stream) yield *consume(decoder.write(chunk));
+  yield *consume(decoder.end());
+  if (pending || oversized) stats.partial++;
+}
+
+function normalize(raw, file, includeLegacy) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof raw.timestamp !== 'string') return null;
+  let time; try { time = parseInstant(raw.timestamp); } catch (_) { return null; }
+  if (typeof raw.event === 'string' && typeof raw.subsystem === 'string' && typeof raw.level === 'string' && Object.hasOwn(LEVELS, raw.level)) {
+    const subsystem = ALIASES[raw.subsystem] || raw.subsystem;
+    if (!/^[a-z][a-z0-9.-]{0,79}$/u.test(subsystem) || !/^[A-Z][A-Z0-9_]{1,79}$/u.test(raw.event)) return null;
+    return { ...raw, subsystem, _time: time };
+  }
+  if (!includeLegacy) return null;
+  const basename = path.basename(file);
+  if (/^session-.+\.jsonl$/u.test(basename) && typeof raw.kind === 'string') {
+    const subsystem = raw.kind === 'inbound' || raw.kind === 'outbound' ? 'minecraft.packets' : raw.kind === 'movement' || raw.kind === 'follow' ? 'gameplay.movement' : 'application.sessions';
+    return { timestamp: raw.timestamp, level: 'INFO', subsystem, event: ('LEGACY_' + raw.kind).toUpperCase().replace(/[^A-Z0-9_]/gu, '_').slice(0, 80), sequence: raw.sequence, context: raw, _time: time };
+  }
+  if (/^movement-.+\.jsonl$/u.test(basename) && typeof raw.type === 'string') {
+    return { timestamp: raw.timestamp, level: 'INFO', subsystem: 'gameplay.movement', event: ('LEGACY_' + raw.type).toUpperCase().replace(/[^A-Z0-9_]/gu, '_').slice(0, 80), sequence: raw.sequence, context: raw.detail, _time: time };
+  }
+  return null;
+}
+
+async function *records(file, stats, includeLegacy) {
+  let handle, source, decoded;
+  try {
+    handle = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const st = await handle.stat(); if (!st.isFile()) throw Error('Log source is not a regular file');
+    source = handle.createReadStream({ autoClose: false, highWaterMark: 16 * 1024 });
+    if (file.endsWith('.gz')) { stats.archives++; decoded = source.pipe(zlib.createGunzip()); source.on('error', error => decoded.destroy(error)); }
+    else decoded = source;
+    let prior = -Infinity;
+    for await (const line of boundedLines(decoded, stats)) {
+      if (!line.trim()) continue;
+      let record; try { record = normalize(JSON.parse(line), file, includeLegacy); } catch (_) {}
+      if (!record) { stats.malformed++; continue; }
+      if (record._time < prior) throw Error('Log file timestamps are not ordered: ' + file);
+      prior = record._time;
+      yield record;
+    }
+  } finally { if (decoded && decoded !== source) decoded.destroy(); if (source) source.destroy(); if (handle) await handle.close(); }
+}
+
+function matches(record, options) {
+  return (options.from === undefined || record._time >= options.from) && (options.to === undefined || record._time < options.to) &&
+    (!options.subsystems || options.subsystems.has(record.subsystem)) && (!options.level || record.level === options.level) &&
+    (!options.minLevel || LEVELS[record.level] >= LEVELS[options.minLevel]) && (!options.session || record.sessionId === options.session) &&
+    (!options.trace || record.traceId === options.trace) && (!options.operation || record.operationId === options.operation) &&
+    (!options.event || record.event === options.event);
+}
+
+async function *timeline(files, options, stats) {
+  if (files.length > MAX_FILES) throw Error('Too many input files');
+  const readers = files.map(file => records(file, stats, options.includeLegacy)[Symbol.asyncIterator]());
+  const heap = [];
+  const compare = (a, b) => a.value._time - b.value._time || a.index - b.index;
+  function push(item) { heap.push(item); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (compare(heap[p], item) <= 0) break; heap[i] = heap[p]; i = p; } heap[i] = item; }
+  function pop() { const root = heap[0], last = heap.pop(); if (heap.length) { let i = 0; while (2 * i + 1 < heap.length) { let c = 2 * i + 1; if (c + 1 < heap.length && compare(heap[c + 1], heap[c]) < 0) c++; if (compare(last, heap[c]) <= 0) break; heap[i] = heap[c]; i = c; } heap[i] = last; } return root; }
+  try {
+    for (let i = 0; i < readers.length; i++) { const next = await readers[i].next(); if (!next.done) push({ index: i, value: next.value }); }
+    while (heap.length) {
+      const current = pop();
+      if (matches(current.value, options)) { stats.matched++; const { _time, ...record } = current.value; yield record; if (options.limit && stats.matched >= options.limit) break; }
+      const next = await readers[current.index].next(); if (!next.done) push({ index: current.index, value: next.value });
+    }
+  } finally { await Promise.all(readers.map(reader => reader.return().catch(() => {}))); }
+}
+module.exports = { LEVELS, ID, MAX_FILES, parseInstant, discover, timeline };
