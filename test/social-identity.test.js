@@ -18,7 +18,7 @@ test('player-list UUIDs are unverified regardless of apparent online or proxy co
   assert.equal(a.assurance, 'unverified'); assert.equal(a.source, 'server_player_list');
   assert.equal(a.uuid, UUID1); assert.match(a.sessionKey, /^[a-f0-9]{32}$/u);
   assert.equal(resolver.snapshot().authenticated, 0); assert.equal(resolver.snapshot().trustedForwarded, 0);
-  assert.equal(resolver.snapshot().chatBinding, 'unavailable');
+  assert.equal(resolver.snapshot().chatBinding, 'session_only');
 });
 test('offline-style UUIDs are not authenticated and missing or malformed UUIDs are session only', () => {
   const r = createIdentityResolver({ server: scope });
@@ -30,23 +30,25 @@ test('offline-style UUIDs are not authenticated and missing or malformed UUIDs a
 });
 test('identities remain connection and server scoped; aliases and similar names never merge', () => {
   const a = createIdentityResolver({ server: scope }), b = createIdentityResolver({ server: scopeForServer('other.test', 25565) });
-  const first = a.observeJoin({ username: 'Alice', uuid: UUID1 });
+  const alice = { username: 'Alice', uuid: UUID1 };
+  const first = a.observeJoin(alice);
   const renamed = a.observeJoin({ username: 'Alicia', uuid: UUID1 });
   const other = a.observeJoin({ username: 'alice', uuid: UUID2 });
   const otherServer = b.observeJoin({ username: 'Alice', uuid: UUID1 });
   assert.notEqual(first.sessionKey, renamed.sessionKey); assert.notEqual(first.sessionKey, other.sessionKey);
   assert.notEqual(first.sessionKey, otherServer.sessionKey); assert.notEqual(first.server, otherServer.server);
-  assert.equal(a.observeJoin({ username: 'Alice', uuid: UUID1 }).sessionKey, first.sessionKey);
-  a.clear(); assert.equal(a.get('Alice'), null); assert.notEqual(a.observeJoin({ username: 'Alice', uuid: UUID1 }).sessionKey, first.sessionKey);
+  assert.equal(a.observeJoin(alice).sessionKey, first.sessionKey);
+  a.clear(); assert.equal(a.get('Alice'), null); assert.notEqual(a.observeJoin(alice).sessionKey, first.sessionKey);
 });
 test('same name with a different UUID replaces the session; stale leave cannot delete the replacement', () => {
   const r = createIdentityResolver({ server: scope });
-  const first = r.observeJoin({ username: 'Alice', uuid: UUID1 });
-  const second = r.observeJoin({ username: 'Alice', uuid: UUID2 });
+  const old = { username: 'Alice', uuid: UUID1 }, current = { username: 'Alice', uuid: UUID2 };
+  const first = r.observeJoin(old);
+  const second = r.observeJoin(current);
   assert.notEqual(first.sessionKey, second.sessionKey);
-  assert.equal(r.observeLeave({ username: 'Alice', uuid: UUID1 }), false);
+  assert.equal(r.observeLeave(old), false);
   assert.equal(r.get('Alice').sessionKey, second.sessionKey);
-  assert.equal(r.observeLeave({ username: 'Alice', uuid: UUID2 }), true); assert.equal(r.get('Alice'), null);
+  assert.equal(r.observeLeave(current), true); assert.equal(r.get('Alice'), null);
 });
 test('identity records are bounded and snapshots do not expose names or UUIDs', () => {
   const r = createIdentityResolver({ server: scope });

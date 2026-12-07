@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createIdentityResolver } = require('../src/social/identity');
+const { scopeForServer } = require('../src/social/memory-store');
 const { parsePlayerConversationReply, createPlayerConversation } = require('../src/ai/player-conversation');
 
 const profile = {
@@ -18,7 +20,7 @@ const profile = {
   messages: { greeting: 'Hi, I am FILbot, a bot.', response: 'I am FILbot, a bot.' }
 };
 
-function makeConversation({ generate, now = () => 100000, cooldownMs = 10000, timeoutMs = 1000 } = {}) {
+function makeConversation({ generate, now = () => 100000, cooldownMs = 10000, timeoutMs = 1000, validateIdentity = () => false } = {}) {
   const requests = [];
   const registry = {
     has: () => true,
@@ -34,7 +36,7 @@ function makeConversation({ generate, now = () => 100000, cooldownMs = 10000, ti
     getProfile: () => profile,
     cooldownMs,
     timeoutMs,
-    now
+    now, validateIdentity
   });
   return { instance, requests };
 }
@@ -88,13 +90,16 @@ test('provider receives only the addressed player message and bounded public con
 
 test('conversation history is local, per-player, bounded by the player cooldown and clearable', async () => {
   let time = 100000;
-  const { instance, requests } = makeConversation({ now: () => time });
-  assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot hi', ready: true }), 'Hello! I am FILbot.');
+  const resolver = createIdentityResolver({ server: scopeForServer('example.test', 25565), now: () => time });
+  const player = { username: 'Alice', uuid: '12345678-1234-4234-8234-123456789abc' };
+  const identity = resolver.issue(resolver.observeJoin(player), 'verified');
+  const { instance, requests } = makeConversation({ now: () => time, validateIdentity: resolver.isCurrent });
+  assert.equal(await instance.respond({ sender: 'Alice', identityContext: identity, botName: 'FILbot', message: '@FILbot hi', ready: true }), 'Hello! I am FILbot.');
   assert.equal(instance.snapshot().rememberedPlayers, 1);
   time += 1000;
-  assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot again', ready: true }), null);
+  assert.equal(await instance.respond({ sender: 'Alice', identityContext: identity, botName: 'FILbot', message: '@FILbot again', ready: true }), null);
   time += 20000;
-  assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot again', ready: true }), 'Hello! I am FILbot.');
+  assert.equal(await instance.respond({ sender: 'Alice', identityContext: identity, botName: 'FILbot', message: '@FILbot again', ready: true }), 'Hello! I am FILbot.');
   assert.equal(requests[1].request.messages.filter(message => message.role !== 'system').length, 3);
   instance.clear();
   assert.deepEqual(instance.snapshot(), { rememberedPlayers: 0, pendingPlayers: 0 });

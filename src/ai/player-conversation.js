@@ -14,6 +14,15 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^{}()|[\]\\]/gu, '\\$&').replace(/\$/gu, '\\$&');
 }
 
+// Conservative best-effort exclusion from retained history. Public chat and
+// the current provider request may still contain sensitive material; no
+// pattern list can identify every form of private data.
+function mayContainSensitive(text) {
+  return /\b(?:password|passcode|secret|token|api[ _-]?key|credential|credit[ -]?card|bank|address|phone|email|e-mail|diagnos(?:is|ed)|medical|social security|passport)\b/iu.test(text) ||
+    /(?:رمز|گذرواژه|پسورد|توکن|شماره تلفن|شماره کارت|آدرس|ایمیل)/u.test(text) ||
+    /[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu.test(text) || /(?:\+?\d[\s().-]*){7,}/u.test(text) || /(?:sk|ghp|github_pat)[-_][a-z0-9_-]{12,}/iu.test(text);
+}
+
 function parsePlayerConversationReply(content) {
   if (typeof content !== 'string' || content.length > 2048) return null;
   let value;
@@ -44,22 +53,22 @@ function createPlayerConversation({
   timeoutMs = 10000,
   now = Date.now,
   onError = () => {},
-  socialContext = null
+  socialContext = null,
+  validateIdentity = () => false
 } = {}) {
   if (!registry || typeof registry.generate !== 'function' ||
       typeof getProvider !== 'function' || typeof getModel !== 'function' ||
       typeof getProfile !== 'function' || !Number.isInteger(cooldownMs) ||
       cooldownMs < 1000 || cooldownMs > 600000 ||
       !Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 60000 ||
-      typeof now !== 'function' || typeof onError !== 'function') {
+      typeof now !== 'function' || typeof onError !== 'function' || typeof validateIdentity !== 'function') {
     throw new TypeError('Invalid player conversation configuration');
   }
 
   let lastGlobalReplyAt = null;
   const lastReplyByPlayer = new Map();
   const conversations = new Map();
-  const pendingPlayers = new Set();
-  const activeControllers = new Set();
+  const pendingPlayers = new Map();
 
   function rememberPlayer(map, key, value) {
     map.delete(key);
@@ -93,7 +102,7 @@ function createPlayerConversation({
     ready = false,
     context = {},
     signal = null,
-    untrustedIdentity = false
+    identityContext = null
   } = {}, initiative = false) {
     if (!ready || typeof sender !== 'string' || !PLAYER_NAME.test(sender) ||
         typeof botName !== 'string' || !PLAYER_NAME.test(botName) ||
@@ -110,7 +119,10 @@ function createPlayerConversation({
     if (!initiative && (!playerMessage || playerMessage.length > MAX_INPUT_CHARS)) return null;
     if (!initiative && socialContext && typeof socialContext.control === 'function' && socialContext.control({ sender, message: playerMessage })) return null;
 
-    const playerKey = sender;
+    let bound = false;
+    try { bound = Boolean(identityContext && identityContext.assurance === 'session_bound' && identityContext.binding === 'matched_current_player' && identityContext.username === sender && /^[a-f0-9]{32}$/u.test(identityContext.sessionKey || '') && validateIdentity(identityContext)); } catch (_) {}
+    if (identityContext !== null && !bound) return null;
+    const playerKey = bound ? 'session:' + identityContext.sessionKey : 'unbound:' + sender;
     if (pendingPlayers.has(playerKey)) return null;
     const time = now();
     // A single narrowly recognized answer gets a shorter turn-taking delay;
@@ -137,7 +149,7 @@ function createPlayerConversation({
     if (!profile) return null;
 
     const observed = normalizeContext(context);
-    const history = untrustedIdentity ? [] : (conversations.get(playerKey) || []);
+    const history = bound ? (conversations.get(playerKey) || []) : [];
     let systemPrompt;
     try { systemPrompt = buildSystemPrompt(profile, observed); } catch (_) { return null; }
     let social = null;
@@ -152,8 +164,8 @@ function createPlayerConversation({
     const abort = () => controller.abort();
     if (signal) signal.addEventListener('abort', abort, { once: true });
     const timer = setTimeout(abort, timeoutMs);
-    pendingPlayers.add(playerKey);
-    activeControllers.add(controller);
+    const requestToken = { controller };
+    pendingPlayers.set(playerKey, requestToken);
     lastGlobalReplyAt = time;
     rememberPlayer(lastReplyByPlayer, playerKey, time);
 
@@ -172,7 +184,7 @@ function createPlayerConversation({
         signal: controller.signal
       });
       const result = await Promise.race([request, aborted]);
-      if (controller.signal.aborted || (signal && signal.aborted)) return null;
+      if (controller.signal.aborted || (signal && signal.aborted) || (bound && !validateIdentity(identityContext))) return null;
       const parsed = parsePlayerConversationReply(result && result.text);
       if (!parsed) return null;
 
@@ -182,7 +194,10 @@ function createPlayerConversation({
         { role: 'user', content: JSON.stringify({ game: observed, playerMessage }) },
         { role: 'assistant', content: parsed.reply }
       ].slice(-MAX_HISTORY_MESSAGES);
-      if (!untrustedIdentity) rememberPlayer(conversations, playerKey, updated);
+      if (bound) {
+        if (mayContainSensitive(playerMessage) || mayContainSensitive(parsed.reply)) conversations.delete(playerKey);
+        else rememberPlayer(conversations, playerKey, updated);
+      }
       return parsed.reply;
     } catch (error) {
       try { onError(error); } catch (_) {}
@@ -191,14 +206,20 @@ function createPlayerConversation({
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', abort);
       controller.signal.removeEventListener('abort', handleAbort);
-      activeControllers.delete(controller);
-      pendingPlayers.delete(playerKey);
+      if (pendingPlayers.get(playerKey) === requestToken) pendingPlayers.delete(playerKey);
     }
   }
 
+  function clearPlayer(sessionKey) {
+    if (typeof sessionKey !== 'string' || !/^[a-f0-9]{32}$/u.test(sessionKey)) return;
+    const key = 'session:' + sessionKey;
+    const pending = pendingPlayers.get(key);
+    if (pending) { pendingPlayers.delete(key); pending.controller.abort(); }
+    conversations.delete(key);
+    lastReplyByPlayer.delete(key);
+  }
   function clear() {
-    for (const controller of activeControllers) controller.abort();
-    activeControllers.clear();
+    for (const pending of pendingPlayers.values()) pending.controller.abort();
     pendingPlayers.clear();
     conversations.clear();
     lastReplyByPlayer.clear();
@@ -208,6 +229,7 @@ function createPlayerConversation({
   return {
     respond: input => run(input, false),
     initiate: input => run({ ...input, message: '' }, true),
+    clearPlayer,
     clear,
     delivered({ sender, botName, message, reply }) {
       if (!socialContext || typeof botName !== 'string' || !PLAYER_NAME.test(botName) || typeof message !== 'string') return;

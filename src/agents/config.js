@@ -9,6 +9,7 @@ const FIELDS = {
   '--profile-dir': ['profileDir', 'FILBOT_PROFILE_DIR'],
   '--chat-cooldown': ['chatCooldownMs', 'FILBOT_CHAT_COOLDOWN'],
   '--chat-mode': ['chatMode', 'FILBOT_CHAT_MODE'],
+  '--social-identity-policy': ['socialIdentityPolicy', 'FILBOT_SOCIAL_IDENTITY_POLICY'],
   '--social-mode': ['socialMode', 'FILBOT_SOCIAL_MODE'],
   '--social-memory-dir': ['socialMemoryDir', 'FILBOT_SOCIAL_MEMORY_DIR'],
   '--ai-provider': ['provider', 'FILBOT_AI_PROVIDER'],
@@ -36,7 +37,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     const allowed = new Set(Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'));
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mode: 'default', goal: '', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatMode: 'canned', socialMode: 'off', socialMemoryDir: '', provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000 };
+  const settings = { allowWorldChanges: false, mode: 'default', goal: '', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatMode: 'canned', socialMode: 'off', socialIdentityPolicy: 'disabled', socialMemoryDir: '', provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000 };
   Object.assign(settings, file);
   for (const [key, variable] of Object.values(FIELDS)) if (key !== 'configPath' && env[variable] !== undefined) settings[key] = env[variable];
   Object.assign(settings, Object.fromEntries(Object.entries(cli).filter(([key]) => key !== 'configPath')));
@@ -52,6 +53,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   settings.chatCooldownMs = Number(settings.chatCooldownMs);
   if (!Number.isInteger(settings.chatCooldownMs) || settings.chatCooldownMs < 10000 || settings.chatCooldownMs > 600000) throw new Error('Chat cooldown must be 10000–600000 ms');
   if (!['off', 'canned', 'ai'].includes(settings.chatMode)) throw new Error('Chat mode must be off, canned, or ai');
+  if (!['disabled', 'session'].includes(settings.socialIdentityPolicy)) throw new Error('Social identity policy must be disabled or session');
   if (!['off', 'quiet', 'balanced', 'active'].includes(settings.socialMode)) throw new Error('Social mode must be off, quiet, balanced, or active');
   if (typeof settings.socialMemoryDir !== 'string' || settings.socialMemoryDir.length > 1024 || /[\x00-\x1f\x7f]/.test(settings.socialMemoryDir)) throw new Error('Invalid social memory directory');
   settings.target = follow ? follow[1] : null;

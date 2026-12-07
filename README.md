@@ -262,6 +262,14 @@ Invalid or unavailable model responses fall back to deterministic choices,
 which still require approval in assisted mode. Local Ollama remains the default;
 models are never downloaded automatically and there is no remote fallback.
 
+### Experimental session-only conversation continuity (Phase 8.2.1)
+
+AI chat history is **off by default**. To opt in for a single connection, use `--social-identity-policy session`, `FILBOT_SOCIAL_IDENTITY_POLICY=session`, or JSON `socialIdentityPolicy: "session"` (CLI overrides environment, which overrides JSON). This is independent of `--social-memory-dir`; it does not read or write persistent personal memory. Only a vanilla public chat packet whose sender UUID matches exactly one current player-list entry can get a random per-connection history key. Missing sender metadata can still receive a history-free, addressed one-off response; ambiguous, malformed, unmatched or rejected signature metadata is dropped. A disconnect, chat-mode change or player leave clears the relevant history and pending work; a rejoin starts fresh.
+
+This binds a message to **what the current server says**, not to an authenticated account. Server UUIDs and player-list names can be spoofed or reused, particularly offline or through proxies. The signature status does not establish server, key or account trust. Mineflayer/minecraft-protocol sometimes reports `verified: false` for unsigned, modified or unverifiable messages, not only a definitively invalid signature. FILbot conservatively drops these messages on the AI path, which can prevent AI replies on some server/protocol versions. Missing/unknown signature status is allowed only as session binding, never persistent authorization. No trusted-proxy switch or private player management is implemented.
+
+Session history is bounded (up to 64 players and 8 messages each). A best-effort sensitive-text filter discards the affected history for common credentials and personal-data indicators, but cannot detect everything. **Do not share secrets or sensitive data in public chat:** current messages are sent to the configured provider and can appear in server/session logs; the provider and logs have independent retention. Recognized English and Persian privacy-management requests are intercepted with a denial and referral to the operator, not executed; the patterns are not a complete natural-language classifier.
+
 ### Experimental persistent social memory (partial Phase 7; player use paused)
 
 Persistence is **off by default**. Player-linked memory retrieval and new player memories are currently paused because public chat cannot be reliably authenticated. Existing files remain available to the local operator. To open the existing store, add `--social-memory-dir ./social-memory` (or set `FILBOT_SOCIAL_MEMORY_DIR`); AI dialogue still separately requires `--chat-mode ai` and a configured provider/model. Example, after configuring the server allowlist:
