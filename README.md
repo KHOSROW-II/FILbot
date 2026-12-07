@@ -317,9 +317,9 @@ Use `ai identity status` for assurance counts and `ai social status` or `ai soci
 
 Set `FILBOT_STRUCTURED_LOG_DIR` to opt in to the in-progress structured diagnostics, and use the local dashboard command `logging status`. This does **not** replace the older session/movement logs, nor does it yet cover every subsystem or guarantee complete retention after a crash. Treat all log directories as sensitive. See [logging diagnostics](docs/LOGGING.md) for current coverage, privacy limitations, and known gaps. Phase 8.2.3 is not complete.
 
-### AI request and token management (integration branch; verification pending)
+### AI request and token management (Phase 8.2.4 merged; verification required)
 
-The Phase 8.2.4 follow-up branch routes all four production AI generation paths through a process-scoped request manager and a separate SQLite usage ledger. The manager applies bounded queues/concurrency, explicit model context limits, per-minute request/token limits, provider circuit breakers, bounded HTTP 429 retries with Retry-After, cancellation and shutdown accounting. Daily token budget usage is reconstructed from the persistent ledger in UTC.
+Phase 8.2.4 has been merged into `main` via PR #46. All four production AI generation paths use the process-scoped request manager and separate SQLite usage ledger. The manager applies bounded queues/concurrency, explicit model context limits, per-minute request/token limits, provider circuit breakers, bounded HTTP 429 retries with Retry-After, cancellation and shutdown accounting. Daily token-budget usage is reconstructed from the persistent ledger in UTC.
 
 **Before enabling AI generation, configure an exact provider model tag and its verified context limits** (`modelLimits`) in the agent JSON file or with `--ai-model-limits`. FILbot deliberately does not guess model context sizes. Without an explicit entry, requests are rejected safely. The example values in the detailed documentation are illustrative only; confirm actual limits for the installed model.
 
@@ -327,4 +327,4 @@ The dashboard provides `ai test` for a real, token-accounted inference check, `a
 
 Limitations: rate windows and circuit-breaker state reset on restart; only per-minute request/token windows are implemented; no monetary pricing calculation exists; only 429 with Retry-After is retried; usage estimates are byte-based rather than an exact model tokenizer; strict mode caps estimated reservations, not guaranteed final provider billing; ledger history currently has no automatic retention policy. Player-linked persistent memory and proactive social features remain disabled.
 
-The follow-up branch still requires CI and local/server smoke testing. No live Minecraft or real-provider validation is claimed. See [AI request management](docs/AI-REQUEST-MANAGEMENT.md) for configuration, safety behavior and remaining limitations.
+The merged implementation still requires CI verification and local/server smoke testing. No live Minecraft or real-provider validation is claimed. See [AI request management](docs/AI-REQUEST-MANAGEMENT.md) for configuration and [AI post-integration roadmap](docs/AI-POST-INTEGRATION-ROADMAP.md) for the next Agent assignment and remaining work.
