@@ -16,6 +16,7 @@ const {
 const {
   isCreativeFlightAllowed,
   getBotFlyingState,
+  getEffectiveFlyingState,
   requestCreativeFlight
 } = require('../src/behavior/creative-flight');
 
@@ -84,7 +85,7 @@ test('Creative flight requests require the local bot to be Creative with server-
   assert.equal(isCreativeFlightAllowed({ game: { gameMode: 'survival' }, abilities: { mayFly: true } }), false);
 });
 
-test('Creative flight request sends only the serverbound flying flag and waits for server state', () => {
+test('Creative flight applies the authorized local toggle and preserves server-reported state', () => {
   const packets = [];
   const bot = {
     game: { gameMode: 'creative' },
@@ -96,23 +97,30 @@ test('Creative flight request sends only the serverbound flying flag and waits f
 
   assert.equal(getBotFlyingState(bot), false);
   assert.deepEqual(requestCreativeFlight(bot, true), {
-    ok: true, changed: true, flying: false, requestedFlying: true
+    ok: true, changed: true, flying: false, requestedFlying: true, appliedLocally: true
   });
   assert.deepEqual(packets, [{ name: 'abilities', packet: { flags: 0x02 } }]);
-  assert.equal(bot.entity.flying, false);
-  assert.equal(bot.abilities.flying, false);
+  assert.equal(bot.entity.flying, true);
+  assert.equal(bot.abilities.flying, false, 'the server-reported state is not modified locally');
+  assert.equal(getBotFlyingState(bot), false);
+  assert.equal(getEffectiveFlyingState(bot), true);
 
   bot.abilities.flying = true;
   bot.entity.flying = true;
   assert.equal(getBotFlyingState(bot), true);
+  assert.equal(getEffectiveFlyingState(bot), true);
   assert.deepEqual(requestCreativeFlight(bot, true), {
-    ok: true, changed: false, flying: true, requestedFlying: true
+    ok: true, changed: false, flying: true, requestedFlying: true, appliedLocally: true
   });
   assert.equal(packets.length, 1);
 
   assert.deepEqual(requestCreativeFlight(bot, false), {
-    ok: true, changed: true, flying: true, requestedFlying: false
+    ok: true, changed: true, flying: true, requestedFlying: false, appliedLocally: true
   });
+  assert.equal(bot.entity.flying, false);
+  assert.equal(bot.abilities.flying, true, 'the server-reported state remains until it changes');
+  assert.equal(getBotFlyingState(bot), true);
+  assert.equal(getEffectiveFlyingState(bot), false);
   assert.deepEqual(packets[1], { name: 'abilities', packet: { flags: 0 } });
 });
 
@@ -150,11 +158,14 @@ test('flight state remains unknown until server abilities have been received', (
     entity: { flying: true }
   };
   assert.equal(getBotFlyingState(bot), false);
+  assert.equal(getEffectiveFlyingState(bot), false);
   bot._filbotAbilitiesKnown = true;
   assert.equal(getBotFlyingState(bot), true);
+  assert.equal(getEffectiveFlyingState(bot), true);
   bot.abilities.flying = false;
-  bot.entity.flying = true;
+  bot.entity.flying = false;
   assert.equal(getBotFlyingState(bot), false);
+  assert.equal(getEffectiveFlyingState(bot), false);
 });
 
 test('Creative flight aiming keeps yaw stable for near-vertical targets and clamps pitch', () => {

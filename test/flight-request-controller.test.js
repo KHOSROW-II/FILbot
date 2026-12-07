@@ -50,7 +50,81 @@ test('flight enable holds movement until the server ability packet confirms it',
   assert.equal(bot.listenerCount('abilities'), 0);
 });
 
-test('a rejected or missing ability acknowledgement retries only after the timeout', () => {
+test('server-granted flight is locally usable without a server ability echo', () => {
+  const bot = makeBot(false);
+  bot.game = { gameMode: 'creative' };
+  bot.abilities.mayFly = true;
+  bot.entity = { flying: false };
+  const packets = [];
+  bot._client = { write(name, packet) { packets.push({ name, packet }); } };
+  const updates = [];
+  const controller = createFlightRequestController(bot, {
+    onUpdate: update => updates.push(update)
+  });
+
+  const enable = controller.request(true, 100);
+  assert.equal(enable.ok, true);
+  assert.equal(enable.ready, true, 'the authorized local toggle can immediately drive physics');
+  assert.equal(enable.pending, true, 'the server may still send an authoritative abilities update');
+  assert.equal(bot.entity.flying, true);
+  assert.equal(bot.abilities.flying, false, 'the server-reported state stays unchanged without an echo');
+  assert.deepEqual(packets, [{ name: 'abilities', packet: { flags: 0x02 } }]);
+
+  const repeated = controller.request(true, 200);
+  assert.equal(repeated.ready, true);
+  assert.equal(repeated.sent, false);
+  assert.equal(packets.length, 1, 'the client does not repeatedly resend an unacknowledged but applied toggle');
+
+  const afterTimeout = controller.request(true, 2100);
+  assert.equal(afterTimeout.ready, true);
+  assert.equal(afterTimeout.pending, null);
+  assert.equal(afterTimeout.sent, false);
+  assert.equal(packets.length, 1);
+  assert.ok(updates.some(update => update.type === 'request_applied_without_server_echo'));
+  controller.cleanup();
+});
+
+test('an authoritative negative abilities update overrides local flight and blocks retries until permission changes', () => {
+  const bot = makeBot(false);
+  bot.game = { gameMode: 'creative' };
+  bot.abilities.mayFly = true;
+  bot.entity = { flying: false };
+  const packets = [];
+  bot._client = { write(name, packet) { packets.push({ name, packet }); } };
+  const controller = createFlightRequestController(bot);
+
+  const startedAt = Date.now();
+  const enable = controller.request(true, startedAt);
+  assert.equal(enable.ready, true);
+  assert.equal(bot.entity.flying, true);
+  assert.equal(packets.length, 1);
+
+  bot.abilities.flying = false;
+  bot.entity.flying = false;
+  bot.emit('abilities', bot.abilities);
+  assert.equal(controller.lastResponse.accepted, false);
+  assert.equal(bot.entity.flying, false, 'server-reported abilities win over the local toggle');
+
+  const rejectedAt = controller.lastResponse.receivedAt;
+  const denied = controller.request(true, rejectedAt + DEFAULT_FLIGHT_ACK_TIMEOUT_MS);
+  assert.equal(denied.ready, false);
+  assert.equal(denied.sent, false);
+  assert.equal(denied.reason, 'server_rejected_request');
+  assert.equal(packets.length, 1, 'do not resend a toggle the server has explicitly overridden');
+
+  bot.abilities.mayFly = false;
+  bot.emit('abilities', bot.abilities);
+  bot.abilities.mayFly = true;
+  bot.emit('abilities', bot.abilities);
+  const afterPermissionChange = controller.request(true, rejectedAt + DEFAULT_FLIGHT_ACK_TIMEOUT_MS + 1);
+  assert.equal(afterPermissionChange.ready, true);
+  assert.equal(afterPermissionChange.sent, true);
+  assert.equal(bot.entity.flying, true);
+  assert.equal(packets.length, 2);
+  controller.cleanup();
+});
+
+test('a request with no local state change retries only after the timeout when no response arrives', () => {
   const bot = makeBot(false);
   const sent = [];
   const controller = createFlightRequestController(bot, {
@@ -60,13 +134,8 @@ test('a rejected or missing ability acknowledgement retries only after the timeo
 
   const now = Date.now();
   assert.equal(controller.request(true, now).sent, true);
-  bot.abilities.flying = false;
-  bot.emit('abilities', bot.abilities);
-  assert.equal(controller.pending, null);
-  assert.equal(controller.lastResponse.accepted, false);
-  assert.equal(controller.retryAt, controller.lastResponse.receivedAt + 100);
-  assert.equal(controller.request(true, controller.retryAt - 1).sent, false);
-  assert.equal(controller.request(true, controller.retryAt).sent, true);
+  assert.equal(controller.request(true, now + 99).sent, false);
+  assert.equal(controller.request(true, now + 100).sent, true);
   assert.deepEqual(sent, [true, true]);
 
   controller.cleanup();

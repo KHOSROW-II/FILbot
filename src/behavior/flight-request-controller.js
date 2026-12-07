@@ -1,9 +1,11 @@
 'use strict';
 
 const {
-  getBotFlyingState,
+  getEffectiveFlyingState,
+  getServerReportedFlyingState,
   requestCreativeFlight
 } = require('./creative-flight');
+const { isCreativeGameMode } = require('./follow-movement');
 
 const DEFAULT_FLIGHT_ACK_TIMEOUT_MS = 2000;
 
@@ -24,9 +26,35 @@ function createFlightRequestController(bot, options = {}) {
   let retryAt = 0;
   let active = true;
   let lastResponse = null;
+  let lastRequest = null;
+  let blockedRequest = null;
+  let lastPermissionSnapshot = getPermissionSnapshot();
 
   function report(update) {
     try { onUpdate(update); } catch (_) {}
+  }
+
+  function getPermissionSnapshot() {
+    return {
+      creative: isCreativeGameMode(bot.game && bot.game.gameMode),
+      mayFly: Boolean(bot.abilities && bot.abilities.mayFly === true)
+    };
+  }
+
+  function permissionSnapshotMatches(left, right) {
+    return Boolean(left && right &&
+      left.creative === right.creative && left.mayFly === right.mayFly);
+  }
+
+  function isBlocked(desiredValue) {
+    const desired = Boolean(desiredValue);
+    if (!blockedRequest || blockedRequest.desired !== desired) return false;
+    if (permissionSnapshotMatches(blockedRequest.permissionSnapshot, getPermissionSnapshot())) return true;
+    blockedRequest = null;
+    retryAt = 0;
+    lastRequest = null;
+    report({ type: 'server_flight_permission_changed', desired, pending: null });
+    return false;
   }
 
   function request(desiredValue, now = Date.now()) {
@@ -36,12 +64,25 @@ function createFlightRequestController(bot, options = {}) {
       return { ok: false, ready: false, pending, reason: 'invalid_time' };
     }
 
-    const current = getBotFlyingState(bot);
+    const current = getEffectiveFlyingState(bot);
+    const serverReported = getServerReportedFlyingState(bot);
     const hasOppositeRequest = pending !== null && pending !== desired;
 
-    // The authoritative state already matches the requested state. If an older
-    // opposite request is pending, send this state after it to cancel that
-    // request; the current server state is still safe to use for movement.
+    if (isBlocked(desired)) {
+      return {
+        ok: true,
+        ready: current === desired,
+        pending: null,
+        flying: current,
+        sent: false,
+        reason: 'server_rejected_request'
+      };
+    }
+
+    // The effective client state can match immediately after a valid flight
+    // toggle even when the server does not echo a second abilities packet.
+    // Keep movement ready in that case, but retain the request briefly so a
+    // real server update can still confirm or veto the toggle.
     if (current === desired) {
       if (hasOppositeRequest) {
         const result = sendRequest(desired, { force: true });
@@ -56,13 +97,63 @@ function createFlightRequestController(bot, options = {}) {
             error: result && result.error
           };
         }
-        report({ type: 'request_superseded_state_matches', desired, flying: current, pending: null });
-      } else if (pending === desired) {
-        report({ type: 'state_confirmed', desired, flying: current, pending: null });
+
+        const effectiveFlying = getEffectiveFlyingState(bot);
+        const reportedFlying = getServerReportedFlyingState(bot);
+        if (reportedFlying === desired) {
+          pending = null;
+          retryAt = 0;
+          lastRequest = null;
+          report({
+            type: 'request_superseded_state_matches',
+            desired,
+            flying: effectiveFlying,
+            serverReportedFlying: reportedFlying,
+            pending: null
+          });
+          return { ok: true, ready: true, pending: null, flying: effectiveFlying, sent: true };
+        }
+
+        const locallyApplied = result.appliedLocally === true || effectiveFlying === desired;
+        pending = locallyApplied ? desired : null;
+        retryAt = pending === null ? 0 : now + ackTimeoutMs;
+        lastRequest = pending === null ? null : { desired, requestedAt: now };
+        report({
+          type: pending === null ? 'request_superseded_state_matches' : 'request_sent',
+          desired,
+          flying: effectiveFlying,
+          serverReportedFlying: reportedFlying,
+          pending,
+          retryAt
+        });
+        return { ok: true, ready: locallyApplied, pending, flying: effectiveFlying, sent: true, retryAt };
       }
-      pending = null;
-      retryAt = 0;
-      return { ok: true, ready: true, pending: null, flying: current, sent: hasOppositeRequest };
+
+      if (serverReported === desired) {
+        if (pending === desired) {
+          report({ type: 'request_confirmed', desired, flying: current, pending: null });
+        }
+        pending = null;
+        retryAt = 0;
+        lastRequest = null;
+        return { ok: true, ready: true, pending: null, flying: current, sent: false };
+      }
+
+      if (pending === desired && now >= retryAt) {
+        // A serverbound abilities toggle is not guaranteed to produce an
+        // abilities echo. The local toggle is already active, so do not resend
+        // it just because the optional echo did not arrive before this timeout.
+        pending = null;
+        retryAt = 0;
+        report({
+          type: 'request_applied_without_server_echo',
+          desired,
+          flying: current,
+          serverReportedFlying: serverReported,
+          pending: null
+        });
+      }
+      return { ok: true, ready: true, pending, flying: current, sent: false, retryAt };
     }
 
     if (pending === desired && now < retryAt) {
@@ -85,20 +176,65 @@ function createFlightRequestController(bot, options = {}) {
       };
     }
 
-    pending = desired;
-    retryAt = now + ackTimeoutMs;
-    report({ type: 'request_sent', desired, flying: current, pending, retryAt });
-    return { ok: true, ready: false, pending, flying: current, sent: true, retryAt };
+    const effectiveFlying = getEffectiveFlyingState(bot);
+    const reportedFlying = getServerReportedFlyingState(bot);
+    const locallyApplied = result.appliedLocally === true || effectiveFlying === desired;
+    if (reportedFlying === desired) {
+      pending = null;
+      retryAt = 0;
+      lastRequest = null;
+    } else {
+      pending = desired;
+      retryAt = now + ackTimeoutMs;
+      lastRequest = { desired, requestedAt: now };
+    }
+    report({
+      type: 'request_sent',
+      desired,
+      flying: effectiveFlying,
+      serverReportedFlying: reportedFlying,
+      locallyApplied,
+      pending,
+      retryAt
+    });
+    return { ok: true, ready: locallyApplied, pending, flying: effectiveFlying, sent: true, retryAt };
   }
 
   function onAbilities(abilities) {
-    if (!active || pending === null || !abilities || typeof abilities.flying !== 'boolean') return;
+    if (!active || !abilities || typeof abilities.flying !== 'boolean') return;
 
-    const requested = pending;
+    const permissionSnapshot = getPermissionSnapshot();
+    const permissionChanged = !permissionSnapshotMatches(lastPermissionSnapshot, permissionSnapshot);
+    lastPermissionSnapshot = permissionSnapshot;
+    if (permissionChanged) {
+      const hadRequest = pending !== null || lastRequest !== null || blockedRequest !== null;
+      pending = null;
+      retryAt = 0;
+      lastRequest = null;
+      blockedRequest = null;
+      if (hadRequest) {
+        report({ type: 'server_flight_permission_changed', pending: null });
+      }
+      return;
+    }
+
+    if (blockedRequest && abilities.flying === blockedRequest.desired) {
+      blockedRequest = null;
+      retryAt = 0;
+      report({ type: 'server_flight_state_matches_request', desired: abilities.flying, pending: null });
+    }
+
+    const requested = pending !== null
+      ? pending
+      : lastRequest && lastRequest.desired;
+    if (requested === null || requested === undefined) return;
+
     const accepted = abilities.flying === requested;
     const receivedAt = Date.now();
     pending = null;
-    retryAt = accepted ? 0 : receivedAt + ackTimeoutMs;
+    retryAt = 0;
+    lastRequest = null;
+    blockedRequest = accepted ? null : { desired: requested, permissionSnapshot };
     lastResponse = {
       requested,
       flying: abilities.flying,
@@ -112,12 +248,15 @@ function createFlightRequestController(bot, options = {}) {
 
   return {
     request,
+    isBlocked,
     cleanup() {
       if (!active) return false;
       active = false;
       bot.removeListener('abilities', onAbilities);
       pending = null;
       retryAt = 0;
+      lastRequest = null;
+      blockedRequest = null;
       return true;
     },
     get pending() { return pending; },
