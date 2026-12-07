@@ -12,9 +12,16 @@ const {
   createFollowGoal,
   setDynamicFollowGoal,
   shouldHoldFollowPosition,
+  createFollowProximityController,
+  FOLLOW_PROXIMITY_CONFIRM_MS,
+  FOLLOW_TARGET_MOTION_WINDOW_MS,
+  FOLLOW_TARGET_RECEDING_DISTANCE,
   shouldAllowFollowSprint,
   shouldRepathAfterFollowStall,
+  createFollowCorrectionBurstTracker,
   shouldRepathAfterServerCorrection,
+  FOLLOW_CORRECTION_BURST_WINDOW_MS,
+  FOLLOW_CORRECTION_BURST_COUNT,
   FOLLOW_STALL_WINDOW_MS,
   FOLLOW_STALL_MIN_DISTANCE_GAIN,
   FOLLOW_STALL_MAX_BOT_DISPLACEMENT,
@@ -77,14 +84,17 @@ test('floored GoalFollow coordinates cannot report arrival outside exact follow 
   // 3.25-block GoalFollow radius, A* incorrectly considered this node reached.
   const botPosition = vector(-24633.97, 49, -4655.30);
   const target = { position: vector(-24631.17, 49, -4657.43) };
-  const goal = createFollowGoal(GoalFollow, target);
   const exactDistance = Math.hypot(
     botPosition.x - target.position.x,
     botPosition.y - target.position.y,
     botPosition.z - target.position.z
   );
+  const legacyGoal = createFollowGoal(GoalFollow, target, FOLLOW_HOLD_DISTANCE);
+  const goal = createFollowGoal(GoalFollow, target);
 
   assert.ok(exactDistance > FOLLOW_HOLD_DISTANCE);
+  assert.equal(legacyGoal.rangeSq, FOLLOW_HOLD_DISTANCE ** 2);
+  assert.equal(legacyGoal.isEnd(botPosition.floored()), true);
   assert.equal(goal.isEnd(botPosition.floored()), false);
   assert.equal(goal.rangeSq, DEFAULT_FOLLOW_RANGE ** 2);
 });
@@ -110,7 +120,7 @@ test('native follow goal rejects invalid entities, coordinates, and ranges', () 
   assert.throws(() => createFollowGoal(FakeGoalFollow, { position: { x: 0, y: 0, z: 0 } }, -1), /range/);
 });
 
-test('follow proximity stop uses a hysteresis band and holds inside it', () => {
+test('follow proximity uses a stable hysteresis band and stays active while the target recedes', () => {
   assert.equal(FOLLOW_HOLD_DISTANCE, 3.25);
   assert.equal(FOLLOW_RESUME_DISTANCE, 4.75);
   assert.equal(shouldHoldFollowPosition(3.25, false), true);
@@ -119,7 +129,81 @@ test('follow proximity stop uses a hysteresis band and holds inside it', () => {
   assert.equal(shouldHoldFollowPosition(4.74, true), true);
   assert.equal(shouldHoldFollowPosition(4.75, true), false);
   assert.equal(shouldHoldFollowPosition(1.5, true), true);
+  assert.equal(shouldHoldFollowPosition(3.1, false, true), false);
+  assert.equal(shouldHoldFollowPosition(3.1, true, true), false);
   assert.equal(shouldHoldFollowPosition(Infinity, false), true);
+});
+
+test('proximity state debounces a one-tick position correction and still honors sustained range changes', () => {
+  assert.equal(FOLLOW_PROXIMITY_CONFIRM_MS, 300);
+  const controller = createFollowProximityController();
+  let botPosition = { x: 0, y: 0, z: 0 };
+  let targetPosition = { x: 3.2, y: 0, z: 0 };
+  const update = now => controller.update({
+    distance: Math.hypot(
+      targetPosition.x - botPosition.x,
+      targetPosition.y - botPosition.y,
+      targetPosition.z - botPosition.z
+    ),
+    now,
+    botPosition,
+    targetPosition
+  });
+
+  assert.equal(update(0).paused, false);
+  assert.equal(update(299).paused, false);
+  assert.equal(update(300).paused, true);
+
+  // Model a small server correction (+0.3 blocks) that briefly moves a
+  // held bot from 4.6 to 4.9 blocks. It must not toggle on one sample.
+  controller.reset(true);
+  botPosition = { x: 4.6, y: 0, z: 0 };
+  targetPosition = { x: 0, y: 0, z: 0 };
+  assert.equal(update(350).paused, true);
+  botPosition = { x: 4.9, y: 0, z: 0 };
+  assert.equal(update(400).paused, true);
+  botPosition = { x: 4.6, y: 0, z: 0 };
+  assert.equal(update(500).paused, true);
+  assert.equal(update(700).paused, true);
+
+  botPosition = { x: 4.8, y: 0, z: 0 };
+  assert.equal(update(750).paused, true);
+  const resumed = update(1050);
+  assert.equal(resumed.paused, false);
+  assert.equal(resumed.reason, 'outside_resume_distance');
+});
+
+test('moving target recession avoids pause/resume churn until the target settles', () => {
+  assert.equal(FOLLOW_TARGET_MOTION_WINDOW_MS, 500);
+  assert.equal(FOLLOW_TARGET_RECEDING_DISTANCE, 0.5);
+  const controller = createFollowProximityController();
+  const update = (now, botX, targetX) => controller.update({
+    distance: Math.abs(targetX - botX),
+    now,
+    botPosition: { x: botX, y: 0, z: 0 },
+    targetPosition: { x: targetX, y: 0, z: 0 }
+  });
+
+  // A stationary target near the hold radius produces one stable pause.
+  assert.equal(update(0, 0, 3.2).paused, false);
+  assert.equal(update(300, 0, 3.2).paused, true);
+
+  // The target moves away by more than the radial movement threshold. Resume
+  // before waiting for 4.75 blocks. While it continues to recede, the chase
+  // remains active even as the bot closes back into the hold band.
+  assert.equal(update(600, 0, 3.7).paused, true);
+  const resumed = update(900, 0, 4.2);
+  assert.equal(resumed.paused, false);
+  assert.equal(resumed.reason, 'target_receding');
+  assert.equal(update(1200, 1.3, 4.6).paused, false);
+  assert.equal(update(1500, 1.4, 4.6).paused, false);
+
+  // Once the target stops near the hold radius, the state can settle back into
+  // a hold instead of reacting to the previous movement sample.
+  assert.equal(update(1700, 1.4, 4.6).paused, false);
+  const settled = update(2000, 1.4, 4.6);
+  assert.equal(settled.paused, true);
+  assert.equal(settled.reason, 'within_hold_distance');
 });
 
 test('ground sprint is distance-gated and never mirrors target sprint at close range', () => {
@@ -156,6 +240,7 @@ test('follow stall recovery only repaths when target distance grows while bot ba
   assert.equal(shouldRepathAfterFollowStall({ ...base, botDisplacement: 0.76 }), false);
   assert.equal(shouldRepathAfterFollowStall({ ...base, elapsedMs: 1199 }), false);
   assert.equal(shouldRepathAfterFollowStall({ ...base, proximityPaused: true }), false);
+  assert.equal(shouldRepathAfterFollowStall({ ...base, serverCorrectionBurst: true }), false);
   assert.equal(shouldRepathAfterFollowStall({ ...base, flightMode: true }), false);
   assert.equal(shouldRepathAfterFollowStall({ ...base, now: 3999, lastRepathAt: 2000 }), false);
   assert.equal(shouldRepathAfterFollowStall({ ...base, distanceGain: NaN }), false);
@@ -185,7 +270,32 @@ test('safe movement configuration uses ordinary jumps but disables parkour, mini
   assert.equal(movements.allowSprinting, false);
 });
 
-test('only significant server position corrections invalidate a stale ground-follow route', () => {
+test('small server corrections are coalesced into one burst signal rather than repeated route resets', () => {
+  assert.equal(FOLLOW_CORRECTION_BURST_WINDOW_MS, 1000);
+  assert.equal(FOLLOW_CORRECTION_BURST_COUNT, 3);
+  const tracker = createFollowCorrectionBurstTracker();
+
+  assert.deepEqual(tracker.record(0.12, 1000), {
+    burstStarted: false, active: false, count: 1, cumulativeDistance: 0.12
+  });
+  assert.deepEqual(tracker.record(0.18, 1200), {
+    burstStarted: false, active: false, count: 2, cumulativeDistance: 0.3
+  });
+  assert.deepEqual(tracker.record(0.2, 1400), {
+    burstStarted: true, active: true, count: 3, cumulativeDistance: 0.5
+  });
+  assert.deepEqual(tracker.record(0.1, 1500), {
+    burstStarted: false, active: true, count: 4, cumulativeDistance: 0.6
+  });
+  assert.equal(tracker.isActive(2499), true);
+  assert.equal(tracker.isActive(2501), false);
+
+  const nextBurst = tracker.record(0.1, 2502);
+  assert.equal(nextBurst.burstStarted, false);
+  assert.equal(nextBurst.active, false);
+});
+
+test('significant or repeated small server corrections invalidate a stale ground-follow route once per burst', () => {
   assert.equal(FOLLOW_CORRECTION_REPATH_COOLDOWN_MS, 1000);
   assert.equal(FOLLOW_CORRECTION_REPATH_MIN_DISTANCE, 0.75);
   const base = {
@@ -199,6 +309,9 @@ test('only significant server position corrections invalidate a stale ground-fol
   };
 
   assert.equal(shouldRepathAfterServerCorrection(base), true);
+  assert.equal(shouldRepathAfterServerCorrection({ ...base, correctionDistance: 0.2 }), false);
+  assert.equal(shouldRepathAfterServerCorrection({ ...base, correctionDistance: 0.2, correctionBurst: true }), true);
+  assert.equal(shouldRepathAfterServerCorrection({ ...base, correctionDistance: 0.2, correctionBurst: true, proximityPaused: true }), false);
   assert.equal(shouldRepathAfterServerCorrection({ ...base, correctionDistance: 0.74 }), false);
   assert.equal(shouldRepathAfterServerCorrection({ ...base, now: 1999, lastRepathAt: 1000 }), false);
   assert.equal(shouldRepathAfterServerCorrection({ ...base, flightMode: true }), false);

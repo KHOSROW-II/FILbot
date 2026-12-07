@@ -36,12 +36,13 @@ const {
   configureSafeFollowMovements,
   createFollowGoal,
   setDynamicFollowGoal,
-  shouldHoldFollowPosition,
+  createFollowProximityController,
   FOLLOW_HOLD_DISTANCE,
   FOLLOW_RESUME_DISTANCE,
   shouldAllowFollowSprint,
   shouldRepathAfterFollowStall,
   FOLLOW_STALL_WINDOW_MS,
+  createFollowCorrectionBurstTracker,
   shouldRepathAfterServerCorrection,
   FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
   FOLLOW_CORRECTION_REPATH_MIN_DISTANCE,
@@ -111,7 +112,8 @@ let followMovements = null;
 let followLastGoalPosition = null;
 let followLastGoalAt = 0;
 let followLastSprintState = null;
-let followProximityPaused = false;
+const followProximityController = createFollowProximityController();
+const followCorrectionTracker = createFollowCorrectionBurstTracker();
 let followLastPathStatus = null;
 let followLastNoPathLogAt = 0;
 let followLastCorrectionRepathAt = 0;
@@ -749,8 +751,11 @@ function getFollowDiagnosticsSnapshot() {
   }
 }
 
-function releaseFollowFlightControls() {
+function releaseFollowMovementControls() {
   if (!bot) return;
+  // Ground pathfinding owns forward/sprint while a ground path goal is active.
+  // This cleanup runs only after that goal is cleared (or while flight/manual
+  // steering owns movement), so two active controllers never fight over inputs.
   for (const control of ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak']) {
     try { bot.setControlState(control, false); } catch (_) {}
   }
@@ -811,7 +816,7 @@ function stopFollowFlight() {
 
 function updateCreativeFlightFollow(target, targetSprinting, now) {
   if (!requestFollowFlight(true, now)) {
-    releaseFollowFlightControls();
+    releaseFollowMovementControls();
     movement = `following ${followUsername} [double-jump flight pending]`;
     return false;
   }
@@ -928,7 +933,8 @@ function stopMovement(reason = 'follow_stopped', options = {}) {
   followProgressSample = null;
   followLastPhysicsPosition = null;
   followLookAtAt = 0;
-  followProximityPaused = false;
+  followProximityController.reset();
+  followCorrectionTracker.reset();
   stopGroundFollowPath();
   stopFollowFlight();
   if (!bot) {
@@ -936,7 +942,7 @@ function stopMovement(reason = 'follow_stopped', options = {}) {
     movement = null;
     return;
   }
-  releaseFollowFlightControls();
+  releaseFollowMovementControls();
   movement = null;
   renderStatus();
 }
@@ -965,6 +971,7 @@ function setMovement(control) {
 }
 
 function updateGroundFollowPath(target, allowSprint, now, targetSprinting = false) {
+  if (followProximityController.paused) return;
   if (!bot || !bot.pathfinder || !followMovements) {
     if (!followFlightWarningShown) {
       log('ERROR', 'Ground pathfinding is unavailable; check mineflayer-pathfinder installation.');
@@ -983,8 +990,8 @@ function updateGroundFollowPath(target, allowSprint, now, targetSprinting = fals
 
   // GoalFollow references the live target entity. Register it as a dynamic
   // goal so mineflayer-pathfinder polls GoalFollow.hasChanged() and replans
-  // when the moving target advances. The proximity controller owns the wider
-  // stop/resume deadband.
+  // when the moving target advances. The motion-aware proximity controller is
+  // the sole owner of the wider stop/resume deadband.
   const currentGoal = bot.pathfinder.goal;
   if (!currentGoal || currentGoal.entity !== target) {
     const goal = createFollowGoal(GoalFollow, target, DEFAULT_FOLLOW_RANGE);
@@ -1027,11 +1034,13 @@ function recoverStalledGroundFollow(target, targetDistance, now, targetSprinting
   const ownPosition = bot && bot.entity && bot.entity.position;
   const targetPosition = target && target.position;
   const goal = bot && bot.pathfinder && bot.pathfinder.goal;
+  const serverCorrectionBurst = followCorrectionTracker.isActive(now);
 
   if (!ready || !bot || !ownPosition || !targetPosition ||
       !goal || goal.entity !== target || followFlightMode ||
-      followFlightPending === true || followProximityPaused ||
-      !Number.isFinite(targetDistance) || followLastPathStatus === 'noPath') {
+      followFlightPending === true || followProximityController.paused ||
+      serverCorrectionBurst || !Number.isFinite(targetDistance) ||
+      followLastPathStatus === 'noPath') {
     followProgressSample = null;
     return false;
   }
@@ -1066,7 +1075,8 @@ function recoverStalledGroundFollow(target, targetDistance, now, targetSprinting
     followActive: Boolean(followUsername),
     flightMode: followFlightMode || getBotFlyingState(bot),
     targetVisible: true,
-    proximityPaused: followProximityPaused,
+    proximityPaused: followProximityController.paused,
+    serverCorrectionBurst,
     elapsedMs,
     distanceGain,
     botDisplacement,
@@ -1141,7 +1151,7 @@ function updateFollowTrailRecovery(now) {
     followTrailLastGoalAt = 0;
     followTrailWaypoints = [];
     followTrailWaypointIndex = 0;
-    releaseFollowFlightControls();
+    releaseFollowMovementControls();
     movement = `following ${followUsername} [waiting for target / TPA]`;
     return;
   }
@@ -1190,7 +1200,7 @@ function updateFollowTrailRecovery(now) {
     followTrailGoalActive = false;
     followTrailLastGoal = null;
     followTrailLastGoalAt = 0;
-    releaseFollowFlightControls();
+    releaseFollowMovementControls();
     movement = `following ${followUsername} [last trail reached]`;
     return;
   }
@@ -1259,7 +1269,7 @@ function updateFollowTrailRecovery(now) {
       }
     } catch (error) {
       log('WARN', 'Could not continue the last known follow route: ' + error.message);
-      releaseFollowFlightControls();
+      releaseFollowMovementControls();
     }
   }
 
@@ -1291,14 +1301,16 @@ function handleFollowServerCorrection() {
         currentPosition.z - previousPosition.z
       )
     : null;
-  // Advance the baseline for every server sync. Tiny corrections are normal
-  // synchronization and must not restart an in-progress A* search.
+  // Every forced move is already applied to bot.entity by Mineflayer; retain
+  // that authoritative position. A single small correction should not reset A*,
+  // but the correction tracker below coalesces a burst into one recovery path.
   if (currentPosition) followLastPhysicsPosition = currentPosition;
 
   const goal = bot.pathfinder.goal;
   const targetPlayer = bot.players && bot.players[followUsername];
   const target = targetPlayer && targetPlayer.entity;
   const now = Date.now();
+  const correctionBurst = followCorrectionTracker.record(correctionDistance, now);
   const inFlightMode = followFlightMode ||
     followFlightPending === true ||
     getBotFlyingState(bot);
@@ -1308,6 +1320,8 @@ function handleFollowServerCorrection() {
     flightMode: inFlightMode,
     targetVisible: Boolean(target && target.position),
     goalMatchesTarget: Boolean(goal && target && goal.entity === target),
+    proximityPaused: followProximityController.paused,
+    correctionBurst: correctionBurst.burstStarted,
     correctionDistance,
     now,
     lastRepathAt: followLastCorrectionRepathAt,
@@ -1321,9 +1335,14 @@ function handleFollowServerCorrection() {
   const ownPosition = bot.entity && bot.entity.position;
   const targetPosition = target.position;
   const detail = {
-    reason: 'significant_server_position_correction',
+    reason: correctionBurst.burstStarted
+      ? 'repeated_small_server_position_corrections'
+      : 'significant_server_position_correction',
     target: followUsername,
     correctionDistance,
+    correctionBurst: correctionBurst.burstStarted,
+    correctionCountInWindow: correctionBurst.count,
+    correctionDistanceInWindow: correctionBurst.cumulativeDistance,
     minCorrectionDistance: FOLLOW_CORRECTION_REPATH_MIN_DISTANCE,
     cooldownMs: FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
     previousPosition,
@@ -1424,7 +1443,8 @@ function followPlayer(playerName) {
   followTrailWaypointIndex = 0;
   followFlightSprintAllowed = false;
   followFlightHeadingGated = null;
-  followProximityPaused = false;
+  followProximityController.reset();
+  followCorrectionTracker.reset();
   followFlightRetryAt = 0;
   followAirborneSince = 0;
   followLookAtAt = 0;
@@ -1489,13 +1509,14 @@ function followPlayer(playerName) {
             log('WARN', `Could not send initial TPA request for ${followUsername}: ${error.message}`);
           }
         }
-        releaseFollowFlightControls();
+        releaseFollowMovementControls();
         movement = `following ${followUsername} [searching / initial TPA fallback]`;
         return;
       }
 
       if (targetVisibility === 'lost_started') {
-        followProximityPaused = false;
+        followProximityController.reset();
+        followCorrectionTracker.reset();
         if (movementLogger && movementLogger.active) {
           movementLogger.record('follow_target_lost', {
             target: followUsername,
@@ -1524,7 +1545,7 @@ function followPlayer(playerName) {
         followTrailGoalActive = false;
         stopGroundFollowPath();
         stopFollowFlight();
-        releaseFollowFlightControls();
+        releaseFollowMovementControls();
         log('WARN', `Previously acquired target ${followUsername} is no longer visible; replaying ${followTrailWaypoints.length} recorded trail waypoint(s) for up to 60 seconds.`);
       }
 
@@ -1691,6 +1712,8 @@ function followPlayer(playerName) {
       followProgressSample = null;
       if (!followFlightMode) {
         stopGroundFollowPath();
+        followProximityController.reset();
+        followCorrectionTracker.reset();
         followFlightMode = true;
       }
       updateCreativeFlightFollow(target, targetSprinting, now);
@@ -1704,11 +1727,13 @@ function followPlayer(playerName) {
 
     if (followFlightMode || getBotFlyingState(bot) || followFlightPending === true) {
       if (!requestFollowFlight(false, now)) {
-        releaseFollowFlightControls();
+        releaseFollowMovementControls();
         movement = `following ${followUsername} [landing / flight-off pending]`;
         return;
       }
       followFlightMode = false;
+      followProximityController.reset();
+      followCorrectionTracker.reset();
       followLastGoalPosition = null;
       followLastGoalAt = 0;
       followLastPathStatus = null;
@@ -1724,42 +1749,54 @@ function followPlayer(playerName) {
         )
       : Infinity;
 
-    const holdPosition = shouldHoldFollowPosition(targetDistance, followProximityPaused);
-    if (holdPosition !== followProximityPaused) {
-      followProximityPaused = holdPosition;
-      if (followProximityPaused) {
-        // setGoal(null) resets the current A* route and clears its controls.
-        // Release controls again explicitly so no stale forward/sprint survives.
+    const proximity = followProximityController.update({
+      distance: targetDistance,
+      now,
+      botPosition: ownPosition,
+      targetPosition: target.position
+    });
+    if (proximity.changed) {
+      followProgressSample = null;
+      if (proximity.paused) {
+        // Clearing the dynamic goal also clears Pathfinder-owned controls. The
+        // correction and stall recovery handlers are gated on this same state,
+        // so neither can recreate a route until proximity resumes.
         stopGroundFollowPath();
-        releaseFollowFlightControls();
+        releaseFollowMovementControls();
         movement = `following ${followUsername} [holding distance]`;
         if (movementLogger && movementLogger.active) {
           movementLogger.record('follow_proximity', {
             paused: true,
             distance: targetDistance,
             stopDistance: FOLLOW_HOLD_DISTANCE,
-            resumeDistance: FOLLOW_RESUME_DISTANCE
+            resumeDistance: FOLLOW_RESUME_DISTANCE,
+            confirmedForMs: proximity.pendingMs,
+            targetReceding: proximity.targetReceding,
+            reason: proximity.reason
           });
         }
-        log('DEBUG', `Follow paused at ${targetDistance.toFixed(2)} blocks; waiting until the target is at least ${FOLLOW_RESUME_DISTANCE} blocks away.`);
+        log('DEBUG', `Follow paused at ${targetDistance.toFixed(2)} blocks after a stable proximity interval.`);
       } else {
         if (movementLogger && movementLogger.active) {
           movementLogger.record('follow_proximity', {
             paused: false,
             distance: targetDistance,
             stopDistance: FOLLOW_HOLD_DISTANCE,
-            resumeDistance: FOLLOW_RESUME_DISTANCE
+            resumeDistance: FOLLOW_RESUME_DISTANCE,
+            confirmedForMs: proximity.pendingMs,
+            targetReceding: proximity.targetReceding,
+            reason: proximity.reason
           });
         }
-        log('DEBUG', `Follow resumed; target is ${targetDistance.toFixed(2)} blocks away.`);
+        log('DEBUG', proximity.reason === 'target_receding'
+          ? `Follow resumed because ${followUsername} is moving away inside the proximity band.`
+          : `Follow resumed; target is ${targetDistance.toFixed(2)} blocks away.`);
       }
     }
 
-    if (followProximityPaused) {
+    if (followProximityController.paused) {
       followProgressSample = null;
-      // Enforce the hold on every 50 ms follow update, even if another
-      // subsystem accidentally toggles a movement control between ticks.
-      releaseFollowFlightControls();
+      // No active path or movement owner remains while proximity is held.
       movement = `following ${followUsername} [holding distance]`;
       return;
     }
@@ -1914,7 +1951,7 @@ function initializePathfinding() {
       // Let mineflayer-pathfinder own forward/sprint state. An additional
       // heading gate races its physicsTick and repeatedly emits START/STOP
       // sprint actions during turns, which is not valid vanilla movement.
-      log('INFO', 'Follow steering uses dynamic A* GoalFollow replanning and Mineflayer-native turn control; significant server corrections trigger a throttled route rebuild.');
+      log('INFO', 'Ground follow is owned by dynamic A* GoalFollow; proximity holds are motion-aware, and significant corrections or repeated small-correction bursts request throttled route rebuilds.');
     }
     configureSafeFollowMovements(followMovements, false);
     bot.pathfinder.setMovements(followMovements);
@@ -2253,7 +2290,8 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followLastPathStatus = null;
   followLastStallRepathAt = 0;
   followProgressSample = null;
-  followProximityPaused = false;
+  followProximityController.reset();
+  followCorrectionTracker.reset();
   followLastNoPathLogAt = 0;
   followFlightMode = false;
   followFlightPending = null;
