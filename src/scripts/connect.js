@@ -55,7 +55,15 @@ const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
 const { FollowIntent } = require('../behavior/follow-intent');
-const { isValidPlayerName, FollowTargetLifecycle } = require('../behavior/follow-recovery');
+const {
+  DEFAULT_TARGET_LOST_TPA_DELAY_MS,
+  DEFAULT_TARGET_TPA_COOLDOWN_MS,
+  isValidPlayerName,
+  parseTpaCooldownMessage,
+  FollowTargetLifecycle,
+  shouldRequestInitialTargetTpa,
+  shouldRequestTargetTpa
+} = require('../behavior/follow-recovery');
 const { FollowTrailTracker, DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS } = require('../behavior/follow-trail');
 const { flattenChatComponentText } = require('../behavior/chat-component-text');
 const { parseIncomingTpaRequest, shouldAcceptIncomingTpa } = require('../behavior/tpa-requests');
