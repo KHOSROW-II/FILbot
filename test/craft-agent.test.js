@@ -155,7 +155,7 @@ test('connect.js craft host invokes Mineflayer recipe and craft APIs for the pla
   const source = fs.readFileSync(path.join(__dirname, '../src/scripts/connect.js'), 'utf8');
   const agentStart = source.indexOf('const agentHost = {');
   const start = agentStart + 'const agentHost = '.length;
-  const end = source.indexOf('\n  };\nfunction onAgentEvent', start);
+  const end = source.indexOf('\n  };\nconst resourceHost', start);
   assert.ok(agentStart >= 0 && end > start);
   const world = harness({ oak_log: 1 });
   const bot = {

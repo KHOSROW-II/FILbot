@@ -1,21 +1,25 @@
 'use strict';
 
 const { createCraftAgent } = require('./craft-agent');
+const { createGatherAgent } = require('./gather-agent');
 const { candidateGoals, inventoryFingerprint, stateFingerprint, safetyReason } = require('../cognition/goal-catalog');
 
 function createAutoAgent({ host, config, registry, onEvent = () => {}, now = Date.now }) {
   if (!host || typeof host.observe !== 'function' || typeof host.canCraft !== 'function' || typeof host.craftOne !== 'function') throw new TypeError('Auto host is incomplete');
   let mode = config.mode, paused = false, pending = false, status = 'idle', current = null, child = null;
-  let approval = null, controller = null, generation = 0, timer = null, reason = '', source = 'default';
+  let approval = null, controller = null, generation = 0, timer = null, reason = '', source = 'default', done = false;
   const failed = new Set(), history = [];
   const emit = (type, detail = {}) => { try { onEvent({ type, ...detail }); } catch (_) {} };
   function record(type, detail = {}) { history.push({ type, ...detail }); if (history.length > 32) history.shift(); emit(type, detail); }
   function invalidate() { generation++; if (controller) controller.abort(); controller = null; approval = null; if (child) child.suspend(); }
-  function candidates(state = host.observe()) { return candidateGoals(state, { canCraft: item => host.canCraft(item), failed }); }
+  function candidates(state = host.observe()) {
+    const result = candidateGoals(state, { canCraft: item => host.canCraft(item), findLogs: host.findLogs, includeLogs: config.goal === 'collect_logs', failed });
+    return config.goal === 'collect_logs' ? result.filter(goal => goal.id === 'collect_logs') : result;
+  }
   function select(candidate, selectionSource) {
     current = candidate; source = selectionSource; reason = candidate.reason; status = 'selected';
     const safeHost = { ...host, observe() { const state = host.observe(); return { ...state, ready: !safetyReason(state) }; } };
-    child = createCraftAgent({ host: safeHost, registry, config: { ...config, mode: mode === 'assisted' ? 'assisted' : mode === 'llm' ? 'llm' : 'default', craftGoal: candidate.goal },
+    child = (candidate.worldGoal ? createGatherAgent : createCraftAgent)({ host: safeHost, registry, config: { ...config, mode: mode === 'assisted' ? 'assisted' : mode === 'llm' ? 'llm' : 'default', craftGoal: candidate.goal },
       onEvent: event => emit('skill_' + event.type, { ...event, type: 'skill_' + event.type }) });
     record('goal_selected', { id: candidate.id, priority: candidate.priority, source: selectionSource, reason });
   }
@@ -49,7 +53,7 @@ function createAutoAgent({ host, config, registry, onEvent = () => {}, now = Dat
   }
   async function tick() {
     if (approval && now() - approval.at > 30000) { approval = null; status = 'approval expired'; }
-    if (paused || pending || approval) return;
+    if (paused || pending || approval || done) return;
     const state = host.observe();
     const danger = safetyReason(state);
     if (danger) {
@@ -86,11 +90,12 @@ function createAutoAgent({ host, config, registry, onEvent = () => {}, now = Dat
       const result = child.snapshot();
       if (result.status === 'complete') {
         status = 'completed'; record('goal_completed', { id: current.id });
+        if (config.goal === 'collect_logs') done = true;
         child.shutdown(); child = null; current = null;
       } else if (result.status.startsWith('blocked')) {
         // A failure is suppressed only for this inventory; a changed inventory
         // permits a later retry without repeatedly consuming the same resources.
-        failed.add(current.id + ':' + inventoryFingerprint(host.observe().inventory));
+        failed.add(current.failureKey || current.id + ':' + inventoryFingerprint(host.observe().inventory));
         while (failed.size > 32) failed.delete(failed.values().next().value);
         record('goal_blocked', { id: current.id, reason: result.status });
         child.shutdown(); child = null; current = null; status = 'blocked';
@@ -122,11 +127,11 @@ function createAutoAgent({ host, config, registry, onEvent = () => {}, now = Dat
     child = null; current = null; mode = next; status = 'idle';
   }
   function snapshot() {
-    return { mode, goal: 'auto', target: null, paused, pending, pendingApproval: Boolean(approval || (child && child.snapshot().pendingApproval)), status,
+    return { mode, goal: config.goal === 'collect_logs' ? 'collect_logs' : 'auto', target: null, paused, pending, pendingApproval: Boolean(approval || (child && child.snapshot().pendingApproval)), status,
       currentGoal: current && current.id, priority: current && current.priority, reason, source,
       plan: child ? child.snapshot() : null, lastResult: child && child.snapshot().lastResult };
   }
-  function listSkills() { return child ? child.listSkills() : [{ id: 'craft_item', risk: 'inventory_change' }]; }
+  function listSkills() { return child ? child.listSkills() : [{ id: 'craft_item', risk: 'inventory_change' }, ...(host.findLogs ? [{ id: 'collect_log', risk: 'world_change' }] : [])]; }
   function inventoryBusy() { return Boolean(child && child.inventoryBusy()); }
   function getGoals() { return candidates().map(({ id, description, priority, risk, reason: why }) => ({ id, description, priority, risk, reason: why })); }
   function memory() { return history.map(event => ({ ...event })); }
