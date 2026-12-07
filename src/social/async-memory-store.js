@@ -27,7 +27,7 @@ function sameInode(a, b) { return a && b && a.dev === b.dev && a.ino === b.ino; 
 function clone(records) { return records.map(record => ({ ...record })); }
 function isMissing(error) { return error && error.code === 'ENOENT'; }
 
-function createAsyncMemoryStore({ directory, server, now = Date.now, io = fsp,
+function createAsyncMemoryStore({ directory, server, now = Date.now, io = fsp, logger = null,
   queueLimit = MAX_QUEUE, queueBytes = MAX_QUEUE_BYTES, batchLimit = MAX_BATCH, databaseFactory = createSqliteClient } = {}) {
   if (typeof directory !== 'string' || !directory || /[\x00-\x1f\x7f]/u.test(directory) ||
       !HASH.test(server || '') || typeof now !== 'function' || !io || typeof databaseFactory !== 'function' ||
@@ -43,6 +43,10 @@ function createAsyncMemoryStore({ directory, server, now = Date.now, io = fsp,
   let pending = 0, bytes = 0, running = false, scheduled = false, saturated = false, failed = 0;
   let totalQueueWaitMs = 0, totalPersistenceMs = 0, batches = 0;
   const queue = [];
+  const diagnostics = logger && typeof logger.child === 'function' ? logger.child('memory') : null;
+  function emit(level, event, details = {}, target = diagnostics) {
+    try { if (target && typeof target[level] === 'function') target[level](event, details); } catch (_) {}
+  }
 
   async function syncDirectory() {
     let handle;
@@ -291,10 +295,25 @@ function createAsyncMemoryStore({ directory, server, now = Date.now, io = fsp,
     if (initPromise) return initPromise;
     if (state !== 'new') return Promise.reject(failure('MEMORY_INIT_FAILED', 'Memory store cannot be initialized in its current state.'));
     state = 'initializing';
+    const startedAt = performance.now();
+    emit('info', 'INITIALIZATION_STARTED');
     initPromise = (async () => {
-      try { await initializeStorage(); state = 'ready'; durability = 'fully_synchronized'; }
-      catch (error) {
+      try {
+        await initializeStorage();
+        state = 'ready'; durability = 'fully_synchronized';
+        emit('info', 'INITIALIZATION_COMPLETED', {
+          durationMs: Math.max(0, performance.now() - startedAt),
+          count: records.length,
+          revision: dbSnapshot && dbSnapshot.revision || 0,
+          state
+        });
+      } catch (error) {
         state = 'failed'; durability = 'failed'; fault = error.code && error.code.startsWith('MEMORY_') ? error : failure('MEMORY_INIT_FAILED', 'Memory initialization failed.', error);
+        emit('error', 'INITIALIZATION_FAILED', {
+          durationMs: Math.max(0, performance.now() - startedAt),
+          state,
+          error: fault
+        });
         let workerClosed = !database;
         if (database) { try { await database.close(); database = null; workerClosed = true; } catch (_) {} }
         // A worker whose shutdown is uncertain must not outlive its lock.
@@ -313,7 +332,12 @@ function createAsyncMemoryStore({ directory, server, now = Date.now, io = fsp,
   }
   function enqueue(kind, payload, size = 0) {
     if (closeRequested || state !== 'ready') return Promise.reject(failure(closeRequested || state === 'closing' || state === 'closed' ? 'MEMORY_READ_ONLY' : (fault && fault.code || 'MEMORY_INIT_FAILED'), 'Memory store is not ready for operations.'));
-    if (pending >= queueLimit || bytes + size > queueBytes) { saturated = true; return Promise.reject(failure('MEMORY_QUEUE_FULL', 'Memory operation queue is full.')); }
+    if (pending >= queueLimit || bytes + size > queueBytes) {
+      const wasSaturated = saturated;
+      saturated = true;
+      if (!wasSaturated) emit('warn', 'QUEUE_SATURATED', { pending, queuedBytes: bytes, activeCount: activeBatch });
+      return Promise.reject(failure('MEMORY_QUEUE_FULL', 'Memory operation queue is full.'));
+    }
     pending++; bytes += size;
     const result = new Promise((resolve, reject) => queue.push({ kind, payload, size, resolve, reject, queuedAt: performance.now() }));
     if (!running && !scheduled) { scheduled = true; setImmediate(drain); }
@@ -352,6 +376,10 @@ function createAsyncMemoryStore({ directory, server, now = Date.now, io = fsp,
   }
   async function persist(next) {
     const start = performance.now();
+    const operationLogger = diagnostics && logger && typeof logger.newId === 'function'
+      ? diagnostics.child({ traceId: logger.newId(), operationId: logger.newId() })
+      : diagnostics;
+    emit('debug', 'PERSISTENCE_STARTED', { count: next.length, pending, activeCount: activeBatch }, operationLogger);
     try {
       await lockStillOwned();
       const updatedAt = now(), operationId = crypto.randomBytes(16).toString('hex');
@@ -359,13 +387,28 @@ function createAsyncMemoryStore({ directory, server, now = Date.now, io = fsp,
       let result;
       try { result = await database.commit({ expectedRevision: dbSnapshot.revision, operationId, records: next, updatedAt }); }
       catch (error) {
-        fault = error; state = 'degraded'; durability = error.code === 'MEMORY_DB_INDETERMINATE' ? 'indeterminate' : 'failed'; throw error;
+        fault = error; state = 'degraded'; durability = error.code === 'MEMORY_DB_INDETERMINATE' ? 'indeterminate' : 'failed';
+        emit('error', 'DATABASE_COMMIT_FAILED', { count: next.length, state, error }, operationLogger);
+        throw error;
       }
       dbSnapshot = result; records = clone(result.records); lastCommitAt = updatedAt; batches++;
+      emit('debug', 'DATABASE_COMMIT_COMPLETED', {
+        revision: result.revision, count: records.length,
+        durationMs: Math.max(0, performance.now() - start), replayed: Boolean(result.replayed)
+      }, operationLogger);
       mirrorState = 'pending'; durability = 'database_committed_json_pending';
-      try { await writeMirror(dbSnapshot); durability = 'fully_synchronized'; return { state: 'fully_synchronized', revision: result.revision }; }
-      catch (error) {
+      try {
+        await writeMirror(dbSnapshot); durability = 'fully_synchronized';
+        emit('debug', 'MIRROR_SYNCHRONIZED', {
+          revision: result.revision, count: records.length,
+          durationMs: Math.max(0, performance.now() - start), state: durability
+        }, operationLogger);
+        return { state: 'fully_synchronized', revision: result.revision };
+      } catch (error) {
         fault = error; state = 'degraded';
+        emit('error', 'MIRROR_SYNC_FAILED', {
+          revision: result.revision, count: records.length, state: durability, error
+        }, operationLogger);
         return { state: 'database_committed_json_pending', revision: result.revision, error: error.code };
       }
     } finally { totalPersistenceMs += Math.max(0, performance.now() - start); }

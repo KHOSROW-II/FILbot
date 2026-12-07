@@ -184,7 +184,10 @@ function diagnostic(subsystem, level, event, context = {}, binding = {}) {
 }
 function traced(fn, binding = {}) { return structuredLog ? structuredLog.withTrace(fn, binding) : fn(); }
 diagnostic('system', 'info', 'APP_START');
-const performanceMonitor = startPerformanceMonitor(structuredLog, { intervalMs: logConfig.performanceSampleMs });
+const performanceMonitor = startPerformanceMonitor(structuredLog, {
+  intervalMs: logConfig.performanceSampleMs,
+  directory: logConfig.directory
+});
 
 let bot = null;
 let agent = null;
@@ -3219,7 +3222,11 @@ function aiManagementAvailable() {
 function aiGenerationAvailable() {
   try { return aiManagementAvailable() && !aiRequestManager.status().paused; } catch (_) { return false; }
 }
-const socialMemory = agentConfig.socialMemoryDir ? createAsyncMemoryStore({ directory: agentConfig.socialMemoryDir, server: scopeForServer(host, port) }) : null;
+const socialMemory = agentConfig.socialMemoryDir ? createAsyncMemoryStore({
+  directory: agentConfig.socialMemoryDir,
+  server: scopeForServer(host, port),
+  logger: structuredLog
+}) : null;
 if (socialMemory) {
   diagnostic('database', 'info', 'INITIALIZATION_STARTED');
   void socialMemory.initialize().then(() => { diagnostic('database', 'info', 'INITIALIZATION_COMPLETED', { revision: socialMemory.status().databaseRevision }); log('AI', 'Memory storage initialized.'); }).catch(error => { diagnostic('database', 'error', 'INITIALIZATION_FAILED', { error }); log('WARN', 'Memory storage initialization failed (' + (error.code || 'MEMORY_ERROR') + '); operator inspection is required.'); });
