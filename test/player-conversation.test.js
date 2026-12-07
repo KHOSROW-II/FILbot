@@ -48,7 +48,8 @@ test('reply parser accepts only a bounded plain public-chat response', () => {
     '{"version":1,"reply":"hello\\nworld"}',
     '{"version":1,"reply":" "}',
     '{"version":1,"reply":"ok","command":"/op"}',
-    '{"version":1,"reply":"' + 'x'.repeat(241) + '"}'
+    '{"version":1,"reply":"' + 'x'.repeat(241) + '"}',
+    JSON.stringify({ version: 1, reply: 'سلام'.repeat(61) })
   ]) assert.equal(parsePlayerConversationReply(value), null);
 });
 
