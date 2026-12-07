@@ -2996,6 +2996,10 @@ function connect() {
     const event = chatIdentityBinding.consumeMessage({ message, position, senderUuid: sender, verified });
     if (!event) {
       diagnostic('security', 'warn', 'IDENTITY_BINDING_REJECTED', { reason: 'player_chat_unbound_or_unaddressed' });
+      const botMention = new RegExp('(?:^|[^A-Za-z0-9_])@?' + connectionBot.username + '(?=$|[^A-Za-z0-9_])', 'iu');
+      if (botMention.test(messageText)) {
+        log('WARN', 'Ignored an addressed chat message because its protocol UUID could not be matched to a current online player.');
+      }
       return;
     }
 
