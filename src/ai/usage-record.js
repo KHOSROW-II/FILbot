@@ -17,4 +17,20 @@ function validateSettlement(x) {
     (x.usageSource !== 'provider_reported' || x.inputTokens !== null || x.outputTokens !== null) &&
     (x.usageSource !== 'tokenizer_exact' || x.inputTokens !== null));
 }
-module.exports = { validateReservation, validateSettlement };
+
+function validRateScope(scope, nullable = false) {
+  if (scope === null && nullable) return true;
+  return Boolean(scope && typeof scope === 'object' && !Array.isArray(scope) &&
+    Object.keys(scope).length === 2 &&
+    Object.hasOwn(scope, 'requestsPerMinute') && Object.hasOwn(scope, 'tokensPerMinute') &&
+    [scope.requestsPerMinute, scope.tokensPerMinute].every(value =>
+      value === null || (Number.isSafeInteger(value) && value >= 1 && value <= 100000000)));
+}
+function validateRateAdmission(x) {
+  return Boolean(shape(x, ['timestamp', 'provider', 'reservedTokens', 'globalLimits', 'providerLimits']) &&
+    count(x.timestamp) &&
+    typeof x.provider === 'string' && /^[a-z0-9][a-z0-9._-]{1,63}$/u.test(x.provider) &&
+    count(x.reservedTokens) && x.reservedTokens <= 100000000 &&
+    validRateScope(x.globalLimits) && validRateScope(x.providerLimits, true));
+}
+module.exports = { validateReservation, validateSettlement, validateRateAdmission };
