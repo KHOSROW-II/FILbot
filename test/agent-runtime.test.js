@@ -143,7 +143,7 @@ test('launcher accepts agent flags and validates configuration before connecting
       FILBOT_AI_BASE_URL: '', FILBOT_AI_MODEL: '' }
   });
   assert.equal(result.status, 2);
-  assert.match(result.stderr, /AI modes require/);
+  assert.match(result.stderr, /require --ai-model and --ai-base-url/);
 });
 
 test('manual follow is never stopped or replaced and agent-owned replans are rate-limited', async () => {
