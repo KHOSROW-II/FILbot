@@ -1,10 +1,11 @@
 'use strict';
+const { performance } = require('node:perf_hooks');
 function createChatSendQueue({
-  send, intervalMs = 5000, maxQueued = 128, now = Date.now,
+  send, intervalMs = 3500, maxQueued = 128, now = () => performance.now(),
   setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout,
   onEvent = () => {}, onFailure = () => {}, onDrop = () => {}
 } = {}) {
-  if (typeof send !== 'function' || !Number.isInteger(intervalMs) || intervalMs < 5000 || intervalMs > 60000 ||
+  if (typeof send !== 'function' || !Number.isInteger(intervalMs) || intervalMs < 500 || intervalMs > 60000 ||
       !Number.isInteger(maxQueued) || maxQueued < 1 || maxQueued > 1024 || typeof now !== 'function' ||
       typeof setTimeoutImpl !== 'function' || typeof clearTimeoutImpl !== 'function' ||
       typeof onEvent !== 'function' || typeof onFailure !== 'function' || typeof onDrop !== 'function') {
