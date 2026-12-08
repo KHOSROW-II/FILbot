@@ -29,11 +29,16 @@ function createResourceHost({ getBot, isSafe, allowWorldChanges = () => false })
       .sort((a, b) => distance(position, a.position) - distance(position, b.position)).slice(0, 24)
       .map(e => ({ type: String(e.name || e.mobType || e.type || 'unknown').slice(0, 64), distance: Math.round(distance(position, e.position) * 10) / 10, potentialThreat: Boolean(e.type === 'mob' || e.mobType) }));
     let hazardNearby = false;
-    for (let x = -2; x <= 2 && !hazardNearby; x++) for (let y = -1; y <= 2 && !hazardNearby; y++) for (let z = -2; z <= 2; z++) {
+    const blockCounts = new Map();
+    for (let x = -2; x <= 2; x++) for (let y = -1; y <= 2; y++) for (let z = -2; z <= 2; z++) {
       const block = bot.blockAt(new Vec3(Math.floor(position.x) + x, Math.floor(position.y) + y, Math.floor(position.z) + z));
-      if (block && HAZARDS.has(block.name)) { hazardNearby = true; break; }
+      if (!block || typeof block.name !== 'string' || block.name === 'air' || block.name === 'cave_air' || block.name === 'void_air') continue;
+      blockCounts.set(block.name, (blockCounts.get(block.name) || 0) + 1);
+      if (HAZARDS.has(block.name)) hazardNearby = true;
     }
-    return { position, dimension: bot.game.dimension || null, gameMode: bot.game.gameMode || null, entities, hazardNearby,
+    const observedBlocks = [...blockCounts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 24).map(([name, count]) => ({ name, count }));
+    return { position, dimension: bot.game.dimension || null, gameMode: bot.game.gameMode ?? null, entities, blockCounts: observedBlocks, hazardNearby,
       equipment: bot.heldItem ? { name: bot.heldItem.name, durabilityUsed: Number.isFinite(bot.heldItem.durabilityUsed) ? bot.heldItem.durabilityUsed : null } : null };
   }
   function findLogs() {

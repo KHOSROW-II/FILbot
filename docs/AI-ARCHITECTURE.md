@@ -6,6 +6,16 @@ The runtime has follow, inventory crafting, tree-log collection, an experimental
 
 Offline `default` never contacts a provider. `hybrid` selects from feasible objectives using the configured model with deterministic fallback. The progression's individual actions remain deterministic and validated. `assisted` requires separate approval of the objective and each step; the observed state and planned action are rechecked.
 
+## Autonomous core and World Model
+
+The default objective is now `auto`. With `--agent default`, the planner uses a deterministic offline policy and local skills; with `--agent hybrid`, the configured model ranks only the locally feasible candidate goals. It commits to a selected goal, executes guarded deterministic steps, verifies outcomes and re-evaluates after completion or a blocked result. It does not ask for per-step approval in either mode. `assisted` remains an explicit opt-in mode and is not the recommended autonomous configuration.
+
+`src/cognition/world-model.js` maintains a bounded live model of the current region, sampled nearby block types, nearby entity classes, visible player sightings, bot vitals, inventory counts and recent structured game events. Coordinates are reduced to chunk regions for discovery summaries. The current model is session-aware and bounded; it is not a full map of the server or an authoritative source for unloaded chunks.
+
+`src/cognition/experience-memory.js` stores typed skill/goal outcomes and discovered region summaries as bounded JSONL records under `data/agent-memory/experiences.jsonl` (owner-only permissions where supported). It intentionally excludes raw chat, credentials and player identities. The planner uses recent outcomes and aggregate success rates as decision context; it does not rewrite its own source code or automatically promote arbitrary observations into executable skills. A learned pattern is advisory evidence, not proof that an action will always succeed.
+
+Dashboard inspection: `agent world` shows the current World Model and `agent learning` shows persistent experience status and summarized skill outcomes. The local memory directory is ignored by Git.
+
 ## Quick start
 
 Use a server where automation is authorized, and set the exact allowlist as described in the README. For offline following:
@@ -50,6 +60,8 @@ The tool loop permits at most three tool calls per turn and at most one movement
 ## Runtime commands
 
 - `agent status` / `agent plan`: mode, goal, current state and last action.
+- `agent world`: inspect the bounded current World Model, recent events and discovered regions.
+- `agent learning`: inspect local experience-store health and aggregate skill outcomes.
 - `agent goal auto|collect_logs|obtain_wooden_pickaxe|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none`: switch objectives. `collect_logs` stops after one verified pickup.
 - `agent skills`: show registered craft skills on a craft run.
 - `agent mode default|llm|hybrid|assisted`: change mode. AI modes require an exact `modelLimits` entry for the configured model and initialized durable usage accounting.
@@ -64,7 +76,7 @@ Manual `stop`, Escape, `.move`, `.follow`, `.unfollow`, and GTUI attachment paus
 
 ## Configuration
 
-Flags supported by `./start`: `--agent`, `--goal`, `--allow-world-changes`, `--chat-mode`, `--agent-config`, `--ai-provider`, `--ai-model`, `--ai-base-url`, `--ai-api-key-env`, `--ai-timeout`, `--ai-model-limits`, `--ai-budget-mode`, `--ai-usage-dir`, and `--decision-interval`. For accepted ranges and defaults run `./start --help`.
+Flags supported by `./start`: `--agent`, `--goal` (default: `auto`), `--allow-world-changes`, `--chat-mode`, `--agent-config`, `--ai-provider`, `--ai-model`, `--ai-base-url`, `--ai-api-key-env`, `--ai-timeout`, `--ai-model-limits`, `--ai-budget-mode`, `--ai-usage-dir`, and `--decision-interval`. For accepted ranges and defaults run `./start --help`.
 
 `--allow-world-changes` is a command-line-only explicit opt-in; it is not enabled by configuration files or environment variables. Copy `ai/config.example.json` and pass it with `--agent-config ai/config.example.json` (or a copied path) to use the current agent settings example. It defaults to deterministic mode and canned chat; AI generation remains opt-in. Other settings use CLI > environment > JSON file > defaults. Agent JSON file keys include `mode`, `goal`, `chatMode`, `provider`, `model`, `baseUrl`, `apiKeyEnv`, `timeoutMs`, `intervalMs`, `modelLimits`, `aiBudgetMode`, `aiBudgets`, `aiRateLimits`, and `aiUsageDir`. Select a file with `--agent-config` or `FILBOT_AGENT_CONFIG`. Environment equivalents include `FILBOT_AGENT`, `FILBOT_AGENT_GOAL`, `FILBOT_CHAT_MODE`, `FILBOT_AI_PROVIDER`, `FILBOT_AI_MODEL`, `FILBOT_AI_BASE_URL`, `FILBOT_AI_API_KEY_ENV`, `FILBOT_AI_TIMEOUT`, `FILBOT_AI_MODEL_LIMITS`, `FILBOT_AI_BUDGET_MODE`, `FILBOT_AI_USAGE_DIR`, and `FILBOT_DECISION_INTERVAL`. `aiBudgets` and `aiRateLimits` are configured in the JSON file. Unknown file fields are rejected. The older `ai/config.example.json` is a legacy placeholder and is not read by the application.
 
@@ -80,7 +92,7 @@ Do not put keys in the config file, base URL or command-line arguments. `--ai-ap
 
 ## Limitations
 
-The wooden-pickaxe chain has been tested only in a deterministic simulation, not on a real Minecraft server. Stone gathering and a stone-pickaxe objective are not implemented. There is no general resource collector, full tool selection/durability policy, combat, healing, persistent checkpoints, or complete hazard detection. Player conversation handles explicit bot mentions and narrowly scoped follow-ups in recognized vanilla public chat. Optional proactive return greetings are described below; it does not handle private messages or arbitrary group discussion. Existing inventory and block observations may be optimistic; no authoritative inventory sync is claimed. Phase 5 is not complete without live gameplay validation.
+The World Model and experience memory are bounded foundations, not a complete server map, general causal learner or automatically generated skill compiler. They observe only information available to the connected client. The wooden-pickaxe chain has been tested only in a deterministic simulation, not on a real Minecraft server. Stone gathering and a stone-pickaxe objective are not implemented. There is no general resource collector, full tool selection/durability policy, combat, healing, persistent checkpoints, or complete hazard detection. Player conversation handles explicit bot mentions and narrowly scoped follow-ups in recognized vanilla public chat. Optional proactive return greetings are described below; it does not handle private messages or arbitrary group discussion. Existing inventory and block observations may be optimistic; no authoritative inventory sync is claimed. Phase 5 is not complete without live gameplay validation.
 
 ## Experimental profile and auto-goal slice
 

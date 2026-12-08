@@ -66,6 +66,8 @@ const { createAutoAgent } = require('../agents/auto-agent');
 const { createResourceHost } = require('../world/resource-host');
 const { createCraftingHost } = require('../world/crafting-host');
 const { safetyReason } = require('../cognition/goal-catalog');
+const { createWorldModel } = require('../cognition/world-model');
+const { createExperienceMemory } = require('../cognition/experience-memory');
 const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
 const { createPlayerConversation } = require('../ai/player-conversation');
 const { createGameTools } = require('../ai/game-tools');
@@ -2192,7 +2194,7 @@ function showHelp() {
     '  .unfollow / stop      Stop following and release movement',
     '  reconnect / .reconnect Reconnect; restore the saved follow target after spawn',
     '  agent status|profile [list|show|set ID]|goal auto|show|follow:PLAYER|none',
-    '  agent goals|plan|explain|memory [clear]|pause|resume|stop|approve|mode MODE',
+    '  agent goals|plan|explain|memory [clear]|world|learning|pause|resume|stop|approve|mode MODE',
     '  ai status|providers    Inspect AI provider configuration',
     '  ai requests|usage|history|limits  Inspect request queue, token usage, and configured limits',
     '  ai pause|resume|cancel ID  Control local AI request admission',
@@ -2341,6 +2343,10 @@ async function executeCommand(raw) {
         return log('AGENT', `profile=${activeProfile.id}; worldChanges=${agentConfig.allowWorldChanges}; mode=${state.mode}; goal=${state.goal || (state.target ? 'follow:' + state.target : 'none')}; current=${state.currentGoal || 'none'}; state=${state.status}; paused=${state.paused}; pending=${state.pending}; approval=${state.pendingApproval}; reason=${state.reason || 'none'}; plan=${state.plan ? JSON.stringify(state.plan) : 'none'}; last=${state.lastResult ? state.lastResult.action + '/' + state.lastResult.status : 'none'}`);
       }
       if (subcommand === 'goals') return log('AGENT', agent.getGoals ? JSON.stringify(agent.getGoals()) : 'Auto goal is not active.');
+      if (subcommand === 'world') return log('AGENT', JSON.stringify(worldModel.snapshot()));
+      if (subcommand === 'learning') return log('AGENT', JSON.stringify(agent.learning ? agent.learning() : {
+        status: experienceMemory.status(), lessons: experienceMemory.lessons()
+      }));
       if (subcommand === 'memory') {
         if (!agent.memory) return log('AGENT', 'Auto goal is not active.');
         if (value === 'clear') { agent.clearMemory(); return log('AGENT', 'Auto session memory cleared.'); }
@@ -2581,6 +2587,9 @@ function stopGtuiBridge(reason) {
 async function shutdown() {
   if (shuttingDown) return;
   if (agent) agent.shutdown();
+  await experienceMemory.close().catch(error => {
+    diagnostic('ai', 'warn', 'AGENT_EXPERIENCE_MEMORY_CLOSE_FAILED', { code: error && error.code || 'EXPERIENCE_MEMORY_ERROR' });
+  });
   playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
   shuttingDown = true;
   if (semanticProfileExtractor) await semanticProfileExtractor.close();
@@ -2871,6 +2880,7 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
 }
 
 function connect() {
+  worldModel.clearSession();
   connectionSessionId = structuredLog ? structuredLog.newId() : null;
   diagnostic('connection', 'info', 'CONNECTION_ATTEMPT', {}, { sessionId: connectionSessionId });
   sessionLogger = new SessionLogger({
@@ -3109,6 +3119,7 @@ function connect() {
   });
 
   bot.on('spawn', () => {
+    worldModel.recordEvent('respawn');
     diagnostic('connection', 'info', 'PLAYER_SPAWNED', {}, { sessionId: connectionSessionId });
     ready = true;
     initializePathfinding();
@@ -3197,9 +3208,38 @@ function connect() {
     }, { sessionId: connectionSessionId });
   });
 
+  // Feed structured world changes into the bounded session World Model.
+  bot.on('game', () => {
+    if (connectionBot !== bot || !bot.game) return;
+    serverObserver.world(bot.game);
+    worldModel.recordEvent('dimension_change', { dimension: bot.game.dimension || 'unknown' });
+    worldModel.recordEvent('game_mode_change', { category: String(bot.game.gameMode || 'unknown') });
+  });
+  bot.on('blockUpdate', (_oldBlock, newBlock) => {
+    if (connectionBot !== bot || !newBlock || !newBlock.position) return;
+    worldModel.recordEvent('block_change', {
+      category: newBlock.name,
+      dimension: bot.game && bot.game.dimension,
+      x: newBlock.position.x, y: newBlock.position.y, z: newBlock.position.z
+    });
+  });
+  bot.on('entitySpawn', entity => {
+    if (connectionBot !== bot || !entity) return;
+    worldModel.recordEvent('entity_spawn', { category: entity.name || entity.mobType || entity.type });
+  });
+  bot.on('entityGone', entity => {
+    if (connectionBot !== bot || !entity) return;
+    worldModel.recordEvent('entity_gone', { category: entity.name || entity.mobType || entity.type });
+  });
+  bot.on('health', health => {
+    if (connectionBot === bot) worldModel.recordEvent('health_change', { value: Number.isFinite(health) ? Math.round(health) : null });
+  });
+  bot.on('food', food => {
+    if (connectionBot === bot) worldModel.recordEvent('food_change', { value: Number.isFinite(food) ? Math.round(food) : null });
+  });
+  bot.on('death', () => { if (connectionBot === bot) worldModel.recordEvent('death'); });
   // Player join/leave traffic belongs to the server/player feed, not bot logs.
   // Refresh the status panel without polluting the bot event log.
-  bot.on('game', () => { if (connectionBot === bot && bot.game) serverObserver.world(bot.game); });
   function observePlayerIdentity(player) {
     if (connectionBot !== bot) return;
     const name = player && player.username;
@@ -3215,6 +3255,7 @@ function connect() {
     if (connectionBot !== bot) return;
     observePlayerIdentity(player);
     serverObserver.player('join', player && player.username);
+    worldModel.recordEvent('player_join', { name: player && player.username });
     if (player && player.username) {
       void playerProfileReady.then(async enabled => {
         if (enabled) await socialContext.recordJoin(player.username);
@@ -3230,7 +3271,9 @@ function connect() {
     if (previous && identityResolver.observeLeave(player)) {
       playerConversation.clearPlayer(previous.sessionKey); privacyGuard.clearPlayer(previous.sessionKey);
     }
-    serverObserver.player('leave', player && player.username); observePlayerPopulation(false); renderStatus();
+    serverObserver.player('leave', player && player.username);
+    worldModel.recordEvent('player_leave', { name: player && player.username });
+    observePlayerPopulation(false); renderStatus();
   });
 
   bot.on('kicked', reason => {
@@ -3517,6 +3560,22 @@ const socialInitiative = createSocialInitiative({
   onError: () => log('WARN', 'Proactive social greeting failed; inspect social-memory diagnostics.')
 });
 const lastAgentEvents = new Map();
+const worldModel = createWorldModel();
+const experienceMemory = createExperienceMemory({
+  filePath: path.resolve(process.cwd(), 'data/agent-memory/experiences.jsonl'),
+  maxRecords: 2048,
+  maxBytes: 2 * 1024 * 1024
+});
+const experienceMemoryReady = experienceMemory.initialize().then(status => {
+  const restored = worldModel.seedRegions(experienceMemory.knownRegions());
+  log('AGENT', `World model ready; restored ${restored} known regions and ${status.records} experience records.`);
+  diagnostic('ai', 'info', 'AGENT_EXPERIENCE_MEMORY_READY', { records: status.records, knownRegions: restored });
+  return true;
+}).catch(error => {
+  diagnostic('ai', 'warn', 'AGENT_EXPERIENCE_MEMORY_UNAVAILABLE', { code: error && error.code || 'EXPERIENCE_MEMORY_ERROR' });
+  log('WARN', 'Persistent agent learning is unavailable; autonomous planning will continue with session-only memory.');
+  return false;
+});
 const agentHost = {
     observe() {
       const target = followUsername && bot && bot.players && bot.players[followUsername];
@@ -3531,8 +3590,25 @@ const agentHost = {
           if (names.has(item.name) && Number.isSafeInteger(item.count) && item.count > 0) inventory[item.name] = (inventory[item.name] || 0) + item.count;
         }
       }
+      const onlinePlayers = bot && bot.players ? Object.values(bot.players)
+        .filter(player => player && /^[A-Za-z0-9_]{1,16}$/u.test(player.username || '') && player.username !== bot.username)
+        .map(player => {
+          const position = player.entity && player.entity.position;
+          const distance = position && ownPosition
+            ? Math.hypot(position.x - ownPosition.x, position.y - ownPosition.y, position.z - ownPosition.z) : null;
+          return {
+            name: player.username,
+            ...(Number.isFinite(distance) ? { distance } : {}),
+            ...(position && [position.x, position.y, position.z].every(Number.isFinite)
+              ? { position: { x: position.x, y: position.y, z: position.z } } : {})
+          };
+        })
+        .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity))
+.slice(0, 256) : [];
       return {
         inventory,
+        onlinePlayerCount: bot && bot.players ? Object.keys(bot.players).length : 0,
+        players: onlinePlayers,
         health: bot && bot.health, food: bot && bot.food,
         threatNearby: Boolean(ownPosition && bot && bot.entities && Object.values(bot.entities).some(entity => entity && entity.position && (entity.type === 'mob' || entity.mobType) && Math.hypot(entity.position.x - ownPosition.x, entity.position.y - ownPosition.y, entity.position.z - ownPosition.z) < 12)),
         ready: Boolean(ready && bot && followMovements && isMovementReady() && !shuttingDown && !authSession.antibotPaused),
@@ -3602,7 +3678,8 @@ function onAgentEvent(event) {
   }
 function makeAgent(config) {
   const factory = ['auto', 'collect_logs', 'obtain_wooden_pickaxe'].includes(config.goal) ? createAutoAgent : config.craftGoal ? createCraftAgent : createFollowAgent;
-  return factory({ config, registry: agentRegistry, requestManager: aiRequestManager, host: agentHost, onEvent: onAgentEvent });
+  return factory({ config, registry: agentRegistry, requestManager: aiRequestManager,
+    host: agentHost, worldModel, experienceMemory, onEvent: onAgentEvent });
 }
 function switchAgentGoal(value) {
   if (agent.inventoryBusy && agent.inventoryBusy()) throw new Error('Inventory is busy; wait for the crafting operation to settle.');
@@ -3620,7 +3697,7 @@ screen.on('resize', layoutPanels);
 layoutPanels();
 input.focus();
 showHelp();
-void aiManagementInitialization.finally(() => {
+void Promise.all([aiManagementInitialization, experienceMemoryReady]).finally(() => {
   if (shuttingDown) return;
   connect();
   agent.start();

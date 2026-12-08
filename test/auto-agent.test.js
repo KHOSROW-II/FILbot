@@ -9,6 +9,8 @@ const Recipe = require('prismarine-recipe')(mc).Recipe;
 const { createAutoAgent } = require('../src/agents/auto-agent');
 const { createProfileRegistry, compileCommunicationPrompt, createProfileResponder } = require('../src/ai/profile-registry');
 const { parseAgentConfig } = require('../src/agents/config');
+const { createWorldModel } = require('../src/cognition/world-model');
+const { createExperienceMemory } = require('../src/cognition/experience-memory');
 
 function world(initial = { oak_log: 2 }) {
   const inventory = { ...initial }, actions = [];
@@ -166,4 +168,62 @@ test('auto agent does not select or execute offline fallback after request manag
   assert.equal(agent.snapshot().currentGoal, null);
   assert.deepEqual(w.actions, []);
   agent.shutdown();
+});
+
+test('auto agent updates a live World Model and records reusable skill and region experiences', async () => {
+  const w = world();
+  w.state.world = {
+    position: { x: 17, y: 64, z: -1 },
+    dimension: 'overworld',
+    gameMode: 'survival',
+    hazardNearby: false,
+    blockCounts: [{ name: 'oak_log', count: 3 }, { name: 'oak_leaves', count: 6 }, { name: 'stone', count: 18 }],
+    entities: [{ type: 'cow', distance: 7 }]
+  };
+  w.state.players = [{ name: 'Alice', distance: 5, position: { x: 19, y: 64, z: -1 } }];
+  w.state.onlinePlayerCount = 320;
+  const worldModel = createWorldModel();
+  const experienceMemory = createExperienceMemory();
+  await experienceMemory.initialize();
+  const agent = createAutoAgent({
+    host: w.host,
+    config: config(),
+    worldModel,
+    experienceMemory,
+    registry: provider('{}')
+  });
+
+  await agent.tick();
+  await experienceMemory.flush();
+  const observed = worldModel.snapshot();
+  assert.equal(observed.knownRegionCount, 1);
+  assert.equal(observed.current.region.chunkX, 1);
+  assert.equal(observed.current.region.chunkZ, -1);
+  assert.equal(observed.current.playerCount, 320);
+  assert.equal(observed.visiblePlayers[0].name, 'Alice');
+  assert.equal(experienceMemory.recent({ kind: 'region' }).length, 1);
+  assert.ok(experienceMemory.recent({ kind: 'skill' }).some(record => record.skill === 'craft_item'));
+  assert.ok(agent.learning().lessons.some(lesson => lesson.skill === 'craft_item'));
+  agent.shutdown();
+  await experienceMemory.close();
+});
+
+test('World Model discovery events are bounded and persist without player identities', async () => {
+  const w = world({});
+  w.state.world = {
+    position: { x: 0, y: 64, z: 0 }, dimension: 'overworld', gameMode: 'survival',
+    blockCounts: [{ name: 'stone', count: 10 }], entities: [], hazardNearby: false
+  };
+  w.state.players = [{ name: 'PrivatePlayer', distance: 1 }];
+  const worldModel = createWorldModel();
+  const memory = createExperienceMemory();
+  await memory.initialize();
+  const agent = createAutoAgent({ host: w.host, config: config(), worldModel, experienceMemory: memory });
+  await agent.tick();
+  await memory.flush();
+  const persisted = memory.recent({ kind: 'region' });
+  assert.equal(persisted.length, 1);
+  assert.doesNotMatch(JSON.stringify(persisted), /PrivatePlayer/);
+  agent.shutdown();
+  await memory.close();
 });

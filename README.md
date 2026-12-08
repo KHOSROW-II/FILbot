@@ -187,7 +187,7 @@ Dashboard cleanup now avoids duplicate input focus entries. Panel content viewpo
 
 ## AI integration foundation
 
-FILbot includes offline follow, experimental autonomous wooden-pickaxe progression, and opt-in AI conversations with players who mention the bot in public chat. Optional `llm`, `hybrid`, and `assisted` gameplay modes and `--chat-mode ai` use the configured model (local Ollama by default); OpenAI-compatible endpoints remain available. No provider is contacted by default. AI chat can call a bounded set of local game tools: inspect the nearby world and inventory, query server-provided command suggestions, follow the requesting player, stop following that same player, and look at them. Tool calls are validated and executed locally through Mineflayer and the existing movement controller; model-generated prose and arbitrary command strings are never executed. Movement tools are exposed only to session-bound chat identities or usernames explicitly trusted through `--chat-control-users` / `FILBOT_CHAT_CONTROL_USERS`. An explicit username allowlist is an operator trust decision, not cryptographic authentication; avoid it on servers where chat formats can spoof player names. Server command suggestions are read-only and are not executed. FILbot is not yet a general-purpose Minecraft autonomous agent. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md) for goals, flags, runtime commands, privacy, and limitations.
+FILbot now starts with an early autonomous `auto` objective planner. Offline mode uses deterministic goal selection and local Mineflayer skills; `--agent hybrid` adds model-assisted goal selection without handing the model direct packet or world access. The first World Model tracks the current game state, nearby blocks/entities/players and bounded chunk observations. A local experience store retains verified skill outcomes and discovered region summaries across restarts in `data/agent-memory/experiences.jsonl`. This is the foundation of autonomy, not yet a general-purpose agent: supported objectives and skills remain limited, and survival recovery, broad exploration, combat and general plugin skills are not implemented. Optional `llm`, `hybrid`, and `assisted` gameplay modes and `--chat-mode ai` use the configured model (local Ollama by default); OpenAI-compatible endpoints remain available. No provider is contacted by default. AI chat can call a bounded set of local game tools: inspect the nearby world and inventory, query server-provided command suggestions, follow the requesting player, stop following that same player, and look at them. Tool calls are validated and executed locally through Mineflayer and the existing movement controller; model-generated prose and arbitrary command strings are never executed. Movement tools are exposed only to session-bound chat identities or usernames explicitly trusted through `--chat-control-users` / `FILBOT_CHAT_CONTROL_USERS`. An explicit username allowlist is an operator trust decision, not cryptographic authentication; avoid it on servers where chat formats can spoof player names. Server command suggestions are read-only and are not executed. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md) for goals, flags, runtime commands, privacy, and limitations.
 
 ### Experimental autonomous gathering, crafting and personalities
 
@@ -205,15 +205,24 @@ FILBOT_ALLOWED_SERVERS="example.org:25565" ./start --host example.org \
   --agent default --goal obtain_wooden_pickaxe --allow-world-changes
 ```
 
-`--goal obtain_wooden_pickaxe` experimentally gathers tree logs, crafts planks,
-sticks and a table, places or reuses a nearby table, crafts a pickaxe with the
-3×3 table recipe, then equips and checks it. `--goal auto` can select that
-objective and then another feasible goal; `--goal collect_logs` collects one
-verified log. Without the opt-in, existing inventory crafting and use of an
+`--goal auto` is now the default. It continually chooses among currently
+implemented feasible objectives, completes one, then re-evaluates the world
+instead of stopping after a single objective. `--goal obtain_wooden_pickaxe`
+runs the experimental progression explicitly: gather tree logs, craft planks,
+sticks and a table, place or reuse a nearby table, craft a pickaxe with the
+3×3 table recipe, then equip and check it. `--goal collect_logs` collects one
+verified log. Use `--agent hybrid` to let the configured model rank feasible
+goals; the model cannot invent skills or bypass the local action validators. Without the opt-in, existing inventory crafting and use of an
 already available table remain possible, but autonomous breaking and placing
 are blocked. The table placement search requires nearby air, solid full-block
 support, and no detected local hazards; it cannot guarantee a safe area or
 recognize protection claims.
+
+The autonomous core exposes `agent world` and `agent learning` in the dashboard.
+World observations are bounded to nearby loaded data; region summaries and typed
+skill outcomes are stored locally under `data/agent-memory/` and excluded from
+Git. They contain no raw chat or account credentials. Player sightings remain
+session memory and are not written to the experience file.
 
 This progression has a deterministic simulated integration test, **not a
 live-server gameplay test**. Mineflayer's local inventory can be optimistic;

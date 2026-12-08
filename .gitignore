@@ -60,3 +60,6 @@ data/ai-usage/
 
 # Encrypted private per-player profile files
 /data/player-profiles/
+
+# Local autonomous world knowledge and experience memory
+/data/agent-memory/

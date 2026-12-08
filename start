@@ -26,7 +26,7 @@ Options:
   --check           Check runtime dependencies and Minecraft data
   --diagnose        Check DNS and TCP reachability only (also allowlist-gated)
   --agent MODE      default, llm, hybrid, or assisted (default: default)
-  --goal GOAL       auto, collect_logs, obtain_wooden_pickaxe, follow:PLAYER, craft:stick:N or craft:crafting_table:N (1–64)
+  --goal GOAL       auto (default), collect_logs, obtain_wooden_pickaxe, follow:PLAYER, craft:stick:N or craft:crafting_table:N (1–64)
   --allow-world-changes  Permit automated block breaking and placement (default: disabled)
   --profile ID      default, boy, cool-girl, man, cool-boy, or a custom profile
   --profile-dir DIR Load additional validated JSON profiles from DIR

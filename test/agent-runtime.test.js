@@ -39,6 +39,8 @@ test('configuration precedence, goal validation, and secret handling', () => {
 test('AI player chat is explicit, model-backed, and independently configurable from gameplay mode', () => {
   const aiChat = parseAgentConfig(['--chat-mode', 'ai', '--ai-model', 'local-chat', '--ai-model-limits', '{"local-chat":{"context":4096,"maxInput":3500,"maxOutput":512}}'], {});
   assert.equal(aiChat.mode, 'default');
+  assert.equal(parseAgentConfig([], {}).goal, 'auto');
+  assert.equal(parseAgentConfig([], {}).mode, 'default');
   assert.equal(aiChat.chatMode, 'ai');
   assert.equal(aiChat.model, 'local-chat');
   assert.equal(parseAgentConfig([], {}).chatMode, 'canned');
