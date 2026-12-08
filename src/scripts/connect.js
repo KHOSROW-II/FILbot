@@ -18,6 +18,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const authEngine = require('../auth/auth-engine');
+const { createOwnerAuth } = require('../auth/owner-auth');
+const ownerAuth = createOwnerAuth();
 const commandCompletion = require('../terminal/command-completion');
 const vanillaClient = require('../behavior/vanilla-client');
 const { installServerAbilities } = require('../behavior/server-abilities');
@@ -856,6 +858,9 @@ function log(level, message) {
   const shortLevel = ({ CONNECTED: 'UP', DISCONNECTED: 'DOWN', 'NETWORK/CLIENT ERROR': 'ERR' })[level] || level;
   addLine(logLines, logPanel, `[${shortLevel}] `, message);
 }
+
+diagnostic('security', 'info', 'OWNER_AUTH_CODE_GENERATED', { code: ownerAuth.snapshot().code, status: 'Active' });
+log('AUTH', ownerAuth.display());
 
 function chat(message) {
   // Mineflayer's ChatMessage.toAnsi() contains the server-provided Minecraft
@@ -2192,6 +2197,7 @@ function showHelp() {
     '  clear / .clear       Alias for clean',
     '  chat <message>        Send a public chat message',
     '  cmd /cmd <command>    Send a server command (slash added automatically)',
+    '  show-code             Show the one-time owner authentication code and status',
     '  .move <direction>     Toggle forward/back/left/right/jump/sprint/sneak',
     '  stop                  Stop all movement',
     '  .players              Print players and positions (or not in view)',
@@ -2316,6 +2322,7 @@ async function executeCommand(raw) {
   const command = firstSpace === -1 ? text : text.slice(0, firstSpace);
   const rest = firstSpace === -1 ? '' : text.slice(firstSpace + 1).trim();
 
+  if (cleanCommand === 'show-code') return log('AUTH', ownerAuth.display());
   if (command === '.help' || command === 'help') return showHelp();
   if (command === '.exit' || command === 'exit' || command === 'quit') return shutdown();
   if (command.toLowerCase() === 'reconnect' || command.toLowerCase() === '.reconnect') {
@@ -3176,6 +3183,26 @@ function connect() {
     if (connectionBot !== bot) return;
     const messageText = message && typeof message.toString === 'function' ? message.toString() : String(message);
     chat(message);
+    if (position === 'chat' && verified !== false && [true, null, undefined].includes(verified)) {
+      const identity = identityResolver.resolveUuid(sender, bot && bot.players);
+      if (identity) {
+        const ownerResult = ownerAuth.authenticateMessage({
+          sender: identity.username, uuid: identity.uuid, formattedText: messageText
+        });
+        if (ownerResult.status !== 'not_auth_message') {
+          if (ownerResult.status === 'authenticated') {
+            diagnostic('security', 'info', 'OWNER_AUTHENTICATED', { username: identity.username, codeStatus: 'Inactive' });
+            log('AUTH', 'Owner authenticated: ' + identity.username + '. Code status: Inactive.');
+            sendChat(identity.username + ': Owner authentication successful.');
+          } else {
+            const reason = ownerResult.status;
+            diagnostic('security', 'warn', 'OWNER_AUTH_ATTEMPT_REJECTED', { username: identity.username, reason });
+            log('WARN', 'Owner authentication rejected (' + reason + ').');
+          }
+          return;
+        }
+      }
+    }
     handleAuthMessage(messageText);
     handleFollowTpaCooldownMessage(messageText);
     handleIncomingTpaRequest(messageText);
@@ -3526,7 +3553,10 @@ const chatGameTools = createGameTools({
   isReady: () => Boolean(ready && !shuttingDown && bot && bot.entity && !authSession.antibotPaused),
   canControl: ({ sender, bound }) => Boolean(bound ||
     (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase()))),
-  canRunCommands: ({ sender }) => Boolean(typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase())),
+  canRunCommands: ({ sender }) => {
+    const identity = typeof sender === 'string' ? identityResolver.get(sender) : null;
+    return Boolean(identity && ownerAuth.isOwner({ sender, uuid: identity.uuid }));
+  },
   getFollowTarget: () => followUsername,
   followPlayer,
   stopMovement

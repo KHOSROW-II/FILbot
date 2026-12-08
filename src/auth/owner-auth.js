@@ -1,0 +1,59 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
+const CODE_MESSAGE = /^code\s*:\s*(\d{6})$/iu;
+
+function extractPlayerChatBody(formattedText, sender) {
+  if (typeof formattedText !== 'string' || formattedText.length > 2048 || !PLAYER.test(sender || '')) return null;
+  const text = formattedText
+    .replace(/§[0-9a-fk-orx]/giu, '')
+    .replace(/[\r\n\t]+/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  if (!text || /[\x00-\x1f\x7f]/u.test(text)) return null;
+  const header = new RegExp('^(?:\\[[^\\]\\r\\n]{1,48}\\]\\s*){0,4}(?:<' + sender + '>\\s*|' + sender + '\\s*[:：»›|?\\-–—>]+\\s*)', 'iu');
+  const match = header.exec(text);
+  return match ? text.slice(match[0].length).trim() : null;
+}
+
+function createOwnerAuth({ code = String(crypto.randomInt(100000, 1000000)) } = {}) {
+  if (typeof code !== 'string' || !/^\d{6}$/u.test(code)) throw new TypeError('Owner auth code must contain exactly six digits');
+  let active = true;
+  let owner = null;
+
+  function authenticateMessage({ sender, uuid, formattedText } = {}) {
+    const body = extractPlayerChatBody(formattedText, sender);
+    if (!body) return { status: 'not_auth_message' };
+    const match = CODE_MESSAGE.exec(body);
+    if (!match) return { status: /^code\s*:/iu.test(body) ? 'invalid_format' : 'not_auth_message' };
+    if (!PLAYER.test(sender || '') || typeof uuid !== 'string' || !uuid) return { status: 'invalid_sender' };
+    if (!active) return { status: 'inactive' };
+    const supplied = Buffer.from(match[1]);
+    const expected = Buffer.from(code);
+    if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) return { status: 'invalid_code' };
+    owner = Object.freeze({ username: sender, uuid: uuid.toLowerCase() });
+    active = false;
+    return { status: 'authenticated', owner: { ...owner } };
+  }
+
+  function isOwner({ sender, uuid } = {}) {
+    return Boolean(owner && typeof sender === 'string' && typeof uuid === 'string' &&
+      owner.username.toLowerCase() === sender.toLowerCase() && owner.uuid === uuid.toLowerCase());
+  }
+
+  function snapshot() {
+    return { code, status: active ? 'Active' : 'Inactive', authenticated: Boolean(owner),
+      owner: owner ? { ...owner } : null };
+  }
+
+  function display() {
+    const state = snapshot();
+    return 'Code: ' + state.code + ' [' + state.status + ']' +
+      (state.owner ? ' | Authenticated: ' + state.owner.username : ' | Owner: not authenticated');
+  }
+
+  return Object.freeze({ authenticateMessage, isOwner, snapshot, display });
+}
+
+module.exports = { createOwnerAuth, extractPlayerChatBody };
