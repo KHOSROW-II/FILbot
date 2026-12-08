@@ -112,13 +112,13 @@ test('conversation history is local, per-player, bounded by the player cooldown 
 });
 
 
-test('different players can obtain replies concurrently while each player has a five-second guard', async () => {
+test('different players can obtain replies concurrently while each player has a 3.5-second guard', async () => {
   let time = 100000;
   const { instance, requests } = makeConversation({ now: () => time });
   assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot hello', ready: true }), 'Hello! I am FILbot.');
   assert.equal(await instance.respond({ sender: 'Bob', botName: 'FILbot', message: '@FILbot hello', ready: true }), 'Hello! I am FILbot.');
   assert.equal(requests.length, 2);
-  time += 4999;
+  time += 3499;
   assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot again', ready: true }), null);
   time += 1;
   assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot again', ready: true }), 'Hello! I am FILbot.');
@@ -232,4 +232,19 @@ test('cancelPending aborts in-flight chat without erasing unrelated conversation
   assert.equal(errors, 0);
   assert.equal(instance.snapshot().pendingPlayers, 0);
   assert.equal(instance.cancelPending(), 0);
+});
+
+test('provider failures do not start a player cooldown', async () => {
+  let calls = 0;
+  const { instance } = makeConversation({
+    generate: async () => {
+      calls++;
+      if (calls === 1) throw new Error('temporary provider failure');
+      return { text: JSON.stringify({ version: 1, reply: 'Recovered.' }) };
+    }
+  });
+  const input = { sender: 'Alice', botName: 'FILbot', message: '@FILbot hello', ready: true };
+  assert.equal(await instance.respond(input), null);
+  assert.equal(await instance.respond(input), 'Recovered.');
+  assert.equal(calls, 2);
 });
