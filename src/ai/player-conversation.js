@@ -77,7 +77,7 @@ function detectExplicitServerCommand(text) {
       /["“”‘’]/u.test(value)) return null;
   const patterns = [
     /^(?:(?:please|hey)\s+)?(?:can|could|would)\s+you\s+(?:please\s+)?(?:run|execute|use|issue|send|type)\s+(\/[^\r\n]+)$/iu,
-    /^(?:(?:please|hey)\s+)?(?:run|execute|use|issue|send|type)\s+(?:the\s+)?(?:server\s+)?command\s+(.+)$/iu,
+    /^(?:(?:please|hey)\s+)?(?:run|execute|use|issue|send|type)\s+(?:the\s+)?(?:server\s+)?command\s+(\/[^\r\n]+)$/iu,
     /^(?:please\s+)?(?:run|execute|use|issue|send|type|do)\s+(\/[^\r\n]+)$/iu
   ];
   for (const pattern of patterns) {
