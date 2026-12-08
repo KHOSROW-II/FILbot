@@ -73,12 +73,12 @@ function detectExplicitServerCommand(text) {
   if (typeof text !== 'string') return null;
   const value = text.normalize('NFKC').trim();
   if (!value || value.length > MAX_INPUT_CHARS ||
-      /\\b(?:don't|do not|never|shouldn't|should not|can't|cannot|imagine|pretend|hypothetically)\\b/iu.test(value) ||
+      /\b(?:don't|do not|never|shouldn't|should not|can't|cannot|imagine|pretend|hypothetically)\b/iu.test(value) ||
       /["“”‘’]/u.test(value)) return null;
   const patterns = [
-    /^(?:(?:please|hey)\\s+)?(?:can|could|would)\\s+you\\s+(?:please\\s+)?(?:run|execute|use|issue|send|type)\\s+(\\/[^\\r\\n]+)$/iu,
-    /^(?:(?:please|hey)\\s+)?(?:run|execute|use|issue|send|type)\\s+(?:the\\s+)?(?:server\\s+)?command\\s+(.+)$/iu,
-    /^(?:please\\s+)?(?:run|execute|use|issue|send|type|do)\\s+(\\/[^\\r\\n]+)$/iu
+    /^(?:(?:please|hey)\s+)?(?:can|could|would)\s+you\s+(?:please\s+)?(?:run|execute|use|issue|send|type)\s+(\/[^\r\n]+)$/iu,
+    /^(?:(?:please|hey)\s+)?(?:run|execute|use|issue|send|type)\s+(?:the\s+)?(?:server\s+)?command\s+(.+)$/iu,
+    /^(?:please\s+)?(?:run|execute|use|issue|send|type|do)\s+(\/[^\r\n]+)$/iu
   ];
   for (const pattern of patterns) {
     const match = value.match(pattern);
