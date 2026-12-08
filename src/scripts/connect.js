@@ -3225,7 +3225,7 @@ function connect() {
   });
   bot.on('entitySpawn', entity => {
     if (connectionBot !== bot || !entity) return;
-    worldModel.recordEvent('entity_spawn', { category: entity.name || entity.mobType || entity.type });
+    worldModel.recordEvent('entity_spawn', { category: entity.name || entity.displayName || entity.type });
   });
   bot.on('entityGone', entity => {
     if (connectionBot !== bot || !entity) return;
@@ -3610,7 +3610,7 @@ const agentHost = {
         onlinePlayerCount: bot && bot.players ? Object.keys(bot.players).length : 0,
         players: onlinePlayers,
         health: bot && bot.health, food: bot && bot.food,
-        threatNearby: Boolean(ownPosition && bot && bot.entities && Object.values(bot.entities).some(entity => entity && entity.position && (entity.type === 'mob' || entity.mobType) && Math.hypot(entity.position.x - ownPosition.x, entity.position.y - ownPosition.y, entity.position.z - ownPosition.z) < 12)),
+        threatNearby: Boolean(ownPosition && bot && bot.entities && Object.values(bot.entities).some(entity => entity && entity.position && entity.type === 'mob' && Math.hypot(entity.position.x - ownPosition.x, entity.position.y - ownPosition.y, entity.position.z - ownPosition.z) < 12)),
         ready: Boolean(ready && bot && followMovements && isMovementReady() && !shuttingDown && !authSession.antibotPaused),
         followTarget: followUsername,
         manualMovement: Boolean((movement && !followUsername) || (gtuiBridge && gtuiBridge.client)),
