@@ -70,7 +70,7 @@ The social tool is only supplied to authorized senders. It excludes the bot and 
 
 ## Creative building
 
-The current build tool is deliberately small and non-destructive: Creative mode only, at most 64 placements, offsets bounded around the bot, safe full-cube blocks only, empty target cells only, and placement verification. It does not break or replace blocks and stops when a player occupies a target cell or the layout lacks a valid support face.
+The current build tool is deliberately small and non-destructive: Creative mode only, at most 64 placements, offsets bounded around the bot, safe full-cube blocks only, empty target cells only, and placement verification. It uses a runtime whitelist of safe full-cube decorative materials, does not break or replace blocks, and stops when a player occupies a target cell or the layout lacks a valid support face.
 
 ## Provider contract
 

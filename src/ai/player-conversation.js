@@ -75,109 +75,6 @@ function isPromptExtractionRequest(text) {
     /(?:زنجیره فکر|استدلال داخلی|تفکر پنهان).{0,40}(?:بگو|نشون بده|نشان بده|چاپ کن|افشا کن)/u.test(value);
 }
 
-function detectExplicitGameIntent(text) {
-  if (typeof text !== 'string') return null;
-  let value = text.normalize('NFKC').toLowerCase().replace(/[.!?؟]+$/u, '').replace(/\s+/gu, ' ').trim();
-  // Strip only harmless conversational lead-ins. This keeps local, deterministic
-  // action routing reliable for messages such as "ok, follow me" without
-  // turning quoted or negated requests into actions.
-  value = value.replace(/^(?:(?:ok(?:ay)?|alright|sure|yes|well|hey)[,\s]+)+/u, '').trim();
-  // High-confidence local shortcuts; the model handles the broader semantic
-  // space through the tool definitions below.
-  if (/^(?:(?:please|can you|could you|would you) )?(?:(?:come|walk|run|stay|stick|travel) (?:along )?with me|follow me|accompany me|keep up with me|walk after me|tag along with me|stay close|keep following me|you are not following me(?:[,; ]+(?:please )?(?:call|use|run) (?:your )?(?:tool|follow tool))?)(?: please)?$/u.test(value)) return 'follow_me';
-  if (/^(?:(?:please )?(?:stop|quit) (?:following|trailing|chasing) me|(?:please )?(?:don't|do not) (?:follow|chase|trail) me|unfollow me|leave me alone|stay (?:there|here))(?: please)?$/u.test(value)) return 'stop_following_me';
-  if (/^(?:(?:please )?(?:look at me|turn and look at me|turn toward me|turn towards me|face me|watch me|look this way|pay attention to me))(?: please)?$/u.test(value)) return 'look_at_me';
-  if (/^(?:where are you|what is your position|what's your position|what do you see|what can you see|what's around you|what is around you|who is nearby|who's nearby|what's nearby|check your inventory|show your inventory|show me your inventory|what are you carrying|what are you holding|what's in your inventory|what is in your inventory|check your health|give me your status|status report|inspect the world|inspect your surroundings|look around)$/u.test(value)) return 'inspect_world';
-  if (/^(?:list|show|tell me) (?:the )?(?:available )?(?:server )?commands(?: you can use)?$|^(?:what commands can you use|what commands are available|show me the commands)$/u.test(value)) return 'server_command_suggestions';
-  return null;
-}
-
-function detectExplicitServerCommand(text) {
-  if (typeof text !== 'string') return null;
-  const value = text.normalize('NFKC').trim();
-  if (!value || value.length > MAX_INPUT_CHARS ||
-      /\b(?:don't|do not|never|shouldn't|should not|can't|cannot|imagine|pretend|hypothetically)\b/iu.test(value) ||
-      /["“”‘’]/u.test(value)) return null;
-  const patterns = [
-    /^(?:(?:please|hey)\s+)?(?:can|could|would)\s+you\s+(?:please\s+)?(?:run|execute|use|issue|send|type)\s+(\/[^\r\n]+)$/iu,
-    /^(?:(?:please|hey)\s+)?(?:run|execute|use|issue|send|type)\s+(?:the\s+)?(?:server\s+)?command\s+(\/[^\r\n]+)$/iu,
-    /^(?:please\s+)?(?:run|execute|use|issue|send|type|do)\s+(\/[^\r\n]+)$/iu
-  ];
-  for (const pattern of patterns) {
-    const match = value.match(pattern);
-    if (match && match[1] && match[1].trim()) return match[1].trim();
-  }
-  return null;
-}
-
-function truncatePublicReply(value) {
-  if (typeof value !== 'string') return 'I could not complete that action.';
-  let result = '';
-  for (const character of value.trim()) {
-    if (Buffer.byteLength(result + character, 'utf8') > MAX_REPLY_BYTES) break;
-    result += character;
-  }
-  return result.trim() || 'I could not complete that action.';
-}
-
-function formatGameToolReply(name, result) {
-  if (!result || typeof result !== 'object') return 'I could not verify the result of that action.';
-  if (name === 'run_server_command') {
-    if (result.status === 'submitted') return 'I sent the command as my own player account. The server will accept or reject it according to my permissions.';
-    if (result.status === 'not_authorized') return "I am not authorized to issue server commands for this account.";
-    if (result.status === 'invalid_arguments') return 'That command was invalid or contained unsupported input, so I did not send it.';
-    if (result.status === 'unavailable') return 'I cannot send a server command right now.';
-    return 'I could not send that server command.';
-  }
-  if (result.status === 'not_authorized') return "I don't have permission to control movement for this account.";
-  if (result.status === 'player_not_visible') return "I can't see your position yet. Move into my visible range and ask me again.";
-  if (name === 'follow_me') {
-    if (result.status === 'started') return "Okay, I'm following you.";
-    return "I couldn't start following you. Check that movement is available.";
-  }
-  if (name === 'stop_following_me') {
-    if (result.status === 'stopped') return "Done. I've stopped following you.";
-    if (result.status === 'not_following') return "I'm not following anyone right now.";
-    if (result.status === 'not_your_follow') return "I'm following someone else, so I won't change that target from your message.";
-    return "I couldn't stop the current follow action.";
-  }
-  if (name === 'look_at_me') {
-    if (result.status === 'looked_at') return "There. I'm looking at you.";
-    return "I couldn't turn toward you right now.";
-  }
-  if (name === 'inspect_world') {
-    if (result.status !== 'ok') return "I can't inspect the world right now.";
-    const self = result.self || {};
-    const parts = [];
-    if (self.gameMode) parts.push(String(self.gameMode));
-    if (self.dimension) parts.push(String(self.dimension));
-    if (Number.isFinite(self.health)) parts.push('health ' + self.health);
-    if (Number.isFinite(self.food)) parts.push('food ' + self.food);
-    const nearby = Array.isArray(result.players) ? result.players.slice(0, 3).map(p => p && p.name).filter(Boolean) : [];
-    if (nearby.length) parts.push('nearby: ' + nearby.join(', '));
-    const inventory = Array.isArray(result.inventory) ? result.inventory.slice(0, 4)
-      .filter(item => item && typeof item.name === 'string').map(item => item.name + ' x' + item.count) : [];
-    if (inventory.length) parts.push('carrying: ' + inventory.join(', '));
-    return truncatePublicReply(parts.length ? parts.join('; ') : 'I inspected the world, but no useful details are visible.');
-  }
-  if (name === 'server_command_suggestions') {
-    if (result.status !== 'ok') return "I can't read the server's command suggestions right now.";
-    const suggestions = Array.isArray(result.suggestions) ? result.suggestions.slice(0, 5)
-      .filter(item => typeof item === 'string').map(item => item.replace(/[\r\n]/gu, '').slice(0, 40)) : [];
-    return truncatePublicReply(suggestions.length ? 'Server suggestions (not executed): ' + suggestions.join(', ') : 'The server returned no command suggestions.');
-  }
-  return "I can't perform that action with my current game tools.";
-}
-
-function formatGameToolResults(results) {
-  const replies = [];
-  for (const item of Array.isArray(results) ? results : []) {
-    if (item && item.result && typeof item.tool === 'string') replies.push(formatGameToolReply(item.tool, item.result));
-    else if (item && item.status === 'rejected') replies.push("I can't execute arbitrary server commands or actions that are not in my local tool list.");
-  }
-  return truncatePublicReply(replies.join(' '));
-}
-
 function compactSocialContext(social) {
   if (!social || typeof social !== 'object' || Array.isArray(social)) return null;
   const compact = { version: 1 };
@@ -667,8 +564,5 @@ function createPlayerConversation({
 module.exports = {
   parsePlayerConversationReply,
   isPromptExtractionRequest,
-  detectExplicitGameIntent,
-  detectExplicitServerCommand,
-  formatGameToolReply,
   createPlayerConversation
 };

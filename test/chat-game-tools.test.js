@@ -289,5 +289,8 @@ test('Creative build tool places and verifies a bounded block without replacing 
   assert.equal(placed.get('11,65,-3'), 'oak_planks');
   const blocked = await tools.execute({ name: 'build_blocks', sender: 'Alice',
     arguments: { blocks: [{ block: 'tnt', x: 2, y: 1, z: 0 }] } });
-  assert.equal(blocked.status, 'invalid_blueprint');
+  assert.equal(blocked.status, 'unsupported_block');
+  const unsafeInteractive = await tools.execute({ name: 'build_blocks', sender: 'Alice',
+    arguments: { blocks: [{ block: 'oak_stairs', x: 2, y: 1, z: 0 }] } });
+  assert.equal(unsafeInteractive.status, 'unsupported_block');
 });

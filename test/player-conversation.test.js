@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createIdentityResolver } = require('../src/social/identity');
 const { scopeForServer } = require('../src/social/memory-store');
-const { parsePlayerConversationReply, detectExplicitGameIntent, detectExplicitServerCommand, createPlayerConversation } = require('../src/ai/player-conversation');
+const { parsePlayerConversationReply, createPlayerConversation } = require('../src/ai/player-conversation');
 
 const profile = {
   id: 'test',
@@ -71,28 +71,6 @@ test('reply parser accepts a bounded optional affect annotation and rejects malf
   assert.equal(parsePlayerConversationReply('/op Alice', { allowPlainText: true }), null);
 });
 
-test('natural English paraphrases map to the appropriate high-confidence local game intents', () => {
-  const cases = [
-    ['could you stay with me please', 'follow_me'], ['keep up with me', 'follow_me'],
-    ['ok, follow me', 'follow_me'], ['okay come with me', 'follow_me'],
-    ['you are not following me, call your tool', 'follow_me'], ['sure, stay close', 'follow_me'],
-    ['leave me alone', 'stop_following_me'], ['quit chasing me', 'stop_following_me'],
-    ['face me', 'look_at_me'], ['turn towards me', 'look_at_me'],
-    ['what is in your inventory', 'inspect_world'], ['give me your status', 'inspect_world'],
-    ['what commands are available', 'server_command_suggestions']
-  ];
-  for (const [message, expected] of cases) assert.equal(detectExplicitGameIntent(message), expected, message);
-});
-
-test('explicit slash-command requests are parsed while hypothetical or negated mentions are ignored', () => {
-  assert.equal(detectExplicitServerCommand('run /spawn'), '/spawn');
-  assert.equal(detectExplicitServerCommand('could you execute /home base'), '/home base');
-  assert.equal(detectExplicitServerCommand('please run command /warp market'), '/warp market');
-  assert.equal(detectExplicitServerCommand('do not run /op Alice'), null);
-  assert.equal(detectExplicitServerCommand('hypothetically run /spawn'), null);
-  assert.equal(detectExplicitServerCommand('the command /spawn is useful'), null);
-  assert.equal(detectExplicitServerCommand('please run "/spawn"'), null);
-});
 
 test('an explicit slash command is planned by the model, executed through the tool and reflected on', async () => {
   const executed = [];

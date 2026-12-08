@@ -296,12 +296,14 @@ function createGameTools({
     if (!Array.isArray(blocks) || blocks.length < 1 || blocks.length > 64) return { status: 'invalid_blueprint' };
 
     const seen = new Set(), normalized = [];
-    const forbidden = /^(?:air|cave_air|void_air|bedrock|barrier|command_block|chain_command_block|repeating_command_block|structure_block|jigsaw|end_portal_frame|end_gateway|spawner|tnt|sand|red_sand|gravel|anvil|chipped_anvil|damaged_anvil|water|lava)$/u;
+    // Whitelist full-cube decorative/building materials. Collision shape alone
+    // is not enough: stairs, doors, containers and redstone blocks can still
+    // report a solid bounding box in Minecraft registries.
+    const safeBlock = /^(?:stone|cobblestone|mossy_cobblestone|stone_bricks|mossy_stone_bricks|cracked_stone_bricks|bricks|smooth_stone|deepslate_bricks|blackstone|polished_blackstone_bricks|quartz_block|smooth_quartz|glass|terracotta|white_terracotta|orange_terracotta|yellow_terracotta|red_terracotta|brown_terracotta|oak_planks|spruce_planks|birch_planks|jungle_planks|acacia_planks|dark_oak_planks|mangrove_planks|cherry_planks|bamboo_planks|crimson_planks|warped_planks|(?:white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|cyan|purple|blue|brown|green|red|black)_concrete|(?:white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|cyan|purple|blue|brown|green|red|black)_wool|(?:white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|cyan|purple|blue|brown|green|red|black)_stained_glass)$/u;
     for (const entry of blocks) {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
           Object.keys(entry).sort().join(',') !== 'block,x,y,z' ||
           typeof entry.block !== 'string' || !/^[a-z0-9_]{1,64}$/u.test(entry.block) ||
-          forbidden.test(entry.block) ||
           !Number.isInteger(entry.x) || entry.x < -8 || entry.x > 8 ||
           !Number.isInteger(entry.y) || entry.y < -1 || entry.y > 4 ||
           !Number.isInteger(entry.z) || entry.z < -8 || entry.z > 8) return { status: 'invalid_blueprint' };
@@ -310,7 +312,7 @@ function createGameTools({
       seen.add(key);
       const blockDef = bot.registry.blocksByName[entry.block];
       const itemDef = bot.registry.itemsByName[entry.block];
-      if (!blockDef || blockDef.boundingBox !== 'block' || !itemDef) {
+      if (!safeBlock.test(entry.block) || !blockDef || blockDef.boundingBox !== 'block' || !itemDef) {
         return { status: 'unsupported_block', block: entry.block };
       }
       normalized.push({ ...entry });
