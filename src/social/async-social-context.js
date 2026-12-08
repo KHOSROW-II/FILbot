@@ -96,7 +96,9 @@ function createAsyncSocialContext({ memory, now = Date.now, followupWindowMs = 1
   async function control({ sender, message }) {
     if (!PLAYER.test(sender || '') || typeof message !== 'string') return false;
     const normalized = normalize(message);
-    if (!/^(?:please )?(?:(?:do not|don't) (?:initiate conversations|start conversations)(?: with me)?|(?:do not|don't) greet me|stop (?:greeting me|initiating conversations with me|starting conversations with me))(?: please)?$/u.test(normalized)) return false;
+    const englishOptOut = /^(?:please )?(?:(?:do not|don't) (?:initiate conversations|start conversations)(?: with me)?|(?:do not|don't) greet me|stop (?:greeting me|initiating conversations with me|starting conversations with me))(?: please)?$/u.test(normalized);
+    const persianOptOut = /^(?:(?:لطفا|خواهشا) )?(?:(?:دیگه|دیگر) )?(?:(?:با من )?(?:صحبت نکن|حرف نزن|ارتباط نگیر)|(?:به من )?(?:سلام نکن|پیام نده))(?: لطفا)?$/u.test(normalized);
+    if (!englishOptOut && !persianOptOut) return false;
     if (localOptOut.size >= 512 && !localOptOut.has(sender)) optOutOverflow = true;
     else localOptOut.add(sender);
     const existing = await list({ player: sender, category: 'proactive_preference', includeExpired: true });
@@ -129,7 +131,7 @@ function createAsyncSocialContext({ memory, now = Date.now, followupWindowMs = 1
       if (r.category === 'player_interest') return initiative || /\b(?:like|enjoy|interest|remember|building|mining|crafting|pvp|redstone|farming|explor)\b/u.test(text);
       if (r.category === 'player_language') return /\b(?:language|speak|prefer|remember|english|persian|swedish|spanish|french|german)\b/u.test(text);
       if (r.category === 'player_communication_style') return true;
-      if (r.category === 'player_experience') return initiative || /\b(?:experience|beginner|new to|minecraft|redstone|pvp|builder)\b/u.test(text);
+      if (r.category === 'player_experience') return initiative || /\b(?:experience|beginner|new to|minecraft|redstone|pvp|builder|remember|about me)\b/u.test(text);
       if (r.player === null && r.category === 'clan_mechanic') return /\bclans?\b/u.test(text);
       if (r.player === null && ['observed_game_mode', 'server_mode_claim'].includes(r.category)) return /\b(?:server|mode|game)\b/u.test(text);
       return false;

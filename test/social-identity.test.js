@@ -56,11 +56,19 @@ test('identity records are bounded and snapshots do not expose names or UUIDs', 
   assert.equal(r.snapshot().active, 256); assert.equal(r.get('P0'), null);
   assert.doesNotMatch(JSON.stringify(r.snapshot()), /12345678|P299/);
 });
-test('recognizable memory requests are denied without disclosing memories or claiming completion', () => {
-  for (const message of ['FILbot what do you remember about me?', 'FILbot forget what you know about me', 'FILbot delete my memories', 'FILbot confirm deletion', 'FILbot correct what you remember about my project', 'FILbot stop remembering information about me', 'FILbot you can remember me again']) {
-    const result = createPrivacyGuard().handle(chat(message));
+test('players may ask about their own remembered facts but cannot mutate protected memory from public chat', () => {
+  const guard = createPrivacyGuard();
+  for (const message of ['FILbot what do you remember about me?', 'FILbot what do you know about me?', 'FILbot what do you remember about my project?']) {
+    const result = guard.handle(chat(message));
+    assert.equal(result.handled, false, message);
+    assert.equal(result.reply, null);
+  }
+  for (const message of ['FILbot forget what you know about me', 'FILbot delete my memories', 'FILbot confirm deletion', 'FILbot correct what you remember about my project', 'FILbot stop remembering information about me', 'FILbot you can remember me again']) {
+    const result = guard.handle(chat(message));
     assert.equal(result.handled, true, message); assert.match(result.reply, /cannot verify identity/); assert.doesNotMatch(result.reply, /deleted|castle|password/i);
   }
+  assert.equal(guard.handle(chat("FILbot don't greet me")).handled, false);
+  assert.equal(guard.handle(chat('FILbot لطفا دیگه با من صحبت نکن')).handled, false);
 });
 test('privacy denials never consume unknown private messages and are rate limited', () => {
   let time = 100000; const guard = createPrivacyGuard({ now: () => time });
