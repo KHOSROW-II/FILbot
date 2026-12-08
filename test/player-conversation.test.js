@@ -20,7 +20,7 @@ const profile = {
   messages: { greeting: 'Hi, I am FILbot, a bot.', response: 'I am FILbot, a bot.' }
 };
 
-function makeConversation({ generate, now = () => 100000, timeoutMs = 1000, validateIdentity = () => false, onError = () => {} } = {}) {
+function makeConversation({ generate, now = () => 100000, timeoutMs = 1000, validateIdentity = () => false, onError = () => {}, socialContext = null } = {}) {
   const requests = [];
   const registry = {
     has: () => true,
@@ -35,7 +35,7 @@ function makeConversation({ generate, now = () => 100000, timeoutMs = 1000, vali
     getModel: () => 'test-model',
     getProfile: () => profile,
     timeoutMs,
-    now, validateIdentity, onError
+    now, validateIdentity, onError, socialContext
   });
   return { instance, requests };
 }
@@ -247,4 +247,23 @@ test('provider failures do not start a player cooldown', async () => {
   assert.equal(await instance.respond(input), null);
   assert.equal(await instance.respond(input), 'Recovered.');
   assert.equal(calls, 2);
+});
+
+test('preflight social-context failures are contained and reported with their stage', async () => {
+  let reported = null;
+  let outcome = null;
+  const { instance } = makeConversation({
+    socialContext: {
+      canContinue: async () => { throw Object.assign(new Error('social store read failed'), { code: 'SOCIAL_READ_FAILED' }); }
+    },
+    onError: (error, details) => { reported = { code: error.code, stage: details && details.stage }; }
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: 'ordinary message',
+    ready: true, onOutcome: reason => { outcome = reason; }
+  });
+  assert.equal(reply, null);
+  assert.deepEqual(reported, { code: 'SOCIAL_READ_FAILED', stage: 'conversation_preflight' });
+  assert.equal(outcome, 'conversation_preflight_error');
+  assert.equal(instance.snapshot().pendingPlayers, 0);
 });
