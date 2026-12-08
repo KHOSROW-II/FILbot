@@ -160,7 +160,7 @@ function compactSocialContext(social) {
   return compact;
 }
 
-function normalizeContext(context = {})
+function normalizeContext(context = {}) {
   if (!context || typeof context !== 'object' || Array.isArray(context)) context = {};
   const gameMode = MODES.has(context.gameMode) ? context.gameMode : 'unknown';
   const dimension = DIMENSIONS.has(context.dimension) ? context.dimension : 'unknown';
