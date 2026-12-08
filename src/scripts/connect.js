@@ -2198,6 +2198,7 @@ function showHelp() {
     '  chat <message>        Send a public chat message',
     '  cmd /cmd <command>    Send a server command (slash added automatically)',
     '  show-code             Show the one-time owner authentication code and status',
+    '  regenerate-code       Invalidate the current code and generate a new one',
     '  .move <direction>     Toggle forward/back/left/right/jump/sprint/sneak',
     '  stop                  Stop all movement',
     '  .players              Print players and positions (or not in view)',
@@ -2323,6 +2324,12 @@ async function executeCommand(raw) {
   const rest = firstSpace === -1 ? '' : text.slice(firstSpace + 1).trim();
 
   if (cleanCommand === 'show-code') return log('AUTH', ownerAuth.display());
+  if (cleanCommand === 'regenerate-code' || cleanCommand === 'regnrate-code') {
+    const state = ownerAuth.regenerate();
+    diagnostic('security', 'warn', 'OWNER_AUTH_CODE_REGENERATED', { status: state.status, previousCodeInvalidated: true });
+    log('AUTH', 'Previous owner code invalidated. ' + ownerAuth.display());
+    return;
+  }
   if (command === '.help' || command === 'help') return showHelp();
   if (command === '.exit' || command === 'exit' || command === 'quit') return shutdown();
   if (command.toLowerCase() === 'reconnect' || command.toLowerCase() === '.reconnect') {

@@ -25,10 +25,30 @@ function extractMentionedOwnerAuthBody(formattedText, sender, botUsername) {
   return match ? body.slice(match[0].length).trim() : null;
 }
 
-function createOwnerAuth({ code = String(crypto.randomInt(100000, 1000000)) } = {}) {
-  if (typeof code !== 'string' || !/^\d{6}$/u.test(code)) throw new TypeError('Owner auth code must contain exactly six digits');
+function generateOwnerCode() {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+function assertOwnerCode(value) {
+  if (typeof value !== 'string' || !/^\d{6}$/u.test(value)) {
+    throw new TypeError('Owner auth code must contain exactly six digits');
+  }
+  return value;
+}
+
+function createOwnerAuth({ code = generateOwnerCode(), codeGenerator = generateOwnerCode } = {}) {
+  let currentCode = assertOwnerCode(code);
+  if (typeof codeGenerator !== 'function') throw new TypeError('Owner auth code generator must be a function');
   let active = true;
   let owner = null;
+
+  function regenerate() {
+    const nextCode = assertOwnerCode(codeGenerator());
+    currentCode = nextCode;
+    active = true;
+    owner = null;
+    return snapshot();
+  }
 
   function authenticateMessage({ sender, uuid, formattedText, botUsername } = {}) {
     const body = extractMentionedOwnerAuthBody(formattedText, sender, botUsername);
@@ -38,7 +58,7 @@ function createOwnerAuth({ code = String(crypto.randomInt(100000, 1000000)) } = 
     if (!PLAYER.test(sender || '') || typeof uuid !== 'string' || !uuid) return { status: 'invalid_sender' };
     if (!active) return { status: 'inactive' };
     const supplied = Buffer.from(match[1]);
-    const expected = Buffer.from(code);
+    const expected = Buffer.from(currentCode);
     if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) return { status: 'invalid_code' };
     owner = Object.freeze({ username: sender, uuid: uuid.toLowerCase() });
     active = false;
@@ -51,7 +71,7 @@ function createOwnerAuth({ code = String(crypto.randomInt(100000, 1000000)) } = 
   }
 
   function snapshot() {
-    return { code, status: active ? 'Active' : 'Inactive', authenticated: Boolean(owner),
+    return { code: currentCode, status: active ? 'Active' : 'Inactive', authenticated: Boolean(owner),
       owner: owner ? { ...owner } : null };
   }
 
@@ -61,7 +81,6 @@ function createOwnerAuth({ code = String(crypto.randomInt(100000, 1000000)) } = 
       (state.owner ? ' | Authenticated: ' + state.owner.username : ' | Owner: not authenticated');
   }
 
-  return Object.freeze({ authenticateMessage, isOwner, snapshot, display });
+  return Object.freeze({ authenticateMessage, isOwner, snapshot, display, regenerate });
 }
-
 module.exports = { createOwnerAuth, extractPlayerChatBody, extractMentionedOwnerAuthBody };

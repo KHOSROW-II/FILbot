@@ -56,3 +56,30 @@ test('owner code must be six decimal digits', () => {
   assert.throws(() => createOwnerAuth({ code: '12345' }), /six digits/);
   assert.throws(() => createOwnerAuth({ code: '12ab56' }), /six digits/);
 });
+
+
+test('regenerating the code invalidates the previous code and clears the authenticated owner', () => {
+  const generated = ['222222', '333333'];
+  const auth = createOwnerAuth({ code: '111111', codeGenerator: () => generated.shift() });
+  assert.equal(auth.authenticateMessage({
+    sender: 'Khosrow', uuid, formattedText: '[Member] Khosrow? @blyatBot code: 111111', botUsername: 'blyatBot'
+  }).status, 'authenticated');
+  assert.equal(auth.isOwner({ sender: 'Khosrow', uuid }), true);
+
+  const state = auth.regenerate();
+  assert.deepEqual(state, { code: '222222', status: 'Active', authenticated: false, owner: null });
+  assert.equal(auth.isOwner({ sender: 'Khosrow', uuid }), false);
+  assert.equal(auth.authenticateMessage({
+    sender: 'Khosrow', uuid, formattedText: '[Member] Khosrow? @blyatBot code: 111111', botUsername: 'blyatBot'
+  }).status, 'invalid_code');
+  assert.equal(auth.authenticateMessage({
+    sender: 'Khosrow', uuid, formattedText: '[Member] Khosrow? @blyatBot code: 222222', botUsername: 'blyatBot'
+  }).status, 'authenticated');
+});
+
+test('failed code generation does not invalidate the current code or owner', () => {
+  const auth = createOwnerAuth({ code: '444444', codeGenerator: () => 'bad' });
+  assert.throws(() => auth.regenerate(), /six digits/);
+  assert.equal(auth.snapshot().code, '444444');
+  assert.equal(auth.snapshot().status, 'Active');
+});
