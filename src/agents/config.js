@@ -10,6 +10,7 @@ const FIELDS = {
   '--chat-cooldown': ['chatCooldownMs', 'FILBOT_CHAT_COOLDOWN'],
   '--chat-mode': ['chatMode', 'FILBOT_CHAT_MODE'],
   '--social-identity-policy': ['socialIdentityPolicy', 'FILBOT_SOCIAL_IDENTITY_POLICY'],
+  '--chat-control-users': ['chatControlUsers', 'FILBOT_CHAT_CONTROL_USERS'],
   '--social-mode': ['socialMode', 'FILBOT_SOCIAL_MODE'],
   '--memory-shutdown-timeout': ['memoryShutdownTimeoutMs', 'FILBOT_MEMORY_SHUTDOWN_TIMEOUT'],
   '--social-memory-dir': ['socialMemoryDir', 'FILBOT_SOCIAL_MEMORY_DIR'],
@@ -76,7 +77,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     const allowed = new Set([...Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'), 'aiBudgets', 'aiRateLimits']);
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mode: 'default', goal: '', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
+  const settings = { allowWorldChanges: false, mode: 'default', goal: '', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
   Object.assign(settings, file);
   for (const [key, variable] of Object.values(FIELDS)) if (key !== 'configPath' && env[variable] !== undefined) settings[key] = env[variable];
   Object.assign(settings, Object.fromEntries(Object.entries(cli).filter(([key]) => key !== 'configPath')));
@@ -99,6 +100,14 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (!Number.isInteger(settings.chatCooldownMs) || settings.chatCooldownMs < 10000 || settings.chatCooldownMs > 600000) throw new Error('Chat cooldown must be 10000–600000 ms');
   if (!['off', 'canned', 'ai'].includes(settings.chatMode)) throw new Error('Chat mode must be off, canned, or ai');
   if (!['disabled', 'session'].includes(settings.socialIdentityPolicy)) throw new Error('Social identity policy must be disabled or session');
+  if (typeof settings.chatControlUsers === 'string') {
+    settings.chatControlUsers = settings.chatControlUsers.split(',').map(value => value.trim()).filter(Boolean);
+  }
+  if (!Array.isArray(settings.chatControlUsers) || settings.chatControlUsers.length > 64 ||
+      settings.chatControlUsers.some(name => typeof name !== 'string' || !/^[A-Za-z0-9_]{1,16}$/u.test(name))) {
+    throw new Error('Chat control users must be a comma-separated list or array of up to 64 Minecraft usernames');
+  }
+  settings.chatControlUsers = [...new Set(settings.chatControlUsers.map(name => name.toLowerCase()))];
   if (!['off', 'quiet', 'balanced', 'active'].includes(settings.socialMode)) throw new Error('Social mode must be off, quiet, balanced, or active');
   settings.memoryShutdownTimeoutMs = Number(settings.memoryShutdownTimeoutMs);
   if (!Number.isInteger(settings.memoryShutdownTimeoutMs) || settings.memoryShutdownTimeoutMs < 1000 || settings.memoryShutdownTimeoutMs > 120000) throw new Error('Memory shutdown timeout must be 1000–120000 ms');

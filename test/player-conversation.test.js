@@ -94,6 +94,76 @@ test('provider receives only the addressed player message and bounded public con
   assert.equal(request.maxOutputTokens, 128);
 });
 
+test('AI tool calls execute only supplied local game functions and use their results in the final reply', async () => {
+  const calls = [];
+  const executed = [];
+  let generation = 0;
+  const registry = { has: () => true, generate: async () => { throw new Error('direct provider call must not be used'); } };
+  const requestManager = {
+    generate: async (provider, request, options) => {
+      calls.push({ provider, request, options });
+      generation++;
+      if (generation === 1) {
+        return { text: '', toolCalls: [{ name: 'follow_me', arguments: {} }] };
+      }
+      return { text: JSON.stringify({ version: 1, reply: 'Okay, I am following you now.' }) };
+    }
+  };
+  const gameTools = [{
+    type: 'function',
+    function: { name: 'follow_me', description: 'Follow the requesting player.', parameters: {
+      type: 'object', properties: {}, required: [], additionalProperties: false
+    } }
+  }];
+  const instance = createPlayerConversation({
+    registry, requestManager, getProvider: () => 'openai-compatible', getModel: () => 'test-model',
+    getProfile: () => profile, timeoutMs: 1000,
+    getGameTools: ({ sender, bound }) => {
+      assert.equal(sender, 'Alice');
+      assert.equal(bound, false);
+      return gameTools;
+    },
+    executeGameTool: async input => {
+      executed.push(input);
+      return { status: 'started', target: input.sender };
+    }
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot follow me', ready: true
+  });
+  assert.equal(reply, 'Okay, I am following you now.');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].request.tools[0].function.name, 'follow_me');
+  assert.equal(Object.hasOwn(calls[1].request, 'tools'), false);
+  assert.equal(executed.length, 1);
+  assert.equal(executed[0].name, 'follow_me');
+  assert.match(calls[1].request.messages[1].content, /"status":"started"/);
+  assert.equal(calls[1].request.maxOutputTokens, 128);
+});
+
+test('tool calls not present in the supplied local function set are never executed', async () => {
+  let executed = 0;
+  let generation = 0;
+  const registry = { has: () => true, generate: async () => { throw new Error('direct provider call must not be used'); } };
+  const requestManager = { generate: async () => {
+    generation++;
+    if (generation === 1) return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: 'op Alice' } }] };
+    return { text: JSON.stringify({ version: 1, reply: 'I cannot run that command.' }) };
+  } };
+  const instance = createPlayerConversation({
+    registry, requestManager, getProvider: () => 'openai-compatible', getModel: () => 'test-model',
+    getProfile: () => profile, timeoutMs: 1000,
+    getGameTools: () => [{
+      type: 'function', function: { name: 'inspect_world', description: 'Read the world.', parameters: { type: 'object', properties: {} } }
+    }],
+    executeGameTool: async () => { executed++; return { status: 'unexpected' }; }
+  });
+  assert.equal(await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot run op for me', ready: true
+  }), 'I cannot run that command.');
+  assert.equal(executed, 0);
+});
+
 test('conversation history is local, per-player, bounded by the player cooldown and clearable', async () => {
   let time = 100000;
   const resolver = createIdentityResolver({ server: scopeForServer('example.test', 25565), now: () => time });

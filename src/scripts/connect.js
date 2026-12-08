@@ -68,6 +68,7 @@ const { createCraftingHost } = require('../world/crafting-host');
 const { safetyReason } = require('../cognition/goal-catalog');
 const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
 const { createPlayerConversation } = require('../ai/player-conversation');
+const { createGameTools } = require('../ai/game-tools');
 const { scopeForServer } = require('../social/memory-store');
 const { createAsyncMemoryStore } = require('../social/async-memory-store');
 const { runMemoryCommand } = require('../social/memory-commands');
@@ -3454,6 +3455,15 @@ function getLiveConversationContext() {
   return { gameMode, onlinePlayers: bot && bot.players ? Object.keys(bot.players).length : 0,
     dimension: serverContext.dimension, recentServerEvents: serverContext.recentEvents };
 }
+const chatGameTools = createGameTools({
+  getBot: () => bot,
+  isReady: () => Boolean(ready && !shuttingDown && bot && bot.entity && !authSession.antibotPaused),
+  canControl: ({ sender, bound }) => Boolean(bound ||
+    (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase()))),
+  getFollowTarget: () => followUsername,
+  followPlayer,
+  stopMovement
+});
 const playerConversation = createPlayerConversation({
   registry: agentRegistry,
   requestManager: aiRequestManager,
@@ -3463,6 +3473,8 @@ const playerConversation = createPlayerConversation({
   timeoutMs: agentConfig.timeoutMs,
   socialContext,
   validateIdentity: identity => agentConfig.socialIdentityPolicy === 'session' && identityResolver.isCurrent(identity),
+  getGameTools: ({ sender, bound }) => chatGameTools.definitions({ sender, bound }),
+  executeGameTool: input => chatGameTools.execute(input),
   onError: (error, details = {}) => {
     const code = error && typeof error.code === 'string' && /^[A-Z0-9_]{2,64}$/u.test(error.code)
       ? error.code

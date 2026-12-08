@@ -33,6 +33,7 @@ Options:
   --chat-cooldown MS  Minimum reply interval (10000–600000; default 60000)
   --chat-mode MODE   off, canned, or ai (default: canned; ai requires a model)
   --social-identity-policy POLICY  disabled (default) or session-only
+  --chat-control-users LIST  Explicit trusted usernames allowed to use chat movement tools (comma-separated)
   --social-mode MODE  off, quiet, balanced, or active (default: off)
   --memory-shutdown-timeout MS  Memory shutdown deadline (1000–120000; default 10000)
   --social-memory-dir DIR  Opt in to persistent structured social memory
@@ -88,7 +89,7 @@ else
       --force-auth)
         (($# >= 2)) || { echo "Missing value for --force-auth (login|register)" >&2; exit 2; }
         FORCE_AUTH="$2"; shift 2 ;;
-      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-mode|--social-identity-policy|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--ai-model-limits|--ai-rate-limits|--ai-budget-mode|--ai-usage-dir|--decision-interval)
+      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-mode|--social-identity-policy|--chat-control-users|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--ai-model-limits|--ai-rate-limits|--ai-budget-mode|--ai-usage-dir|--decision-interval)
         (($# >= 2)) && [[ "$2" != --* ]] || { echo "Missing value for $1" >&2; exit 2; }
         AGENT_ARGS+=("$1" "$2"); shift 2 ;;
       --allow-world-changes) AGENT_ARGS+=("$1"); shift ;;
