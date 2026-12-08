@@ -3016,8 +3016,11 @@ function connect() {
             invalid_packet_uuid: 'player-chat packet has no valid UUID', ambiguous_sender: 'sender identity is ambiguous or stale',
             sender_header_unavailable: 'sender header could not be identified', body_unavailable: 'message body could not be extracted',
             duplicate_event: 'duplicate message event', invalid_signature: 'player-chat signature was rejected',
-            invalid_message: 'message format is invalid or too large', roster_unavailable: 'online player registry is unavailable',
-            bot_not_ready: 'bot identity is unavailable', self_message: 'message is from this bot',
+            invalid_message: 'message structure is invalid', formatted_text_too_long: 'formatted message exceeds the 2048-character limit',
+            component_node_limit: 'formatted message contains too many components', component_depth_limit: 'formatted message nesting is too deep',
+            invalid_component: 'formatted message contains a malformed component', unsupported_component: 'formatted message uses an unsupported component or translation',
+            roster_unavailable: 'online player registry is unavailable', bot_not_ready: 'bot identity is unavailable',
+            self_message: 'message is from this bot',
             player_chat_unbound_or_unaddressed: 'player-chat identity or addressed message could not be resolved' };
           log('WARN', 'AI chat ignored: ' + (explanations[reason] || 'identity could not be resolved') + '.');
         }

@@ -127,11 +127,18 @@ test('playerChat rejects missing, invalid, stale, duplicate and explicitly inval
   assert.equal(h.requests.length, 0);
 });
 
-test('bounded structured parsing refuses deep, large, translated and cyclic headers', () => {
-  const { boundedChatText } = require('../src/social/bounded-chat-text');
+test('bounded structured parsing supports only vanilla public-chat translation and rejects unsafe components', async () => {
+  const { boundedChatText, inspectChatText } = require('../src/social/bounded-chat-text');
   const h = fixture(); h.join('WahramV', ALICE);
-  assert.equal(h.system({ translate: 'chat.type.text', with: [{ text: 'WahramV' }, { text: '@blyatBot hi' }] }).reason, 'invalid_message');
+  const translated = h.system({ translate: 'chat.type.text', with: [{ text: 'WahramV' }, { text: '@blyatBot hi' }] });
+  assert.equal(translated.event.sender, 'WahramV');
+  assert.equal(translated.event.message, '@blyatBot hi');
+  assert.equal(translated.event.body, 'hi');
+  assert.equal((await h.tasks[0]).status, 'sent');
+  assert.equal(inspectChatText({ translate: 'chat.type.text', with: [{ text: 'Alice' }, { text: 'hello' }] }).text, '<Alice> hello');
+  assert.equal(inspectChatText({ translate: 'commands.message.display.incoming', with: [{ text: 'Alice' }, { text: 'hello' }] }).reason, 'unsupported_component');
   assert.equal(boundedChatText({ text: 'x'.repeat(2049) }), null);
+  assert.equal(inspectChatText({ text: 'x'.repeat(2049) }).reason, 'formatted_text_too_long');
   let nested = { text: 'WahramV: @blyatBot hi' };
   for (let n = 0; n < 20; n++) nested = { text: '', extra: [nested] };
   assert.equal(boundedChatText(nested), null);

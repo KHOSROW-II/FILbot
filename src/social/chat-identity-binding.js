@@ -152,9 +152,16 @@ function createChatIdentityBinding({ resolver, getPlayers, getBotName } = {}) {
     if (!PLAYER.test(botName || '')) return reject('bot_not_ready');
     let text;
     try {
-      text = position === 'system' ? boundedChatText(message.json) : message.toString();
+      if (position === 'system') {
+        const inspected = inspectChatText(message.json);
+        if (!inspected.text) return reject(inspected.reason || 'invalid_message');
+        text = inspected.text;
+      } else {
+        text = message.toString();
+      }
     } catch (_) { return reject('invalid_message'); }
-    if (typeof text !== 'string' || !text || text === '[object Object]' || text.length > 2048 || /[\x00-\x1f\x7f]/u.test(text)) return reject('invalid_message');
+    if (typeof text !== 'string' || !text || text === '[object Object]' || /[\x00-\x1f\x7f]/u.test(text)) return reject('invalid_message');
+    if (text.length > MAX_FORMATTED_CHAT_CHARS) return reject('formatted_text_too_long');
     text = text.replace(/§[0-9a-fk-orx]/giu, '').replace(/\s+/gu, ' ').trim();
     const escapedBot = botName.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
     const mention = new RegExp('(^|[^A-Za-z0-9_])(@?' + escapedBot + ')(?=$|[^A-Za-z0-9_])', 'iu');
