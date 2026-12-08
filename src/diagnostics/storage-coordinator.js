@@ -26,12 +26,28 @@ function createStorageCoordinator(root, { capacity = Number.MAX_SAFE_INTEGER, ti
     });
   }
   const ready=call('initialize');
+  let closePromise = null;
   async function invoke(method,input) { await ready; return call(method,input); }
   return { ready, status:()=>invoke('status'), reserve:(bytes,kind)=>invoke('reserve',{bytes,kind}),
     start:id=>invoke('transition',{id,state:'started'}), complete:id=>invoke('transition',{id,state:'completed'}),
     commit:(id,actual)=>invoke('transition',{id,state:'committed',actual}), release:id=>invoke('transition',{id,state:'released'}),
     fail:id=>invoke('transition',{id,state:'failed'}), reconcile:()=>invoke('reconcile'),
     acquire:(name,kind)=>invoke('acquire',{name,kind}), releaseLease:name=>invoke('releaseLease',{name}),
-    async close(){ try { await invoke('close'); } finally { dead=true; await worker.terminate(); } } };
+    async close(){
+      if (closePromise) return closePromise;
+      closePromise = (async () => {
+        // Initialization failures cannot be recovered through this worker;
+        // terminate it to release any partially opened database handles.
+        try { await ready; }
+        catch (error) { dead = true; await worker.terminate(); throw error; }
+        // A rejected close (for example COORD_PENDING_LEASE) is recoverable:
+        // keep the worker alive so the owner can release resources and retry.
+        await call('close');
+        dead = true;
+        await worker.terminate();
+      })();
+      try { return await closePromise; }
+      catch (error) { closePromise = null; throw error; }
+    } };
 }
 module.exports = { createStorageCoordinator };
