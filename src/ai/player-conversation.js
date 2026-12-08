@@ -202,7 +202,7 @@ function createPlayerConversation({
       if (initiative) return parsed.reply;
       const updated = [
         ...history,
-        { role: 'user', content: JSON.stringify({ game: observed, playerMessage }) },
+        { role: 'user', content: playerMessage },
         { role: 'assistant', content: parsed.reply }
       ].slice(-MAX_HISTORY_MESSAGES);
       if (persistentHistory) {

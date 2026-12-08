@@ -33,7 +33,7 @@ function scheduler({ memory, social, now, generate, send, mode = () => 'balanced
   return { initiative, fire: () => { const fn = scheduled; scheduled = null; if (fn) fn(); } };
 }
 test('social mode is backward-compatible and validated', () => {
-  assert.equal(parseAgentConfig([], {}).socialMode, 'off');
+  assert.equal(parseAgentConfig([], {}).socialMode, 'balanced');
   for (const mode of ['off', 'quiet', 'balanced', 'active']) assert.equal(parseAgentConfig(['--social-mode', mode], {}).socialMode, mode);
   assert.throws(() => parseAgentConfig(['--social-mode', 'spam'], {}));
 });

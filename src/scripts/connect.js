@@ -2425,8 +2425,18 @@ async function executeCommand(raw) {
     if (sub === 'cancel' && value) return log('AI', aiRequestManager.cancel(value) ? 'Cancellation requested for ' + value : 'No cancellable request found.');
     if (sub === 'chat') {
       const chatMode = value || 'status';
-      if (chatMode === 'status') return log('AI', `chatMode=${agentConfig.chatMode}; rememberedPlayers=${playerConversation.snapshot().rememberedPlayers}`);
-      if (chatMode === 'clear') { playerConversation.clear(); if (socialContext) socialContext.clear(); return log('AI', 'Local player conversation memory cleared.'); }
+      if (chatMode === 'status') {
+        const histories = await socialMemory.list({ category: 'conversation_history' });
+        const persistentPlayers = histories.filter(record => record.content !== '[]').length;
+        return log('AI', `chatMode=${agentConfig.chatMode}; persistentPlayers=${persistentPlayers}; activeSessions=${playerConversation.snapshot().rememberedPlayers}`);
+      }
+      if (chatMode === 'clear') {
+        playerConversation.clear();
+        if (socialContext) socialContext.clear();
+        const cleared = socialContext && typeof socialContext.clearAllConversationHistory === 'function'
+          ? await socialContext.clearAllConversationHistory() : 0;
+        return log('AI', `Conversation history cleared (${cleared} persistent player histories).`);
+      }
       if (!['off', 'canned', 'ai'].includes(chatMode)) return log('WARN', 'Usage: ai chat [status|off|canned|ai|clear]');
       if (chatMode === 'ai' && (!agentConfig.model || !agentConfig.baseUrl || !agentRegistry.has(agentConfig.provider))) return log('WARN', 'AI chat requires a configured model and available AI provider.');
       if (chatMode === 'ai' && !aiRequestManager.hasModel(agentConfig.model)) return log('WARN', 'Configure an explicit context/maxInput/maxOutput entry for this model in modelLimits before enabling AI chat.');

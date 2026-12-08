@@ -234,7 +234,15 @@ function createAsyncSocialContext({ memory, now = Date.now, followupWindowMs = 1
   function clear() { followups.clear(); projectFollowups.clear(); localOptOut.clear(); activity.clear(); }
   return {
     prepare, control, isOptedOut, relationship, onDelivered, onProactiveDelivered, canContinue, isKnown,
-    getConversationHistory, saveConversationHistory, clearConversationHistory, noteActivity, clear,
+    getConversationHistory, saveConversationHistory, clearConversationHistory,
+    async clearAllConversationHistory() {
+      const records = await list({ category: 'conversation_history', includeExpired: true });
+      const players = [...new Set(records.map(record => record.player))];
+      let cleared = 0;
+      for (const player of players) if (await clearConversationHistory(player)) cleared++;
+      return cleared;
+    },
+    noteActivity, clear,
     status: async () => ({ ready: await waitUntilReady(), records: (await list()).length })
   };
 }

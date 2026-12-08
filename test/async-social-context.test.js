@@ -1,0 +1,155 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { createAsyncMemoryStore } = require('../src/social/async-memory-store');
+const { scopeForServer } = require('../src/social/memory-store');
+const { createSocialContext } = require('../src/social/social-context');
+const { createPlayerConversation } = require('../src/ai/player-conversation');
+const { createProfileRegistry } = require('../src/ai/profile-registry');
+const { createSocialInitiative } = require('../src/social/initiative');
+
+async function fixture(t) {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-async-social-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  let time = 2_000_000_000_000;
+  const now = () => time;
+  const server = scopeForServer('memory-test.example', 25565);
+  let memory = createAsyncMemoryStore({ directory, server, now });
+  await memory.initialize();
+  t.after(async () => {
+    try { if (memory.status().state !== 'closed') await memory.close(); } catch (_) {}
+  });
+  return {
+    directory, server, now,
+    advance(ms) { time += ms; },
+    get memory() { return memory; },
+    async reopen() {
+      if (memory.status().state !== 'closed') await memory.close();
+      memory = createAsyncMemoryStore({ directory, server, now });
+      await memory.initialize();
+      return memory;
+    }
+  };
+}
+
+function makeConversation(social, now, generate) {
+  const profile = createProfileRegistry().get('default');
+  return createPlayerConversation({
+    registry: { has: () => true, generate },
+    getProvider: () => 'mock',
+    getModel: () => 'test',
+    getProfile: () => profile,
+    cooldownMs: 10000,
+    timeoutMs: 3000,
+    now,
+    socialContext: social
+  });
+}
+
+test('async SQLite social facts and conversation history survive restart and stay isolated per player', async t => {
+  const f = await fixture(t);
+  const social = createSocialContext({ memory: f.memory, now: f.now });
+  const requests = [];
+  let replies = 0;
+  const conversation = makeConversation(social, f.now, async (_, request) => {
+    requests.push(request);
+    replies++;
+    return { text: JSON.stringify({ version: 1, reply: replies === 1 ? 'I will remember that.' : 'You told me about redstone.' }) };
+  });
+
+  const firstInput = { sender: 'Alice', botName: 'FILbot', message: 'FILbot remember I like redstone', ready: true };
+  const firstReply = await conversation.respond(firstInput);
+  assert.equal(firstReply, 'I will remember that.');
+  await conversation.delivered({ ...firstInput, reply: firstReply });
+
+  const records = await f.memory.list({ player: 'Alice' });
+  assert.ok(records.some(record => record.category === 'player_interest' && record.content === 'redstone'));
+  assert.ok(records.some(record => record.category === 'player_seen'));
+  assert.ok(records.some(record => record.category === 'conversation_history'));
+
+  f.advance(20000);
+  const secondInput = { sender: 'Alice', botName: 'FILbot', message: 'FILbot what do you remember about my interests?', ready: true };
+  const secondReply = await conversation.respond(secondInput);
+  assert.equal(secondReply, 'You told me about redstone.');
+  assert.match(JSON.stringify(requests[1].messages), /redstone/);
+  await conversation.delivered({ ...secondInput, reply: secondReply });
+
+  f.advance(20000);
+  const bobInput = { sender: 'Bob', botName: 'FILbot', message: 'FILbot what are my interests?', ready: true };
+  const bobReply = await conversation.respond(bobInput);
+  assert.ok(bobReply);
+  assert.doesNotMatch(JSON.stringify(requests[2].messages), /redstone|Alice/);
+  await conversation.delivered({ ...bobInput, reply: bobReply });
+
+  await social.prepare({ sender: 'Alice', message: "I'm building a skybase" });
+  await social.prepare({ sender: 'Alice', message: 'please be brief' });
+  await social.prepare({ sender: 'Alice', message: "I'm new to Minecraft" });
+  const aliceFacts = await f.memory.list({ player: 'Alice' });
+  assert.ok(aliceFacts.some(record => record.category === 'player_project' && record.content === 'skybase'));
+  assert.ok(aliceFacts.some(record => record.category === 'player_communication_style' && record.content === 'concise'));
+  assert.ok(aliceFacts.some(record => record.category === 'player_experience' && record.content === 'minecraft_beginner'));
+
+  const sensitiveHistory = [
+    { role: 'user', content: 'My email is alice@example.com' },
+    { role: 'assistant', content: 'I will not retain that.' }
+  ];
+  assert.equal(await social.saveConversationHistory('Alice', sensitiveHistory), true);
+  assert.deepEqual(await social.getConversationHistory('Alice'), []);
+
+  await f.memory.flush();
+  await f.reopen();
+  const restartedSocial = createSocialContext({ memory: f.memory, now: f.now });
+  assert.deepEqual(await restartedSocial.getConversationHistory('Alice'), []);
+  assert.ok((await f.memory.list({ player: 'Alice' })).some(record => record.category === 'player_interest' && record.content === 'redstone'));
+  assert.equal((await restartedSocial.prepare({ sender: 'Bob', message: 'what do I like?' })).facts.length, 0);
+  assert.equal(await restartedSocial.isOptedOut('Alice'), false);
+
+  assert.equal(await restartedSocial.control({ sender: 'Alice', message: "don't greet me" }), true);
+  assert.equal(await restartedSocial.isOptedOut('Alice'), true);
+  await f.memory.forgetPlayer('Alice');
+  assert.equal((await f.memory.list({ player: 'Alice', includeExpired: true })).length, 0);
+});
+
+test('async proactive greetings use prior player facts, respect social mode and opt-out', async t => {
+  const f = await fixture(t);
+  const social = createSocialContext({ memory: f.memory, now: f.now });
+  await social.prepare({ sender: 'Alice', message: "I'm building a castle" });
+  await social.onDelivered({ sender: 'Alice', message: "I'm building a castle", reply: 'Nice project.' });
+  f.advance(7 * 60 * 60 * 1000);
+
+  let mode = 'off', timerCallback = null, generated = 0, sent = 0;
+  const initiative = createSocialInitiative({
+    memory: f.memory, social, now: f.now,
+    getMode: () => mode,
+    isAvailable: () => true,
+    generate: async player => { generated++; return 'Welcome back, ' + player + '! How is your castle?'; },
+    send: async () => { sent++; return true; },
+    setTimer: callback => { timerCallback = callback; return { timer: true }; },
+    clearTimer: () => { timerCallback = null; }
+  });
+  assert.equal(await initiative.onJoin('Alice'), false);
+  mode = 'balanced';
+  assert.equal(await initiative.onJoin('Alice'), true);
+  const callback = timerCallback;
+  timerCallback = null;
+  callback();
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(generated, 1);
+  assert.equal(sent, 1);
+  assert.equal((await f.memory.list({ player: 'Alice', category: 'proactive_contact' })).length, 1);
+
+  const bobInitiative = createSocialInitiative({
+    memory: f.memory, social, now: f.now, getMode: () => 'balanced',
+    isAvailable: () => true, generate: async () => 'Hello', send: async () => true
+  });
+  assert.equal(await bobInitiative.onJoin('Bob'), false);
+  assert.equal(await social.control({ sender: 'Alice', message: "don't greet me" }), true);
+  f.advance(8 * 24 * 60 * 60 * 1000);
+  assert.equal(await initiative.onJoin('Alice'), false);
+  initiative.cancel();
+});
