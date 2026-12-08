@@ -393,3 +393,26 @@ test('correlates forced_move with the server correction and Mineflayer movement 
 
   monitor.destroy();
 });
+
+test('reports successful outgoing chat packet writes without retaining message content', () => {
+  const bot = createFakeBot();
+  const packets = [];
+  const monitor = attach(bot, { onPacket: packet => packets.push(packet) });
+  bot._client.state = 'play';
+
+  bot._client.write('chat_message', { message: 'private player reply', timestamp: 1n, signature: Buffer.alloc(0) });
+
+  assert.deepEqual(packets, [{ name: 'chat_message', state: 'play', messageLength: 20 }]);
+  assert.doesNotMatch(JSON.stringify(monitor.getRecentEvents(10)), /private player reply/);
+  monitor.destroy();
+});
+
+test('does not report a chat packet when the underlying protocol write throws', () => {
+  const bot = createFakeBot();
+  const packets = [];
+  bot._client.write = () => { throw Object.assign(new Error('socket failed'), { code: 'SOCKET_WRITE_FAILED' }); };
+  const monitor = attach(bot, { onPacket: packet => packets.push(packet) });
+  assert.throws(() => bot._client.write('chat_message', { message: 'reply' }), { code: 'SOCKET_WRITE_FAILED' });
+  assert.deepEqual(packets, []);
+  monitor.destroy();
+});
