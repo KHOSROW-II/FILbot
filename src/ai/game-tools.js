@@ -11,13 +11,13 @@ const TOOL = (name, description) => ({
 });
 
 const READ_TOOLS = Object.freeze([
-  TOOL('inspect_world', 'Read a bounded snapshot of the bot own state, inventory, nearby players/entities, nearby block types, and the block it is looking at. Use this before answering questions about the live game world. This tool is read-only.'),
-  TOOL('server_command_suggestions', 'Ask the Minecraft server for the command suggestions it currently exposes to this bot. This lists suggestions only; it does not execute commands.')
+  TOOL('inspect_world', 'Read the live Minecraft world snapshot: bot location and state, health, hunger, inventory, nearby players/entities, nearby blocks, and the block in view. Use for questions or paraphrases such as "where are you?", "what are you carrying?", "check your inventory", "what is around us?", "who is nearby?", "give me your status", or "look around". Read-only; never changes the world.'),
+  TOOL('server_command_suggestions', 'Retrieve command suggestions currently exposed by the Minecraft server. Use when asked what commands exist, what commands are available to you, or to show/list possible server commands. Suggestions only; this does not execute a command.')
 ]);
 const CONTROL_TOOLS = Object.freeze([
-  TOOL('follow_me', 'Start following the player who sent this addressed message, using the existing local pathfinder and follow safety logic. Do not select or follow another player.'),
-  TOOL('stop_following_me', 'Stop following the player who sent this addressed message, but only if that exact player is the current follow target.'),
-  TOOL('look_at_me', 'Turn the bot to look at the player who sent this addressed message. Do not select another player.')
+  TOOL('follow_me', 'Start following the player who sent this message, using the existing safe pathfinder. Match intent, not exact wording: "follow me", "come with me", "come along", "stay with me", "keep up with me", "stick with me", "accompany me", or "walk after me". Execute only when the player is clearly asking the bot to accompany/follow them now. Never choose another player.'),
+  TOOL('stop_following_me', 'Stop following this sender, but only if this exact player is the current follow target. Match clear requests such as "stop following me", "leave me alone", "dont chase me", "stay there", or "quit trailing me". Never stop following a different player.'),
+  TOOL('look_at_me', 'Turn the bot toward this sender. Match requests such as "look at me", "face me", "turn toward me", "look this way", or "pay attention to me". Do not select another player.')
 ]);
 
 function round(value, places = 2) {

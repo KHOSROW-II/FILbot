@@ -3261,7 +3261,7 @@ function connect() {
     const identity = identityResolver.observeJoin(player);
     for (const before of previous) {
       if (!identity || before.sessionKey !== identity.sessionKey) {
-        playerConversation.clearPlayer(before.sessionKey); privacyGuard.clearPlayer(before.sessionKey);
+        playerConversation.clearPlayer(before.sessionKey); privacyGuard.clearPlayer(before.sessionKey); socialContext.clearPlayer(before.username);
       }
     }
   }
@@ -3283,7 +3283,7 @@ function connect() {
     if (connectionBot !== bot) return;
     const previous = identityResolver.getByPlayer(player);
     if (previous && identityResolver.observeLeave(player)) {
-      playerConversation.clearPlayer(previous.sessionKey); privacyGuard.clearPlayer(previous.sessionKey);
+      playerConversation.clearPlayer(previous.sessionKey); privacyGuard.clearPlayer(previous.sessionKey); socialContext.clearPlayer(previous.username);
     }
     serverObserver.player('leave', player && player.username);
     worldModel.recordEvent('player_leave', { name: player && player.username });
@@ -3507,7 +3507,8 @@ const socialContext = createSocialContext({
   onError: () => diagnostic('database', 'warn', 'SOCIAL_MEMORY_OPERATION_FAILED')
 });
 const identityResolver = createIdentityResolver({ server: scopeForServer(host, port), getPlayers: () => bot && bot.players });
-const chatIdentityBinding = createChatIdentityBinding({ resolver: identityResolver, getPlayers: () => bot && bot.players, getBotName: () => bot && bot.username });
+const chatIdentityBinding = createChatIdentityBinding({ resolver: identityResolver, getPlayers: () => bot && bot.players,
+  getBotName: () => bot && bot.username, isConversationActive: player => socialContext.isConversationActive(player) });
 const privacyGuard = createPrivacyGuard();
 // Server-world observations stay in bounded session memory; player facts and
 // conversation history use the separate async, server-scoped memory database.
