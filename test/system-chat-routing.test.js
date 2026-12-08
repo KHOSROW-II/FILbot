@@ -53,7 +53,7 @@ test('GameUP systemChat resolves roster UUID and reaches the real conversation a
   assert.equal(event.identityContext, null); assert.equal((await h.tasks[0]).status, 'queued');
   assert.equal(h.requests.length, 1); assert.equal(h.requests[0].options.category, 'interactive_chat');
   assert.equal(JSON.parse(h.requests[0].request.messages.at(-1).content).playerMessage, 'hello');
-  assert.deepEqual(h.sent, ['Hello there!']);
+  assert.deepEqual(h.sent, ['WahramV: Hello there!']);
   assert.ok(h.logs.some(x => x.text.includes('server delivery is not yet confirmed'))); assert.equal(h.conversation.snapshot().rememberedPlayers, 0);
   assert.ok(h.logs.some(x => x.text.includes(ALICE))); assert.doesNotMatch(JSON.stringify(h.logs), /hello/i);
 });
@@ -173,5 +173,5 @@ test('modern 1.20.4 client-side formatted playerChat goes through the real handl
   h.bot._client.emit('playerChat', { type: { chatType: 0 }, senderName: JSON.stringify({ text: 'WahramV' }),
     formattedMessage: JSON.stringify({ text: '@blyatBot hello' }), sender: ALICE, verified: true });
   assert.equal(h.events[0].source, 'player_chat_packet'); assert.equal(h.events[0].senderUuid, ALICE);
-  assert.equal((await h.tasks[0]).status, 'queued'); assert.deepEqual(h.sent, ['Hello there!']);
+  assert.equal((await h.tasks[0]).status, 'queued'); assert.deepEqual(h.sent, ['WahramV: Hello there!']);
 });

@@ -20,7 +20,7 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
   const privacy = privacyGuard.handle({ ...event, identityContext, botName, ready: true });
   if (privacy.handled) {
     diagnostic('security', 'info', 'PRIVACY_GUARD_HANDLED', { handled: true });
-    if (privacy.reply && isReady() && isEnabled() && binding.isCurrentMessage(event)) send(privacy.reply);
+    if (privacy.reply && isReady() && isEnabled() && binding.isCurrentMessage(event)) send(`${event.sender}: ${privacy.reply}`);
     return { status: 'privacy_guard' };
   }
   let reply, skipReason = 'unknown';
@@ -48,7 +48,7 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
     Promise.resolve(conversation.delivered({ sender: event.sender, botName, message: event.message, reply }))
       .catch(() => log('WARN', 'Confirmed chat echo could not be recorded in player memory.'));
   };
-  if (!send(reply, onConfirmed)) { diagnostic('chat', 'warn', 'REPLY_QUEUE_FAILED', { sent: false }); log('WARN', 'AI reply could not be queued.'); return { status: 'send_failed' }; }
+  if (!send(`${event.sender}: ${reply}`, onConfirmed)) { diagnostic('chat', 'warn', 'REPLY_QUEUE_FAILED', { sent: false }); log('WARN', 'AI reply could not be queued.'); return { status: 'send_failed' }; }
   diagnostic('chat', 'info', 'REPLY_QUEUED', { sent: false });
   log('CHAT', 'Reply queued to Mineflayer; waiting for server echo before recording the delivered turn.');
   return { status: 'queued' };

@@ -93,6 +93,7 @@ const { loggingConfig } = require('../diagnostics/logging-config');
 const { startPerformanceMonitor } = require('../diagnostics/performance-monitor');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
 const { createChatTransportMonitor } = require('../diagnostics/chat-transport-monitor');
+const { createChatSendQueue } = require('../behavior/chat-send-queue');
 const { createOllamaProvider } = require('../ai/providers/ollama');
 const { FollowIntent } = require('../behavior/follow-intent');
 const {
@@ -256,6 +257,7 @@ let sessionLogger = null;
 let movementLogger = null;
 let gtuiBridge = null;
 let chatTransportMonitor = null;
+let chatSendQueue = null;
 let reconnectController = null;
 let networkDiagnosticsTimer = null;
 let networkDiagnosticsClient = null;
@@ -323,17 +325,24 @@ function performAuthAction(action, force = false) {
   const password = action === 'register' ? (record.password || makeRandomPassword()) : record.password;
   const commandInfo = authEngine.markCommandSent(record, authSession, action, password, Math.min(10, Math.max(1, autoAuthAttempts)), { login: loginCommand, register: registerCommand, force });
   if (!commandInfo) return;
-  persistAuthState(); // Persist pending/in-flight state before sending.
-  try {
-    bot.chat(commandInfo.command);
-    diagnostic('authentication', 'info', 'AUTH_COMMAND_SENT', {}, { sessionId: connectionSessionId });
-    log('AUTH', action === 'login' ? 'Login command sent; waiting for explicit server confirmation.' : 'Registration command sent once; waiting for explicit server confirmation.');
-  } catch (error) {
+  persistAuthState(); // Persist pending/in-flight state before enqueueing.
+  let failureHandled = false;
+  const handleSendFailure = error => {
+    if (failureHandled) return;
+    failureHandled = true;
     diagnostic('authentication', 'warn', 'AUTH_COMMAND_FAILED', {}, { sessionId: connectionSessionId });
     authEngine.applyLifecycleEvent(record, authSession, { type: 'error', reason: 'auth command send failed' }, authProfile);
     persistAuthState();
-    log('ERROR', 'Authentication command could not be sent: ' + error.message);
+    const code = error && typeof error.code === 'string' && /^[A-Z0-9_]{2,64}$/u.test(error.code)
+      ? error.code : 'CHAT_SEND_FAILED';
+    log('ERROR', 'Authentication command could not be sent (' + code + ').');
+  };
+  if (!sendChat(commandInfo.command, null, handleSendFailure)) {
+    handleSendFailure(Object.assign(new Error('Chat outbox rejected authentication command'), { code: 'CHAT_QUEUE_REJECTED' }));
+    return;
   }
+  diagnostic('authentication', 'info', 'AUTH_COMMAND_QUEUED', {}, { sessionId: connectionSessionId });
+  log('AUTH', action === 'login' ? 'Login command queued; waiting for explicit server confirmation.' : 'Registration command queued once; waiting for explicit server confirmation.');
 }
 
 function handleAuthMessage(rawMessage) {
@@ -447,12 +456,7 @@ function trySendFollowTpaRequest(reason, now = Date.now()) {
   }
 
   const command = `/tpa ${followUsername}`;
-  try {
-    bot.chat(command);
-  } catch (error) {
-    log('WARN', `Could not send TPA request for ${followUsername}: ${error.message}`);
-    return false;
-  }
+  if (!sendChat(command)) return false;
 
   setFollowTpaTargetValue(followTpaLastSentAtByTarget, followUsername, now);
   const detail = {
@@ -474,11 +478,11 @@ function trySendFollowTpaRequest(reason, now = Date.now()) {
   }
 
   if (reason === 'follow_started') {
-    log('INFO', `Sent initial ${command} as follow started; continuing to pathfind if the target remains visible.`);
+    log('INFO', `Queued initial ${command} as follow started; continuing to pathfind if the target remains visible.`);
   } else if (reason === 'target_never_acquired') {
-    log('INFO', `Target ${followUsername} is outside visibility and has no recoverable trail; sent initial ${command}.`);
+    log('INFO', `Target ${followUsername} is outside visibility and has no recoverable trail; queued initial ${command}.`);
   } else {
-    log('INFO', `Target ${followUsername} has been missing for at least 60 seconds; sent ${command}.`);
+    log('INFO', `Target ${followUsername} has been missing for at least 60 seconds; queued ${command}.`);
   }
   return true;
 }
@@ -494,7 +498,7 @@ function handleIncomingTpaRequest(rawMessage) {
   }
 
   try {
-    bot.chat(request.command);
+    if (!sendChat(request.command)) return false;
     incomingTpaLastAcceptedAt = now;
     const detail = { command: request.command, message: request.message };
     if (movementLogger && movementLogger.active) {
@@ -508,7 +512,7 @@ function handleIncomingTpaRequest(rawMessage) {
         detail
       });
     }
-    log('INFO', 'Incoming teleport request detected; accepted with /tpaccept.');
+    log('INFO', 'Incoming teleport request queued for acceptance with /tpaccept.');
     return true;
   } catch (error) {
     log('WARN', 'Could not accept incoming teleport request: ' + error.message);
@@ -2090,26 +2094,23 @@ async function addCreativeItem(itemName, countText, slotText) {
   }
 }
 
-function sendChat(message, onConfirmed = null) {
-  if (!ready || !bot) { log('WARN', 'Cannot send chat: bot is not connected.'); return false; }
+function sendChat(message, onConfirmed = null, onFailure = null) {
+  if (!ready || !bot || shuttingDown) { log('WARN', 'Cannot send chat: bot is not connected.'); return false; }
   if (typeof message !== 'string' || !message) return false;
-  // Public replies use Mineflayer's normal bot.chat() API. The monitor only
-  // observes a later server echo; it never writes or rewrites protocol packets.
-  const cancelEcho = chatTransportMonitor ? chatTransportMonitor.expectEcho(message, onConfirmed) : () => {};
-  try {
-    bot.chat(message);
-    diagnostic('chat', 'info', 'CHAT_SEND_QUEUED', {
-      category: message.startsWith('/') ? 'operator' : 'public',
-      messageLength: message.length
+  const queued = Boolean(chatSendQueue && chatSendQueue.enqueue(message, { onConfirmed, onFailure }));
+  if (!queued) {
+    diagnostic('chat', 'warn', 'CHAT_OUTBOX_REJECTED', {
+      category: message.startsWith('/') ? 'operator' : 'public', messageLength: message.length
     }, { sessionId: connectionSessionId });
-    log('OUT', `Mineflayer bot.chat() queued locally: ${message}`);
-    return true;
-  } catch (error) {
-    cancelEcho();
-    diagnostic('chat', 'error', 'CHAT_SEND_QUEUE_FAILED', { error }, { sessionId: connectionSessionId });
-    log('ERROR', 'Chat could not be queued: ' + error.message);
+    log('WARN', 'Chat was not queued: the outgoing chat queue is full or unavailable.');
     return false;
   }
+  const status = chatSendQueue.status();
+  diagnostic('chat', 'info', 'CHAT_OUTBOX_QUEUED', {
+    category: message.startsWith('/') ? 'operator' : 'public', messageLength: message.length, queueDepth: status.queued
+  }, { sessionId: connectionSessionId });
+  log('OUT', `Chat queued for Mineflayer bot.chat(): ${message} (pending: ${status.queued})`);
+  return true;
 }
 
 function sendCommand(command) {
@@ -2761,6 +2762,18 @@ function attachNetworkDiagnostics() {
   }
 }
 
+function closeChatSendQueue(reason = 'connection_cleanup') {
+  if (!chatSendQueue) return 0;
+  const queue = chatSendQueue;
+  chatSendQueue = null;
+  const dropped = queue.close(reason);
+  if (dropped > 0) {
+    diagnostic('chat', 'warn', 'CHAT_OUTBOX_DISCARDED', { queueDepth: dropped }, { sessionId: connectionSessionId });
+    log('WARN', `Discarded ${dropped} queued chat message(s) during ${reason}.`);
+  }
+  return dropped;
+}
+
 function closeMovementLogger(reason = 'connection_cleanup') {
   if (!movementLogger) return;
   try { movementLogger.stop(reason); movementLogger.destroy(); } catch (error) {
@@ -2779,6 +2792,7 @@ function networkTimeoutDiagnostics() {
 
 
 function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
+  closeChatSendQueue(reason);
   if (chatTransportMonitor) chatTransportMonitor.close();
   chatTransportMonitor = null;
   playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
@@ -2961,6 +2975,51 @@ function connect() {
   }
 
   const connectionBot = bot;
+  chatSendQueue = createChatSendQueue({
+    intervalMs: 5000, maxQueued: 128,
+    send(message, metadata) {
+      if (connectionBot !== bot || !ready || shuttingDown) {
+        throw Object.assign(new Error('Minecraft connection is no longer available'), { code: 'CHAT_SESSION_UNAVAILABLE' });
+      }
+      const cancelEcho = chatTransportMonitor ? chatTransportMonitor.expectEcho(message, metadata && metadata.onConfirmed) : () => {};
+      try {
+        // The only outbound chat transport: Mineflayer's normal public API.
+        connectionBot.chat(message);
+      } catch (error) { cancelEcho(); throw error; }
+      diagnostic('chat', 'info', 'CHAT_SEND_SUBMITTED', {
+        category: message.startsWith('/') ? 'operator' : 'public', messageLength: message.length
+      }, { sessionId: connectionSessionId });
+      log('OUT', `Submitted through Mineflayer bot.chat(): ${message}`);
+    },
+    onEvent(event, details) {
+      if (event === 'queued') diagnostic('chat', 'debug', 'CHAT_OUTBOX_ITEM_ADDED', {
+        queueDepth: details.queueDepth, messageLength: details.messageLength
+      }, { sessionId: connectionSessionId });
+      else if (event === 'rejected') diagnostic('chat', 'warn', 'CHAT_OUTBOX_ITEM_REJECTED', {
+        queueDepth: details.queueDepth, messageLength: details.messageLength
+      }, { sessionId: connectionSessionId });
+      else if (event === 'dropped') diagnostic('chat', 'warn', 'CHAT_OUTBOX_ITEM_DROPPED', {
+        queueDepth: details.queueDepth, messageLength: details.messageLength
+      }, { sessionId: connectionSessionId });
+    },
+    onFailure(item, error) {
+      const metadata = item && item.metadata || {};
+      diagnostic('chat', 'error', 'CHAT_SEND_FAILED', { error, messageLength: item && item.message.length || 0 }, { sessionId: connectionSessionId });
+      const code = error && typeof error.code === 'string' && /^[A-Z0-9_]{2,64}$/u.test(error.code)
+        ? error.code : 'CHAT_SEND_FAILED';
+      log('ERROR', 'Mineflayer bot.chat() failed (' + code + ').');
+      if (typeof metadata.onFailure === 'function') {
+        try { metadata.onFailure(error); } catch (_) {}
+      }
+    },
+    onDrop(item, reason) {
+      const metadata = item && item.metadata || {};
+      if (typeof metadata.onDrop === 'function') {
+        try { metadata.onDrop(reason); } catch (_) {}
+      }
+    }
+  });
+  log('INFO', 'Outgoing chat queue enabled: FIFO, one Mineflayer bot.chat() call every 5 seconds.');
   attachNetworkDiagnostics();
   behaviorMonitor = vanillaClient.attach(bot, {
     maxEvents: 256,
@@ -3062,9 +3121,9 @@ function connect() {
     if (agentConfig.chatMode !== 'canned') return;
     diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: typeof message === 'string' ? message.length : 0 });
     const privacy = privacyGuard.handle({ sender, botName: connectionBot.username, message, translation, ready: chatReady });
-    if (privacy.handled) { if (privacy.reply) sendChat(privacy.reply); return; }
+    if (privacy.handled) { if (privacy.reply) sendChat(`${sender}: ${privacy.reply}`); return; }
     const reply = profileResponder.respond({ sender, botName: connectionBot.username, message, ready: chatReady });
-    if (reply) sendChat(reply);
+    if (reply) sendChat(`${sender}: ${reply}`);
   }, { sessionId: connectionSessionId }));
 
   bot.on('message', (message, position, sender, verified) => {
@@ -3212,6 +3271,7 @@ function connect() {
 
   bot.on('end', reason => {
     if (connectionBot !== bot) return;
+    closeChatSendQueue('connection_end');
     if (chatTransportMonitor) chatTransportMonitor.close();
     chatTransportMonitor = null;
     diagnostic('connection', 'warn', 'CONNECTION_ENDED', {}, { sessionId: connectionSessionId });
@@ -3383,7 +3443,18 @@ const playerConversation = createPlayerConversation({
   timeoutMs: agentConfig.timeoutMs,
   socialContext,
   validateIdentity: identity => agentConfig.socialIdentityPolicy === 'session' && identityResolver.isCurrent(identity),
-  onError: () => log('WARN', 'AI conversation request failed; no reply was sent.')
+  onError: error => {
+    const code = error && typeof error.code === 'string' && /^[A-Z0-9_]{2,64}$/u.test(error.code)
+      ? error.code
+      : error && error.cause && typeof error.cause.code === 'string' && /^[A-Z0-9_]{2,64}$/u.test(error.cause.code)
+        ? error.cause.code : null;
+    const httpStatus = error && Number.isInteger(error.status) ? error.status : null;
+    const label = code || (httpStatus ? 'HTTP ' + httpStatus : error && error.name === 'AbortError' ? 'ABORTED' : 'UNKNOWN');
+    diagnostic('ai', 'error', 'AI_CHAT_PROVIDER_FAILED', {
+      provider: agentConfig.provider, ...(httpStatus ? { httpStatus } : {}), error
+    }, { sessionId: connectionSessionId });
+    log('WARN', `AI conversation request failed (${label}); no reply was sent. Check ai/provider and ai/requests logs.`);
+  }
 });
 const socialInitiative = createSocialInitiative({
   memory: socialMemory,
@@ -3397,7 +3468,7 @@ const socialInitiative = createSocialInitiative({
   }),
   send: (player, reply, onConfirmed) => {
     if (!ready || shuttingDown || !bot || !bot.players || !bot.players[player] || agentConfig.chatMode !== 'ai') return false;
-    const queued = sendChat(reply, onConfirmed);
+    const queued = sendChat(`${player}: ${reply}`, onConfirmed);
     if (queued) {
       diagnostic('social', 'info', 'PROACTIVE_GREETING_QUEUED', {});
       log('CHAT', 'Returning-player greeting queued locally; server delivery is not confirmed.');
