@@ -2,7 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseMovementLog, formatFollowLog } = require('../tools/follow-log');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { parseMovementLog, formatFollowLog, findLatestMovementLog } = require('../tools/follow-log');
 
 function physics(sequence, elapsedMs, overrides = {}) {
   return {
@@ -167,4 +170,21 @@ test('follow log exposes target loss, TPA requests and kick reasons', () => {
   assert.match(output, /KICKED reason=multiplayer\.disconnect\.flying/);
   assert.match(output, /SESSION_END reason=kicked/);
   assert.match(output, /targetLosses=1 .*tpaRequests=1 kicks=1/);
+});
+
+test('latest movement log discovery includes the configured structured gameplay directory', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-movement-log-'));
+  try {
+    const folder = path.join(root, 'structured', 'gameplay', 'movement');
+    fs.mkdirSync(folder, { recursive: true });
+    const first = path.join(folder, 'movement-old.jsonl');
+    const latest = path.join(folder, 'movement-new.jsonl');
+    fs.writeFileSync(first, '{"type":"movement_session_start"}\n');
+    fs.writeFileSync(latest, '{"type":"movement_session_start"}\n');
+    const oldTime = new Date(Date.now() - 5000);
+    fs.utimesSync(first, oldTime, oldTime);
+    assert.equal(findLatestMovementLog(root), latest);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

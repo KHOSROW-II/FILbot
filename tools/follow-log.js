@@ -329,9 +329,20 @@ function formatFollowLog(records, options = {}) {
   return lines.join('\n');
 }
 
-function findLatestMovementLog(directory = path.resolve(process.cwd(), 'logs')) {
+function findLatestMovementLog(directory = null) {
+  const roots = directory
+    ? [path.resolve(process.cwd(), directory)]
+    : [
+        path.resolve(process.cwd(), process.env.FILBOT_LOG_ROOT || './logs/structured'),
+        path.resolve(process.cwd(), 'logs')
+      ];
+  const folders = new Set(roots.flatMap(root => [
+    root,
+    path.join(root, 'gameplay', 'movement'),
+    path.join(root, 'structured', 'gameplay', 'movement')
+  ]));
   const candidates = [];
-  for (const folder of [directory, path.join(directory, 'gameplay', 'movement')]) {
+  for (const folder of folders) {
     if (!fs.existsSync(folder)) continue;
     for (const name of fs.readdirSync(folder)) {
       if (!/^movement-.+\.jsonl$/u.test(name)) continue;
