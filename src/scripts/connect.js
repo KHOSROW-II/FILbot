@@ -251,6 +251,7 @@ const followTpaServerCooldownUntilByTarget = new Map();
 const MAX_TRACKED_FOLLOW_TPA_TARGETS = 128;
 let followLookAtAt = 0;
 let behaviorMonitor = null;
+let chatProtocolWriteCount = 0;
 let movementTickEndCleanup = null;
 let followLookSmoothingCleanup = null;
 let sessionLogger = null;
@@ -2975,6 +2976,7 @@ function connect() {
   }
 
   const connectionBot = bot;
+  chatProtocolWriteCount = 0;
   chatSendQueue = createChatSendQueue({
     intervalMs: 3500, maxQueued: 128,
     send(message, metadata) {
@@ -2982,14 +2984,22 @@ function connect() {
         throw Object.assign(new Error('Minecraft connection is no longer available'), { code: 'CHAT_SESSION_UNAVAILABLE' });
       }
       const cancelEcho = chatTransportMonitor ? chatTransportMonitor.expectEcho(message, metadata && metadata.onConfirmed) : () => {};
+      const writesBefore = chatProtocolWriteCount;
       try {
-        // The only outbound chat transport: Mineflayer's normal public API.
+        // Keep normal Mineflayer chat handling, including its protocol-specific
+        // signing/session logic. Never synthesize a packet here.
         connectionBot.chat(message);
+        if (chatProtocolWriteCount === writesBefore) {
+          throw Object.assign(new Error('Mineflayer bot.chat() returned without writing a chat packet.'), {
+            code: 'CHAT_PROTOCOL_WRITE_MISSING'
+          });
+        }
       } catch (error) { cancelEcho(); throw error; }
       diagnostic('chat', 'info', 'CHAT_SEND_SUBMITTED', {
-        category: message.startsWith('/') ? 'operator' : 'public', messageLength: message.length
+        category: message.startsWith('/') ? 'operator' : 'public', messageLength: message.length,
+        protocolPacketWritten: true
       }, { sessionId: connectionSessionId });
-      log('OUT', `Submitted through Mineflayer bot.chat(): ${message}`);
+      log('OUT', `Submitted through Mineflayer bot.chat() and wrote a chat protocol packet: ${message}`);
     },
     onEvent(event, details) {
       if (event === 'queued') diagnostic('chat', 'debug', 'CHAT_OUTBOX_ITEM_ADDED', {
@@ -3028,6 +3038,13 @@ function connect() {
   behaviorMonitor = vanillaClient.attach(bot, {
     maxEvents: 256,
     sampleIntervalMs: 250,
+    onPacket(packet) {
+      chatProtocolWriteCount++;
+      diagnostic('chat', 'info', 'CHAT_PROTOCOL_WRITE_SUBMITTED', {
+        packet: packet.name, state: packet.state, messageLength: packet.messageLength
+      }, { sessionId: connectionSessionId });
+      log('OUT', `Mineflayer wrote outgoing chat packet: ${packet.name}.`);
+    },
     onEvent(event) {
       if (!sessionLogger) return;
       const includeFollowState =
