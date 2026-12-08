@@ -174,19 +174,21 @@ function createGameTools({
   getBot,
   isReady = () => false,
   canControl = () => false,
+  canRunCommands = () => false,
   getFollowTarget = () => null,
   followPlayer = () => {},
   stopMovement = () => {}
 } = {}) {
   if (typeof getBot !== 'function' || typeof isReady !== 'function' ||
-      typeof canControl !== 'function' || typeof getFollowTarget !== 'function' ||
+      typeof canControl !== 'function' || typeof canRunCommands !== 'function' || typeof getFollowTarget !== 'function' ||
       typeof followPlayer !== 'function' || typeof stopMovement !== 'function') {
     throw new TypeError('Invalid game tool runtime');
   }
 
   function definitions({ sender, bound = false } = {}) {
     const tools = [...READ_TOOLS];
-    if (canControl({ sender, bound })) tools.push(...CONTROL_TOOLS, COMMAND_TOOL);
+    if (canControl({ sender, bound })) tools.push(...CONTROL_TOOLS);
+    if (canRunCommands({ sender, bound })) tools.push(COMMAND_TOOL);
     return tools;
   }
 
@@ -201,7 +203,7 @@ function createGameTools({
     if (signal && signal.aborted) return { status: 'cancelled' };
 
     if (name === 'run_server_command') {
-      if (!canControl({ sender, bound })) return { status: 'not_authorized' };
+      if (!canRunCommands({ sender, bound })) return { status: 'not_authorized' };
       if (Object.keys(args).length !== 1 || typeof args.command !== 'string' ||
           args.command.length > 256 || /[\x00-\x1f\x7f]/u.test(args.command)) {
         return { status: 'invalid_arguments' };
