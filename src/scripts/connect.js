@@ -3005,7 +3005,7 @@ function connect() {
       botName: connectionBot.username,
       onEvent: (level, event, context) => diagnostic('chat', level, event, context, { sessionId: connectionSessionId }),
       onIncoming: packet => {
-        if (connectionBot !== bot || shuttingDown || !packet || packet.verified === false || ![true, null, undefined].includes(packet.verified) || typeof packet.message !== 'string') return;
+        if (connectionBot !== bot || shuttingDown || !packet || typeof packet.message !== 'string') return;
         const identity = identityResolver.resolveUuid(packet.senderUuid, connectionBot.players);
         if (!identity || identity.username.toLowerCase() === String(connectionBot.username || '').toLowerCase()) return;
         const mentionedPlayers = [...packet.message.matchAll(/@([A-Za-z0-9_]{1,16})/gu)].map(match => match[1]);

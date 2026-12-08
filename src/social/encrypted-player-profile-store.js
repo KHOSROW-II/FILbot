@@ -311,12 +311,28 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       if (match && !/\b(?:like|enjoy|prefer|am building|am working on)\b/iu.test(match[1])) {
         appendBounded(profile.personalMemories, { text: cleanText(match[1], 240), at: time, source: 'self_report' }, 32); accepted = true;
       }
+      let narrative = /^(?:@?[a-z0-9_]{1,16}\s+)?(?:i once |i remember (?:that )?|i used to |i grew up |i was born |when i was (?:a child|young|younger|a teenager) )(.*)$/iu.exec(text);
+      if (narrative && cleanText(narrative[1], 240) && !/\b(?:you told me|you said|our conversation|our chat|system prompt|password|api key|token)\b/iu.test(narrative[1])) {
+        appendBounded(profile.personalMemories, { text: cleanText(narrative[1], 240), at: time, source: 'self_report' }, 32);
+        accepted = true;
+      }
+      const persianNarrative = /^(?:@?[a-z0-9_]{1,16}\s+)?(?:یادم میاد(?: که)?|یادمه(?: که)?|وقتی بچه بودم|وقتی نوجوان بودم)\s*(.{4,220})$/u.exec(text);
+      if (persianNarrative) {
+        appendBounded(profile.personalMemories, { text: cleanText(persianNarrative[1], 240), at: time, source: 'self_report' }, 32);
+        accepted = true;
+      }
       match = /^(?:@?[a-z0-9_]{1,16}\s+)?remember(?: that)? my phone(?: number)? is (.{6,64})$/iu.exec(text);
       if (match) { appendBounded(profile.physical.phoneNumbers, cleanText(match[1], 64), 8); accepted = true; }
+      let persianMatch = /^(?:@?[a-z0-9_]{1,16}\s+)?(?:یادم باشه(?: که)?|یادت باشه|به خاطر بسپار|ثبت کن)\s*(?:شماره (?:تلفن|موبایل)(?:م| من)?|شماره‌?ام)(?: این است| هست)?[:： ]*(.{6,64})$/u.exec(text);
+      if (persianMatch) { appendBounded(profile.physical.phoneNumbers, cleanText(persianMatch[1], 64), 8); accepted = true; }
       match = /^(?:@?[a-z0-9_]{1,16}\s+)?remember(?: that)? my address is (.{8,180})$/iu.exec(text);
       if (match) { appendBounded(profile.physical.addresses, cleanText(match[1], 180), 8); accepted = true; }
+      persianMatch = /^(?:@?[a-z0-9_]{1,16}\s+)?(?:یادم باشه(?: که)?|یادت باشه|به خاطر بسپار|ثبت کن)\s*(?:آدرس|نشانی)(?:م| من)?(?: این است| هست)?[:： ]*(.{8,180})$/u.exec(text);
+      if (persianMatch) { appendBounded(profile.physical.addresses, cleanText(persianMatch[1], 180), 8); accepted = true; }
       match = /^(?:@?[a-z0-9_]{1,16}\s+)?remember(?: that)? my email is ([^\s@]+@[^\s@]+\.[a-z]{2,})$/iu.exec(text);
       if (match) { appendBounded(profile.physical.emails, cleanText(match[1], 120), 8); accepted = true; }
+      persianMatch = /^(?:@?[a-z0-9_]{1,16}\s+)?(?:یادم باشه(?: که)?|یادت باشه|به خاطر بسپار|ثبت کن)\s*ایمیل(?:م| من)?(?: این است| هست)?[:： ]*([^\s@]+@[^\s@]+\.[a-z]{2,})$/iu.exec(text);
+      if (persianMatch) { appendBounded(profile.physical.emails, cleanText(persianMatch[1], 120), 8); accepted = true; }
       match = /^(?:@?[a-z0-9_]{1,16}\s+)?remember(?: that)? i (?:am|'m) (.{3,160})$/iu.exec(text);
       if (match && /\b(?:introvert|extrovert|shy|outgoing|patient|impatient|competitive|creative|curious|calm|quiet|social|ambitious)\b/iu.test(match[1])) {
         appendBounded(profile.psychology.selfDescriptions, { text: cleanText(match[1], 160), at: time, source: 'self_report' }, 16); accepted = true;
@@ -325,6 +341,17 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       if (match) { appendBounded(profile.mood.selfReports, { text: cleanText(match[1], 120), at: time, source: 'self_report' }, 16); accepted = true; }
       const persianMood = /^(?:یادم باشه که )?(?:حالم|احساس می‌کنم|احساس میکنم) (.{2,120})$/u.exec(text);
       if (persianMood) { appendBounded(profile.mood.selfReports, { text: cleanText(persianMood[1], 120), at: time, source: 'self_report' }, 16); accepted = true; }
+      const persianSelfDescription = /^(?:یادم باشه(?: که)?|به خاطر بسپار)\s*(?:من )?(درونگرا|برونگرا|خجالتی|اجتماعی|صبور|کم‌حوصله|رقابتی|خلاق|کنجکاو|آرام|جاه‌طلب|کم‌حرف)(?: هستم|ام)?$/u.exec(text);
+      if (persianSelfDescription) {
+        appendBounded(profile.psychology.selfDescriptions, { text: persianSelfDescription[1], at: time, source: 'self_report' }, 16);
+        appendBounded(profile.personalMemories, { text: persianSelfDescription[1], at: time, source: 'self_report' }, 32);
+        accepted = true;
+      }
+      const persianPersonalMemory = /^(?:یادم باشه(?: که)?|به خاطر بسپار)\s*(?:من )?(.{3,220})$/u.exec(text);
+      if (persianPersonalMemory && !/(?:شماره|آدرس|نشانی|ایمیل|درونگرا|برونگرا|خجالتی|اجتماعی|صبور|کم‌حوصله|رقابتی|خلاق|کنجکاو|آرام|جاه‌طلب|کم‌حرف)/u.test(persianPersonalMemory[1])) {
+        appendBounded(profile.personalMemories, { text: cleanText(persianPersonalMemory[1], 240), at: time, source: 'self_report' }, 32);
+        accepted = true;
+      }
       match = /^(?:@?[a-z0-9_]{1,16}\s+)?remember my (?:height|weight|age|city|country|job|school|workplace) is (.{2,120})$/iu.exec(text);
       if (match) { appendBounded(profile.physical.other, cleanText(match[1], 180), 12); accepted = true; }
       return { accepted };

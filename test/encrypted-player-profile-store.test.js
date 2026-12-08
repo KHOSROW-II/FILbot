@@ -53,8 +53,20 @@ test('per-player JSON profiles are encrypted, private, durable and keyed to serv
   assert.equal(profile.mood.selfReports[0].text, 'happy');
   assert.equal(profile.physical.phoneNumbers[0], '+1 202 555 0142');
   assert.equal(profile.physical.addresses[0], '12 Private Street');
+  await f.store.recordPersonalData({ player: 'Alice', message: 'I once visited Paris with my family' });
+  await f.store.recordPersonalData({ player: 'Alice', message: 'یادم میاد که تابستان شمال بودیم' });
+  const autobiographical = await f.store.get('Alice');
+  assert.ok(autobiographical.personalMemories.some(item => item.text === 'visited Paris with my family'));
+  assert.ok(autobiographical.personalMemories.some(item => item.text === 'تابستان شمال بودیم'));
   assert.equal(profile.socialBehavior.publicMessages, 1);
   assert.deepEqual(profile.socialBehavior.conversationPartners.map(item => item.username), ['Bob']);
+  await f.store.recordPersonalData({ player: 'Alice', message: 'یادم باشه شماره تلفنم 09120000000' });
+  await f.store.recordPersonalData({ player: 'Alice', message: 'یادم باشه آدرسم خیابان نمونه پلاک ۱۲' });
+  await f.store.recordPersonalData({ player: 'Alice', message: 'یادم باشه من درونگرا هستم' });
+  const persian = await f.store.get('Alice');
+  assert.equal(persian.physical.phoneNumbers.at(-1), '09120000000');
+  assert.equal(persian.physical.addresses.at(-1), 'خیابان نمونه پلاک ۱۲');
+  assert.ok(persian.psychology.selfDescriptions.some(item => item.text === 'درونگرا'));
 
   const serverDirectory = path.join(f.directory, f.server);
   const files = await fs.readdir(serverDirectory);
