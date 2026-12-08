@@ -2093,6 +2093,8 @@ async function addCreativeItem(itemName, countText, slotText) {
 function sendChat(message, onConfirmed = null) {
   if (!ready || !bot) { log('WARN', 'Cannot send chat: bot is not connected.'); return false; }
   if (typeof message !== 'string' || !message) return false;
+  // Public replies use Mineflayer's normal bot.chat() API. The monitor only
+  // observes a later server echo; it never writes or rewrites protocol packets.
   const cancelEcho = chatTransportMonitor ? chatTransportMonitor.expectEcho(message, onConfirmed) : () => {};
   try {
     bot.chat(message);
@@ -2100,7 +2102,7 @@ function sendChat(message, onConfirmed = null) {
       category: message.startsWith('/') ? 'operator' : 'public',
       messageLength: message.length
     }, { sessionId: connectionSessionId });
-    log('OUT', `Chat queued locally: ${message}`);
+    log('OUT', `Mineflayer bot.chat() queued locally: ${message}`);
     return true;
   } catch (error) {
     cancelEcho();
