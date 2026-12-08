@@ -91,7 +91,7 @@ test('provider receives only the addressed player message and bounded public con
   assert.match(request.messages[0].content, /Persona settings/);
   assert.match(request.messages[0].content, /Never do:/);
   assert.match(request.messages[0].content, /Requires approval:/);
-  assert.equal(request.maxOutputTokens, 80);
+  assert.equal(request.maxOutputTokens, 128);
 });
 
 test('conversation history is local, per-player, bounded by the player cooldown and clearable', async () => {
@@ -177,7 +177,7 @@ test('player conversations use the injected central request manager', async () =
   assert.equal(invoked, 1);
   assert.equal(captured.provider, 'ollama');
   assert.equal(captured.options.category, 'interactive_chat');
-  assert.equal(captured.request.maxOutputTokens, 80);
+  assert.equal(captured.request.maxOutputTokens, 128);
 });
 
 
@@ -266,4 +266,34 @@ test('preflight social-context failures are contained and reported with their st
   assert.deepEqual(reported, { code: 'SOCIAL_READ_FAILED', stage: 'conversation_preflight' });
   assert.equal(outcome, 'conversation_preflight_error');
   assert.equal(instance.snapshot().pendingPlayers, 0);
+});
+
+test('interactive chat retries without response_format when a gateway rejects JSON mode', async () => {
+  const calls = [];
+  const registry = { has: () => true, generate: async () => { throw new Error('direct registry must not be used'); } };
+  const requestManager = {
+    generate: async (provider, request, options) => {
+      calls.push({ provider, request, options });
+      if (calls.length === 1) {
+        const error = new Error('AI provider HTTP 400');
+        error.status = 400;
+        error.providerErrorParam = 'response_format';
+        throw error;
+      }
+      return { text: JSON.stringify({ version: 1, reply: 'Fallback worked.' }) };
+    }
+  };
+  const instance = createPlayerConversation({
+    registry, requestManager, getProvider: () => 'openai-compatible', getModel: () => 'test-model',
+    getProfile: () => profile, timeoutMs: 1000
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot hello', ready: true
+  });
+  assert.equal(reply, 'Fallback worked.');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].request.structured, true);
+  assert.equal(calls[1].request.structured, false);
+  assert.equal(calls[0].request.maxOutputTokens, 128);
+  assert.equal(calls[1].request.maxOutputTokens, 128);
 });
