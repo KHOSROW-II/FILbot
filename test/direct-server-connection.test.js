@@ -38,6 +38,7 @@ test('Mineflayer connects to the allowlisted host and port without following SRV
   tcpDns(client, options);
   options.connect(client);
 
+  assert.equal(options.chat, 'enabled');
   assert.deepEqual(srvLookups, []);
   assert.deepEqual(socketConnections, [{ host: target.host, port: target.port }]);
   assert.equal(client.socket, socket);
