@@ -57,6 +57,8 @@ test('reply parser accepts only a bounded plain public-chat response', () => {
 test('natural English paraphrases map to the appropriate high-confidence local game intents', () => {
   const cases = [
     ['could you stay with me please', 'follow_me'], ['keep up with me', 'follow_me'],
+    ['ok, follow me', 'follow_me'], ['okay come with me', 'follow_me'],
+    ['you are not following me, call your tool', 'follow_me'], ['sure, stay close', 'follow_me'],
     ['leave me alone', 'stop_following_me'], ['quit chasing me', 'stop_following_me'],
     ['face me', 'look_at_me'], ['turn towards me', 'look_at_me'],
     ['what is in your inventory', 'inspect_world'], ['give me your status', 'inspect_world'],
@@ -273,7 +275,7 @@ test('an explicit follow-me command executes immediately without asking the mode
   const reply = await instance.respond({
     sender: 'WahramV',
     botName: 'FILbot',
-    message: '@FILbot follow me',
+    message: '@FILbot ok, follow me',
     ready: true
   });
 
