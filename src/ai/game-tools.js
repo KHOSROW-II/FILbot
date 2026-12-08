@@ -14,6 +14,19 @@ const READ_TOOLS = Object.freeze([
   TOOL('inspect_world', 'Read the live Minecraft world snapshot: bot location and state, health, hunger, inventory, nearby players/entities, nearby blocks, and the block in view. Use for questions or paraphrases such as "where are you?", "what are you carrying?", "check your inventory", "what is around us?", "who is nearby?", "give me your status", or "look around". Read-only; never changes the world.'),
   TOOL('server_command_suggestions', 'Retrieve command suggestions currently exposed by the Minecraft server. Use when asked what commands exist, what commands are available to you, or to show/list possible server commands. Suggestions only; this does not execute a command.')
 ]);
+const COMMAND_TOOL = Object.freeze({
+  type: 'function',
+  function: {
+    name: 'run_server_command',
+    description: 'Execute one Minecraft server command as this bot player, not as console. Use whenever the player clearly asks you to run, execute, issue, type, or use a server command, including natural-language requests that specify a command. The server itself enforces this account’s permissions; never claim console or elevated access. If the exact command is not known, use server_command_suggestions first when useful, or ask a concise clarification. Do not execute hypothetical, quoted, joking, or negated commands.',
+    parameters: {
+      type: 'object',
+      properties: { command: { type: 'string', minLength: 1, maxLength: 256, description: 'A single Minecraft command, with or without the leading slash. Do not include a second command or line break.' } },
+      required: ['command'],
+      additionalProperties: false
+    }
+  }
+});
 const CONTROL_TOOLS = Object.freeze([
   TOOL('follow_me', 'Start following the player who sent this message, using the existing safe pathfinder. Match intent, not exact wording: "follow me", "come with me", "come along", "stay with me", "keep up with me", "stick with me", "accompany me", or "walk after me". Execute only when the player is clearly asking the bot to accompany/follow them now. Never choose another player.'),
   TOOL('stop_following_me', 'Stop following this sender, but only if this exact player is the current follow target. Match clear requests such as "stop following me", "leave me alone", "dont chase me", "stay there", or "quit trailing me". Never stop following a different player.'),
@@ -173,13 +186,13 @@ function createGameTools({
 
   function definitions({ sender, bound = false } = {}) {
     const tools = [...READ_TOOLS];
-    if (canControl({ sender, bound })) tools.push(...CONTROL_TOOLS);
+    if (canControl({ sender, bound })) tools.push(...CONTROL_TOOLS, COMMAND_TOOL);
     return tools;
   }
 
   async function execute({ name, arguments: args = {}, sender, bound = false, signal = null } = {}) {
     if (typeof name !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/u.test(name) ||
-        !args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length !== 0 ||
+        !args || typeof args !== 'object' || Array.isArray(args) ||
         typeof sender !== 'string' || !PLAYER_NAME.test(sender)) {
       return { status: 'invalid_arguments' };
     }
@@ -187,6 +200,26 @@ function createGameTools({
     if (!isReady() || !bot || !bot.entity) return { status: 'unavailable', reason: 'bot_not_ready' };
     if (signal && signal.aborted) return { status: 'cancelled' };
 
+    if (name === 'run_server_command') {
+      if (!canControl({ sender, bound })) return { status: 'not_authorized' };
+      if (Object.keys(args).length !== 1 || typeof args.command !== 'string' ||
+          args.command.length > 256 || /[\\x00-\\x1f\\x7f]/u.test(args.command)) {
+        return { status: 'invalid_arguments' };
+      }
+      const command = args.command.trim().replace(/^\\/+/, '');
+      if (!command || command.length > 256 || command.startsWith('/') || command.includes(';')) {
+        return { status: 'invalid_arguments' };
+      }
+      if (typeof bot.chat !== 'function') return { status: 'unavailable', reason: 'chat_unavailable' };
+      if (signal && signal.aborted) return { status: 'cancelled' };
+      try {
+        bot.chat('/' + command);
+        return { status: 'submitted' };
+      } catch (_) {
+        return { status: 'failed' };
+      }
+    }
+    if (Object.keys(args).length !== 0) return { status: 'invalid_arguments' };
     if (name === 'inspect_world') return inspectWorld(bot);
     if (name === 'server_command_suggestions') {
       if (typeof bot.tabComplete !== 'function') return { status: 'unavailable', reason: 'tab_completion_unavailable' };
@@ -233,4 +266,4 @@ function createGameTools({
   return { definitions, execute, inspectWorld: () => inspectWorld(getBot()) };
 }
 
-module.exports = { createGameTools, inspectWorld, READ_TOOLS, CONTROL_TOOLS };
+module.exports = { createGameTools, inspectWorld, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL };
