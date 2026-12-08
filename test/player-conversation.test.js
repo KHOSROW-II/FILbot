@@ -181,6 +181,39 @@ test('player conversations use the injected central request manager', async () =
 });
 
 
+
+test('interactive chat retries once with compact context after AI_CONTEXT_LIMIT', async () => {
+  const calls = [];
+  const registry = { has: () => true, generate: async () => { throw new Error('direct registry must not be used'); } };
+  const requestManager = {
+    generate: async (provider, request, options) => {
+      calls.push({ provider, request, options });
+      if (calls.length === 1) {
+        const error = new Error('context limit');
+        error.code = 'AI_CONTEXT_LIMIT';
+        throw error;
+      }
+      return { text: JSON.stringify({ version: 1, reply: 'Compact retry worked.' }) };
+    }
+  };
+  const instance = createPlayerConversation({
+    registry, requestManager, getProvider: () => 'ollama', getModel: () => 'test-model',
+    getProfile: () => profile, timeoutMs: 1000
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot hello',
+    ready: true, context: { gameMode: 'creative', dimension: 'overworld', onlinePlayers: 8 }
+  });
+  assert.equal(reply, 'Compact retry worked.');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].options.category, 'interactive_chat');
+  assert.equal(calls[1].options.category, 'interactive_chat');
+  assert.equal(calls[1].request.messages.length, 2);
+  assert.match(calls[1].request.messages[0].content, /You are an AI Minecraft bot/);
+  assert.match(calls[1].request.messages[1].content, /Alice|hello/);
+  assert.ok(calls[1].request.messages[0].content.length < calls[0].request.messages[0].content.length);
+});
+
 test('cancelPending aborts in-flight chat without erasing unrelated conversation state', async () => {
   let observedSignal, resolveResponse, errors = 0;
   const { instance } = makeConversation({
