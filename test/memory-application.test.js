@@ -41,14 +41,20 @@ test('local commands use async manager, require confirmation, export a consisten
   let resolve; const messages = [], pending = runMemoryCommand({ memory: { forgetPlayer: () => new Promise(r => { resolve = r; }) }, args: ['forget', 'Alice', 'CONFIRM'], log: (_, text) => messages.push(text) });
   assert.equal(messages.length, 0); resolve({ state: 'database_committed_json_pending' }); await pending; assert.match(messages[0], /mirror is pending/);
 });
-test('active manager cannot be attached to paused personal social consumers', async t => {
+test('async memory is connected to social context and initiative without requiring authenticated UUIDs', async t => {
   const f = await fixture(t), memory = f.manager(); await memory.initialize(); t.after(() => memory.close().catch(() => {}));
   assert.equal(parseAgentConfig([], {}).socialIdentityPolicy, 'disabled');
-  assert.throws(() => createSocialContext({ memory }), /paused/); assert.throws(() => createServerObserver({ memory }), /paused/);
-  assert.throws(() => createSocialInitiative({ memory }), /paused/);
+  const social = createSocialContext({ memory });
+  assert.equal(typeof social.prepare, 'function');
+  assert.equal(typeof social.getConversationHistory, 'function');
+  const initiative = createSocialInitiative({ memory, social, getMode: () => 'off', isAvailable: () => false, generate: async () => null, send: () => false });
+  assert.equal(await initiative.canContact('Alice'), false);
+  assert.throws(() => createServerObserver({ memory }), /paused/);
   const source = await fs.readFile(path.resolve('src/scripts/connect.js'), 'utf8');
-  assert.match(source, /const socialContext = null/); assert.match(source, /const socialInitiative = null/);
-  assert.doesNotMatch(source, /createMemoryStore\s*\(/); assert.doesNotMatch(source, /socialMemory\.(?:put|forgetPlayer|clear|list|export)\s*\(/);
+  assert.match(source, /const socialContext = createSocialContext/);
+  assert.match(source, /const socialInitiative = createSocialInitiative/);
+  assert.match(source, /data\/social-memory/);
+  assert.doesNotMatch(source, /createMemoryStore\s*\(/);
 });
 test('actual dashboard process initializes memory, handles commands, reconnects and closes on SIGTERM', { timeout: 25000 }, async t => {
   const f = await fixture(t); let memory = f.manager(); await memory.initialize(); await memory.put(claim('Alice')); await memory.put(claim('Bob')); await memory.close();

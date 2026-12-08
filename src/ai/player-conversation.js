@@ -272,7 +272,7 @@ function createPlayerConversation({
     delivered({ sender, botName, message, reply }) {
       if (!socialContext || typeof botName !== 'string' || !PLAYER_NAME.test(botName) || typeof message !== 'string') return;
       const mention = new RegExp('(?:^|\\s)@?' + escapeRegExp(botName) + '(?=$|[\\s,:!?])', 'iu');
-      const playerMessage = message.replace(mention, ' ').replace(/^[\\s,:!?]+/u, '').replace(/\\s{2,}/gu, ' ').trim();
+      const playerMessage = message.replace(mention, ' ').replace(/^[\s,:!?]+/u, '').replace(/\s{2,}/gu, ' ').trim();
       if (persistentHistory) {
         const key = 'player:' + sender.toLowerCase();
         const history = pendingHistory.get(key);

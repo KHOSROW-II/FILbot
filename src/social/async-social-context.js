@@ -117,6 +117,7 @@ function createAsyncSocialContext({ memory, now = Date.now, followupWindowMs = 1
   async function prepare({ sender, message, initiative = false }) {
     if (!PLAYER.test(sender || '') || !await waitUntilReady()) return null;
     if (!initiative) {
+      await put({ category: 'player_seen', player: sender, content: 'present', source: 'observation', confidence: 'observed', explicitlyConfirmed: false });
       await rememberStatement(sender, message);
       projectFollowups.delete(sender);
     }
