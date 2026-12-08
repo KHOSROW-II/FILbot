@@ -155,7 +155,7 @@ function createPlayerConversation({
     if (bound) sessionConversationKeys.set(identityContext.sessionKey, playerKey);
     if (pendingPlayers.has(playerKey)) return skip('already_pending');
     const time = now();
-    // Global five-second spacing belongs to the outbound FIFO queue.
+    // Global 3.5-second spacing belongs to the outbound FIFO queue.
     // Keep only a per-player guard so other players can still receive replies
     // while their responses wait their turn in the shared send queue.
     if (!Number.isFinite(time) || (lastReplyByPlayer.has(playerKey) &&
