@@ -7,12 +7,19 @@ const os = require('node:os');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const { createStructuredLogger } = require('../src/diagnostics/structured-logger');
+const { createStorageCoordinator } = require('../src/diagnostics/storage-coordinator');
+const { DatabaseSync } = require('node:sqlite');
 const { ProviderRegistry } = require('../src/ai/provider-registry');
 const gunzip = promisify(zlib.gunzip);
 async function fixture(t, options = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-log-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   return { directory, logger: createStructuredLogger({ directory, ...options }) };
+}
+async function directoryFixture(t) {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-log-root-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  return directory;
 }
 async function events(logger, name) {
   const file = logger.status().subsystems[name].file;
@@ -56,7 +63,7 @@ test('invalid logging directory degrades without throwing into gameplay', async 
   const link = path.join(directory, 'link'); await fs.symlink(target, link);
   const logger = createStructuredLogger({ directory: link });
   assert.doesNotThrow(() => logger.connection.info('CONNECTION_ATTEMPT', {})); await assert.rejects(logger.flush(), { code: 'LOG_FLUSH_FAILED' });
-  assert.equal(logger.status().subsystems.connection.error, 'WRITE_OR_ROTATION_FAILED'); assert.equal(logger.status().subsystems.connection.dropped, 1); await logger.close();
+  assert.equal(logger.status().subsystems.connection.error, 'LOG_UNSAFE_DIRECTORY'); assert.equal(logger.status().subsystems.connection.lastFailure.operation, 'create_or_append'); assert.equal(logger.status().subsystems.connection.dropped, 1); await assert.rejects(logger.close());
   assert.deepEqual(await fs.readdir(target), []);
 });
 test('actual dashboard emits connection and local-command logs, retains logger across reconnect, then closes', { timeout: 20000 }, async t => {
@@ -65,8 +72,8 @@ test('actual dashboard emits connection and local-command logs, retains logger a
   const logDir = path.join(directory, 'structured');
   const child = spawn(process.execPath, [path.resolve('src/scripts/connect.js'), '127.0.0.1', '25678', 'FILbot', '1.20.4', '0', '0', '', '--social-memory-dir', path.join(directory, 'memory')], {
     cwd: directory, env: { ...process.env, TERM: 'xterm', FILBOT_ALLOWED_SERVERS: '127.0.0.1:25678', FILBOT_STRUCTURED_LOG_DIR: logDir, FILBOT_LOG_PERFORMANCE_SAMPLE_MS: '1000' }, stdio: ['pipe', 'pipe', 'pipe']
-  }); child.stdout.resume(); child.stderr.resume(); t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
-  async function waitFor(fn) { const until = Date.now() + 8000; while (Date.now() < until) { try { const value = await fn(); if (value) return value; } catch (_) {} await new Promise(resolve => setTimeout(resolve, 50)); } throw Error('dashboard log timeout'); }
+  }); child.stdout.resume(); let loggerDiagnostics = ''; child.stderr.setEncoding('utf8'); child.stderr.on('data', chunk => { loggerDiagnostics += chunk.split('\n').filter(line => line.startsWith('[structured-log]')).join('\n').slice(-4000); }); t.after(async () => { if (child.exitCode === null && child.signalCode === null) { const exited = once(child, 'exit'); child.kill('SIGTERM'); await exited; } });
+  async function waitFor(fn) { const until = Date.now() + 8000; while (Date.now() < until) { try { const value = await fn(); if (value) return value; } catch (_) {} await new Promise(resolve => setTimeout(resolve, 50)); } throw Error('dashboard log timeout; ' + loggerDiagnostics); }
   const connectionDir = path.join(logDir, 'minecraft', 'connection');
   const connectionFile = await waitFor(async () => (await fs.readdir(connectionDir)).find(name => name.startsWith('connection-')));
   await waitFor(async () => (await fs.readdir(path.join(logDir, 'storage', 'database'))).some(name => name.startsWith('database-')));
@@ -82,6 +89,7 @@ test('actual dashboard emits connection and local-command logs, retains logger a
   const perfFile = await waitFor(async () => (await fs.readdir(perfDir)).find(name => name.startsWith('performance-')));
   await waitFor(async () => (await fs.readFile(path.join(perfDir, perfFile), 'utf8')).includes('PERFORMANCE_SAMPLE'));
   child.kill('SIGTERM'); const [code] = await once(child, 'exit'); assert.equal(code, 0);
+  assert.equal(loggerDiagnostics, '', 'the dashboard subprocess should not report logger persistence failures');
   const rows = (await fs.readFile(path.join(connectionDir, connectionFile), 'utf8')).trim().split('\n').map(JSON.parse);
   const attempts = rows.filter(row => row.event === 'CONNECTION_ATTEMPT'); assert.equal(attempts.length, 2); assert.notEqual(attempts[0].sessionId, attempts[1].sessionId); assert.equal(attempts[0].applicationId, attempts[1].applicationId);
   const files = await fs.readdir(path.join(logDir, 'application', 'system')); assert.ok(files.some(name => name.startsWith('system-')));
@@ -127,4 +135,73 @@ test('AI request diagnostics retain approved lifecycle metadata and redact unsaf
   assert.equal(entry.error.code, 'AI_LEDGER_INDETERMINATE');
   assert.equal(entry.error.message, '[redacted]');
   assert.doesNotMatch(JSON.stringify(entry), /private prompt|credential=secret/);
+});
+
+test('coordinated writers persist concurrent subsystem events and close leases and reservations', async t => {
+  const directory = await directoryFixture(t);
+  const logger = createStructuredLogger({ directory });
+  for (let i = 0; i < 8; i++) {
+    logger.system.info('APP_START', { count: i });
+    logger.ai.info('AI_REQUEST_STARTED', { count: i });
+  }
+  await logger.close();
+  assert.equal(logger.status().storage.coordinator, 'closed');
+  assert.equal(logger.status().storage.writerLeaseAcquired, false);
+  assert.equal(logger.status().storage.reservationCount, 0);
+  const db = new DatabaseSync(path.join(directory, '.storage-coordinator', 'state.sqlite'), { readOnly: true });
+  try {
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM leases').get().n, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM actors WHERE state='closed'").get().n, 1);
+    assert.ok(db.prepare("SELECT COUNT(*) AS n FROM reservations WHERE state='committed'").get().n >= 2);
+  } finally { db.close(); }
+  for (const name of ['system', 'ai']) assert.equal((await events(logger, name)).length, 8);
+});
+
+test('coordinator reservation failures are visible and never reported as persisted', async t => {
+  const directory = await directoryFixture(t);
+  const logger = createStructuredLogger({ directory, coordinatorFactory(root) {
+    const coordinator = createStorageCoordinator(root);
+    return { ...coordinator, reserve: async () => { throw Object.assign(new Error('private storage detail'), { code: 'COORD_CAPACITY_EXCEEDED' }); } };
+  } });
+  assert.equal(logger.ai.info('AI_REQUEST_STARTED', { count: 1 }), true);
+  await assert.rejects(logger.flush(), { code: 'LOG_FLUSH_FAILED' });
+  const status = logger.status();
+  assert.equal(status.subsystems.ai.durability.written, 0);
+  assert.equal(status.subsystems.ai.durability.lostOrUncertain, 1);
+  assert.equal(status.subsystems.ai.lastFailure.operation, 'create_or_append');
+  assert.equal(status.subsystems.ai.lastFailure.errorCode, 'COORD_CAPACITY_EXCEEDED');
+  assert.equal(status.subsystems.ai.lastFailure.reservationAcquired, false);
+  assert.equal(status.subsystems.ai.lastFailure.retryAttempted, false);
+  assert.doesNotMatch(JSON.stringify(status), /private storage detail/);
+  await logger.close();
+  assert.equal(logger.status().storage.coordinator, 'closed');
+});
+
+test('worker initialization failures reject recovery and release the logger lifecycle', async t => {
+  const directory = await directoryFixture(t);
+  const initError = Object.assign(new Error('private initialization detail'), { code: 'COORD_WORKER_FAILED' });
+  const logger = createStructuredLogger({ directory, coordinatorFactory: () => ({ ready: Promise.reject(initError), close: async () => {} }) });
+  assert.equal(logger.connection.info('CONNECTION_ATTEMPT', {}), true);
+  await assert.rejects(logger.flush(), { code: 'LOG_FLUSH_FAILED' });
+  const status = logger.status();
+  assert.equal(status.recovery.state, 'failed');
+  assert.equal(status.recovery.error.errorCode, 'COORD_WORKER_FAILED');
+  assert.ok(status.failures.recent.some(failure => failure.operation === 'recover'));
+  await assert.rejects(logger.close());
+  assert.equal(logger.status().closed, true);
+});
+
+test('read-only logger roots expose the permission error and keep the fallback non-recursive', { skip: typeof process.getuid !== 'function' || process.getuid() === 0 }, async t => {
+  const directory = await directoryFixture(t);
+  await fs.chmod(directory, 0o500);
+  t.after(() => fs.chmod(directory, 0o700).catch(() => {}));
+  const logger = createStructuredLogger({ directory });
+  logger.system.error('APP_START', {});
+  await assert.rejects(logger.flush(), { code: 'LOG_FLUSH_FAILED' });
+  const status = logger.status();
+  assert.equal(status.recovery.state, 'failed');
+  assert.equal(status.recovery.error.errorCode, 'EACCES');
+  assert.ok(status.failures.total <= 3);
+  assert.equal(status.failures.recent.at(-1).retryAttempted, false);
+  await assert.rejects(logger.close());
 });

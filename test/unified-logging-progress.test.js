@@ -71,7 +71,7 @@ test('archive path failure retains the source and reports the failed write', asy
   engine.movement.info('MOVEMENT_FIRST', { count: 1 }); await engine.flush();
   const file = engine.status().subsystems.movement.file, before = await fs.readFile(file, 'utf8');
   engine.movement.info('MOVEMENT_SECOND', { count: 2 }); await assert.rejects(engine.flush(), { code: 'LOG_FLUSH_FAILED' });
-  assert.equal(await fs.readFile(file, 'utf8'), before); assert.equal(engine.status().subsystems.movement.error, 'WRITE_OR_ROTATION_FAILED');
+  assert.equal(await fs.readFile(file, 'utf8'), before); assert.equal(engine.status().subsystems.movement.error, 'LOG_UNSAFE_DIRECTORY');
   assert.ok(engine.status().subsystems.movement.dropped >= 1); assert.deepEqual(await fs.readdir(outside), []); await engine.close();
 });
 

@@ -36,6 +36,13 @@ test('allowlist matching is exact by host and port, with case and trailing-dot n
   assert.equal(allowlist.length, 2);
 });
 
+test('the explicitly authorized live endpoint matches only its exact host and port', () => {
+  const allowlist = 'mc.gameup.ir:25565';
+  assert.equal(authorizeServer('MC.GAMEUP.IR.', 25565, allowlist).allowed, true);
+  assert.equal(authorizeServer('mc.gameup.ir', 25566, allowlist).allowed, false);
+  assert.equal(authorizeServer('sub.mc.gameup.ir', 25565, allowlist).allowed, false);
+});
+
 test('bracketed IPv6 endpoints parse and equivalent IPv6 spellings match', () => {
   const allowlist = parseAllowedServers('[0:0:0:0:0:0:0:1]:25566, ::1');
   assert.deepEqual(allowlist, [

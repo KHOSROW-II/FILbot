@@ -101,19 +101,25 @@ function invoke(method, input = {}) {
     db.prepare('DELETE FROM leases WHERE name=? AND owner=?').run(input.name,actor); return {released:true};
   });
   if(method==='reconcile') return tx(()=> {
-    // Only same-host, same-boot, PID/start-tick evidence is accepted. Never
-    // reclaim reservations or leases here; mark the evidence for inspection.
+    // Only same-host, same-boot, PID/start-tick evidence is accepted. Once
+    // that proves an actor is dead, its mutex leases can be released safely;
+    // reservations stay interrupted so their capacity remains accounted for.
     ensureOwner(); const host=os.hostname(); let boot;
     try { boot=fs.readFileSync('/proc/sys/kernel/random/boot_id','utf8').trim(); } catch (_) { return {interrupted:0, ambiguous:true}; }
-    let interrupted=0, ambiguous=false;
+    let interrupted=0, ambiguous=false, releasedLeases=0;
     for(const row of db.prepare("SELECT * FROM actors WHERE state='active' AND id<>?").all(actor)) {
       if(row.hostname!==host || !row.boot || !row.start_ticks || row.boot!==boot) { ambiguous=true; continue; }
       let raw; try { raw=fs.readFileSync(`/proc/${row.pid}/stat`,'utf8'); } catch(e) { if(e.code!=='ENOENT' && e.code!=='ESRCH') {ambiguous=true; continue;} }
       let stale=!raw;
       if(raw) { const ticks=raw.slice(raw.lastIndexOf(')')+2).trim().split(/\s+/u)[19]; if(!/^\d+$/u.test(ticks||'')) {ambiguous=true; continue;} stale=ticks!==row.start_ticks; }
-      if(stale) { db.prepare("UPDATE actors SET state='interrupted' WHERE id=? AND state='active'").run(row.id); db.prepare("UPDATE reservations SET state='interrupted' WHERE owner=? AND state IN ('reserved','started','completed')").run(row.id); interrupted++; }
+      if(stale) {
+        db.prepare("UPDATE actors SET state='interrupted' WHERE id=? AND state='active'").run(row.id);
+        db.prepare("UPDATE reservations SET state='interrupted' WHERE owner=? AND state IN ('reserved','started','completed')").run(row.id);
+        releasedLeases += db.prepare('DELETE FROM leases WHERE owner=?').run(row.id).changes;
+        interrupted++;
+      }
     }
-    return {interrupted,ambiguous,capacityReclaimed:0};
+    return {interrupted,ambiguous,capacityReclaimed:0,releasedLeases};
   });
   if(method==='close') {
     tx(()=>{ ensureOwner(); if(db.prepare('SELECT COUNT(*) AS n FROM leases WHERE owner=?').get(actor).n) fail('COORD_PENDING_LEASE'); if(db.prepare("SELECT COUNT(*) AS n FROM reservations WHERE owner=? AND state IN ('reserved','started','completed')").get(actor).n) fail('COORD_PENDING_RESERVATION'); db.prepare("UPDATE actors SET state='closed' WHERE id=?").run(actor); });
@@ -121,4 +127,11 @@ function invoke(method, input = {}) {
   }
   fail('COORD_UNKNOWN_METHOD');
 }
-parentPort.on('message', ({id, method, input}) => { try { parentPort.postMessage({id,ok:true,value:invoke(method,input)}); } catch(e) { parentPort.postMessage({id,ok:false,code:/^COORD_[A-Z_]+$/u.test(e.code||'')?e.code:'COORD_IO_ERROR'}); } });
+parentPort.on('message', ({id, method, input}) => {
+  try { parentPort.postMessage({id,ok:true,value:invoke(method,input)}); }
+  catch(e) {
+    const causeClass = ['Error','TypeError','RangeError','AbortError','SyntaxError'].includes(e.name) ? e.name : 'Error';
+    const causeCode = typeof e.code === 'string' && /^[A-Z0-9_]{1,64}$/u.test(e.code) ? e.code : null;
+    parentPort.postMessage({id,ok:false,code:/^COORD_[A-Z_]+$/u.test(e.code||'')?e.code:'COORD_IO_ERROR',causeClass,causeCode});
+  }
+});

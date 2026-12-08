@@ -29,7 +29,7 @@ test('same-process concurrent clients serialize lease and capacity', async t=>{
   await assert.rejects(other.releaseLease('recovery'),e=>code(e,'COORD_NOT_OWNER'));
   await owner.releaseLease('recovery'); await owner.release(id); await Promise.all([a.close(),b.close()]);
 });
-test('separate process interruption preserves reservations and leases', async t=>{
+test('separate process interruption preserves reservations and releases only proven stale leases', async t=>{
   const root=await fixture(t), modulePath=path.resolve('src/diagnostics/storage-coordinator.js');
   const script=`const {createStorageCoordinator}=require(${JSON.stringify(modulePath)}); (async()=>{const c=createStorageCoordinator(process.argv[1],{capacity:100}); await c.ready;const r=await c.reserve(80,'archive');await c.start(r.id);await c.acquire('recovery','recovery');process.send({ready:true});process.on('message',m=>{if(m==='kill')process.kill(process.pid,'SIGKILL')});})().catch(e=>{process.send({error:e.code||'unknown'});process.exitCode=2});`;
   const child=spawn(process.execPath,['-e',script,root],{stdio:['ignore','ignore','pipe','ipc']});
@@ -43,9 +43,10 @@ test('separate process interruption preserves reservations and leases', async t=
   const exited=once(child,'exit'); child.send('kill'); await exited;
   const c=createStorageCoordinator(root,{capacity:100}); await c.ready; const result=await c.reconcile();
   if(process.platform==='linux') assert.equal(result.interrupted,1); else assert.equal(result.ambiguous,true);
-  const status=await c.status(); assert.equal(status.reservedBytes,80); assert.equal(status.leases,1);
+  const status=await c.status(); assert.equal(status.reservedBytes,80); assert.equal(status.leases,0);
   await assert.rejects(c.reserve(21,'archive'),e=>code(e,'COORD_CAPACITY_EXCEEDED'));
-  await assert.rejects(c.acquire('recovery','recovery'),e=>code(e,'COORD_LEASE_BUSY'));
+  if(process.platform==='linux') { await c.acquire('recovery','recovery'); await c.releaseLease('recovery'); }
+  else await assert.rejects(c.acquire('recovery','recovery'),e=>code(e,'COORD_LEASE_BUSY'));
   assert.equal((await c.reconcile()).interrupted,0); await c.close();
 });
 test('unsafe roots and changed capacity fail closed', async t=>{

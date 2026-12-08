@@ -65,6 +65,7 @@ let health = null;
 let food = null;
 let blockCount = 0;
 let entities = [];
+let worldSnapshotReceived = false;
 let lastInput = '—';
 let keyboardMode = 'PULSE';
 let cellSize = null;
@@ -219,6 +220,7 @@ function handleMessage(message) {
     return;
   }
   if (message.type === 'world') {
+    worldSnapshotReceived = true;
     world.clear();
     for (const entry of Array.isArray(message.blocks) ? message.blocks : []) {
       if (!Array.isArray(entry) || entry.length < 4) continue;
@@ -268,7 +270,9 @@ function draw() {
       ? 'HOLD W/A/S/D (combine freely)  RELEASE to stop  X all stop'
       : 'W/A/S/D = short single-direction pulse  no diagonal  X stop') +
     '  SPACE jump  R sprint  F sneak  ARROWS look  Q detach\u001b[0m';
-  const waiting = world.size ? '' : '\n\u001b[38;2;220;190;110mWaiting for nearby loaded chunks...\u001b[0m';
+  const waiting = world.size ? '' : worldSnapshotReceived
+    ? '\n\u001b[38;2;220;190;110mWorld snapshot received; no nearby loaded blocks are renderable yet.\u001b[0m'
+    : '\n\u001b[38;2;220;190;110mWaiting for the world bridge snapshot...\u001b[0m';
   process.stdout.write('\u001b[H' + image + '\n' + status + controls + waiting + '\u001b[0m');
 }
 

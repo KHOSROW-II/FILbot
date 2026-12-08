@@ -83,6 +83,7 @@ const { createTokenManager } = require('../ai/token-manager');
 const { createUsageLedger } = require('../ai/usage-ledger');
 const { runProviderSmokeTest } = require('../ai/provider-smoke-test');
 const { createStructuredLogger } = require('../diagnostics/structured-logger');
+const { getNearbyEntityRows } = require('../terminal/entity-panel');
 const { createDegradedLogger } = require('../diagnostics/degraded-logger');
 const { loggingConfig } = require('../diagnostics/logging-config');
 const { startPerformanceMonitor } = require('../diagnostics/performance-monitor');
@@ -855,21 +856,6 @@ function entityPositionLabel(entity) {
     : '(not in view)';
 }
 
-function getNearbyEntityRows() {
-  if (!bot || !bot.entities) return [];
-  const ownId = bot.entity && bot.entity.id;
-  const origin = bot.entity && bot.entity.position;
-  return Object.values(bot.entities)
-    .filter(entity => entity && entity.id !== ownId && entity.position)
-    .map(entity => {
-      const p = entity.position;
-      const distance = origin ? p.distanceTo(origin) : Infinity;
-      const name = entity.username || entity.name || entity.type || 'entity';
-      return { distance, text: ` • [${entity.type || 'entity'}] ${name} ${entityPositionLabel(entity)}` };
-    })
-    .sort((a, b) => a.distance - b.distance);
-}
-
 function renderStatus() {
   const p = bot && bot.entity ? bot.entity.position : null;
   const playerRecords = bot && bot.players
@@ -894,7 +880,10 @@ function renderStatus() {
   const behaviorState = behavior ? behavior.lifecycleStage + '/' + behavior.protocolState : 'initializing';
   const physicsState = behavior ? behavior.physics.initialization : 'pending';
   const physicsTicks = behavior ? behavior.physics.ticks : 0;
-  const visibleEntities = getNearbyEntityRows();
+  const visibleEntities = getNearbyEntityRows(bot, {
+    radius: Number(process.env.FILBOT_STATUS_ENTITY_RADIUS) || undefined,
+    limit: Number(process.env.FILBOT_STATUS_ENTITY_LIMIT) || undefined
+  });
 
   const content = [
     `Connection : ${ready ? 'CONNECTED' : 'CONNECTING / OFFLINE'}`,
@@ -907,8 +896,8 @@ function renderStatus() {
     `Players (${playerCount}):`,
     ...playerRecords.map(player =>
       ` • ${player.username} ${entityPositionLabel(player.entity)}`),
-    `Visible entities (${visibleEntities.length}):`,
-    ...visibleEntities.map(entry => entry.text)
+    `Visible entities (${visibleEntities.rows.length}/${visibleEntities.total} within ${visibleEntities.radius} blocks):`,
+    ...visibleEntities.rows.map(entry => entry.text)
   ];
   const statusRows = wrapPanelLines(content.map(toFinglish), statusPanel, panelWidths.status, 1);
   statusPanel.setContent(statusRows.slice(0, getPanelVisibleRows(statusPanel)).join('\n'));
@@ -2154,10 +2143,13 @@ function showPlayers() {
 
 function showEntities() {
   if (!bot || !bot.entities) return log('WARN', 'Entity map is not available.');
-  const rows = getNearbyEntityRows();
-  log('DATA', rows.length
-    ? rows.map(entry => entry.text.trim()).join(' || ')
-    : 'No visible entities near the bot.');
+  const result = getNearbyEntityRows(bot, {
+    radius: Number(process.env.FILBOT_STATUS_ENTITY_RADIUS) || undefined,
+    limit: Number(process.env.FILBOT_STATUS_ENTITY_LIMIT) || undefined
+  });
+  log('DATA', result.rows.length
+    ? `${result.rows.map(entry => entry.text.trim()).join(' || ')}${result.total > result.rows.length ? ` || showing ${result.rows.length} of ${result.total}` : ''}`
+    : 'No visible entities within ' + result.radius + ' blocks of the bot.');
 }
 
 function showHelp() {
