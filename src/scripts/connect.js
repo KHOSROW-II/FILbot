@@ -2976,7 +2976,7 @@ function connect() {
 
   const connectionBot = bot;
   chatSendQueue = createChatSendQueue({
-    intervalMs: 5000, maxQueued: 128,
+    intervalMs: 3500, maxQueued: 128,
     send(message, metadata) {
       if (connectionBot !== bot || !ready || shuttingDown) {
         throw Object.assign(new Error('Minecraft connection is no longer available'), { code: 'CHAT_SESSION_UNAVAILABLE' });
@@ -3023,7 +3023,7 @@ function connect() {
       }
     }
   });
-  log('INFO', 'Outgoing chat queue enabled: FIFO, one Mineflayer bot.chat() call every 5 seconds.');
+  log('INFO', 'Outgoing chat queue enabled: FIFO, one Mineflayer bot.chat() call every 3.5 seconds.');
   attachNetworkDiagnostics();
   behaviorMonitor = vanillaClient.attach(bot, {
     maxEvents: 256,
