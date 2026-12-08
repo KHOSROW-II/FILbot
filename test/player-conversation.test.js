@@ -210,6 +210,7 @@ test('interactive chat retries once with compact context after AI_CONTEXT_LIMIT'
   assert.equal(calls[1].options.category, 'interactive_chat');
   assert.equal(calls[1].request.messages.length, 2);
   assert.match(calls[1].request.messages[0].content, /You are an AI Minecraft bot/);
+  assert.ok(calls[1].request.messages[0].content.length < 400);
   assert.match(calls[1].request.messages[1].content, /Alice|hello/);
   assert.ok(calls[1].request.messages[0].content.length < calls[0].request.messages[0].content.length);
 });
