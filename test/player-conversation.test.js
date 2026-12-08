@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createIdentityResolver } = require('../src/social/identity');
 const { scopeForServer } = require('../src/social/memory-store');
-const { parsePlayerConversationReply, detectExplicitGameIntent, createPlayerConversation } = require('../src/ai/player-conversation');
+const { parsePlayerConversationReply, detectExplicitGameIntent, detectExplicitServerCommand, createPlayerConversation } = require('../src/ai/player-conversation');
 
 const profile = {
   id: 'test',
@@ -63,6 +63,75 @@ test('natural English paraphrases map to the appropriate high-confidence local g
     ['what commands are available', 'server_command_suggestions']
   ];
   for (const [message, expected] of cases) assert.equal(detectExplicitGameIntent(message), expected, message);
+});
+
+test('explicit slash-command requests are parsed while hypothetical or negated mentions are ignored', () => {
+  assert.equal(detectExplicitServerCommand('run /spawn'), '/spawn');
+  assert.equal(detectExplicitServerCommand('could you execute /home base'), '/home base');
+  assert.equal(detectExplicitServerCommand('please run command /warp market'), '/warp market');
+  assert.equal(detectExplicitServerCommand('do not run /op Alice'), null);
+  assert.equal(detectExplicitServerCommand('hypothetically run /spawn'), null);
+  assert.equal(detectExplicitServerCommand('the command /spawn is useful'), null);
+  assert.equal(detectExplicitServerCommand('please run "/spawn"'), null);
+});
+
+test('an explicit slash command is sent directly through the authorized local tool without asking the model', async () => {
+  const executed = [];
+  const instance = createPlayerConversation({
+    registry: { has: () => false, generate: async () => { throw new Error('provider must not be used'); } },
+    getProvider: () => 'ollama',
+    getModel: () => 'test-model',
+    getProfile: () => profile,
+    timeoutMs: 1000,
+    getGameTools: () => [{
+      type: 'function',
+      function: { name: 'run_server_command', description: 'Execute one command as the bot player.', parameters: {
+        type: 'object', properties: { command: { type: 'string' } }, required: ['command'], additionalProperties: false
+      } }
+    }],
+    executeGameTool: async input => {
+      executed.push(input);
+      return { status: 'submitted' };
+    }
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot please run /spawn', ready: true
+  });
+  assert.equal(reply, 'I sent the command as my own player account. The server will accept or reject it according to my permissions.');
+  assert.equal(executed.length, 1);
+  assert.equal(executed[0].name, 'run_server_command');
+  assert.deepEqual(executed[0].arguments, { command: '/spawn' });
+});
+
+test('natural-language gameplay requests receive the command tool and may resolve to a server command', async () => {
+  let executed = null;
+  const commandTool = {
+    type: 'function',
+    function: { name: 'run_server_command', description: 'Execute server commands as this player account.', parameters: {
+      type: 'object', properties: { command: { type: 'string' } }, required: ['command'], additionalProperties: false
+    } }
+  };
+  const requestManager = { generate: async (_provider, request) => {
+    assert.match(request.messages[0].content, /When the player clearly asks you to run, execute/);
+    assert.ok(request.tools.some(tool => tool.function.name === 'run_server_command'));
+    return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: '/give Alice diamond 64' } }] };
+  } };
+  const instance = createPlayerConversation({
+    registry: { has: () => true, generate: async () => { throw new Error('request manager required'); } },
+    requestManager,
+    getProvider: () => 'openai-compatible',
+    getModel: () => 'test-model',
+    getProfile: () => profile,
+    timeoutMs: 1000,
+    getGameTools: () => [commandTool],
+    executeGameTool: async input => { executed = input; return { status: 'submitted' }; }
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot get me a stack of diamonds', ready: true
+  });
+  assert.match(reply, /I sent the command as my own player account/);
+  assert.equal(executed.name, 'run_server_command');
+  assert.deepEqual(executed.arguments, { command: '/give Alice diamond 64' });
 });
 
 test('only a ready, valid player who mentions the bot can trigger model conversation', async () => {
