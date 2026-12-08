@@ -30,8 +30,9 @@ function parseSemanticProfileResponse(raw, messages, now = Date.now, previousFac
       Object.keys(parsed).some(key => !['version', 'items'].includes(key))) return [];
   const corpus = messages.map(item => normalized(item && item.text)).filter(Boolean);
   if (!corpus.length || !Array.isArray(previousFacts)) return [];
-  const previousEvidence = previousFacts.flatMap(item => Array.isArray(item && item.evidence) ? item.evidence : [])
-    .map(normalized).filter(Boolean).slice(-48);
+  const previousEvidence = previousFacts.flatMap(item => Array.isArray(item && item.evidence)
+    ? item.evidence.map(quote => ({ category: item.category, quote: normalized(quote) })) : [])
+    .filter(item => CATEGORIES.has(item.category) && item.quote).slice(-48);
   const time = now();
   if (!Number.isSafeInteger(time)) return [];
   const result = [];
@@ -64,7 +65,8 @@ function parseSemanticProfileResponse(raw, messages, now = Date.now, previousFac
         evidence.push(quote.trim());
         continue;
       }
-      const previousIndex = previousEvidence.findIndex(previous => previous.includes(normalizedQuote));
+      const previousIndex = previousEvidence.findIndex(previous =>
+        previous.category === item.category && previous.quote.includes(normalizedQuote));
       if (previousIndex >= 0) {
         evidenceMessageIndexes.add('previous:' + previousIndex);
         evidence.push(quote.trim());

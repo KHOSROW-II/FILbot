@@ -143,3 +143,23 @@ test('expired mood cannot be renewed solely from an old profile quote', () => {
   }] });
   assert.deepEqual(parseSemanticProfileResponse(raw, current, () => 10000, prior), []);
 });
+
+test('historical evidence cannot be reused across unrelated profile categories', () => {
+  const prior = [{
+    category: 'interest',
+    value: 'Likes helping',
+    confidence: 'strong',
+    evidence: ['I helped two new players learn the commands last week.']
+  }];
+  const current = [{ at: 9000, text: 'I can help another newcomer get started tonight.' }];
+  const raw = JSON.stringify({ version: 1, items: [{
+    category: 'social_behavior',
+    value: 'Often helps new players',
+    confidence: 'strong',
+    evidence: [
+      'I helped two new players learn the commands last week.',
+      'I can help another newcomer get started tonight.'
+    ]
+  }] });
+  assert.deepEqual(parseSemanticProfileResponse(raw, current, () => 10000, prior), []);
+});
