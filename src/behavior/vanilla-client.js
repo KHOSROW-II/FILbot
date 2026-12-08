@@ -3,6 +3,7 @@
 const DEFAULT_MAX_EVENTS = 256;
 const DEFAULT_SAMPLE_INTERVAL_MS = 250;
 const MOVEMENT_PACKET_NAMES = new Set(['position', 'position_look', 'look', 'flying']);
+const CHAT_PACKET_NAMES = new Set(['chat', 'chat_message', 'chat_command', 'chat_command_signed']);
 
 // Persist packet names and safe state metadata only. Packet payloads are never retained.
 
@@ -147,6 +148,7 @@ class VanillaClientRuntime {
     this.lastSampleAt = -Infinity;
     this.onPhysicsReady = typeof options.onPhysicsReady === 'function' ? options.onPhysicsReady : null;
     this.onEvent = typeof options.onEvent === 'function' ? options.onEvent : null;
+    this.onPacket = typeof options.onPacket === 'function' ? options.onPacket : null;
     this.lastSample = null;
     this.lastServerPositionCorrection = null;
     this.lastOutboundMovement = null;
@@ -244,7 +246,19 @@ class VanillaClientRuntime {
     const wrappedWrite = function monitoredWrite(name, params) {
       runtime._recordPacket('outbound', name, client.state, params);
       try {
-        return originalWrite.call(this, name, params);
+        const result = originalWrite.call(this, name, params);
+        if (CHAT_PACKET_NAMES.has(name) && runtime.onPacket) {
+          const message = params && (typeof params.message === 'string' ? params.message
+            : typeof params.command === 'string' ? params.command : null);
+          try {
+            runtime.onPacket({
+              name,
+              state: client.state || 'unknown',
+              messageLength: typeof message === 'string' ? message.length : null
+            });
+          } catch (_) {}
+        }
+        return result;
       } catch (error) {
         runtime._record('packet', 'outbound_write_error', client.state, {
           packet: typeof name === 'string' ? name : 'unknown',
