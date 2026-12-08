@@ -13,13 +13,13 @@ const { parseAgentConfig } = require('../src/agents/config');
 const ALICE = '12345678-1234-4234-8234-123456789abc';
 const BOB = '87654321-1234-4234-8234-123456789abc';
 const wait = () => new Promise(resolve => setImmediate(resolve));
-function harness() {
+function harness({ isConversationActive = () => false } = {}) {
   const bot = new EventEmitter(); bot._client = new EventEmitter(); bot._client.chat = () => {};
   bot.supportFeature = () => false; bot.registry = require('minecraft-data')('1.20.4'); bot.username = 'FILbot'; bot.players = {};
   // Real pinned Mineflayer chat plugin, with a simulated protocol client.
   injectChat(bot, {});
   const resolver = createIdentityResolver({ server: scopeForServer('example.test', 25565), getPlayers: () => bot.players });
-  const binding = createChatIdentityBinding({ resolver, getPlayers: () => bot.players, getBotName: () => bot.username });
+  const binding = createChatIdentityBinding({ resolver, getPlayers: () => bot.players, getBotName: () => bot.username, isConversationActive });
   const order = [], events = [], raw = [], onBound = [];
 
   bot.on('message', (msg, position, uuid, verified) => { order.push('message'); raw.push({ msg, position, uuid, verified }); binding.capture(msg, position, uuid, verified); });
@@ -56,6 +56,25 @@ test('unsigned or unavailable signature remains separate from account assurance;
   assert.equal(h.emitChat('Alice', 'FILbot hi', ALICE, false), null);
   assert.equal(h.emitChat('Alice', 'FILbot hi', ALICE, true).identityContext.assurance, 'session_bound');
 });
+test('unmentioned player-chat follow-ups are accepted only from the same active player session', () => {
+  let active = false;
+  const h = harness({ isConversationActive: player => active && player === 'Alice' });
+  h.join('Alice', ALICE);
+  const ignored = h.binding.consumeIncoming({
+    message: { toString: () => '<Alice> can you check what I am carrying?' },
+    position: 'chat', senderUuid: ALICE, verified: true
+  });
+  assert.equal(ignored.event, null);
+  active = true;
+  const resumed = h.binding.consumeIncoming({
+    message: { toString: () => '<Alice> can you check what I am carrying?' },
+    position: 'chat', senderUuid: ALICE, verified: true
+  });
+  assert.equal(resumed.event.sender, 'Alice');
+  assert.equal(resumed.event.message, '@FILbot can you check what I am carrying?');
+  assert.equal(resumed.event.identityContext.assurance, 'session_bound');
+});
+
 test('missing sender is one-off only; malformed, unknown, spoofed and ambiguous UUIDs are rejected', () => {
   const h = harness(); h.join('Alice', ALICE);
   assert.equal(h.emitChat('Alice', 'FILbot hi', null, null).identityContext, null);

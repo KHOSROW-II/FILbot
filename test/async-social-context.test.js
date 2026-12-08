@@ -74,6 +74,9 @@ test('async SQLite social facts and conversation history survive restart and sta
   const firstReply = await conversation.respond(firstInput);
   assert.equal(firstReply, 'I will remember that.');
   await conversation.delivered({ ...firstInput, reply: firstReply });
+  assert.equal(social.isConversationActive('Alice'), true);
+  assert.equal(await social.canContinue('Alice', 'Could you remind me what I said earlier?'), true);
+  assert.equal(social.isConversationActive('Bob'), false);
 
   const records = await f.memory.list({ player: 'Alice' });
   assert.ok(records.some(record => record.category === 'player_interest' && record.content === 'redstone'));
@@ -81,10 +84,11 @@ test('async SQLite social facts and conversation history survive restart and sta
   assert.ok(records.some(record => record.category === 'conversation_history'));
 
   f.advance(20000);
-  const secondInput = { sender: 'Alice', botName: 'FILbot', message: 'FILbot what do you know about my interests?', ready: true };
+  const secondInput = { sender: 'Alice', botName: 'FILbot', message: 'Could you remind me what I said I liked?', ready: true };
   const secondReply = await conversation.respond(secondInput);
   assert.equal(secondReply, 'You told me about redstone.');
   assert.match(JSON.stringify(requests[1].messages), /redstone/);
+  assert.match(JSON.stringify(requests[1].messages), /Could you remind me what I said I liked/);
   await conversation.delivered({ ...secondInput, reply: secondReply });
 
   f.advance(20000);

@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createIdentityResolver } = require('../src/social/identity');
 const { scopeForServer } = require('../src/social/memory-store');
-const { parsePlayerConversationReply, createPlayerConversation } = require('../src/ai/player-conversation');
+const { parsePlayerConversationReply, detectExplicitGameIntent, createPlayerConversation } = require('../src/ai/player-conversation');
 
 const profile = {
   id: 'test',
@@ -52,6 +52,17 @@ test('reply parser accepts only a bounded plain public-chat response', () => {
     '{"version":1,"reply":"' + 'x'.repeat(241) + '"}',
     JSON.stringify({ version: 1, reply: 'سلام'.repeat(61) })
   ]) assert.equal(parsePlayerConversationReply(value), null);
+});
+
+test('natural English paraphrases map to the appropriate high-confidence local game intents', () => {
+  const cases = [
+    ['could you stay with me please', 'follow_me'], ['keep up with me', 'follow_me'],
+    ['leave me alone', 'stop_following_me'], ['quit chasing me', 'stop_following_me'],
+    ['face me', 'look_at_me'], ['turn towards me', 'look_at_me'],
+    ['what is in your inventory', 'inspect_world'], ['give me your status', 'inspect_world'],
+    ['what commands are available', 'server_command_suggestions']
+  ];
+  for (const [message, expected] of cases) assert.equal(detectExplicitGameIntent(message), expected, message);
 });
 
 test('only a ready, valid player who mentions the bot can trigger model conversation', async () => {
@@ -136,6 +147,30 @@ test('AI tool calls execute only supplied local game functions and use their res
   assert.equal(calls[0].request.tools[0].function.name, 'follow_me');
   assert.equal(executed.length, 1);
   assert.equal(executed[0].name, 'follow_me');
+});
+
+test('the model can map an indirect natural-language request to a supplied safe local tool', async () => {
+  const executed = [];
+  const tools = [{ type: 'function', function: { name: 'follow_me',
+    description: 'Follow or accompany the sender, including paraphrases such as keep up with me.',
+    parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } } }];
+  const requestManager = { generate: async (_provider, request) => {
+    assert.match(request.messages[0].content, /Interpret meaning rather than matching exact keywords/);
+    assert.match(request.tools[0].function.description, /keep up with me/);
+    return { text: '', toolCalls: [{ name: 'follow_me', arguments: {} }] };
+  } };
+  const instance = createPlayerConversation({
+    registry: { has: () => true, generate: async () => { throw new Error('request manager required'); } },
+    requestManager, getProvider: () => 'openai-compatible', getModel: () => 'test-model',
+    getProfile: () => profile, timeoutMs: 1000, getGameTools: () => tools,
+    executeGameTool: async input => { executed.push(input.name); return { status: 'started' }; }
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot stay close and keep up with me while I build',
+    ready: true
+  });
+  assert.equal(reply, "Okay, I'm following you.");
+  assert.deepEqual(executed, ['follow_me']);
 });
 
 test('an explicit follow-me command executes immediately without asking the model for confirmation', async () => {
@@ -322,7 +357,8 @@ test('interactive chat retries once with compact context after AI_CONTEXT_LIMIT'
   assert.equal(calls[1].options.category, 'interactive_chat');
   assert.equal(calls[1].request.messages.length, 2);
   assert.match(calls[1].request.messages[0].content, /You are an AI Minecraft bot/);
-  assert.ok(calls[1].request.messages[0].content.length < 400);
+  assert.ok(calls[1].request.messages[0].content.length < 600);
+  assert.match(calls[1].request.messages[0].content, /ordinary English|paraphrases/);
   assert.match(calls[1].request.messages[1].content, /Alice|hello/);
   assert.ok(calls[1].request.messages[0].content.length < calls[0].request.messages[0].content.length);
 });
