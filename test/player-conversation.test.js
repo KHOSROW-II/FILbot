@@ -112,7 +112,7 @@ test('natural-language gameplay requests receive the command tool and may resolv
     } }
   };
   const requestManager = { generate: async (_provider, request) => {
-    assert.match(request.messages[0].content, /When the player clearly asks you to run, execute/);
+    assert.match(request.messages[0].content, /This player is authorized to delegate server commands/);
     assert.ok(request.tools.some(tool => tool.function.name === 'run_server_command'));
     return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: '/give Alice diamond 64' } }] };
   } };
