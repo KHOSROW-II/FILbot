@@ -79,7 +79,7 @@ test('read-only world and server tools are always available, but movement tools 
   const denied = tools.definitions({ sender: 'Bob', bound: false }).map(tool => tool.function.name);
   assert.deepEqual(denied, ['inspect_world', 'server_command_suggestions']);
   const allowed = tools.definitions({ sender: 'Alice', bound: false }).map(tool => tool.function.name);
-  assert.deepEqual(allowed, ['inspect_world', 'server_command_suggestions', 'follow_me', 'stop_following_me', 'look_at_me']);
+  assert.deepEqual(allowed, ['inspect_world', 'server_command_suggestions', 'follow_me', 'stop_following_me', 'look_at_me', 'run_server_command']);
 });
 
 test('follow tool can only target the sender and reuses the established follow controller', async () => {
@@ -136,6 +136,26 @@ test('look-at tool uses only the current sender and server command tool lists su
   assert.deepEqual(commands.suggestions, ['/spawn', '/home', '/op']);
   assert.deepEqual(bot.tabArguments, ['/', true, false, 1600]);
   assert.match(commands.note, /no server command was executed/);
+});
+
+test('run_server_command sends one command as the bot account and relies on server permissions', async () => {
+  const bot = makeBot();
+  const sent = [];
+  bot.chat = message => sent.push(message);
+  const tools = createGameTools({
+    getBot: () => bot,
+    isReady: () => true,
+    canControl: ({ sender }) => sender.toLowerCase() === 'alice',
+    getFollowTarget: () => null,
+    followPlayer: () => {},
+    stopMovement: () => {}
+  });
+  assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: '/spawn' }, sender: 'Alice' }), { status: 'submitted' });
+  assert.deepEqual(sent, ['/spawn']);
+  assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: 'op Bob' }, sender: 'Bob' }), { status: 'not_authorized' });
+  assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: 'spawn\\n/op Bob' }, sender: 'Alice' }), { status: 'invalid_arguments' });
+  assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: 'spawn;op Bob' }, sender: 'Alice' }), { status: 'invalid_arguments' });
+  assert.deepEqual(sent, ['/spawn']);
 });
 
 test('chat control allowlist accepts explicit usernames and rejects malformed entries', () => {
