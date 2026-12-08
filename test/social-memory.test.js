@@ -21,7 +21,7 @@ function fixture(t) {
 function claim(player = 'Alice', value = 'teams') {
   return { category: 'clan_mechanic', player: null, content: value, source: 'player:' + player, confidence: 'provisional', explicitlyConfirmed: true };
 }
-test('social memory is opt in and settings are validated', () => {
+test('social memory directory override is optional and settings are validated', () => {
   assert.equal(parseAgentConfig([], {}).socialMemoryDir, '');
   assert.equal(parseAgentConfig(['--social-memory-dir', '/tmp/data'], {}).socialMemoryDir, '/tmp/data');
   assert.throws(() => parseAgentConfig(['--social-memory-dir', 'bad\npath'], {}));

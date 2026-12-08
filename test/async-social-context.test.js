@@ -36,6 +36,15 @@ async function fixture(t) {
   };
 }
 
+async function waitFor(fn, timeout = 5000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (fn()) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw Error('Timed out waiting for social operation');
+}
+
 function makeConversation(social, now, generate) {
   const profile = createProfileRegistry().get('default');
   return createPlayerConversation({
@@ -93,20 +102,36 @@ test('async SQLite social facts and conversation history survive restart and sta
   assert.ok(aliceFacts.some(record => record.category === 'player_communication_style' && record.content === 'concise'));
   assert.ok(aliceFacts.some(record => record.category === 'player_experience' && record.content === 'minecraft_beginner'));
 
+  await social.prepare({ sender: 'Alice', message: 'be direct, no small talk' });
+  await social.prepare({ sender: 'Alice', message: "I'm new to redstone" });
+  const accumulatedFacts = await f.memory.list({ player: 'Alice' });
+  assert.ok(accumulatedFacts.some(record => record.category === 'player_communication_style' && record.content === 'concise'));
+  assert.ok(accumulatedFacts.some(record => record.category === 'player_communication_style' && record.content === 'direct'));
+  assert.ok(accumulatedFacts.some(record => record.category === 'player_experience' && record.content === 'minecraft_beginner'));
+  assert.ok(accumulatedFacts.some(record => record.category === 'player_experience' && record.content === 'redstone_beginner'));
+
+  const persistedHistory = await social.getConversationHistory('Alice');
+  assert.equal(persistedHistory.length, 4);
+  assert.equal(persistedHistory[0].content, 'remember I like redstone');
+  await f.memory.flush();
+  await f.reopen();
+  const restartedSocial = createSocialContext({ memory: f.memory, now: f.now });
+  assert.deepEqual(await restartedSocial.getConversationHistory('Alice'), persistedHistory);
+  assert.ok((await f.memory.list({ player: 'Alice' })).some(record => record.category === 'player_interest' && record.content === 'redstone'));
+  assert.equal((await restartedSocial.prepare({ sender: 'Bob', message: 'what do I like?' })).facts.length, 0);
+  assert.equal(await restartedSocial.isOptedOut('Alice'), false);
+
   const sensitiveHistory = [
     { role: 'user', content: 'My email is alice@example.com' },
     { role: 'assistant', content: 'I will not retain that.' }
   ];
-  assert.equal(await social.saveConversationHistory('Alice', sensitiveHistory), true);
-  assert.deepEqual(await social.getConversationHistory('Alice'), []);
-
-  await f.memory.flush();
-  await f.reopen();
-  const restartedSocial = createSocialContext({ memory: f.memory, now: f.now });
+  assert.equal(await restartedSocial.saveConversationHistory('Alice', sensitiveHistory), true);
   assert.deepEqual(await restartedSocial.getConversationHistory('Alice'), []);
-  assert.ok((await f.memory.list({ player: 'Alice' })).some(record => record.category === 'player_interest' && record.content === 'redstone'));
-  assert.equal((await restartedSocial.prepare({ sender: 'Bob', message: 'what do I like?' })).facts.length, 0);
-  assert.equal(await restartedSocial.isOptedOut('Alice'), false);
+
+  const cleared = await restartedSocial.clearAllConversationHistory();
+  assert.equal(cleared, 2);
+  assert.deepEqual(await restartedSocial.getConversationHistory('Alice'), []);
+  assert.deepEqual(await restartedSocial.getConversationHistory('Bob'), []);
 
   assert.equal(await restartedSocial.control({ sender: 'Alice', message: "don't greet me" }), true);
   assert.equal(await restartedSocial.isOptedOut('Alice'), true);
@@ -137,8 +162,7 @@ test('async proactive greetings use prior player facts, respect social mode and 
   const callback = timerCallback;
   timerCallback = null;
   callback();
-  await new Promise(resolve => setImmediate(resolve));
-  await new Promise(resolve => setImmediate(resolve));
+  await waitFor(() => sent === 1);
   assert.equal(generated, 1);
   assert.equal(sent, 1);
   assert.equal((await f.memory.list({ player: 'Alice', category: 'proactive_contact' })).length, 1);

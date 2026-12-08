@@ -3295,8 +3295,8 @@ const socialContext = createSocialContext({
 const identityResolver = createIdentityResolver({ server: scopeForServer(host, port), getPlayers: () => bot && bot.players });
 const chatIdentityBinding = createChatIdentityBinding({ resolver: identityResolver, getPlayers: () => bot && bot.players, getBotName: () => bot && bot.username });
 const privacyGuard = createPrivacyGuard();
-// Preserve legacy files until an identity-aware migration is available; the
-// observer still tracks bounded live observations without automatic writes.
+// Server-world observations stay in bounded session memory; player facts and
+// conversation history use the separate async, server-scoped memory database.
 const serverObserver = createServerObserver();
 function getLiveConversationContext() {
   const rawMode = bot && bot.game ? bot.game.gameMode : null;

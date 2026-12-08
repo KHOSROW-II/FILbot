@@ -360,7 +360,7 @@ function createAsyncMemoryStore({ directory, server, now = Date.now, io = fsp, l
   function applyPut(next, sample) {
     const { category, player, content, source, lastConfirmedAt: time } = sample;
     const existing = next.find(r => r.category === category && r.player === player && r.content === content && r.source === source);
-    const singleValue = ['question_clans', 'player_language', 'player_project', 'player_experience', 'player_communication_style', 'conversation_history'].includes(category);
+    const singleValue = ['question_clans', 'player_language', 'player_project', 'conversation_history'].includes(category);
     next = next.filter(r => !singleValue || r.category !== category || r.player !== player || r.content === content);
     if (existing) {
       const item = next.find(r => r.id === existing.id);
