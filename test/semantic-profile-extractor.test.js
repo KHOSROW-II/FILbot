@@ -1,0 +1,108 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  parseSemanticProfileResponse,
+  createSemanticProfileExtractor
+} = require('../src/social/semantic-profile-extractor');
+
+const messages = [
+  { at: 1000, text: 'I helped two new players learn the server commands today.' },
+  { at: 2000, text: 'If anyone needs help with the economy, I can explain it.' },
+  { at: 3000, text: 'I grew up in Shiraz and moved to Berlin later.' },
+  { at: 4000, text: 'I am honestly frustrated today.' },
+  { at: 5000, text: 'My phone number is +1 202 555 0142.' }
+];
+
+test('semantic extraction requires evidence and separates facts from cautious behavioral inference', () => {
+  const raw = JSON.stringify({
+    version: 1,
+    items: [
+      { category: 'social_behavior', value: 'Often helps newer players', confidence: 'strong',
+        evidence: [messages[0].text, messages[1].text] },
+      { category: 'personal_memory', value: 'Grew up in Shiraz', confidence: 'explicit',
+        evidence: [messages[2].text] },
+      { category: 'mood', value: 'frustrated', confidence: 'explicit',
+        evidence: [messages[3].text] },
+      { category: 'physical_phone', value: '+1 202 555 0142', confidence: 'explicit',
+        evidence: [messages[4].text] },
+      { category: 'psychology_inferred', value: 'Highly extroverted', confidence: 'tentative',
+        evidence: [messages[0].text] },
+      { category: 'personal_memory', value: 'Was a soldier', confidence: 'strong',
+        evidence: [messages[2].text] },
+      { category: 'interest', value: 'Loves chess', confidence: 'strong',
+        evidence: ['I play chess every night.'] },
+      { category: 'psychology_inferred', value: 'Has depression', confidence: 'strong',
+        evidence: [messages[0].text, messages[1].text] },
+      { category: 'interest', value: 'API key: secret-token', confidence: 'explicit',
+        evidence: [messages[0].text] }
+    ]
+  });
+  const result = parseSemanticProfileResponse(raw, messages, () => 6000);
+  assert.deepEqual(result.map(item => item.category), [
+    'social_behavior', 'personal_memory', 'mood', 'physical_phone'
+  ]);
+  assert.equal(result[0].evidence.length, 2);
+  assert.equal(result[1].confidence, 'explicit');
+  assert.equal(result[2].expiresAt, 6000 + 86400000);
+  assert.equal(result[3].expiresAt, null);
+});
+
+test('semantic extractor batches recent messages, uses the background AI queue and persists structured facts', async () => {
+  const calls = [], writes = [];
+  let time = 1700000000000;
+  const profile = {
+    recentMessages: [
+      { at: time - 1000, text: 'I helped two new players learn the server commands today.', mentions: [] },
+      { at: time, text: 'If anyone needs help with the economy, I can explain it.', mentions: [] }
+    ],
+    semanticFacts: []
+  };
+  const requestManager = {
+    async generate(provider, request, options) {
+      calls.push({ provider, request, options });
+      return { text: JSON.stringify({ version: 1, items: [
+        { category: 'social_behavior', value: 'Often helps newer players', confidence: 'strong',
+          evidence: [profile.recentMessages[0].text, profile.recentMessages[1].text] }
+      ] }) };
+    }
+  };
+  const profileStore = {
+    async get(player) { assert.equal(player, 'Alice'); return profile; },
+    async recordSemanticFacts(input) { writes.push(input); return { saved: input.facts.length }; }
+  };
+  const extractor = createSemanticProfileExtractor({
+    requestManager, getProvider: () => 'openai-compatible', getModel: () => 'test-model',
+    profileStore, isAvailable: () => true, now: () => time,
+    debounceMs: 100, perPlayerIntervalMs: 1000
+  });
+  assert.equal(await extractor.runNow('Alice'), undefined);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].options.category, 'background');
+  assert.equal(calls[0].request.maxOutputTokens, 512);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].player, 'Alice');
+  assert.equal(writes[0].facts[0].category, 'social_behavior');
+  assert.equal(extractor.status().completed, 1);
+  await extractor.close();
+  assert.equal(extractor.status().enabled, false);
+});
+
+test('semantic extractor does not persist unsupported or unverified model output', async () => {
+  let writes = 0;
+  const profile = { recentMessages: [{ at: 1, text: 'I like building farms.', mentions: [] }], semanticFacts: [] };
+  const extractor = createSemanticProfileExtractor({
+    requestManager: { generate: async () => ({ text: '{"version":1,"items":[{"category":"personal_memory","value":"I grew up in London","confidence":"explicit","evidence":["I grew up in London."]}]}' }) },
+    getProvider: () => 'mock', getModel: () => 'mock',
+    profileStore: {
+      get: async () => profile,
+      recordSemanticFacts: async () => { writes++; return { saved: 1 }; }
+    },
+    isAvailable: () => true,
+    now: () => 1700000000000
+  });
+  await extractor.runNow('Alice');
+  assert.equal(writes, 0);
+  await extractor.close();
+});

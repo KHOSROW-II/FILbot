@@ -75,6 +75,7 @@ const { createServerObserver } = require('../social/server-observer');
 const { createSocialContext } = require('../social/social-context');
 const { createSocialInitiative } = require('../social/initiative');
 const { createEncryptedPlayerProfileStore } = require('../social/encrypted-player-profile-store');
+const { createSemanticProfileExtractor } = require('../social/semantic-profile-extractor');
 const { createIdentityResolver } = require('../social/identity');
 const { createPrivacyGuard } = require('../social/privacy-guard');
 const { createChatIdentityBinding } = require('../social/chat-identity-binding');
@@ -2375,6 +2376,7 @@ async function executeCommand(raw) {
           database: memoryStatus.databaseState, mirror: memoryStatus.mirrorState, durability: memoryStatus.durability,
           records: socialStatus.records, directory: socialMemoryDirectory, identity: 'server player name; unverified roster match is accepted for ordinary chat memory',
           initiative: socialInitiative.snapshot(), privateProfiles: playerProfileStore.status(),
+          semanticExtraction: semanticProfileExtractor.status(),
           greetingPolicy: 'close-only; at least 10 replied bot turns, 4 distinct interaction days and 3 followups' }));
       }
       if (parts[0] === 'mode' && parts.length === 2 && ['off', 'quiet', 'balanced', 'active'].includes(parts[1])) {
@@ -2576,6 +2578,7 @@ async function shutdown() {
   if (agent) agent.shutdown();
   playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
   shuttingDown = true;
+  if (semanticProfileExtractor) await semanticProfileExtractor.close();
   closeMovementLogger('dashboard_shutdown');
   if (reconnectController) reconnectController.cancel();
   ready = false;
@@ -3338,10 +3341,19 @@ const playerProfileReady = playerProfileStore.initialize().then(status => {
   log('WARN', 'Encrypted player-profile storage unavailable (' + (error.code || 'PROFILE_ERROR') + ').');
   return false;
 });
+const semanticProfileExtractor = createSemanticProfileExtractor({
+  requestManager: aiRequestManager,
+  getProvider: () => agentConfig.provider,
+  getModel: () => agentConfig.model,
+  profileStore: playerProfileStore,
+  isAvailable: () => Boolean(aiGenerationAvailable() && agentConfig.chatMode === 'ai'),
+  onError: error => diagnostic('social', 'warn', 'SEMANTIC_PROFILE_EXTRACTION_FAILED', { code: error && error.code || 'PROFILE_EXTRACTOR_ERROR' })
+});
 const socialContext = createSocialContext({
   memory: socialMemory,
   profileStore: playerProfileStore,
   profileReady: playerProfileReady,
+  semanticExtractor: semanticProfileExtractor,
   ready: socialMemoryReady,
   onError: () => diagnostic('database', 'warn', 'SOCIAL_MEMORY_OPERATION_FAILED')
 });

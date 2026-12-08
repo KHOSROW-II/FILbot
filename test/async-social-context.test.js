@@ -181,3 +181,28 @@ test('async proactive greetings use prior player facts, respect social mode and 
   assert.equal(await initiative.onJoin('Alice'), false);
   initiative.cancel();
 });
+
+
+test('public player messages are handed to semantic profiling after encrypted retention', async t => {
+  const f = await fixture(t);
+  const saved = [];
+  const observed = [];
+  const profileStore = {
+    async recordPublicMessage(input) { saved.push(['public', input]); },
+    async recordPersonalData(input) { saved.push(['personal', input]); },
+    async relationship() { return { score: 0, level: 'new', evidence: {} }; },
+    async get() { return null; }
+  };
+  const semanticExtractor = { observe(player) { observed.push(player); return true; } };
+  const social = createSocialContext({
+    memory: f.memory, profileStore, profileReady: Promise.resolve(true),
+    semanticExtractor, now: f.now
+  });
+  assert.equal(await social.observePublicMessage({
+    sender: 'Alice', message: 'I helped a new player understand the server rules.',
+    mentionedPlayers: ['Bob']
+  }), true);
+  assert.deepEqual(saved.map(item => item[0]), ['public', 'personal']);
+  assert.equal(saved[0][1].player, 'Alice');
+  assert.deepEqual(observed, ['Alice']);
+});

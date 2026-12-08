@@ -13,11 +13,11 @@ function safeFact(value, max = 120) {
     !/[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu.test(value) && !/(?:\+?\d[\s().-]*){7,}/u.test(value);
 }
 
-function createAsyncSocialContext({ memory, profileStore = null, profileReady = Promise.resolve(true), now = Date.now, followupWindowMs = 180000, onError = () => {}, ready = Promise.resolve(true) } = {}) {
+function createAsyncSocialContext({ memory, profileStore = null, profileReady = Promise.resolve(true), semanticExtractor = null, now = Date.now, followupWindowMs = 180000, onError = () => {}, ready = Promise.resolve(true) } = {}) {
   if (!memory || memory.asyncOperations !== true || typeof memory.list !== 'function' ||
       typeof memory.put !== 'function' || typeof now !== 'function' ||
       !Number.isInteger(followupWindowMs) || followupWindowMs < 1000 || followupWindowMs > 1800000 ||
-      typeof onError !== 'function') throw TypeError('Invalid asynchronous social memory');
+      typeof onError !== 'function' || (semanticExtractor !== null && (!semanticExtractor || typeof semanticExtractor.observe !== 'function'))) throw TypeError('Invalid asynchronous social memory');
 
   const followups = new Map(), projectFollowups = new Map(), localOptOut = new Set();
   let optOutOverflow = false, activity = new Map(), readyPromise = null, profileReadyPromise = null;
@@ -131,6 +131,7 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
     try {
       await profileStore.recordPublicMessage({ player: sender, message, mentionedPlayers });
       await profileStore.recordPersonalData({ player: sender, message });
+      if (semanticExtractor) semanticExtractor.observe(sender);
       return true;
     } catch (_) { try { onError(); } catch (_) {} return false; }
   }
@@ -179,6 +180,11 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
             psychology: stored.psychology.selfDescriptions.slice(-8).map(item => typeof item === 'string' ? item : item.text),
             recentMood: stored.mood.selfReports.filter(item => item.at >= recentCutoff).slice(-4).map(item => item.text),
             personalMemories: stored.personalMemories.slice(-8).map(item => item.text),
+            semanticFacts: (Array.isArray(stored.semanticFacts) ? stored.semanticFacts : [])
+              .filter(item => item.expiresAt === null || item.expiresAt > now())
+              .filter(item => includePhysical || !item.category.startsWith('physical_'))
+              .slice(-20)
+              .map(item => ({ category: item.category, value: item.value, confidence: item.confidence, evidence: item.evidence })),
             socialBehavior: {
               publicMessages: stored.socialBehavior.publicMessages,
               conversationPartners: stored.socialBehavior.conversationPartners.slice(-8).map(item => item.username),

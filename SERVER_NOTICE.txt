@@ -1,32 +1,42 @@
 FILbot SERVER NOTICE — PLAYER DATA
 
-This server runs FILbot, an automated Minecraft bot that can retain information
-from public chat, direct interactions with the bot, and ordinary statements
-players make about themselves.
+This server runs FILbot, an automated Minecraft bot that automatically analyzes
+public chat messages and may retain information from those messages, direct
+interactions with the bot, and statements players make about themselves. No
+special command or trigger phrase is required for this analysis.
 
 Depending on enabled features, stored information may include:
 - chat and interaction history, usernames and interaction metadata;
 - interests, projects, language and communication preferences;
 - autobiographical details and interaction patterns;
-- self-described mood or temperament;
+- interests, projects, preferences, language, experience and inferred social
+  behavior from repeated public conversations;
+- self-described or cautiously inferred mood and temperament signals;
 - contact/location details disclosed by players, potentially including phone
   number, email or address.
 
 Storage:
 - structured social memory: server-specific SQLite database and JSON mirror;
 - private player profiles: separate encrypted JSON files when the operator
-  has configured the required encryption keys;
+  has configured the required encryption keys. These may contain up to 32
+  recent public message snippets and persistent semantic profile summaries;
 - operational logs and AI usage records: separate storage.
 
 Do not post passwords, login credentials, API keys or other secrets in public
 chat. Do not share contact details or a home address unless you intend the
 server operator's bot to process and retain them.
 
+Public chat messages may be processed by the AI provider configured by the
+server operator. That provider may be a local model or a hosted API service.
+
 Server operator: [ADD SERVER / OPERATOR CONTACT]
 Data questions, correction, deletion or opt-out: [ADD CONTACT / METHOD]
 Retention period: [ADD RETENTION PERIOD]
 Policy: ask the server operator for FILbot DATA_POLICY.txt
 
-This notice describes the bot's behavior. It is not a substitute for any
-additional privacy notice or consent required by applicable law. Contact the
-server operator for information about this server's deployment and data use.
+ACCESS CONDITION: By joining and continuing to play after this notice is
+available at spawn, you accept this server's data-processing rules. If you do
+not accept them, do not join; if you are already connected, leave the server.
+The server operator may remove players who refuse to follow this condition.
+Contact the server operator for information about this server's deployment
+and data use.

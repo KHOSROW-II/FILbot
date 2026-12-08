@@ -6,8 +6,8 @@ const INTERESTS = new Set(['building', 'mining', 'crafting', 'pvp', 'redstone', 
 const normalize = text => String(text || '').trim().replace(/[.!?]+$/u, '').toLowerCase();
 const { createAsyncSocialContext } = require('./async-social-context');
 
-function createSocialContext({ memory, profileStore = null, profileReady = Promise.resolve(true), now = Date.now, followupWindowMs = 180000, onError = () => {}, ready = Promise.resolve(true) } = {}) {
-  if (memory && memory.asyncOperations === true) return createAsyncSocialContext({ memory, profileStore, profileReady, now, followupWindowMs, onError, ready });
+function createSocialContext({ memory, profileStore = null, profileReady = Promise.resolve(true), semanticExtractor = null, now = Date.now, followupWindowMs = 180000, onError = () => {}, ready = Promise.resolve(true) } = {}) {
+  if (memory && memory.asyncOperations === true) return createAsyncSocialContext({ memory, profileStore, profileReady, semanticExtractor, now, followupWindowMs, onError, ready });
   if (!memory || typeof memory.list !== 'function' || typeof memory.put !== 'function' || !Number.isInteger(followupWindowMs) || followupWindowMs < 1000 || followupWindowMs > 1800000) throw TypeError('Invalid social memory');
   const followups = new Map(), projectFollowups = new Map();
   const localOptOut = new Set();

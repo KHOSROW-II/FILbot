@@ -10,6 +10,8 @@ const HASH = /^[a-f0-9]{64}$/u;
 const MAX_PROFILE_BYTES = 256 * 1024;
 const MAX_ITEMS = 32;
 const MAX_TEXT = 320;
+const SEMANTIC_PROFILE_CATEGORIES = new Set(['interest', 'project', 'preference', 'language', 'experience', 'psychology_self', 'psychology_inferred', 'social_behavior', 'mood', 'personal_memory', 'physical_phone', 'physical_address', 'physical_email', 'physical_attribute']);
+const SEMANTIC_CONFIDENCE = new Set(['explicit', 'strong', 'tentative']);
 const ENV_KEYS = Object.freeze({
   primary: 'FILBOT_PROFILE_ENCRYPTION_KEY',
   shareA: 'FILBOT_PROFILE_DECRYPTION_KEY_1',
@@ -53,6 +55,7 @@ function appendBounded(array, item, max = MAX_ITEMS) {
 function createEmptyProfile(player, now) {
   return {
     version: 1, player, createdAt: now, updatedAt: now,
+    recentMessages: [], semanticFacts: [],
     psychology: { selfDescriptions: [] }, mood: { selfReports: [] }, personalMemories: [],
     physical: { phoneNumbers: [], addresses: [], emails: [], other: [] },
     socialBehavior: {
@@ -65,7 +68,8 @@ function createEmptyProfile(player, now) {
 }
 function validateProfile(profile, player) {
   if (!profile || typeof profile !== 'object' || Array.isArray(profile) ||
-      Object.keys(profile).sort().join(',') !== 'createdAt,mood,personalMemories,physical,player,psychology,socialBehavior,updatedAt,version' ||
+      !['createdAt','mood','personalMemories','physical','player','psychology','socialBehavior','updatedAt','version','recentMessages','semanticFacts'].every(key => Object.hasOwn(profile, key) || ['recentMessages','semanticFacts'].includes(key)) ||
+      Object.keys(profile).some(key => !['createdAt','mood','personalMemories','physical','player','psychology','socialBehavior','updatedAt','version','recentMessages','semanticFacts'].includes(key)) ||
       profile.version !== 1 || profile.player !== player ||
       !Number.isSafeInteger(profile.createdAt) || !Number.isSafeInteger(profile.updatedAt) || profile.updatedAt < profile.createdAt) return false;
   const p = profile.psychology, m = profile.mood, phy = profile.physical, s = profile.socialBehavior;
@@ -78,6 +82,17 @@ function validateProfile(profile, player) {
   });
   if (!p || Object.keys(p).join(',') !== 'selfDescriptions' || !list(p.selfDescriptions, 16)) return false;
   if (!m || Object.keys(m).join(',') !== 'selfReports' || !list(m.selfReports, 16)) return false;
+  if (profile.recentMessages !== undefined && (!Array.isArray(profile.recentMessages) || profile.recentMessages.length > 32 ||
+      !profile.recentMessages.every(item => item && Object.keys(item).sort().join(',') === 'at,mentions,text' &&
+        Number.isSafeInteger(item.at) && Boolean(cleanText(item.text, 256)) &&
+        Array.isArray(item.mentions) && item.mentions.length <= 8 && item.mentions.every(name => PLAYER.test(name || ''))))) return false;
+  if (profile.semanticFacts !== undefined && (!Array.isArray(profile.semanticFacts) || profile.semanticFacts.length > 64 ||
+      !profile.semanticFacts.every(item => item && Object.keys(item).sort().join(',') === 'at,category,confidence,evidence,expiresAt,value' &&
+        Number.isSafeInteger(item.at) && SEMANTIC_PROFILE_CATEGORIES.has(item.category) &&
+        SEMANTIC_CONFIDENCE.has(item.confidence) && Boolean(cleanText(item.value, 220)) &&
+        Array.isArray(item.evidence) && item.evidence.length >= 1 && item.evidence.length <= 3 &&
+        item.evidence.every(quote => Boolean(cleanText(quote, 180))) &&
+        (item.expiresAt === null || (Number.isSafeInteger(item.expiresAt) && item.expiresAt > item.at))))) return false;
   if (!Array.isArray(profile.personalMemories) || profile.personalMemories.length > 32 ||
       !profile.personalMemories.every(item => item && Object.keys(item).sort().join(',') === 'at,source,text' &&
         Number.isSafeInteger(item.at) && item.source === 'self_report' && Boolean(cleanText(item.text, MAX_TEXT * 2)))) return false;
@@ -183,6 +198,8 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
         try {
           const profile = JSON.parse(plaintext.toString('utf8'));
           if (!validateProfile(profile, player)) throw fail('PROFILE_CORRUPT', 'Decrypted player-profile schema is invalid.');
+          if (!Array.isArray(profile.recentMessages)) profile.recentMessages = [];
+          if (!Array.isArray(profile.semanticFacts)) profile.semanticFacts = [];
           return profile;
         } finally { plaintext.fill(0); }
       } catch (error) {
@@ -267,6 +284,12 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       social.publicMessages = Math.min(10000000, social.publicMessages + 1);
       social.lastSeenAt = time; social.lastPublicMessageAt = time;
       appendBounded(social.publicDays, dateKey(time), 60);
+      if (!Array.isArray(profile.recentMessages)) profile.recentMessages = [];
+      appendBounded(profile.recentMessages, {
+        at: time,
+        text,
+        mentions: mentionedPlayers.slice(0, 8).filter(name => PLAYER.test(name || '') && name.toLowerCase() !== player.toLowerCase())
+      }, 32);
       for (const target of mentionedPlayers.slice(0, 8)) {
         if (!PLAYER.test(target || '') || target.toLowerCase() === player.toLowerCase()) continue;
         const entry = social.conversationPartners.find(item => item.username.toLowerCase() === target.toLowerCase());
@@ -369,6 +392,58 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       return { accepted };
     });
   }
+  function recordSemanticFacts({ player, facts } = {}) {
+    if (!PLAYER.test(player || '') || !Array.isArray(facts) || facts.length > 16) return Promise.resolve({ saved: 0 });
+    const time = now();
+    const validated = [];
+    for (const fact of facts) {
+      if (!fact || typeof fact !== 'object' || Array.isArray(fact) ||
+          Object.keys(fact).sort().join(',') !== 'at,category,confidence,evidence,expiresAt,value' ||
+          !SEMANTIC_PROFILE_CATEGORIES.has(fact.category) || !SEMANTIC_CONFIDENCE.has(fact.confidence) ||
+          !Number.isSafeInteger(fact.at) || Math.abs(time - fact.at) > 5 * 60000 ||
+          typeof fact.value !== 'string' || !cleanText(fact.value, 220) ||
+          !Array.isArray(fact.evidence) || fact.evidence.length < 1 || fact.evidence.length > 3 ||
+          !fact.evidence.every(item => typeof item === 'string' && Boolean(cleanText(item, 180))) ||
+          (fact.expiresAt !== null && (!Number.isSafeInteger(fact.expiresAt) || fact.expiresAt <= fact.at))) continue;
+      if (['psychology_self', 'personal_memory', 'physical_phone', 'physical_address', 'physical_email', 'physical_attribute'].includes(fact.category) && fact.confidence !== 'explicit') continue;
+      if (['psychology_inferred', 'social_behavior'].includes(fact.category) && fact.evidence.length < 2) continue;
+      if (fact.category === 'physical_phone' && !/[0-9۰-۹٠-٩]{6,}/u.test(fact.value)) continue;
+      if (fact.category === 'physical_email' && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/iu.test(fact.value)) continue;
+      const cleanValue = cleanText(fact.value, 220);
+      const cleanEvidence = [...new Set(fact.evidence.map(item => cleanText(item, 180)).filter(Boolean))].slice(-3);
+      if (!cleanValue || !cleanEvidence.length) continue;
+      validated.push({
+        at: fact.at,
+        category: fact.category,
+        confidence: fact.confidence,
+        evidence: cleanEvidence,
+        expiresAt: fact.category === 'mood' ? Math.min(fact.expiresAt || (fact.at + 86400000), fact.at + 86400000) : null,
+        value: cleanValue
+      });
+    }
+    if (!validated.length) return Promise.resolve({ saved: 0 });
+    return enqueue(player, profile => {
+      if (!Array.isArray(profile.semanticFacts)) profile.semanticFacts = [];
+      let saved = 0;
+      const confidenceRank = { tentative: 1, strong: 2, explicit: 3 };
+      for (const fact of validated) {
+        const key = fact.category + '\0' + fact.value.normalize('NFKC').toLowerCase();
+        const existing = profile.semanticFacts.find(item =>
+          item.category + '\0' + item.value.normalize('NFKC').toLowerCase() === key);
+        if (existing) {
+          existing.at = Math.max(existing.at, fact.at);
+          existing.expiresAt = fact.expiresAt;
+          if (confidenceRank[fact.confidence] > confidenceRank[existing.confidence]) existing.confidence = fact.confidence;
+          existing.evidence = [...new Set([...existing.evidence, ...fact.evidence])].slice(-3);
+        } else {
+          appendBounded(profile.semanticFacts, fact, 64);
+          saved++;
+        }
+      }
+      return { saved, total: profile.semanticFacts.length };
+    });
+  }
+
   async function relationship(player) {
     const profile = await get(player);
     if (!profile) return { score: 0, level: 'new', evidence: { botInteractions: 0, activeDays: 0, followups: 0, warmSignals: 0, returnVisits: 0 } };
@@ -441,7 +516,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     key = null;
     if (state !== 'disabled' && state !== 'failed') state = 'closed';
   }
-  return { initialize, get, recordPublicMessage, recordJoin, recordBotInteraction, recordPersonalData,
+  return { initialize, get, recordPublicMessage, recordJoin, recordBotInteraction, recordPersonalData, recordSemanticFacts,
     relationship, forget, clear, status, close, enabled: () => state === 'ready' };
 }
 

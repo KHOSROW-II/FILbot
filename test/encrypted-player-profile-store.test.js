@@ -42,6 +42,19 @@ test('profile key configuration requires all three fixed-length inputs', () => {
 test('per-player JSON profiles are encrypted, private, durable and keyed to server plus username', async t => {
   const f = await fixture(t);
   await f.store.recordPublicMessage({ player: 'Alice', message: 'hello @Bob', mentionedPlayers: ['Bob'] });
+  const publicProfile = await f.store.get('Alice');
+  assert.equal(publicProfile.recentMessages.length, 1);
+  assert.equal(publicProfile.recentMessages[0].text, 'hello @Bob');
+  const profileTime = f.now();
+  const semanticWrite = await f.store.recordSemanticFacts({ player: 'Alice', facts: [{
+    at: profileTime, category: 'social_behavior', value: 'Often helps other players',
+    confidence: 'strong', evidence: ['hello @Bob', 'I help new players every day.'], expiresAt: null
+  }, {
+    at: profileTime, category: 'mood', value: 'happy', confidence: 'explicit',
+    evidence: ['hello @Bob'], expiresAt: profileTime + 86400000
+  }] });
+  assert.equal(semanticWrite.saved, 2);
+  assert.equal((await f.store.get('Alice')).semanticFacts.length, 2);
   await f.store.recordPersonalData({ player: 'Alice', message: 'I have two dogs' });
   await f.store.recordPersonalData({ player: 'Alice', message: 'I am introverted' });
   await f.store.recordPersonalData({ player: 'Alice', message: 'I feel happy' });
@@ -84,6 +97,7 @@ test('per-player JSON profiles are encrypted, private, durable and keyed to serv
 
   await f.reopen();
   assert.equal((await f.store.get('Alice')).physical.phoneNumbers[0], '+1 202 555 0142');
+  assert.ok((await f.store.get('Alice')).semanticFacts.some(item => item.value === 'Often helps other players'));
 });
 test('closeness requires long-term reciprocal interaction across multiple days', async t => {
   const f = await fixture(t);
