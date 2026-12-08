@@ -650,6 +650,7 @@ module.exports = {
   parsePlayerConversationReply,
   isPromptExtractionRequest,
   detectExplicitGameIntent,
+  detectExplicitServerCommand,
   formatGameToolReply,
   createPlayerConversation
 };
