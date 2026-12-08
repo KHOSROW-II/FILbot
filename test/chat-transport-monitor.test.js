@@ -12,13 +12,14 @@ function fixture({ chat = message => chats.push(message), onIncoming = () => {} 
   const writes = [], chats = [], events = [], logs = [], timers = [];
   client.write = (name, params) => writes.push({ name, params });
   client.chat = chat;
-  const bot = {
+  const bot = new EventEmitter();
+  Object.assign(bot, {
     _client: client,
     username: 'FILbot',
     uuid: SELF,
     players: { FILbot: { uuid: SELF } },
     chat: message => client.chat(message)
-  };
+  });
   const monitor = createChatTransportMonitor(bot, {
     timeoutMs: 1000, onIncoming,
     onEvent: (level, event, context) => events.push({ level, event, context }),
@@ -112,5 +113,25 @@ test('Mineflayer chat API errors are not swallowed by the echo observer', () => 
   const original = h.client.chat;
   assert.throws(() => h.bot.chat('outgoing'), caught => caught === error);
   assert.equal(h.client.chat, original);
+  h.monitor.close();
+});
+
+test('normalized Mineflayer message event confirms a system-formatted bot echo', () => {
+  const h = fixture(), confirmations = [];
+  h.monitor.expectEcho('Visible player reply', detail => confirmations.push(detail));
+  h.bot.emit('message', { toString: () => '[VIP] FILbot: Visible player reply' }, 'system', null);
+  assert.equal(h.events.at(-1).event, 'CHAT_SERVER_ECHO_OBSERVED');
+  assert.equal(h.events.at(-1).context.source, 'bot_message_system_chat');
+  assert.equal(confirmations.length, 1);
+  h.monitor.close();
+});
+
+test('normalized Mineflayer chat event confirms a player echo only for the bot UUID', () => {
+  const h = fixture(), confirmations = [];
+  h.monitor.expectEcho('Signed player reply', detail => confirmations.push(detail));
+  h.bot.emit('message', { toString: () => 'FILbot: Signed player reply' }, 'chat', Buffer.from(SELF.replace(/-/gu, ''), 'hex'));
+  assert.equal(h.events.at(-1).event, 'CHAT_SERVER_ECHO_OBSERVED');
+  assert.equal(h.events.at(-1).context.source, 'bot_message_player_chat');
+  assert.equal(confirmations.length, 1);
   h.monitor.close();
 });
