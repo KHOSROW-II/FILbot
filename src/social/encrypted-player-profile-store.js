@@ -38,6 +38,91 @@ function readKeyMaterial(env) {
     Buffer.from(values.primary, 'hex'), Buffer.from(values.shareA, 'hex'), Buffer.from(values.shareB, 'hex')
   ]) };
 }
+
+function deriveProfileKey(env, server) {
+  if (!HASH.test(server || '')) throw TypeError('Invalid encrypted profile server scope.');
+  const config = readKeyMaterial(env);
+  if (!config.enabled) throw fail('PROFILE_KEYS_MISSING', 'All three profile encryption keys must be configured.');
+  try {
+    return Buffer.from(crypto.hkdfSync('sha256', config.material, Buffer.from(server, 'hex'),
+      'FILbot/player-profile/aes-256-gcm/v1', 32));
+  } finally {
+    config.material.fill(0);
+  }
+}
+function profileIdForKey(player, server, key) {
+  if (!PLAYER.test(player || '')) throw TypeError('Invalid Minecraft player name.');
+  return crypto.createHmac('sha256', key).update(server + '\0' + player.toLowerCase()).digest('hex');
+}
+function getEncryptedProfileFilename(player, server, env = process.env) {
+  const key = deriveProfileKey(env, server);
+  try { return profileIdForKey(player, server, key) + '.json.enc'; }
+  finally { key.fill(0); }
+}
+function decryptProfileBytes(bytes, player, server, key) {
+  if (!Buffer.isBuffer(bytes) || bytes.length > MAX_PROFILE_BYTES) {
+    throw fail('PROFILE_CORRUPT', 'Encrypted player-profile file exceeds the size limit.');
+  }
+  let envelope;
+  try { envelope = JSON.parse(bytes.toString('utf8')); }
+  catch (error) { throw fail('PROFILE_CORRUPT', 'Encrypted player-profile envelope is invalid JSON.', error); }
+  if (!envelope || Object.keys(envelope).sort().join(',') !== 'algorithm,ciphertext,nonce,tag,version' ||
+      envelope.version !== 1 || envelope.algorithm !== 'aes-256-gcm' ||
+      typeof envelope.nonce !== 'string' || typeof envelope.tag !== 'string' ||
+      typeof envelope.ciphertext !== 'string') {
+    throw fail('PROFILE_CORRUPT', 'Encrypted player-profile envelope schema is invalid.');
+  }
+  const decodeBase64 = (value, label) => {
+    const decoded = Buffer.from(value, 'base64');
+    if (!value || decoded.toString('base64') !== value) {
+      decoded.fill(0);
+      throw fail('PROFILE_CORRUPT', 'Encrypted player-profile ' + label + ' encoding is invalid.');
+    }
+    return decoded;
+  };
+  let nonce = null, tag = null, ciphertext = null, plaintext = null;
+  try {
+    nonce = decodeBase64(envelope.nonce, 'nonce');
+    tag = decodeBase64(envelope.tag, 'tag');
+    ciphertext = decodeBase64(envelope.ciphertext, 'ciphertext');
+    if (nonce.length !== 12 || tag.length !== 16 || ciphertext.length === 0 || ciphertext.length > MAX_PROFILE_BYTES) {
+      throw fail('PROFILE_CORRUPT', 'Encrypted player-profile envelope fields are invalid.');
+    }
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, nonce);
+      decipher.setAAD(Buffer.from('FILbot-player-profile:v1:' + server + ':' + player.toLowerCase(), 'utf8'));
+      decipher.setAuthTag(tag);
+      plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+      const profile = JSON.parse(plaintext.toString('utf8'));
+      if (!validateProfile(profile, player)) throw fail('PROFILE_CORRUPT', 'Decrypted player-profile schema is invalid.');
+      if (!Array.isArray(profile.recentMessages)) profile.recentMessages = [];
+      if (!Array.isArray(profile.semanticFacts)) profile.semanticFacts = [];
+      return profile;
+    } catch (error) {
+      if (error.code === 'PROFILE_CORRUPT') throw error;
+      throw fail('PROFILE_DECRYPT_FAILED', 'Encrypted player-profile authentication or decryption failed.', error);
+    }
+  } finally {
+    if (nonce) nonce.fill(0);
+    if (tag) tag.fill(0);
+    if (ciphertext) ciphertext.fill(0);
+    if (plaintext) plaintext.fill(0);
+  }
+}
+function decryptPlayerProfile({ encrypted, player, server, env = process.env } = {}) {
+  if (!PLAYER.test(player || '')) throw TypeError('Invalid Minecraft player name.');
+  let bytes;
+  if (Buffer.isBuffer(encrypted)) bytes = encrypted;
+  else if (typeof encrypted === 'string') bytes = Buffer.from(encrypted, 'utf8');
+  else throw TypeError('Encrypted profile input must be a Buffer or UTF-8 string.');
+  const key = deriveProfileKey(env, server);
+  try { return decryptProfileBytes(bytes, player.toLowerCase(), server, key); }
+  finally {
+    key.fill(0);
+    if (typeof encrypted === 'string') bytes.fill(0);
+  }
+}
+
 function dateKey(time) { return new Date(time).toISOString().slice(0, 10); }
 function cleanText(value, maxLength = MAX_TEXT) {
   if (typeof value !== 'string') return null;
@@ -128,9 +213,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
   let lock = null, closed = false, initPromise = null, maintenance = false, maintenanceTask = null;
   const chains = new Map(), flags = fs.constants;
 
-  function profileId(player) {
-    return crypto.createHmac('sha256', key).update(server + '\0' + player.toLowerCase()).digest('hex');
-  }
+  function profileId(player) { return profileIdForKey(player, server, key); }
   function aad(player) { return Buffer.from('FILbot-player-profile:v1:' + server + ':' + player.toLowerCase(), 'utf8'); }
   async function ensureDirectory() {
     if (!flags.O_NOFOLLOW) throw fail('PROFILE_INIT_FAILED', 'No-follow file opens are required for profile storage.');
@@ -183,29 +266,13 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       const stat = await handle.stat();
       if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.size > MAX_PROFILE_BYTES) throw fail('PROFILE_CORRUPT', 'Encrypted player-profile file has unsafe type, permissions or size.');
       const bytes = await handle.readFile();
-      if (bytes.length > MAX_PROFILE_BYTES) throw fail('PROFILE_CORRUPT', 'Encrypted player-profile file exceeds the size limit.');
-      let envelope;
-      try { envelope = JSON.parse(bytes.toString('utf8')); } catch (error) { throw fail('PROFILE_CORRUPT', 'Encrypted player-profile envelope is invalid JSON.', error); }
-      if (!envelope || Object.keys(envelope).sort().join(',') !== 'algorithm,ciphertext,nonce,tag,version' ||
-          envelope.version !== 1 || envelope.algorithm !== 'aes-256-gcm' ||
-          typeof envelope.nonce !== 'string' || typeof envelope.tag !== 'string' || typeof envelope.ciphertext !== 'string') throw fail('PROFILE_CORRUPT', 'Encrypted player-profile envelope schema is invalid.');
-      const nonce = Buffer.from(envelope.nonce, 'base64'), tag = Buffer.from(envelope.tag, 'base64'), ciphertext = Buffer.from(envelope.ciphertext, 'base64');
-      if (nonce.length !== 12 || tag.length !== 16 || ciphertext.length > MAX_PROFILE_BYTES) throw fail('PROFILE_CORRUPT', 'Encrypted player-profile envelope fields are invalid.');
-      try {
-        const decipher = crypto.createDecipheriv('aes-256-gcm', key, nonce);
-        decipher.setAAD(aad(player)); decipher.setAuthTag(tag);
-        const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-        try {
-          const profile = JSON.parse(plaintext.toString('utf8'));
-          if (!validateProfile(profile, player)) throw fail('PROFILE_CORRUPT', 'Decrypted player-profile schema is invalid.');
-          if (!Array.isArray(profile.recentMessages)) profile.recentMessages = [];
-          if (!Array.isArray(profile.semanticFacts)) profile.semanticFacts = [];
-          return profile;
-        } finally { plaintext.fill(0); }
-      } catch (error) {
-        if (error.code === 'PROFILE_CORRUPT') throw error;
-        throw fail('PROFILE_DECRYPT_FAILED', 'Encrypted player-profile authentication or decryption failed.', error);
-      } finally { nonce.fill(0); tag.fill(0); ciphertext.fill(0); }
+      if (bytes.length > MAX_PROFILE_BYTES) {
+        bytes.fill(0);
+        throw fail('PROFILE_CORRUPT', 'Encrypted player-profile file exceeds the size limit.');
+      }
+      try { return decryptProfileBytes(bytes, player, server, key); }
+      finally { bytes.fill(0); }
+
     } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
     finally { if (handle) await handle.close(); }
   }
@@ -520,4 +587,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     relationship, forget, clear, status, close, enabled: () => state === 'ready' };
 }
 
-module.exports = { createEncryptedPlayerProfileStore, ENV_KEYS, readKeyMaterial, validateProfile, MAX_PROFILE_BYTES };
+module.exports = {
+  createEncryptedPlayerProfileStore, ENV_KEYS, readKeyMaterial, validateProfile, MAX_PROFILE_BYTES,
+  getEncryptedProfileFilename, decryptPlayerProfile
+};
