@@ -187,6 +187,11 @@ function createPlayerConversation({
     const normalizedActionText = playerMessage.toLowerCase().replace(/[.!?]+$/u, '').trim();
     const explicitFollowRequest = /^(?:(?:please|hey) )?(?:(?:come|walk|run) and )?follow me(?: please)?$|^(?:come with me|come here and follow me)$/u.test(normalizedActionText);
     const followToolAvailable = gameTools.some(tool => tool && tool.function && tool.function.name === 'follow_me');
+    if (!initiative && explicitFollowRequest && !followToolAvailable) {
+      const repliedAt = now();
+      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
+      return "I can follow you, but this account is not authorized to control my movement.";
+    }
     if (!initiative && explicitFollowRequest && followToolAvailable && typeof executeGameTool === 'function') {
       let actionResult;
       try {
