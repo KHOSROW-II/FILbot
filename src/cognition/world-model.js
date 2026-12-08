@@ -54,7 +54,7 @@ function boundedCounts(entries, limit = 24) {
 function createWorldModel({
   now = Date.now,
   maxRegions = 512,
-  maxPlayers = 256,
+  maxPlayers = 512,
   maxEntities = 128,
   maxEvents = 128,
   eventDebounceMs = 750
@@ -93,7 +93,7 @@ function createWorldModel({
     const blockCounts = boundedCounts(world.blockCounts || world.nearbyBlocks || []);
     const entityRows = Array.isArray(world.entities) ? world.entities.slice(0, 64) : [];
     const playerRows = Array.isArray(state.players)
-      ? state.players.slice(0, 256).sort((a, b) => (a && Number.isFinite(a.distance) ? a.distance : Infinity) -
+      ? state.players.slice(0, 10000).sort((a, b) => (a && Number.isFinite(a.distance) ? a.distance : Infinity) -
         (b && Number.isFinite(b.distance) ? b.distance : Infinity)).slice(0, maxPlayers)
       : [];
     const timestamp = now();

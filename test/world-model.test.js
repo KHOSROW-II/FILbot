@@ -107,3 +107,21 @@ test('partial player roster samples on large servers do not invent player leave 
   assert.equal(model.snapshot().current.trackedPlayerCount, 2);
   assert.equal(model.snapshot().recentEvents.some(event => event.type === 'player_leave'), false);
 });
+
+test('world model tracks several hundred nearby player-list entries within its bounded capacity', () => {
+  const model = createWorldModel();
+  const players = Array.from({ length: 300 }, (_, index) => ({
+    name: 'Player' + index,
+    distance: index,
+    position: { x: index, y: 64, z: 0 }
+  }));
+  const snapshot = model.observe({
+    ready: true, health: 20, food: 20, onlinePlayerCount: 301, players,
+    world: { dimension: 'overworld', position: { x: 0, y: 64, z: 0 } }
+  });
+  assert.equal(snapshot.current.playerCount, 301);
+  assert.equal(snapshot.current.trackedPlayerCount, 300);
+  assert.equal(snapshot.current.visiblePlayerCount, 300);
+  assert.equal(snapshot.visiblePlayers.length, 32);
+  assert.equal(snapshot.visiblePlayers[0].name, 'Player0');
+});

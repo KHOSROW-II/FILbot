@@ -3604,7 +3604,7 @@ const agentHost = {
           };
         })
         .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity))
-.slice(0, 256) : [];
+.slice(0, 512) : [];
       return {
         inventory,
         onlinePlayerCount: bot && bot.players ? Object.keys(bot.players).length : 0,
