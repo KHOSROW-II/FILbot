@@ -153,7 +153,7 @@ test('run_server_command sends one command as the bot account and relies on serv
   assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: '/spawn' }, sender: 'Alice' }), { status: 'submitted' });
   assert.deepEqual(sent, ['/spawn']);
   assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: 'op Bob' }, sender: 'Bob' }), { status: 'not_authorized' });
-  assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: 'spawn\\n/op Bob' }, sender: 'Alice' }), { status: 'invalid_arguments' });
+  assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: 'spawn\n/op Bob' }, sender: 'Alice' }), { status: 'invalid_arguments' });
   assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: 'spawn;op Bob' }, sender: 'Alice' }), { status: 'invalid_arguments' });
   assert.deepEqual(sent, ['/spawn']);
 });
