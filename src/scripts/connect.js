@@ -3187,7 +3187,8 @@ function connect() {
       const identity = identityResolver.resolveUuid(sender, bot && bot.players);
       if (identity) {
         const ownerResult = ownerAuth.authenticateMessage({
-          sender: identity.username, uuid: identity.uuid, formattedText: messageText
+          sender: identity.username, uuid: identity.uuid, formattedText: messageText,
+          botUsername: connectionBot.username
         });
         if (ownerResult.status !== 'not_auth_message') {
           if (ownerResult.status === 'authenticated') {

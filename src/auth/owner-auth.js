@@ -17,13 +17,21 @@ function extractPlayerChatBody(formattedText, sender) {
   return match ? text.slice(match[0].length).trim() : null;
 }
 
+function extractMentionedOwnerAuthBody(formattedText, sender, botUsername) {
+  const body = extractPlayerChatBody(formattedText, sender);
+  if (!body || !PLAYER.test(botUsername || '')) return null;
+  const mention = new RegExp('^@' + botUsername + '(?=\\s|$)\\s*', 'iu');
+  const match = mention.exec(body);
+  return match ? body.slice(match[0].length).trim() : null;
+}
+
 function createOwnerAuth({ code = String(crypto.randomInt(100000, 1000000)) } = {}) {
   if (typeof code !== 'string' || !/^\d{6}$/u.test(code)) throw new TypeError('Owner auth code must contain exactly six digits');
   let active = true;
   let owner = null;
 
-  function authenticateMessage({ sender, uuid, formattedText } = {}) {
-    const body = extractPlayerChatBody(formattedText, sender);
+  function authenticateMessage({ sender, uuid, formattedText, botUsername } = {}) {
+    const body = extractMentionedOwnerAuthBody(formattedText, sender, botUsername);
     if (!body) return { status: 'not_auth_message' };
     const match = CODE_MESSAGE.exec(body);
     if (!match) return { status: /^code\s*:/iu.test(body) ? 'invalid_format' : 'not_auth_message' };
@@ -56,4 +64,4 @@ function createOwnerAuth({ code = String(crypto.randomInt(100000, 1000000)) } = 
   return Object.freeze({ authenticateMessage, isOwner, snapshot, display });
 }
 
-module.exports = { createOwnerAuth, extractPlayerChatBody };
+module.exports = { createOwnerAuth, extractPlayerChatBody, extractMentionedOwnerAuthBody };
