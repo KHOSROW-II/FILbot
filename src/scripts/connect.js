@@ -3585,13 +3585,19 @@ const chatGameTools = createGameTools({
   getBot: () => bot,
   isReady: () => Boolean(ready && !shuttingDown && bot && bot.entity && !authSession.antibotPaused),
   canControl: ({ sender }) => {
-    const identity = typeof sender === 'string' ? identityResolver.get(sender) : null;
-    return Boolean((identity && ownerAuth.isOwner({ sender, uuid: identity.uuid })) ||
-      (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase())));
+    // Owner authorization is bound to the UUID captured during one-time
+    // authentication. Resolve that UUID from Mineflayer's current online
+    // player object; system-chat messages intentionally have no session-bound
+    // identityContext, and the identity resolver may not have a matching entry
+    // for every server-decorated chat event.
+    const player = typeof sender === 'string' && bot && bot.players ? bot.players[sender] : null;
+    const ownerAuthorized = Boolean(player && ownerAuth.isOwner({ sender, uuid: player.uuid }));
+    return ownerAuthorized ||
+      (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase()));
   },
   canRunCommands: ({ sender }) => {
-    const identity = typeof sender === 'string' ? identityResolver.get(sender) : null;
-    return Boolean(identity && ownerAuth.isOwner({ sender, uuid: identity.uuid }));
+    const player = typeof sender === 'string' && bot && bot.players ? bot.players[sender] : null;
+    return Boolean(player && ownerAuth.isOwner({ sender, uuid: player.uuid }));
   },
   getFollowTarget: () => followUsername,
   followPlayer,
