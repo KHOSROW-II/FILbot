@@ -3,7 +3,7 @@
 const SYSTEM_PROMPT = 'You are checking whether this configured AI provider can generate text. Respond with a short plain-text acknowledgement.';
 const USER_PROMPT = 'Reply with exactly: FILBOT_OK';
 
-async function runProviderSmokeTest({ requestManager, provider, model, maxOutputTokens = 8, signal = null } = {}) {
+async function runProviderSmokeTest({ requestManager, provider, model, maxOutputTokens = 128, signal = null } = {}) {
   if (!requestManager || typeof requestManager.generate !== 'function' ||
       typeof requestManager.hasModel !== 'function' || typeof provider !== 'string' ||
       !provider || typeof model !== 'string' || !model ||

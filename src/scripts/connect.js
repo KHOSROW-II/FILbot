@@ -3168,12 +3168,12 @@ reconnectController = createReconnectController({
   disconnectTimeoutMs: 3000
 });
 
-let agentRegistry = new ProviderRegistry({ diagnostics: structuredLog && structuredLog.ai });
+let agentRegistry = new ProviderRegistry({ diagnostics: structuredLog && structuredLog.provider });
 let aiRequestManager = null;
 function reloadAgentProvider() {
   if (agent) agent.suspend();
   if (aiRequestManager) aiRequestManager.cancelAll();
-  const registry = new ProviderRegistry();
+  const registry = new ProviderRegistry({ diagnostics: structuredLog && structuredLog.provider });
   if (agentConfig.baseUrl && (!agentConfig.apiKeyEnv || process.env[agentConfig.apiKeyEnv])) {
     const options = { baseUrl: agentConfig.baseUrl, timeoutMs: agentConfig.timeoutMs,
       apiKey: agentConfig.apiKeyEnv ? process.env[agentConfig.apiKeyEnv] : '' };

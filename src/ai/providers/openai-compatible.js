@@ -9,9 +9,59 @@ function retryAfterMs(value) {
   const date = Date.parse(value);
   return Number.isFinite(date) ? Math.min(60000, Math.max(0, date - Date.now())) : null;
 }
+
+function safeProviderToken(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_.-]{1,80}$/u.test(value) ? value : null;
+}
+
+async function readProviderErrorMetadata(response) {
+  const metadata = {};
+  const requestId = safeProviderToken(response.headers && response.headers.get('x-request-id'));
+  if (requestId) metadata.providerRequestId = requestId;
+  const reader = response.body && response.body.getReader();
+  if (!reader) return metadata;
+  const decoder = new TextDecoder();
+  let text = '', bytes = 0;
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      bytes += part.value.length;
+      if (bytes > 8192) {
+        try { await reader.cancel(); } catch (_) {}
+        return metadata;
+      }
+      text += decoder.decode(part.value, { stream: true });
+    }
+    text += decoder.decode();
+  } catch (_) {
+    return metadata;
+  } finally {
+    try { reader.releaseLock(); } catch (_) {}
+  }
+  try {
+    const payload = JSON.parse(text);
+    const detail = payload && payload.error && typeof payload.error === 'object' ? payload.error : null;
+    if (!detail) return metadata;
+    const type = safeProviderToken(detail.type);
+    const code = safeProviderToken(detail.code);
+    const param = safeProviderToken(detail.param);
+    if (type) metadata.providerErrorType = type;
+    if (code) metadata.providerErrorCode = code;
+    if (param && ['model', 'messages', 'temperature', 'max_tokens', 'max_completion_tokens',
+      'response_format', 'reasoning_effort', 'include_reasoning'].includes(param)) {
+      metadata.providerErrorParam = param;
+    }
+  } catch (_) {}
+  return metadata;
+}
+
 function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetch } = {}) {
   if (!baseUrl || typeof fetchImpl !== 'function') throw new TypeError('A base URL and fetch implementation are required');
   const endpoint = baseUrl.replace(/\/+$/, '') + '/chat/completions';
+  let isGroq = false;
+  try { isGroq = new URL(baseUrl).hostname === 'api.groq.com'; } catch (_) {}
+
   return {
     async generate(request) {
       if (Array.isArray(request.tools) && request.tools.length) {
@@ -25,13 +75,19 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
       const tokenLimit = isGroq ? { max_completion_tokens: request.maxOutputTokens }
         : { max_tokens: request.maxOutputTokens };
       const responseBody = {
-        model: request.model, messages: request.messages,
-        temperature: request.temperature, ...tokenLimit, stream: false,
+        model: request.model,
+        messages: request.messages,
+        temperature: request.temperature,
+        ...tokenLimit,
+        stream: false,
         ...(isGroqGptOss ? { reasoning_effort: 'low', include_reasoning: false } : {}),
         ...(request.structured === false ? {} : { response_format: { type: 'json_object' } })
       };
       const response = await fetchImpl(endpoint, {
-        method: 'POST', headers, redirect: 'error', signal: request.signal,
+        method: 'POST',
+        headers,
+        redirect: 'error',
+        signal: request.signal,
         body: JSON.stringify(responseBody)
       });
       if (!response.ok) {
@@ -53,21 +109,30 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
           const part = await reader.read();
           if (part.done) break;
           bytes += part.value.length;
-          if (bytes > 65536) { await reader.cancel(); throw new Error('AI provider response too large'); }
+          if (bytes > 65536) {
+            await reader.cancel();
+            throw new Error('AI provider response too large');
+          }
           text += decoder.decode(part.value, { stream: true });
         }
         text += decoder.decode();
-      } finally { reader.releaseLock(); }
+      } finally {
+        reader.releaseLock();
+      }
       let data;
       try { data = JSON.parse(text); } catch (_) { throw new Error('Invalid AI provider JSON'); }
       const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
       if (typeof content !== 'string' || content.length > 2048) throw new Error('Invalid AI provider response');
-      return { text: content, model: typeof data.model === 'string' ? data.model.slice(0, 128) : request.model,
+      return {
+        text: content,
+        model: typeof data.model === 'string' ? data.model.slice(0, 128) : request.model,
         usage: data.usage && typeof data.usage === 'object' ? {
           promptTokens: Number.isFinite(data.usage.prompt_tokens) ? data.usage.prompt_tokens : null,
           completionTokens: Number.isFinite(data.usage.completion_tokens) ? data.usage.completion_tokens : null
-        } : null };
+        } : null
+      };
     }
   };
 }
+
 module.exports = { createOpenAICompatibleProvider, retryAfterMs };
