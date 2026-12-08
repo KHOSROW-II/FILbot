@@ -255,17 +255,18 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
 
   async function canContinue(player, message) {
     if (!PLAYER.test(player || '') || typeof message !== 'string') return false;
-    if (isConversationActive(player)) return true;
     const text = normalize(message), time = now();
     const answer = /^(?:(?:the )?clans? (?:use|are) (?:teams|individuals)|no|no thanks|i (?:do not|don't) know|skip)$/u.test(text);
     const projectFollowup = projectFollowups.get(player);
-    const projectAnswer = projectFollowup && Number.isFinite(projectFollowup.at) && time >= projectFollowup.at &&
-      time - projectFollowup.at < followupWindowMs && text.includes(projectFollowup.project.toLowerCase());
-    if (projectAnswer) return true;
-    if (!answer || !Number.isFinite(time)) return false;
+    const projectActive = projectFollowup && Number.isFinite(projectFollowup.at) && Number.isFinite(time) &&
+      time >= projectFollowup.at && time - projectFollowup.at < followupWindowMs;
+    if (projectActive) return Boolean(text.includes(projectFollowup.project.toLowerCase()));
     const questions = await list({ player, category: 'question_clans' });
     const open = questions.filter(r => r.content === 'open').sort((a, b) => b.lastConfirmedAt - a.lastConfirmedAt)[0];
-    return Boolean(open && time >= open.lastConfirmedAt && time - open.lastConfirmedAt < followupWindowMs);
+    const clanQuestionActive = open && Number.isFinite(time) && time >= open.lastConfirmedAt &&
+      time - open.lastConfirmedAt < followupWindowMs;
+    if (clanQuestionActive) return Boolean(answer);
+    return isConversationActive(player);
   }
 
   async function isKnown(player) {

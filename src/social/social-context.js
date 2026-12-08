@@ -107,12 +107,16 @@ function createSocialContext({ memory, profileStore = null, profileReady = Promi
     return true;
   }
   function canContinue(player, message) {
-    if (isConversationActive(player)) return true;
-    const time = followups.get(player), text = normalize(message);
+    const time = now(), text = normalize(message);
     const answer = /^(?:(?:the )?clans? (?:use|are) (?:teams|individuals)|no|no thanks|i (?:do not|don't) know|skip)$/u.test(text);
     const followup = projectFollowups.get(player);
-    const projectAnswer = followup && Number.isFinite(followup.at) && now() >= followup.at && now() - followup.at < followupWindowMs && new RegExp('\\b' + followup.project + '\\b', 'iu').test(text);
-    return Boolean(projectAnswer || (answer && Number.isFinite(time) && now() >= time && now() - time < followupWindowMs && questionStatus(player) === 'open'));
+    const projectActive = followup && Number.isFinite(followup.at) && Number.isFinite(time) &&
+      time >= followup.at && time - followup.at < followupWindowMs;
+    if (projectActive) return Boolean(new RegExp('\\b' + followup.project + '\\b', 'iu').test(text));
+    const clanQuestionActive = Number.isFinite(followups.get(player)) && Number.isFinite(time) &&
+      time >= followups.get(player) && time - followups.get(player) < followupWindowMs && questionStatus(player) === 'open';
+    if (clanQuestionActive) return Boolean(answer);
+    return isConversationActive(player);
   }
   function isKnown(player) { return PLAYER.test(player || '') && memory.list({ player }).some(r => ['player_interest', 'player_language'].includes(r.category)); }
   function clearPlayer(player) { if (!PLAYER.test(player || '')) return false; activeConversations.delete(player.toLowerCase()); followups.delete(player); projectFollowups.delete(player); return true; }
