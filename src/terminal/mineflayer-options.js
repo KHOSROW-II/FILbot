@@ -12,6 +12,9 @@ function buildMineflayerOptions({ host, port, username, version }) {
     // minecraft-protocol's default may replace this endpoint via SRV lookup.
     connect: createDirectServerConnector(host, port),
     version,
+    // Explicitly request normal public chat; commands-only/hidden mode can
+    // make commands work while ordinary player messages disappear.
+    chat: 'enabled',
     hideErrors: true,
     logErrors: false,
     physicsEnabled: true,
