@@ -116,8 +116,42 @@ function createChatTransportMonitor(bot, {
     }
   }
 
+  // Mineflayer also emits a normalized message event after parsing playerChat
+  // and systemChat packets. Use it as a fallback for server/proxy variants
+  // whose raw packet fields differ, without trusting another player's UUID.
+  function handleBotMessage(message, position, sender) {
+    if (closed || !message || typeof message.toString !== 'function') return;
+    const text = String(message.toString()).replace(/\s+/gu, ' ').trim();
+    if (!text) return;
+    if (position === 'chat') {
+      const uuid = normalizeUuid(sender);
+      if (!uuid || !selfUuids().has(uuid)) return;
+      const direct = firstPending(text);
+      if (direct) { confirm(direct, 'bot_message_player_chat'); return; }
+      for (const queue of pending.values()) {
+        const item = queue[0];
+        if (item && isSelfLabelledEcho(text, botName, item.message)) {
+          confirm(item, 'bot_message_player_chat');
+          return;
+        }
+      }
+      return;
+    }
+    if (position === 'system') {
+      for (const queue of pending.values()) {
+        const item = queue[0];
+        if (item && isSelfLabelledEcho(text, botName, item.message)) {
+          confirm(item, 'bot_message_system_chat');
+          return;
+        }
+      }
+    }
+  }
+
   client.on('playerChat', handleEcho);
   client.on('systemChat', handleSystemChat);
+  const canObserveBotMessages = Boolean(bot && typeof bot.on === 'function' && typeof bot.removeListener === 'function');
+  if (canObserveBotMessages) bot.on('message', handleBotMessage);
 
   function expectEcho(message, onConfirmed = null) {
     if (closed || typeof message !== 'string' || !message || message.startsWith('/') || message.length > 256) return () => {};
@@ -140,6 +174,7 @@ function createChatTransportMonitor(bot, {
     closed = true;
     client.removeListener('playerChat', handleEcho);
     client.removeListener('systemChat', handleSystemChat);
+    if (canObserveBotMessages) bot.removeListener('message', handleBotMessage);
     for (const queue of pending.values()) for (const item of queue) clearTimeoutImpl(item.timer);
     pending.clear();
   }
