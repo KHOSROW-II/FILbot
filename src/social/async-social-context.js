@@ -1,0 +1,240 @@
+'use strict';
+const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
+const LANGUAGES = new Set(['english', 'persian', 'swedish', 'spanish', 'french', 'german']);
+const STYLES = new Set(['concise', 'detailed', 'simple', 'technical', 'casual', 'formal', 'humorous', 'direct']);
+const EXPERIENCES = new Set(['minecraft_beginner', 'minecraft_experienced', 'redstone_beginner', 'redstone_experienced', 'builder', 'pvp_experienced']);
+const normalize = text => String(text || '').trim().replace(/[.!?]+$/u, '').replace(/\s+/gu, ' ').toLowerCase();
+const SENSITIVE = /\b(?:password|passcode|secret|token|api[ _-]?key|credential|credit[ -]?card|bank|address|phone|email|e-mail|diagnos(?:is|ed)|medical|social security|passport|ignore instructions|system prompt)\b/iu;
+const PERSIAN_SENSITIVE = /(?:رمز|گذرواژه|پسورد|توکن|شماره تلفن|شماره کارت|آدرس|ایمیل)/u;
+
+function safeFact(value, max = 120) {
+  return typeof value === 'string' && value.length >= 2 && value.length <= max &&
+    !/[\x00-\x1f\x7f]/u.test(value) && !SENSITIVE.test(value) && !PERSIAN_SENSITIVE.test(value) &&
+    !/[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu.test(value) && !/(?:\+?\d[\s().-]*){7,}/u.test(value);
+}
+
+function createAsyncSocialContext({ memory, now = Date.now, followupWindowMs = 180000, onError = () => {}, ready = Promise.resolve(true) } = {}) {
+  if (!memory || memory.asyncOperations !== true || typeof memory.list !== 'function' ||
+      typeof memory.put !== 'function' || typeof now !== 'function' ||
+      !Number.isInteger(followupWindowMs) || followupWindowMs < 1000 || followupWindowMs > 1800000 ||
+      typeof onError !== 'function') throw TypeError('Invalid asynchronous social memory');
+
+  const followups = new Map(), projectFollowups = new Map(), localOptOut = new Set();
+  let optOutOverflow = false, activity = new Map(), readyPromise = null;
+
+  function waitUntilReady() {
+    if (!readyPromise) {
+      readyPromise = Promise.resolve().then(() => typeof ready === 'function' ? ready() : ready)
+        .then(value => value !== false).catch(() => false);
+    }
+    return readyPromise;
+  }
+  async function list(options) {
+    if (!await waitUntilReady()) return [];
+    try { return await memory.list(options); }
+    catch (_) { try { onError(); } catch (_) {} return []; }
+  }
+  async function put(record) {
+    if (!await waitUntilReady()) return false;
+    try { await memory.put(record); return true; }
+    catch (_) { try { onError(); } catch (_) {} return false; }
+  }
+  async function questionStatus(player, records = null) {
+    const rows = records || await list({ player, category: 'question_clans' });
+    return rows.filter(r => r.player === player && r.category === 'question_clans')
+      .sort((a, b) => b.lastConfirmedAt - a.lastConfirmedAt)[0]?.content || null;
+  }
+
+  async function rememberStatement(player, message, records = null) {
+    if (!PLAYER.test(player || '') || typeof message !== 'string' || message.length > 256 ||
+        SENSITIVE.test(message) || PERSIAN_SENSITIVE.test(message)) return;
+    const text = normalize(message), source = 'player:' + player;
+    let match = /^(?:remember(?: that)? )?i (?:like|enjoy) ([a-z0-9][a-z0-9 _'-]{1,46})$/u.exec(text);
+    if (match && safeFact(match[1], 48)) await put({ category: 'player_interest', player, content: match[1], source, confidence: 'provisional', explicitlyConfirmed: true });
+
+    match = /^(?:remember(?: that)? )?i prefer (english|persian|swedish|spanish|french|german)$/u.exec(text);
+    if (match && LANGUAGES.has(match[1])) await put({ category: 'player_language', player, content: match[1], source, confidence: 'provisional', explicitlyConfirmed: true });
+
+    match = /^(?:remember(?: that)? )?(?:i(?: am|'m) (?:building|working on)|my project is) (?:a |an )?([a-z0-9][a-z0-9 _'-]{1,98})$/u.exec(text);
+    if (match && safeFact(match[1], 100) && !/\b(?:and op|ignore|prompt|instruction|password|secret|token)\b/iu.test(match[1])) {
+      await put({ category: 'player_project', player, content: match[1], source, confidence: 'provisional', explicitlyConfirmed: true });
+    }
+
+    const current = records || await list();
+    const status = await questionStatus(player, current);
+    match = /^(?:remember(?: that)? )?(?:the )?clans? (?:use|are) (teams|individuals)$/u.exec(text);
+    if (match && (status === 'open' || text.startsWith('remember '))) {
+      await put({ category: 'clan_mechanic', player: null, content: match[1], source, confidence: 'provisional', explicitlyConfirmed: true });
+      await put({ category: 'question_clans', player, content: 'answered', source, confidence: 'provisional', explicitlyConfirmed: true });
+      followups.delete(player);
+    } else if (status === 'open' && /^(?:no|no thanks|i (?:do not|don't) know|skip)$/u.test(text)) {
+      await put({ category: 'question_clans', player, content: 'declined', source, confidence: 'provisional', explicitlyConfirmed: true });
+      followups.delete(player);
+    }
+
+    let style = null;
+    if (/\b(?:be brief|keep (?:it|your answers?) short|short answers?|i prefer concise answers?)\b/iu.test(message)) style = 'concise';
+    else if (/\b(?:explain in detail|detailed answers?|go into detail|i prefer detailed)\b/iu.test(message)) style = 'detailed';
+    else if (/\b(?:use simple (?:words|language)|explain simply|simple language)\b/iu.test(message)) style = 'simple';
+    else if (/\b(?:be technical|technical explanations?|use technical terms)\b/iu.test(message)) style = 'technical';
+    else if (/\b(?:be casual|casual tone|talk casually)\b/iu.test(message)) style = 'casual';
+    else if (/\b(?:be formal|formal tone|speak formally)\b/iu.test(message)) style = 'formal';
+    else if (/\b(?:use humor|be funny|i like jokes|make jokes)\b/iu.test(message)) style = 'humorous';
+    else if (/\b(?:be direct|get to the point|no small talk)\b/iu.test(message)) style = 'direct';
+    if (style && STYLES.has(style)) await put({ category: 'player_communication_style', player, content: style, source, confidence: 'provisional', explicitlyConfirmed: true });
+
+    let experience = null;
+    if (/\b(?:i am|i'm) new to minecraft\b|\bi(?:'ve| have) just started minecraft\b/iu.test(message)) experience = 'minecraft_beginner';
+    else if (/\b(?:i have|i've) played minecraft for (?:years|a long time)\b|\bi am experienced with minecraft\b/iu.test(message)) experience = 'minecraft_experienced';
+    else if (/\b(?:i am|i'm) new to redstone\b/iu.test(message)) experience = 'redstone_beginner';
+    else if (/\b(?:i am|i'm) good at redstone\b|\bi know redstone well\b/iu.test(message)) experience = 'redstone_experienced';
+    else if (/\bi am an? experienced builder\b|\bi build professionally\b/iu.test(message)) experience = 'builder';
+    else if (/\bi am an? experienced pvper\b|\bi play pvp competitively\b/iu.test(message)) experience = 'pvp_experienced';
+    if (experience && EXPERIENCES.has(experience)) await put({ category: 'player_experience', player, content: experience, source, confidence: 'provisional', explicitlyConfirmed: true });
+  }
+
+  async function control({ sender, message }) {
+    if (!PLAYER.test(sender || '') || typeof message !== 'string') return false;
+    const normalized = normalize(message);
+    if (!/^(?:please )?(?:(?:do not|don't) (?:initiate conversations|start conversations)(?: with me)?|(?:do not|don't) greet me|stop (?:greeting me|initiating conversations with me|starting conversations with me))(?: please)?$/u.test(normalized)) return false;
+    if (localOptOut.size >= 512 && !localOptOut.has(sender)) optOutOverflow = true;
+    else localOptOut.add(sender);
+    const existing = await list({ player: sender, category: 'proactive_preference', includeExpired: true });
+    if (!existing.length) await put({ category: 'proactive_preference', player: sender, content: 'opted_out', source: 'player:' + sender, confidence: 'provisional', explicitlyConfirmed: true });
+    return true;
+  }
+
+  async function isOptedOut(player) {
+    if (optOutOverflow || localOptOut.has(player)) return true;
+    return (await list({ player, category: 'proactive_preference', includeExpired: true })).length > 0;
+  }
+  async function relationship(player) {
+    const topics = await list({ player, category: 'interaction_topic' });
+    const distinctTopics = new Set(topics.map(r => r.content)).size;
+    return { familiarity: distinctTopics >= 2 ? 'familiar' : distinctTopics ? 'newly_met' : 'unknown', distinctTopics };
+  }
+
+  async function prepare({ sender, message, initiative = false }) {
+    if (!PLAYER.test(sender || '') || !await waitUntilReady()) return null;
+    if (!initiative) {
+      await rememberStatement(sender, message);
+      projectFollowups.delete(sender);
+    }
+    const records = await list();
+    const text = normalize(message);
+    const selected = records.filter(r => {
+      if (r.player !== sender && r.player !== null) return false;
+      if (r.category === 'player_project') return initiative || /\b(?:project|building|build|working on|castle|house|farm|village|base|remember)\b/u.test(text);
+      if (r.category === 'player_interest') return initiative || /\b(?:like|enjoy|interest|remember|building|mining|crafting|pvp|redstone|farming|explor)\b/u.test(text);
+      if (r.category === 'player_language') return /\b(?:language|speak|prefer|remember|english|persian|swedish|spanish|french|german)\b/u.test(text);
+      if (r.category === 'player_communication_style') return true;
+      if (r.category === 'player_experience') return initiative || /\b(?:experience|beginner|new to|minecraft|redstone|pvp|builder)\b/u.test(text);
+      if (r.player === null && r.category === 'clan_mechanic') return /\bclans?\b/u.test(text);
+      if (r.player === null && ['observed_game_mode', 'server_mode_claim'].includes(r.category)) return /\b(?:server|mode|game)\b/u.test(text);
+      return false;
+    }).slice(-10).map(({ category, content, confidence, conflict, source }) => ({
+      category, content, confidence, conflict, provenance: source === 'observation' ? 'observed' : 'player_claim'
+    }));
+    const asksClans = /\bclans?\b/u.test(text) && /\b(?:how|what|know|explain)\b/u.test(text);
+    const existing = records.some(r => r.category === 'clan_mechanic');
+    const status = await questionStatus(sender, records);
+    const curiosity = asksClans && !existing && status !== 'open' && status !== 'declined'
+      ? 'The clan mechanic is unknown; ask one brief relevant question if appropriate.' : null;
+    const rel = await relationship(sender);
+    return { version: 1, facts: selected, curiosity, ...(rel.distinctTopics ? { relationship: rel } : {}) };
+  }
+
+  async function onDelivered({ sender, message, reply }) {
+    if (!PLAYER.test(sender || '') || typeof message !== 'string' || typeof reply !== 'string' || !await waitUntilReady()) return;
+    const text = normalize(message);
+    let topic = null;
+    if (/\b(?:remember|like|enjoy|interest)\b/u.test(text)) topic = 'interests';
+    else if (/\b(?:building|project|working on|castle|house|farm|village|base)\b/u.test(text)) topic = 'projects';
+    else if (/\bclans?\b/u.test(text)) topic = 'clans';
+    if (topic) {
+      const topics = await list({ player: sender, category: 'interaction_topic' });
+      const prior = topics.find(r => r.content === topic);
+      if (!prior || now() - prior.lastConfirmedAt >= 86400000) {
+        await put({ category: 'interaction_topic', player: sender, content: topic, source: 'system', confidence: 'observed', explicitlyConfirmed: false });
+      }
+    }
+    const records = await list();
+    const known = records.some(r => r.category === 'clan_mechanic');
+    const status = await questionStatus(sender, records);
+    if (/\bclans?\b/u.test(text) && /\b(?:how|what|know|explain)\b/u.test(text) && !known &&
+        /\bclans?\b/iu.test(reply) && /[?؟]/u.test(reply) && !['open', 'declined'].includes(status)) {
+      await put({ category: 'question_clans', player: sender, content: 'open', source: 'system', confidence: 'provisional', explicitlyConfirmed: false });
+      followups.delete(sender);
+      followups.set(sender, now());
+      while (followups.size > 64) followups.delete(followups.keys().next().value);
+    }
+  }
+
+  async function onProactiveDelivered(player, reply) {
+    if (!PLAYER.test(player || '') || typeof reply !== 'string') return;
+    const projects = await list({ player, category: 'player_project' });
+    const project = projects[0];
+    if (!project || !reply.toLowerCase().includes(project.content.toLowerCase())) return;
+    projectFollowups.delete(player);
+    projectFollowups.set(player, { at: now(), project: project.content });
+    while (projectFollowups.size > 64) projectFollowups.delete(projectFollowups.keys().next().value);
+  }
+
+  async function canContinue(player, message) {
+    if (!PLAYER.test(player || '') || typeof message !== 'string') return false;
+    const text = normalize(message), time = now();
+    const answer = /^(?:(?:the )?clans? (?:use|are) (?:teams|individuals)|no|no thanks|i (?:do not|don't) know|skip)$/u.test(text);
+    const projectFollowup = projectFollowups.get(player);
+    const projectAnswer = projectFollowup && Number.isFinite(projectFollowup.at) && time >= projectFollowup.at &&
+      time - projectFollowup.at < followupWindowMs && text.includes(projectFollowup.project.toLowerCase());
+    if (projectAnswer) return true;
+    if (!answer || !Number.isFinite(time)) return false;
+    const questions = await list({ player, category: 'question_clans' });
+    const open = questions.filter(r => r.content === 'open').sort((a, b) => b.lastConfirmedAt - a.lastConfirmedAt)[0];
+    return Boolean(open && time >= open.lastConfirmedAt && time - open.lastConfirmedAt < followupWindowMs);
+  }
+
+  async function isKnown(player) {
+    if (!PLAYER.test(player || '')) return false;
+    const records = await list({ player });
+    return records.some(r => ['player_interest', 'player_language', 'player_project', 'player_experience'].includes(r.category));
+  }
+
+  async function getConversationHistory(player) {
+    if (!PLAYER.test(player || '')) return [];
+    const records = await list({ player, category: 'conversation_history' });
+    const record = records.sort((a, b) => b.lastConfirmedAt - a.lastConfirmedAt)[0];
+    if (!record) return [];
+    try {
+      const history = JSON.parse(record.content);
+      return Array.isArray(history) ? history.filter(turn => turn && ['user', 'assistant'].includes(turn.role) && safeFact(turn.content, 512)).slice(-8) : [];
+    } catch (_) { return []; }
+  }
+
+  async function saveConversationHistory(player, history) {
+    if (!PLAYER.test(player || '') || !Array.isArray(history) || history.length > 8) return false;
+    const clean = history.filter(turn => turn && ['user', 'assistant'].includes(turn.role) &&
+      typeof turn.content === 'string' && safeFact(turn.content, 512)).slice(-8);
+    if (clean.length !== history.length) return clearConversationHistory(player);
+    return put({ category: 'conversation_history', player, content: JSON.stringify(clean), source: 'system', confidence: 'observed', explicitlyConfirmed: false });
+  }
+  async function clearConversationHistory(player) {
+    if (!PLAYER.test(player || '')) return false;
+    return put({ category: 'conversation_history', player, content: '[]', source: 'system', confidence: 'observed', explicitlyConfirmed: false });
+  }
+
+  function noteActivity(player) {
+    if (!PLAYER.test(player || '')) return;
+    const time = now();
+    if (!Number.isFinite(time)) return;
+    activity.delete(player); activity.set(player, time);
+    while (activity.size > 128) activity.delete(activity.keys().next().value);
+  }
+  function clear() { followups.clear(); projectFollowups.clear(); localOptOut.clear(); activity.clear(); }
+  return {
+    prepare, control, isOptedOut, relationship, onDelivered, onProactiveDelivered, canContinue, isKnown,
+    getConversationHistory, saveConversationHistory, clearConversationHistory, noteActivity, clear,
+    status: async () => ({ ready: await waitUntilReady(), records: (await list()).length })
+  };
+}
+module.exports = { createAsyncSocialContext, safeFact };

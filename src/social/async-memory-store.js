@@ -353,14 +353,14 @@ function createAsyncMemoryStore({ directory, server, now = Date.now, io = fsp, l
     const { category, player = null, content, source, confidence, explicitlyConfirmed = false } = input;
     const time = now();
     const sample = { id: crypto.randomBytes(16).toString('hex'), server, category, player, content, source, confidence, explicitlyConfirmed,
-      createdAt: time, lastConfirmedAt: time, reviewAt: category === 'proactive_preference' ? Number.MAX_SAFE_INTEGER : time + (['player_interest', 'player_language', 'player_project', 'interaction_topic', 'proactive_contact'].includes(category) ? YEAR_MS : REVIEW_MS) };
+      createdAt: time, lastConfirmedAt: time, reviewAt: category === 'proactive_preference' ? Number.MAX_SAFE_INTEGER : time + (['player_interest', 'player_language', 'player_project', 'player_experience', 'player_communication_style', 'conversation_history', 'interaction_topic', 'proactive_contact'].includes(category) ? YEAR_MS : REVIEW_MS) };
     if (!validateRecord(sample, server)) throw TypeError('Invalid memory record');
     return sample;
   }
   function applyPut(next, sample) {
     const { category, player, content, source, lastConfirmedAt: time } = sample;
     const existing = next.find(r => r.category === category && r.player === player && r.content === content && r.source === source);
-    const singleValue = ['question_clans', 'player_language', 'player_project'].includes(category);
+    const singleValue = ['question_clans', 'player_language', 'player_project', 'player_experience', 'player_communication_style', 'conversation_history'].includes(category);
     next = next.filter(r => !singleValue || r.category !== category || r.player !== player || r.content === content);
     if (existing) {
       const item = next.find(r => r.id === existing.id);
