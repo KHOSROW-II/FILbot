@@ -118,10 +118,12 @@ function createAgentCore({
 
     for (let round = 0; round < maxToolRounds; round++) {
       if (signal && signal.aborted) throw abortError();
-      const capabilities = safeTools(await getCapabilities({ actor, round }));
       let observation = null, affect = null;
       try { observation = await observe({ actor, round }); } catch (_) {}
-      try { affect = await getAffect({ actor, round }); } catch (_) {}
+      let suppliedCapabilities = [];
+      try { suppliedCapabilities = await getCapabilities({ actor, round, observation }); } catch (_) {}
+      const capabilities = safeTools(suppliedCapabilities);
+      try { affect = await getAffect({ actor, round, observation }); } catch (_) {}
       const decision = await decide({ messages: history, tools: capabilities, actor,
         round, signal, observation, affect, principles: CORE_PRINCIPLES });
       if (signal && signal.aborted) throw abortError();
@@ -169,14 +171,14 @@ function createAgentCore({
               const allowed = await authorize({ name, arguments: args, actor, tool: byName.get(name), signal });
               if (!allowed) result = { status: 'not_authorized' };
               else if (signal && signal.aborted) throw abortError();
-              else result = await execute({ name, arguments: args, actor, signal, tool: byName.get(name) });
+              else result = await execute({ name, arguments: args, actor, signal, tool: byName.get(name), observation });
             } catch (error) {
               if (error && error.code === 'AGENT_CANCELLED') throw error;
               result = { status: 'failed', reason: 'execution_error' };
             }
             try { verification = await verify({ name, arguments: args, actor, result, observation, signal }); }
             catch (_) { verification = { state: 'unknown' }; }
-            const item = { tool: name, arguments: args, result, verification, context: observation };
+            const item = { tool: name, arguments: args, result, verification, context: observation, actor: { sender: actor && actor.sender } };
             outcomes.push(item);
             try { await remember(item); } catch (_) {}
             try { await onAction(item); } catch (_) {}

@@ -40,6 +40,33 @@ test('Agent Core returns tool observations to the model before producing a final
   assert.equal(remembered.length, 1);
 });
 
+test('Agent Core refreshes observation before capabilities and passes it into tool execution', async () => {
+  const order = [];
+  let generation = 0;
+  const core = createAgentCore({
+    observe: async () => { order.push('observe'); return { tick: 2 }; },
+    getCapabilities: async ({ observation }) => {
+      order.push('capabilities:' + observation.tick);
+      return [tool()];
+    },
+    execute: async ({ observation }) => {
+      order.push('execute:' + observation.tick);
+      return { status: 'ok' };
+    }
+  });
+  const result = await core.runTurn({
+    messages: [{ role: 'user', content: 'inspect' }],
+    decide: async () => {
+      generation++;
+      return generation === 1
+        ? { text: '', toolCalls: [{ name: 'inspect_world', arguments: {} }] }
+        : { text: 'done' };
+    }
+  });
+  assert.equal(result.text, 'done');
+  assert.deepEqual(order.slice(0, 3), ['observe', 'capabilities:2', 'execute:2']);
+});
+
 test('Agent Core blocks tools absent from the live capability catalog and lets the model recover', async () => {
   let executed = 0, generation = 0;
   const core = createAgentCore({ getCapabilities: () => [tool()], execute: async () => { executed++; return { status: 'ok' }; } });

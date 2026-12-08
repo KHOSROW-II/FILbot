@@ -405,14 +405,26 @@ function createGameTools({
           (previous && (time < previous || time - previous < 300000))) return { status: 'cooldown' };
       if (signal && signal.aborted) return { status: 'cancelled' };
       let queued = false;
-      try { queued = Boolean(sendPublicMessage(targetRow.username + ': ' + args.message.trim())); } catch (_) {}
+      const targetName = targetRow.username;
+      try {
+        queued = Boolean(sendPublicMessage(targetName + ': ' + args.message.trim(), {
+          onConfirmed: () => {
+            if (closed) return;
+            armSocialNoResponse(targetName);
+            try { noteAffect('social_outreach', { player: targetName }); } catch (_) {}
+          },
+          onFailure: () => {
+            const pending = socialPending.get(key);
+            if (pending) { clearTimer(pending.timer); socialPending.delete(key); }
+            try { noteAffect('action_failure', { player: targetName }); } catch (_) {}
+          }
+        }));
+      } catch (_) {}
       if (!queued) return { status: 'send_failed' };
       socialGlobalAt = time;
       socialCooldowns.delete(key); socialCooldowns.set(key, time);
       while (socialCooldowns.size > 64) socialCooldowns.delete(socialCooldowns.keys().next().value);
-      armSocialNoResponse(targetRow.username);
-      try { noteAffect('social_outreach', { player: targetRow.username }); } catch (_) {}
-      return { status: 'queued', target: targetRow.username, waitsForReply: false };
+      return { status: 'queued', target: targetRow.username, waitsForReply: false, confirmation: 'chat_transport_echo' };
     }
 
     if (name === 'build_blocks') {

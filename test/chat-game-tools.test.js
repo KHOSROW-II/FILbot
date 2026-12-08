@@ -186,7 +186,7 @@ test('social outreach is gated, respects opt-outs, queues one message and does n
     canControl: () => false, canRunCommands: () => false,
     canSocialize: ({ sender }) => sender === 'Alice',
     getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {},
-    sendPublicMessage: message => { queued.push(message); return true; },
+    sendPublicMessage: (message, callbacks) => { queued.push(message); callbacks.onConfirmed(); return true; },
     isSocialOptedOut: async player => player === 'OptOut',
     noteAffect: (event, details) => affect.push({ event, details }),
     now: () => now,
@@ -199,7 +199,7 @@ test('social outreach is gated, respects opt-outs, queues one message and does n
   assert.ok(!tools.definitions({ sender: 'Remote' }).some(tool => tool.function.name === 'start_social_conversation'));
   assert.deepEqual(await tools.execute({ name: 'start_social_conversation', sender: 'Alice', arguments: { target: 'Alice', message: 'Hi!' } }), { status: 'target_unavailable' });
   assert.deepEqual(await tools.execute({ name: 'start_social_conversation', sender: 'Alice', arguments: { target: 'Bob', message: 'Hello, want to explore?' } }),
-    { status: 'queued', target: 'Bob', waitsForReply: false });
+    { status: 'queued', target: 'Bob', waitsForReply: false, confirmation: 'chat_transport_echo' });
   assert.deepEqual(queued, ['Bob: Hello, want to explore?']);
   assert.ok(affect.some(item => item.event === 'social_outreach'));
   assert.equal(tools.notePublicMessage('Bob'), true);
@@ -216,7 +216,7 @@ test('social outreach refuses opted-out targets and backs off without waiting wh
   const tools = createGameTools({
     getBot: () => bot, isReady: () => true, canSocialize: () => true,
     getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {},
-    sendPublicMessage: () => { sent++; return true; },
+    sendPublicMessage: (_message, callbacks) => { sent++; callbacks.onConfirmed(); return true; },
     isSocialOptedOut: async player => player === 'OptOut',
     noteAffect: event => affect.push(event),
     setTimer: fn => { callback = fn; return { fn }; },

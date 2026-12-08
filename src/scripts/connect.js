@@ -3612,7 +3612,7 @@ const chatGameTools = createGameTools({
     const player = typeof sender === 'string' && bot && bot.players ? bot.players[sender] : null;
     return Boolean(player && ownerAuth.isOwner({ sender, uuid: player.uuid }));
   },
-  sendPublicMessage: message => sendChat(message),
+  sendPublicMessage: (message, callbacks = {}) => sendChat(message, callbacks.onConfirmed, callbacks.onFailure),
   isSocialOptedOut: player => socialContext.isOptedOut(player),
   noteAffect: (event, details = {}) => {
     try { playerConversation.updateAffect(event, { player: details.player }); } catch (_) {}

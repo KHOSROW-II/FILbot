@@ -54,6 +54,23 @@ test('reply parser accepts only a bounded plain public-chat response', () => {
   ]) assert.equal(parsePlayerConversationReply(value), null);
 });
 
+test('reply parser accepts a bounded optional affect annotation and rejects malformed affect fields', () => {
+  assert.deepEqual(parsePlayerConversationReply(JSON.stringify({
+    version: 1, reply: 'Thanks for telling me.',
+    affect: { interaction: 'positive', curiosity: true }
+  })), {
+    version: 1, reply: 'Thanks for telling me.',
+    affect: { interaction: 'positive', curiosity: true }
+  });
+  assert.equal(parsePlayerConversationReply(JSON.stringify({
+    version: 1, reply: 'Okay.', affect: { interaction: 'hostile' }
+  })), null);
+  assert.equal(parsePlayerConversationReply('A natural plain-text answer.', { allowPlainText: true }), {
+    version: 1, reply: 'A natural plain-text answer.'
+  });
+  assert.equal(parsePlayerConversationReply('/op Alice', { allowPlainText: true }), null);
+});
+
 test('natural English paraphrases map to the appropriate high-confidence local game intents', () => {
   const cases = [
     ['could you stay with me please', 'follow_me'], ['keep up with me', 'follow_me'],

@@ -33,17 +33,33 @@ function mayContainSensitive(text) {
     /[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu.test(text) || /(?:\+?\d[\s().-]*){7,}/u.test(text) || /(?:sk|ghp|github_pat)[-_][a-z0-9_-]{12,}/iu.test(text);
 }
 
-function parsePlayerConversationReply(content) {
+function parsePlayerConversationReply(content, { allowPlainText = false } = {}) {
   if (typeof content !== 'string' || content.length > 2048) return null;
   let value;
-  try { value = JSON.parse(content); } catch (_) { return null; }
+  try { value = JSON.parse(content); } catch (_) {
+    if (!allowPlainText) return null;
+    const plain = content.trim();
+    if (!plain || Buffer.byteLength(plain, 'utf8') > MAX_REPLY_BYTES ||
+        /[\u0000-\u001f\u007f]/u.test(plain) || plain.startsWith('/')) return null;
+    return { version: 1, reply: plain };
+  }
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       value.version !== 1 || typeof value.reply !== 'string' ||
-      Object.keys(value).length !== 2 || !Object.hasOwn(value, 'version') || !Object.hasOwn(value, 'reply')) return null;
+      !Object.hasOwn(value, 'version') || !Object.hasOwn(value, 'reply') ||
+      Object.keys(value).some(key => !['version', 'reply', 'affect'].includes(key))) return null;
   const reply = value.reply.trim();
   if (!reply || Buffer.byteLength(reply, 'utf8') > MAX_REPLY_BYTES || /[\u0000-\u001f\u007f]/u.test(reply) ||
       reply.startsWith('/') || reply.includes('\n') || reply.includes('\r')) return null;
-  return { version: 1, reply };
+  let affect = null;
+  if (value.affect !== undefined) {
+    const signal = value.affect;
+    if (!signal || typeof signal !== 'object' || Array.isArray(signal) ||
+        Object.keys(signal).some(key => !['interaction', 'curiosity'].includes(key)) ||
+        !['positive', 'neutral', 'negative'].includes(signal.interaction) ||
+        (signal.curiosity !== undefined && typeof signal.curiosity !== 'boolean')) return null;
+    affect = { interaction: signal.interaction, curiosity: signal.curiosity === true };
+  }
+  return { version: 1, reply, ...(affect ? { affect } : {}) };
 }
 
 function isPromptExtractionRequest(text) {
@@ -247,11 +263,11 @@ function createPlayerConversation({
     return Number.isFinite(value) ? value : Date.now();
   } });
   const agentCore = createAgentCore({
-    getCapabilities: ({ actor }) => {
+    getCapabilities: ({ actor, observation }) => {
       if (!getGameTools || actor.initiative) return [];
       try {
         const supplied = getGameTools({ sender: actor.sender, bound: actor.bound,
-          identityContext: actor.identityContext, context: actor.observation });
+          identityContext: actor.identityContext, context: observation || actor.observation });
         return Array.isArray(supplied) ? supplied : [];
       } catch (_) { return []; }
     },
@@ -272,7 +288,7 @@ function createPlayerConversation({
     execute: input => executeGameTool ? executeGameTool({
       name: input.name, arguments: input.arguments, sender: input.actor.sender,
       identityContext: input.actor.identityContext, bound: input.actor.bound,
-      context: input.actor.observation, signal: input.signal
+      context: input.observation || input.actor.observation, signal: input.signal
     }) : { status: 'unavailable' },
     remember: item => {
       if (item.verification.state === 'verified') affectState.update('action_success');
@@ -315,7 +331,7 @@ function createPlayerConversation({
       'Never invent server rules, permissions, player state, inventory, positions, events, memories, or completed actions.',
       'Stable Agent Core contract (v1): ' + CORE_PRINCIPLES.join(' '),
       'Observed context: ' + JSON.stringify(context) + '.',
-      'When a final reply is required, return exactly this JSON shape, without markdown: {"version":1,"reply":"public chat text"}.',
+      'When a final reply is required, return JSON without markdown: {"version":1,"reply":"public chat text","affect":{"interaction":"positive|neutral|negative","curiosity":false}}. The affect field is optional. Classify the addressed player’s tone conservatively; silence is not hostility. Do not mention this internal annotation in the public reply.',
       'Persona settings: ' + compiled.personality
     ].join('\n\n');
   }
@@ -324,7 +340,7 @@ function createPlayerConversation({
     return 'You are an AI Minecraft bot named FILbot. Check supplied tools first; perform supported requests instead of instructing the player. Read tool results and verify outcomes; queued/submitted is not confirmed completion. ' +
       (hasTools ? 'Use only supplied tools and inspect state. ' : 'No gameplay tools are available; state the exact blocker. ') +
       (canRunCommands ? 'Use run_server_command; server permissions still apply. ' : 'Command execution is not authorized. ') +
-      'A clear operator request authorizes low-risk actions only. Destructive or security-sensitive actions need separate approval. Respect social opt-outs and cooldowns; do not wait indefinitely. Never invent facts or tools. Understand paraphrases. Return JSON: {"version":1,"reply":"public chat text"}.';
+      'A clear operator request authorizes low-risk actions only. Destructive or security-sensitive actions need separate approval. Respect social opt-outs and cooldowns; do not wait indefinitely. Never invent facts or tools. Understand paraphrases. Return JSON: {"version":1,"reply":"public chat text","affect":{"interaction":"positive|neutral|negative","curiosity":false}}; affect is optional and must be conservative.';
   }
 
   async function runInternal({
@@ -504,11 +520,16 @@ function createPlayerConversation({
 
       if (controller.signal.aborted || (signal && signal.aborted) || (bound && !validateIdentity(identityContext))) return skip('cancelled_or_stale');
       if (turn.limitReached) return skip('tool_round_limit');
-      const parsed = parsePlayerConversationReply(turn.text);
+      const parsed = parsePlayerConversationReply(turn.text, { allowPlainText: true });
       if (!parsed) return skip('invalid_provider_response');
 
       const repliedAt = now();
       if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
+      if (parsed.affect) {
+        if (parsed.affect.interaction === 'positive') affectState.noteInteraction(sender, true);
+        else if (parsed.affect.interaction === 'negative') affectState.noteInteraction(sender, false);
+        if (parsed.affect.curiosity) affectState.update('curiosity');
+      }
       if (initiative) return parsed.reply;
       const updated = [
         ...history,
@@ -520,6 +541,11 @@ function createPlayerConversation({
       } else if (bound) {
         if (mayContainSensitive(playerMessage) || mayContainSensitive(parsed.reply)) conversations.delete(playerKey);
         else rememberPlayer(conversations, playerKey, updated);
+      }
+      if (parsed.affect) {
+        if (parsed.affect.interaction === 'positive') affectState.noteInteraction(sender, true);
+        else if (parsed.affect.interaction === 'negative') affectState.noteInteraction(sender, false);
+        if (parsed.affect.curiosity) affectState.update('curiosity');
       }
       return parsed.reply;
     } catch (error) {
