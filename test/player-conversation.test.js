@@ -141,6 +141,48 @@ test('AI tool calls execute only supplied local game functions and use their res
   assert.equal(calls[1].request.maxOutputTokens, 128);
 });
 
+test('an explicit follow-me command executes immediately without asking the model for confirmation', async () => {
+  let providerCalls = 0;
+  const executed = [];
+  const registry = {
+    has: () => true,
+    generate: async () => {
+      providerCalls++;
+      return { text: JSON.stringify({ version: 1, reply: 'Why do you want me to follow you?' }) };
+    }
+  };
+  const instance = createPlayerConversation({
+    registry,
+    getProvider: () => 'ollama',
+    getModel: () => 'test-model',
+    getProfile: () => profile,
+    timeoutMs: 1000,
+    getGameTools: () => [{
+      type: 'function',
+      function: { name: 'follow_me', description: 'Follow the sender.', parameters: {
+        type: 'object', properties: {}, required: [], additionalProperties: false
+      } }
+    }],
+    executeGameTool: async input => {
+      executed.push(input);
+      return { status: 'started', target: input.sender };
+    }
+  });
+
+  const reply = await instance.respond({
+    sender: 'WahramV',
+    botName: 'FILbot',
+    message: '@FILbot follow me',
+    ready: true
+  });
+
+  assert.equal(reply, "Okay, I'm following you.");
+  assert.equal(providerCalls, 0);
+  assert.equal(executed.length, 1);
+  assert.equal(executed[0].name, 'follow_me');
+  assert.equal(executed[0].sender, 'WahramV');
+});
+
 test('tool calls not present in the supplied local function set are never executed', async () => {
   let executed = 0;
   let generation = 0;
