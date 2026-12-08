@@ -46,7 +46,7 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
   if (!send(reply)) { diagnostic('chat', 'warn', 'REPLY_QUEUE_FAILED', { sent: false }); log('WARN', 'AI reply could not be queued.'); return { status: 'send_failed' }; }
   diagnostic('chat', 'info', 'REPLY_QUEUED', { sent: false });
   log('CHAT', 'Reply queued to Mineflayer; server delivery is not yet confirmed.');
-  conversation.delivered({ sender: event.sender, botName, message: event.message, reply });
+  await conversation.delivered({ sender: event.sender, botName, message: event.message, reply });
   return { status: 'queued' };
 }
 module.exports = { routeAiChat };

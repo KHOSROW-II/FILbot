@@ -29,9 +29,9 @@ function scopeForServer(host, port) {
 }
 function safeStoredText(value, maxLength) {
   return typeof value === 'string' && value.length >= 2 && value.length <= maxLength &&
-    value === value.trim() && !/[\\x00-\\x1f\\x7f]/u.test(value) &&
-    !/\\b(?:password|passcode|secret|token|api[ _-]?key|credential|credit[ -]?card|bank|address|phone|email|passport|ignore instructions|system prompt)\\b/iu.test(value) &&
-    !/[\\w.+-]+@[\\w.-]+\\.[a-z]{2,}/iu.test(value);
+    value === value.trim() && !/[\x00-\x1f\x7f]/u.test(value) &&
+    !/\b(?:password|passcode|secret|token|api[ _-]?key|credential|credit[ -]?card|bank|address|phone|email|passport|ignore instructions|system prompt)\b/iu.test(value) &&
+    !/[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu.test(value);
 }
 function validConversationHistory(content) {
   if (typeof content !== 'string' || Buffer.byteLength(content, 'utf8') > 8192) return false;
