@@ -2,7 +2,7 @@ FILbot — DATA COLLECTION AND OPERATOR ACKNOWLEDGEMENT
 Version: 1
 
 OPERATOR ACCEPTANCE — REQUIRED
-Read this document. Replace the exact placeholder [REPLACE WITH TRUE] below
+Read this document. Replace the bracketed marker on its own line below
 with a standalone line containing only the uppercase word TRUE.
 FILbot refuses to start without that exact line.
 
