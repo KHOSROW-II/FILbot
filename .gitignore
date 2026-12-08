@@ -51,7 +51,8 @@ config.local.json
 auth-data.json
 auth-data.json.tmp
 
-# Optional local social memory and exports
+# Local player memories and exported private conversation data
+/data/social-memory/
 social-memory/
 
 # Persistent AI usage accounting database and lock files
