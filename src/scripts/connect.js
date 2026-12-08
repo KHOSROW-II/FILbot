@@ -3229,7 +3229,7 @@ function connect() {
   });
   bot.on('entityGone', entity => {
     if (connectionBot !== bot || !entity) return;
-    worldModel.recordEvent('entity_gone', { category: entity.name || entity.mobType || entity.type });
+    worldModel.recordEvent('entity_gone', { category: entity.name || entity.displayName || entity.type });
   });
   bot.on('health', health => {
     if (connectionBot === bot) worldModel.recordEvent('health_change', { value: Number.isFinite(health) ? Math.round(health) : null });
