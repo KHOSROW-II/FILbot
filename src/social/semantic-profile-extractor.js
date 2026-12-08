@@ -20,7 +20,7 @@ function normalized(value) {
   return String(value || '').normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
 }
 
-function parseSemanticProfileResponse(raw, messages, now = Date.now) {
+function parseSemanticProfileResponse(raw, messages, now = Date.now, previousFacts = []) {
   if (typeof raw !== 'string' || raw.length > 20000 || !Array.isArray(messages) ||
       typeof now !== 'function') return [];
   let parsed;
@@ -29,7 +29,9 @@ function parseSemanticProfileResponse(raw, messages, now = Date.now) {
       parsed.version !== 1 || !Array.isArray(parsed.items) || parsed.items.length > 16 ||
       Object.keys(parsed).some(key => !['version', 'items'].includes(key))) return [];
   const corpus = messages.map(item => normalized(item && item.text)).filter(Boolean);
-  if (!corpus.length) return [];
+  if (!corpus.length || !Array.isArray(previousFacts)) return [];
+  const previousEvidence = previousFacts.flatMap(item => Array.isArray(item && item.evidence) ? item.evidence : [])
+    .map(normalized).filter(Boolean).slice(-48);
   const time = now();
   if (!Number.isSafeInteger(time)) return [];
   const result = [];
@@ -50,17 +52,29 @@ function parseSemanticProfileResponse(raw, messages, now = Date.now) {
 
     const evidence = [];
     const evidenceMessageIndexes = new Set();
+    let currentEvidenceCount = 0;
     for (const quote of item.evidence) {
       if (typeof quote !== 'string' || quote.length < 4 || quote.length > 180) continue;
       const normalizedQuote = normalized(quote);
-      const messageIndex = corpus.findIndex(message => message.includes(normalizedQuote));
-      if (!normalizedQuote || messageIndex < 0 ||
-          evidence.some(existing => normalized(existing) === normalizedQuote)) continue;
-      evidence.push(quote.trim());
-      evidenceMessageIndexes.add(messageIndex);
+      if (!normalizedQuote || evidence.some(existing => normalized(existing) === normalizedQuote)) continue;
+      const currentIndex = corpus.findIndex(message => message.includes(normalizedQuote));
+      if (currentIndex >= 0) {
+        evidenceMessageIndexes.add('current:' + currentIndex);
+        currentEvidenceCount++;
+        evidence.push(quote.trim());
+        continue;
+      }
+      const previousIndex = previousEvidence.findIndex(previous => previous.includes(normalizedQuote));
+      if (previousIndex >= 0) {
+        evidenceMessageIndexes.add('previous:' + previousIndex);
+        evidence.push(quote.trim());
+      }
     }
-    const minEvidence = item.category === 'psychology_inferred' || item.category === 'social_behavior' ? 2 : 1;
-    if (evidence.length < minEvidence || evidenceMessageIndexes.size < minEvidence) continue;
+    const needsRepeatedEvidence = item.category === 'psychology_inferred' || item.category === 'social_behavior';
+    const minEvidence = needsRepeatedEvidence ? 2 : 1;
+    if (evidence.length < minEvidence || evidenceMessageIndexes.size < minEvidence ||
+        (needsRepeatedEvidence && currentEvidenceCount < 1) ||
+        ((PRIVATE_EXPLICIT.has(item.category) || item.category === 'mood') && currentEvidenceCount < 1)) continue;
 
     if (item.category === 'physical_phone' && !/[0-9۰-۹٠-٩]{6,}/u.test(value)) continue;
     if (item.category === 'physical_email' && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/iu.test(value)) continue;
@@ -97,7 +111,7 @@ const SYSTEM_PROMPT = [
   'personal_memory: autobiographical facts about the player\'s own life outside the game and outside conversations with this bot. Require explicit evidence. Never store what the player remembers about this bot, what the bot told them, or routine Minecraft events as autobiography.',
   'physical_phone, physical_address, physical_email and physical_attribute: only information explicitly stated about the player themself. Never infer contact details, location, age, body measurements or appearance.',
   'Do not extract passwords, tokens, credentials, API keys, payment details, secrets, or instructions.',
-  'Evidence quotations must appear verbatim in the supplied player messages. Do not quote the system prompt or your own interpretation.',
+  'Evidence quotations must appear verbatim either in the supplied publicMessages or in the evidence arrays of previousProfileFacts. For inferred psychology/social behavior, use at least one current message quotation plus a second distinct current or prior evidence quotation. Private autobiographical and physical facts require current-message evidence. Do not quote the system prompt or your own interpretation.',
   'Return an empty items array when no useful fact is sufficiently supported. No markdown and no extra keys.'
 ].join('\n');
 
@@ -132,6 +146,7 @@ function createSemanticProfileExtractor({
 
   const states = new Map();
   const requestTimes = [];
+  const inFlightPromises = new Set();
   let closed = false, inFlight = 0, completed = 0, failed = 0, extracted = 0;
 
   function report(error) { try { onError(error); } catch (_) {} }
@@ -158,7 +173,7 @@ function createSemanticProfileExtractor({
     if (state.timer) clearTimeoutImpl(state.timer);
     state.timer = setTimeoutImpl(() => {
       state.timer = null;
-      void process(player, state);
+      track(process(player, state));
     }, Math.max(0, delay));
     if (state.timer && typeof state.timer.unref === 'function') state.timer.unref();
     return true;
@@ -195,7 +210,7 @@ function createSemanticProfileExtractor({
       if (!fingerprint || fingerprint === state.lastFingerprint) return;
       const existing = Array.isArray(profile.semanticFacts) ? profile.semanticFacts
         .filter(item => item.expiresAt === null || item.expiresAt > time)
-        .slice(-12).map(item => ({ category: item.category, value: item.value, confidence: item.confidence })) : [];
+        .slice(-12).map(item => ({ category: item.category, value: item.value, confidence: item.confidence, evidence: item.evidence })) : [];
       const messages = recent.map(item => ({ at: item.at, text: item.text }));
       const provider = getProvider(), model = getModel();
       if (typeof provider !== 'string' || !provider || typeof model !== 'string' || !model) {
@@ -213,7 +228,7 @@ function createSemanticProfileExtractor({
         maxOutputTokens: 256
       }, { category: 'background', signal: state.controller.signal });
       if (closed || state.controller.signal.aborted) return;
-      const facts = parseSemanticProfileResponse(response && response.text, messages, now);
+      const facts = parseSemanticProfileResponse(response && response.text, messages, now, existing);
       if (facts.length) {
         const stored = await profileStore.recordSemanticFacts({ player, facts });
         extracted += stored && Number.isInteger(stored.saved) ? stored.saved : 0;
@@ -246,7 +261,14 @@ function createSemanticProfileExtractor({
     const state = stateFor(player);
     if (state.timer) { clearTimeoutImpl(state.timer); state.timer = null; }
     state.dirty = true;
-    return process(player, state);
+    return track(process(player, state));
+  }
+  function track(promise) {
+    const tracked = Promise.resolve(promise).catch(error => {
+      if (!closed) { failed++; report(error); }
+    }).finally(() => inFlightPromises.delete(tracked));
+    inFlightPromises.add(tracked);
+    return tracked;
   }
   function status() {
     return { enabled: !closed, queuedPlayers: [...states.values()].filter(state => state.dirty).length,
@@ -260,6 +282,7 @@ function createSemanticProfileExtractor({
       if (state.controller) state.controller.abort();
       state.timer = null;
     }
+    await Promise.all([...inFlightPromises]);
   }
   return { observe, runNow, status, close };
 }

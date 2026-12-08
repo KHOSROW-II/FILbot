@@ -106,3 +106,40 @@ test('semantic extractor does not persist unsupported or unverified model output
   assert.equal(writes, 0);
   await extractor.close();
 });
+
+test('repeated social patterns can use validated prior evidence plus a new message', () => {
+  const prior = [{
+    category: 'social_behavior',
+    value: 'Often helps new players',
+    confidence: 'strong',
+    evidence: ['I helped two new players learn the commands last week.']
+  }];
+  const current = [{ at: 9000, text: 'I can help another newcomer get started tonight.' }];
+  const raw = JSON.stringify({ version: 1, items: [{
+    category: 'social_behavior',
+    value: 'Often helps new players',
+    confidence: 'strong',
+    evidence: [
+      'I helped two new players learn the commands last week.',
+      'I can help another newcomer get started tonight.'
+    ]
+  }] });
+  const result = parseSemanticProfileResponse(raw, current, () => 10000, prior);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].category, 'social_behavior');
+
+  const oldEvidenceOnly = JSON.stringify({ version: 1, items: [{
+    category: 'social_behavior', value: 'Often helps new players', confidence: 'strong',
+    evidence: ['I helped two new players learn the commands last week.', 'I always help new players.']
+  }] });
+  assert.deepEqual(parseSemanticProfileResponse(oldEvidenceOnly, current, () => 10000, prior), []);
+});
+
+test('expired mood cannot be renewed solely from an old profile quote', () => {
+  const prior = [{ category: 'mood', value: 'sad', confidence: 'explicit', evidence: ['I feel sad today.'] }];
+  const current = [{ at: 9000, text: 'I will build a new farm tomorrow.' }];
+  const raw = JSON.stringify({ version: 1, items: [{
+    category: 'mood', value: 'sad', confidence: 'explicit', evidence: ['I feel sad today.']
+  }] });
+  assert.deepEqual(parseSemanticProfileResponse(raw, current, () => 10000, prior), []);
+});
