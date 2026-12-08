@@ -26,6 +26,8 @@ function loggingConfig(env = process.env) {
     maxEvents: number('FILBOT_LOG_MAX_QUEUE_EVENTS', 1000, 1, 4096),
     maxBytes: number('FILBOT_LOG_MAX_QUEUE_BYTES', 4 * 1024 * 1024, 1024, 4 * 1024 * 1024),
     retentionDays: number('FILBOT_LOG_RETENTION_DAYS', 30, 1, 365),
+    maxTotalBytes: number('FILBOT_LOG_MAX_TOTAL_BYTES', 0, 0, Number.MAX_SAFE_INTEGER),
+    reservedFreeBytes: number('FILBOT_LOG_RESERVED_FREE_BYTES', 0, 0, Number.MAX_SAFE_INTEGER),
     compressionConcurrency: number('FILBOT_LOG_COMPRESSION_CONCURRENCY', 1, 1, 8),
     compressionQueueSize: number('FILBOT_LOG_COMPRESSION_QUEUE_SIZE', 64, 1, 4096),
     performanceSampleMs,

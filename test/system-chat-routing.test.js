@@ -122,6 +122,7 @@ test('playerChat rejects missing, invalid, stale, duplicate and explicitly inval
   assert.equal(h.player(chat, 'broken').reason, 'invalid_packet_uuid');
   assert.equal(h.player(chat, BOB).reason, 'sender_not_found');
   assert.equal(h.player(chat, ALICE, false).reason, 'invalid_signature');
+  assert.equal(h.player({ translate: 'commands.message.display.incoming', with: [{ text: 'WahramV' }, { text: '@blyatBot hi' }] }, ALICE).reason, 'unsupported_chat_type');
   h.join('Other', ALICE); assert.equal(h.player(chat, ALICE).reason, 'sender_not_found');
   assert.equal(h.requests.length, 0);
 });

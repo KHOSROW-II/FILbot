@@ -91,14 +91,14 @@ test('actual dashboard emits connection and local-command logs, retains logger a
   assert.ok(memory.some(row => dashboard.some(command => row.traceId && row.traceId === command.traceId)));
   assert.ok((await fs.readdir(path.join(storageDir, 'database'))).some(name => name.startsWith('database-')));
 });
-test('rotation removes only expired recognized archives, never active files', async t => {
+test('rotation preserves pre-segment historical archives and active files', async t => {
   const { logger, directory } = await fixture(t, { maxFileBytes: 1024, retentionDays: 1 });
   const archiveDir = path.join(directory, 'archive', 'gameplay', 'movement'); await fs.mkdir(archiveDir, { recursive: true, mode: 0o700 });
   const old = `movement-${Date.now() - 2 * 86400000}-${'a'.repeat(32)}.jsonl.gz`;
   await fs.writeFile(path.join(archiveDir, old), 'old'); await fs.writeFile(path.join(archiveDir, 'unrelated.jsonl.gz'), 'keep');
   for (let i = 0; i < 8; i++) { logger.movement.info('GOAL_CREATED', { x: i }); await logger.flush(); }
   assert.ok(logger.status().subsystems.movement.rotations > 0);
-  await assert.rejects(fs.stat(path.join(archiveDir, old)), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(path.join(archiveDir, old), 'utf8'), 'old');
   assert.equal(await fs.readFile(path.join(archiveDir, 'unrelated.jsonl.gz'), 'utf8'), 'keep');
   assert.ok(await fs.stat(logger.status().subsystems.movement.file)); await logger.close();
 });

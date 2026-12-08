@@ -47,12 +47,15 @@ async function copyRange(source, destination, start, length) {
 async function readRecovery(file) {
   const data = JSON.parse(await readPublishedFile(file));
   if (data.version !== 1 || data.algorithm !== 'verified-newline-prefix-v1' || !/^[a-f0-9]{32}$/u.test(data.recoveryId || '') || !/^[a-f0-9]{32}$/u.test(data.applicationId || '') || !/^[a-f0-9]{32}$/u.test(data.segmentId || '') || !/^[a-f0-9]{64}$/u.test(data.originalSha256 || '') || !/^[a-f0-9]{64}$/u.test(data.recoveredSha256 || '') || !/^[a-f0-9]{64}$/u.test(data.tailSha256 || '') || !Number.isSafeInteger(data.originalBytes) || !Number.isSafeInteger(data.tailBytes) || data.tailBytes <= 0 || data.tailBytes >= data.originalBytes) throw Error('INVALID_RECOVERY_METADATA');
+  if (!/^[a-f0-9]{32}$/u.test(data.operationId || '') || typeof data.source !== 'string' || !data.source || data.source.length > 4096 || path.isAbsolute(data.source) || data.source.split(path.sep).some(part => !part || part === '.' || part === '..') ||
+      !Number.isSafeInteger(data.firstSequence) || data.firstSequence < 1 || !Number.isSafeInteger(data.lastSequence) || data.lastSequence < data.firstSequence || !Number.isSafeInteger(data.eventCount) || data.eventCount < 1 ||
+      typeof data.createdAt !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u.test(data.createdAt) || !Number.isFinite(Date.parse(data.createdAt)) || new Date(data.createdAt).toISOString() !== data.createdAt) throw Error('INVALID_RECOVERY_METADATA');
   return data;
 }
 async function verifyRecovered(recovered, source, segmentId, applicationId) {
   const descriptor = await readRecovery(recovered + '.recovery.json');
   const meta = await readMetadata(recovered + '.meta.json');
-  if (descriptor.segmentId !== segmentId || descriptor.applicationId !== applicationId || meta.segmentId !== segmentId || meta.applicationId !== applicationId || descriptor.recoveredSha256 !== meta.sha256 || descriptor.originalBytes !== descriptor.tailBytes + meta.uncompressedBytes) throw Error('RECOVERY_IDENTITY_MISMATCH');
+  if (descriptor.segmentId !== segmentId || descriptor.applicationId !== applicationId || meta.segmentId !== segmentId || meta.applicationId !== applicationId || descriptor.recoveredSha256 !== meta.sha256 || descriptor.originalBytes !== descriptor.tailBytes + meta.uncompressedBytes || descriptor.firstSequence !== meta.firstSequence || descriptor.lastSequence !== meta.lastSequence || descriptor.eventCount !== meta.eventCount) throw Error('RECOVERY_IDENTITY_MISMATCH');
   await verifySegment(recovered, meta);
   if (typeof descriptor.source !== 'string' || path.isAbsolute(descriptor.source) || descriptor.source.split(path.sep).some(part => !part || part === '.' || part === '..')) throw Error('RECOVERY_SOURCE_MISMATCH');
   const root = path.resolve(source, ...descriptor.source.split(path.sep).map(() => '..'));
@@ -142,6 +145,21 @@ async function ensureRange(source, destination, start, length) {
 // Resume only an authenticated local stale claimant whose journal and source
 // fingerprints agree. A retained exclusive takeover claim serializes retries;
 // if a second takeover is interrupted, the next start fails closed.
+// Validate the only currently supported journal path, including its one
+// takeover. Unknown, repeated or out-of-order transitions require inspection.
+function validateTailJournal(steps) {
+  const original = ['CLAIMED', 'SOURCE_PRESERVED', 'TAIL_ISOLATED', 'REPRESENTATION_CREATED', 'METADATA_PUBLISHED', 'VERIFIED', 'COMPLETED'];
+  const resumed = ['RESUME_SOURCE_VERIFIED', 'RESUME_TAIL_VERIFIED', 'RESUME_REPRESENTATION_VERIFIED', 'RESUME_METADATA_VERIFIED', 'COMPLETED'];
+  if (!Array.isArray(steps) || !steps.length) throw Error('RESUME_JOURNAL_TRANSITION');
+  let normalIndex = 0, resumeIndex = 0, takeover = false;
+  for (const step of steps) {
+    if (!step || step.version !== 1 || step.algorithm !== 'verified-newline-prefix-v1') throw Error('RESUME_JOURNAL_TRANSITION');
+    if (!takeover && step.state === 'RESUME_SOURCE_VERIFIED' && normalIndex > 0 && normalIndex < original.length) takeover = true;
+    const expected = takeover ? resumed[resumeIndex++] : original[normalIndex++];
+    if (step.state !== expected) throw Error('RESUME_JOURNAL_TRANSITION');
+  }
+  return true;
+}
 async function resumeTail({ directory, source, archiveDir, name, applicationId, segmentId, subsystem, ownerDirectory, originalOwner, oldClaim, faultHook = () => {} }) {
   const operation = path.join(directory, 'quarantine', `${applicationId}-${segmentId}`), journalPath = path.join(operation, 'journal.jsonl');
   if (!await safeDirectoryPath(operation)) throw Error('RESUME_JOURNAL_MISSING');
@@ -151,6 +169,7 @@ async function resumeTail({ directory, source, archiveDir, name, applicationId, 
     const js = await journal.stat(); if (!js.isFile() || js.nlink !== 1 || (js.mode & 0o077) || js.size > 131072) throw Error('UNSAFE_RECOVERY_JOURNAL');
     const text = await journal.readFile('utf8'); if (!text.endsWith('\n')) throw Error('INCOMPLETE_RECOVERY_JOURNAL');
     const steps = text.trim().split('\n').map(JSON.parse), first = steps[0];
+    validateTailJournal(steps);
     if (!first || first.state !== 'CLAIMED' || first.applicationId !== applicationId || first.segmentId !== segmentId || first.ownerToken !== originalOwner.owner.token || first.claimantToken !== oldClaim.claim.token || !/^[a-f0-9]{32}$/u.test(first.recoveryId || '') || !/^[a-f0-9]{32}$/u.test(first.operationId || '') || steps.some(step => step.recoveryId !== first.recoveryId || step.operationId !== first.operationId || step.applicationId !== applicationId || step.segmentId !== segmentId) || steps.some(step => step.state === 'MANUAL_INSPECTION_REQUIRED')) throw Error('RESUME_JOURNAL_MISMATCH');
     input = await fsp.open(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); const st = await input.stat();
     if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) || st.size > MAX_SEGMENT_BYTES || first.sourceDevice !== st.dev || first.sourceInode !== st.ino || first.sourceBytes !== st.size) throw Error('RESUME_SOURCE_MISMATCH');
@@ -195,4 +214,4 @@ async function resumeTail({ directory, source, archiveDir, name, applicationId, 
     return { already: false };
   } finally { if (takeover) await takeover.close(); if (input) await input.close(); await journal.close(); }
 }
-module.exports = { recoverTail, resumeTail, verifyRecovered, readRecovery, hashFile };
+module.exports = { recoverTail, resumeTail, verifyRecovered, readRecovery, hashFile, validateTailJournal };

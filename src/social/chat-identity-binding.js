@@ -134,6 +134,7 @@ function createChatIdentityBinding({ resolver, getPlayers, getBotName } = {}) {
     if (!['chat', 'system'].includes(position)) return reject('unsupported_position');
     // Keep the existing player-packet parser and all its server-format support.
     if (position === 'chat') {
+      if (typeof message.translate === 'string' && /^(?:commands\.message|chat\.type\.team)/u.test(message.translate)) return reject('unsupported_chat_type');
       if (verified === false || ![true, null, undefined].includes(verified)) return reject('invalid_signature');
       if (!normalizeUuid(senderUuid)) return reject('invalid_packet_uuid');
       if (!resolver.resolveUuid(senderUuid, getPlayers())) return reject('sender_not_found');

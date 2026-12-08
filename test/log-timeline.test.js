@@ -166,3 +166,20 @@ test('refuses a symlink log root rather than traversing outside the requested tr
   const symlink = f.root + '-link'; await fs.symlink(f.root, symlink); t.after(() => fs.unlink(symlink));
   const result = cli(symlink); assert.notEqual(result.status, 0); assert.match(result.stderr, /Unsafe log directory/);
 });
+
+test('timeline exports strip fake credentials by default and require explicit raw opt-in', async t => {
+  const f=await fixture(t), secrets=['pw-FAKE-12','Bearer-FAKE-34','api-FAKE-56','cookie-FAKE-78','query-FAKE-90'];
+  const entry=row('2026-12-08T00:00:00Z','minecraft.chat','MESSAGE_RECEIVED',{password:secrets[0],headers:{authorization:secrets[1]},context:{messageLength:3,apiKey:secrets[2],cookie:secrets[3],url:'https://example.invalid/?token='+secrets[4]},error:{message:secrets.join(' ')}});
+  const file=await f.file('minecraft/chat/today.jsonl',JSON.stringify(entry)+'\n');
+  const output=path.join(os.tmpdir(),`filbot-safe-${process.pid}-${Date.now()}.jsonl`); t.after(()=>fs.rm(output,{force:true}));
+  let result=cli(f.root,'--format','jsonl','--output',output); assert.equal(result.status,0,result.stderr); const text=await fs.readFile(output,'utf8');
+  for(const secret of secrets) assert.ok(!text.includes(secret)); assert.equal(JSON.parse(text).context.messageLength,3);
+  result=cli(f.root,'--format','jsonl','--unsafe-raw'); assert.equal(result.status,0); assert.ok(result.stdout.includes(secrets[0]));
+  assert.ok((await fs.readFile(file,'utf8')).includes(secrets[0]));
+});
+
+test('legacy range output minimizes credentials without modifying historical bytes', async t => {
+  const f=await fixture(t), secret='legacy-password-FAKE-612'; const original=JSON.stringify({timestamp:'2026-12-08T00:00:00Z',kind:'session',sequence:1,password:secret,headers:{authorization:secret}})+'\n';
+  const file=await f.file('session-history.jsonl',original); const result=cli(f.root,'--include-legacy','--format','jsonl','--context');
+  assert.equal(result.status,0,result.stderr); assert.doesNotMatch(result.stdout,/legacy-password-FAKE-612/); assert.equal(JSON.parse(result.stdout).event,'LEGACY_SESSION'); assert.equal(await fs.readFile(file,'utf8'),original);
+});

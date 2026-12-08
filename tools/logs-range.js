@@ -5,6 +5,7 @@ const path = require('node:path');
 const { once } = require('node:events');
 const { finished } = require('node:stream/promises');
 const { LEVELS, ID, configuredMaxFiles, parseInstant, discover, timeline } = require('../src/diagnostics/log-timeline');
+const { safeExport } = require('../src/diagnostics/log-export');
 const HELP = `Usage: npm run logs:range -- [options]
   --root DIRECTORY        Log root (default FILBOT_LOG_ROOT or ./logs)
   --from ISO             Inclusive start, explicit offset or --timezone
@@ -18,8 +19,9 @@ const HELP = `Usage: npm run logs:range -- [options]
   --operation ID         Filter by 32-hex operation ID
   --event NAME           Exact event name
   --limit N              Stop after N matched records
-  --context              Include context in human output (may contain legacy data)
-  --include-legacy       Read legacy session and movement logs (may contain secrets)
+  --context              Include allowlisted context in human output
+  --include-legacy       Read legacy session and movement logs
+  --unsafe-raw           Explicitly output original stored fields (may contain secrets)
   --format human|jsonl   Output format (default human)
   --output FILE          Write a new file rather than stdout; never overwrite
   --help                 Show this help
@@ -34,6 +36,7 @@ function parseArgs(args) {
     if (arg === '--help') { result.help = true; continue; }
     if (arg === '--context') { result.context = true; continue; }
     if (arg === '--include-legacy') { result.includeLegacy = true; continue; }
+    if (arg === '--unsafe-raw') { result.unsafeRaw = true; continue; }
     if (!arg.startsWith('--') || !values.has(arg.slice(2)) || i + 1 >= args.length || args[i + 1].startsWith('--')) throw Error('Unknown or incomplete argument: ' + arg);
     const key = arg.slice(2); if (Object.hasOwn(raw, key)) throw Error('Duplicate option: ' + arg); raw[key] = args[++i];
   }
@@ -76,7 +79,8 @@ async function main(args = process.argv.slice(2)) {
   const stats = { files: files.length, matched: 0, malformed: 0, partial: 0, archives: 0 };
   try {
     for await (const row of timeline(files, options, stats)) {
-      const line = options.format === 'jsonl' ? JSON.stringify(row) : `${terminalSafe(row.timestamp)} [${terminalSafe(row.level)}] [${terminalSafe(row.subsystem)}] ${terminalSafe(row.event)}${options.context ? ' ' + terminalSafe(JSON.stringify(row.context || {})) : ''}`;
+      const exported = options.unsafeRaw ? row : safeExport(row);
+      const line = options.format === 'jsonl' ? JSON.stringify(exported) : `${terminalSafe(exported.timestamp)} [${terminalSafe(exported.level)}] [${terminalSafe(exported.subsystem)}] ${terminalSafe(exported.event)}${options.context ? ' ' + terminalSafe(JSON.stringify(exported.context || {})) : ''}`;
       if (outputError) throw outputError;
       await write(output, line + '\n');
     }

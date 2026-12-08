@@ -350,7 +350,7 @@ function main(argv = process.argv.slice(2)) {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '--help' || argument === '-h') {
-      process.stdout.write('Usage: npm run logs:follow -- [movement-log.jsonl] [--interval 250]\n');
+      process.stdout.write('Usage: npm run logs:movement -- [movement-log.jsonl] [--interval 250]\n');
       return 0;
     }
     if (argument === '--interval') {

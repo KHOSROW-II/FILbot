@@ -61,6 +61,7 @@ const { parseAgentConfig } = require('../agents/config');
 const { createFollowAgent } = require('../agents/follow-agent');
 const { createAiPauseState } = require('../agents/ai-pause-state');
 const { createCraftAgent } = require('../agents/craft-agent');
+const { recordAgentEvent } = require('../diagnostics/agent-events');
 const { createAutoAgent } = require('../agents/auto-agent');
 const { createResourceHost } = require('../world/resource-host');
 const { createCraftingHost } = require('../world/crafting-host');
@@ -82,6 +83,7 @@ const { createTokenManager } = require('../ai/token-manager');
 const { createUsageLedger } = require('../ai/usage-ledger');
 const { runProviderSmokeTest } = require('../ai/provider-smoke-test');
 const { createStructuredLogger } = require('../diagnostics/structured-logger');
+const { createDegradedLogger } = require('../diagnostics/degraded-logger');
 const { loggingConfig } = require('../diagnostics/logging-config');
 const { startPerformanceMonitor } = require('../diagnostics/performance-monitor');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
@@ -177,7 +179,11 @@ port = serverAuthorization.target.port;
 // reported before attempting a network connection.
 let structuredLog, logConfig;
 try { logConfig = loggingConfig(); structuredLog = createStructuredLogger(logConfig); }
-catch (error) { console.error('Invalid logging configuration: ' + error.message); process.exit(2); }
+catch (error) {
+  if (error.code !== 'LOG_BUDGET_UNSUPPORTED' || !logConfig) { console.error('Invalid logging configuration: ' + error.message); process.exit(2); }
+  structuredLog = createDegradedLogger(logConfig);
+  console.error('Structured logging disabled: configured storage budget cannot yet be safely enforced. Records will be rejected; inspect logging status.');
+}
 let connectionSessionId = null, movementTraceId = null;
 function diagnostic(subsystem, level, event, context = {}, binding = {}) {
   try { if (structuredLog) structuredLog.child(subsystem, binding)[level](event, context); } catch (_) {}
@@ -2803,7 +2809,8 @@ function connect() {
     username,
     version
   });
-  log('INFO', 'Detailed diagnostics are being written to ' + path.relative(process.cwd(), sessionLogger.filePath));
+  if (sessionLogger.filePath) log('INFO', 'Detailed diagnostics are being written to ' + path.relative(process.cwd(), sessionLogger.filePath));
+  else log('WARN', 'Structured diagnostics are unavailable; logging status reports rejected records.');
   loadAuthStore();
   log('INFO', `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
@@ -3327,6 +3334,7 @@ agentHost.progressionFeasible = state => {
   return Boolean(stationPossible && materialsPossible);
 };
 function onAgentEvent(event) {
+    recordAgentEvent(event, diagnostic, { sessionId: connectionSessionId });
     const signature = JSON.stringify(event);
     if (signature === lastAgentEvents.get(event.type)) return;
     lastAgentEvents.set(event.type, signature);

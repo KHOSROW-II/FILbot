@@ -10,6 +10,7 @@ const { loggingConfig } = require('../src/diagnostics/logging-config');
 const { readMetadata, readEffectiveMetadata } = require('../src/diagnostics/segment-archiver');
 const { verifySegment } = require('../src/diagnostics/segment-integrity');
 const { ownerState } = require('../src/diagnostics/log-ownership');
+const { inventory } = require('../src/diagnostics/log-storage-budget');
 const os = require('node:os');
 // Stream content without ever retaining a complete archive or arbitrary line.
 async function inspect(file) {
@@ -145,6 +146,7 @@ async function main(args = process.argv.slice(2)) {
     }
   }
   result.totalBytes = result.activeBytes + result.archiveBytes;
+  result.storageBudget = await inventory(root, { maxBytes: config.maxTotalBytes || null, reserveBytes: config.reservedFreeBytes });
   result.recovery = await recoveryInventory(root, files);
   result.limits = { maxFiles: configuredMaxFiles(), retentionDays: config.retentionDays, maxFileBytes: config.maxFileBytes, maxFileEvents: config.maxFileEvents };
   result.legacyContentsInspected = legacy;

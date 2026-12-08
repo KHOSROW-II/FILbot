@@ -7,9 +7,8 @@ const fsp = fs.promises;
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { AsyncLocalStorage } = require('node:async_hooks');
-const { createArchiver, syncDirectory, readMetadata, sameMetadata } = require('./segment-archiver');
+const { createArchiver, syncDirectory } = require('./segment-archiver');
 const { createOwner, readOwner, closeOwner } = require('./log-ownership');
-const { verifySegment } = require('./segment-integrity');
 const { recoverSealed, recoverActive } = require('./segment-recovery');
 
 const LEVELS = Object.freeze({ TRACE: 0, DEBUG: 1, INFO: 2, WARN: 3, ERROR: 4, FATAL: 5 });
@@ -114,6 +113,16 @@ function createStructuredLogger(options = {}) {
       !Number.isInteger(maxFileBytes) || maxFileBytes < 1024 || maxFileBytes > 100 * 1024 * 1024 || !Number.isInteger(maxFileEvents) || maxFileEvents < 1 || maxFileEvents > 100000 || !Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365 ||
       typeof now !== 'function' || !Number.isInteger(retentionIntervalMs) || retentionIntervalMs < 10 || retentionIntervalMs > 7 * 86400000 ||
       !Object.hasOwn(LEVELS, defaultLevel) || !configured || typeof configured !== 'object' || Object.keys(configured).some(k => !Object.hasOwn(FILES, k) || !Object.hasOwn(LEVELS, configured[k]))) throw TypeError('Invalid structured logger configuration');
+  // Until all writers and recovery stages share an atomic, crash-safe reservation
+  // protocol, accepting a configured quota would silently violate it. Refuse
+  // startup before creating any ownership or recovery artifacts instead.
+  const budgetValues = [options.maxTotalBytes ?? 0, options.reservedFreeBytes ?? 0,
+    process.env.FILBOT_LOG_MAX_TOTAL_BYTES || '0', process.env.FILBOT_LOG_RESERVED_FREE_BYTES || '0'];
+  if (budgetValues.some(value => !/^[0-9]+$/u.test(String(value)) || !Number.isSafeInteger(Number(value)))) throw TypeError('Invalid log budget');
+  if (budgetValues.some(value => Number(value) !== 0)) {
+    const error = new Error('Configured log budget cannot be enforced safely; logging startup refused');
+    error.code = 'LOG_BUDGET_UNSUPPORTED'; throw error;
+  }
   let closing = false, closed = false, sequence = 0;
   const streams = new Map();
   const archiver = createArchiver({ concurrency: options.compressionConcurrency ?? 1, maxPending: options.compressionQueueSize ?? 64 });
@@ -271,35 +280,10 @@ function createStructuredLogger(options = {}) {
       for (const [name, subpath] of Object.entries(FILES)) {
         const folder = path.join(directory, 'archive', subpath);
         if (!await safeExistingDirectory(folder)) continue;
-        const expression = new RegExp('^' + name + '-(?:v1-)?(\\d{13})-[a-f0-9]{32}\\.jsonl\\.gz$', 'u');
-        for (const filename of await fsp.readdir(folder)) {
-          const match = expression.exec(filename);
-          if (!match || Number(match[1]) >= cutoff) continue;
-          const file = path.join(folder, filename), st = await fsp.lstat(file);
-          if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1) continue;
-          if (filename.startsWith(name + '-v1-')) {
-            // Do not retire an archive during publication or while an
-            // uncompressed representation still exists.
-            try { await fsp.lstat(file.slice(0, -3)); continue; }
-            catch (error) { if (error.code !== 'ENOENT') throw error; }
-            const metadata = await readMetadata(file + '.meta.json');
-            if (metadata.state !== 'ARCHIVED' || metadata.subsystem !== subpath.replaceAll('/', '.')) throw Error('unsafe archive metadata');
-            await verifySegment(file, metadata, { compressed: true });
-            const marker = file.slice(0, -3) + '.retired.json', retired = { ...metadata, state: 'RETIRED' };
-            let handle;
-            try {
-              handle = await fsp.open(marker, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
-              await handle.writeFile(JSON.stringify(retired) + '\n'); await handle.sync(); await handle.close(); handle = null;
-              await syncDirectory(folder);
-            } catch (error) {
-              if (handle) await handle.close();
-              if (error.code !== 'EEXIST' || (await readMetadata(marker)).state !== 'RETIRED' || !sameMetadata(await readMetadata(marker), retired)) throw error;
-            }
-          }
-          await fsp.unlink(file); await syncDirectory(folder); retentionStatus.removed++; retentionStatus.removedBytes += st.size;
-          // Sidecars are retained for inspection for now, rather than
-          // deleting an unexpected or replaced metadata file.
-        }
+        // Conditional unlink by inode is unavailable. Even after validation a
+        // pathname can be replaced, so retain expired archives for inspection.
+        // Offline cleanup reports bounded, deterministic decisions instead.
+        // A found directory needs no mutation or unbounded directory listing.
       }
       retentionStatus.runs++; retentionStatus.lastRun = new Date(time).toISOString(); retentionStatus.error = null;
     })().catch(() => { retentionStatus.error = 'RETENTION_FAILED'; fallback('ERROR', 'system', 'LOG_RETENTION_FAILED'); })

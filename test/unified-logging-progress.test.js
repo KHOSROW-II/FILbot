@@ -31,19 +31,20 @@ test('only allowlisted nested movement telemetry survives; cycles, names and sec
   assert.equal(row.context.movement.bot.velocity.y, -0.08); assert.equal(row.context.movement.bot.controls.forward, true);
   assert.doesNotMatch(JSON.stringify(row), /private|hunter2|secret/); assert.equal(row.subsystem, 'gameplay.movement');
 });
-test('retention runs at startup and periodically without rotating; legacy and unrecognized files are untouched', async t => {
+test('retention runs at startup and periodically without deleting historical and unrecognized files', async t => {
   const directory = await fixture(t), archive = path.join(directory, 'archive', 'minecraft', 'chat'); await fs.mkdir(archive, { recursive: true });
   const clock = 1800000000000, old = `chat-${clock - 3 * 86400000}-${'a'.repeat(32)}.jsonl.gz`, recent = `chat-${clock - 1000}-${'b'.repeat(32)}.jsonl.gz`;
   await fs.writeFile(path.join(archive, old), 'old'); await fs.writeFile(path.join(archive, recent), 'recent'); await fs.writeFile(path.join(archive, 'unrecognized.jsonl.gz'), 'keep');
   await fs.writeFile(path.join(directory, 'session-old.jsonl'), 'legacy');
   const logger = createStructuredLogger({ directory, now: () => clock, retentionDays: 1, retentionIntervalMs: 20 });
-  await logger.runRetention(); await assert.rejects(fs.stat(path.join(archive, old)), { code: 'ENOENT' });
+  await logger.runRetention(); assert.equal(await fs.readFile(path.join(archive, old), 'utf8'), 'old');
   assert.equal(await fs.readFile(path.join(archive, recent), 'utf8'), 'recent');
   assert.equal(await fs.readFile(path.join(archive, 'unrecognized.jsonl.gz'), 'utf8'), 'keep');
   assert.equal(await fs.readFile(path.join(directory, 'session-old.jsonl'), 'utf8'), 'legacy');
   const late = `chat-${clock - 4 * 86400000}-${'c'.repeat(32)}.jsonl.gz`; await fs.writeFile(path.join(archive, late), 'late');
-  await new Promise(resolve => setTimeout(resolve, 90)); await assert.rejects(fs.stat(path.join(archive, late)), { code: 'ENOENT' });
-  assert.equal(logger.status().retention.removed, 2); await logger.close();
+  const runs = logger.status().retention.runs; await new Promise(resolve => setTimeout(resolve, 90));
+  assert.equal(await fs.readFile(path.join(archive, late), 'utf8'), 'late');
+  assert.ok(logger.status().retention.runs > runs); assert.equal(logger.status().retention.removed, 0); await logger.close();
 });
 test('movement adapter samples frequent physics events but preserves server corrections and bounded queues', async t => {
   const directory = await fixture(t), engine = createStructuredLogger({ directory, maxFileEvents: 3, maxEvents: 8 });
