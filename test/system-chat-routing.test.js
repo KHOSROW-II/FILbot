@@ -29,7 +29,7 @@ function fixture({ invoke = async () => ({ text: '{"version":1,"reply":"Hello th
   const privacyGuard = createPrivacyGuard();
   let ready = true, enabled = true;
   bot.on('message', (message, position, uuid, verified) => {
-    const resolved = binding.consumeMessage({ message, position, senderUuid: uuid, verified });
+    const resolved = binding.consumeIncoming({ message, position, senderUuid: uuid, verified });
     resolutions.push(resolved); if (!resolved.event) return;
     events.push(resolved.event);
     tasks.push(routeAiChat({ event: resolved.event, binding, conversation, privacyGuard, botName: bot.username,

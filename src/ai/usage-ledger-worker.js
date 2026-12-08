@@ -7,8 +7,72 @@ const fs = require('node:fs');
 const { validateReservation, validateSettlement } = require('./usage-record');
 const APP_ID = 0x46494c55; // FILU
 const MAX_LEDGER_ROWS = 1000000;
+const MAX_RATE_EVENTS = 65536;
 let db = null;
 let rowCount = 0;
+
+function createRateTables(lastTimestamp, legacyCooldownUntil) {
+  db.exec('CREATE TABLE rate_events (id INTEGER PRIMARY KEY, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, reserved_tokens INTEGER NOT NULL)');
+  db.exec('CREATE INDEX rate_events_timestamp_idx ON rate_events(timestamp)');
+  db.exec('CREATE INDEX rate_events_provider_timestamp_idx ON rate_events(provider, timestamp)');
+  db.exec('CREATE TABLE rate_state (id INTEGER PRIMARY KEY CHECK(id=1), last_timestamp INTEGER NOT NULL, legacy_cooldown_until INTEGER NOT NULL)');
+  db.prepare('INSERT INTO rate_state (id, last_timestamp, legacy_cooldown_until) VALUES (1, ?, ?)').run(lastTimestamp, legacyCooldownUntil);
+}
+function validateRateStorage() {
+  const states = db.prepare('SELECT * FROM rate_state').all();
+  if (states.length !== 1 || states[0].id !== 1 ||
+      !Number.isSafeInteger(states[0].last_timestamp) || states[0].last_timestamp < 0 ||
+      !Number.isSafeInteger(states[0].legacy_cooldown_until) || states[0].legacy_cooldown_until < 0) {
+    throw err('AI_LEDGER_CORRUPT', 'Invalid durable rate state');
+  }
+  let count = 0;
+  for (const row of db.prepare('SELECT timestamp, provider, reserved_tokens FROM rate_events').iterate()) {
+    if (++count > MAX_LEDGER_ROWS || !Number.isSafeInteger(row.timestamp) || row.timestamp < 0 ||
+        typeof row.provider !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/u.test(row.provider) ||
+        !Number.isSafeInteger(row.reserved_tokens) || row.reserved_tokens < 0 || row.reserved_tokens > 100000000) {
+      throw err('AI_LEDGER_CORRUPT', 'Invalid durable rate event');
+    }
+  }
+}
+function validRateScope(scope, nullable = false) {
+  if (scope === null && nullable) return true;
+  return Boolean(scope && typeof scope === 'object' && !Array.isArray(scope) &&
+    Object.keys(scope).length === 2 &&
+    Object.hasOwn(scope, 'requestsPerMinute') && Object.hasOwn(scope, 'tokensPerMinute') &&
+    [scope.requestsPerMinute, scope.tokensPerMinute].every(value =>
+      value === null || (Number.isSafeInteger(value) && value >= 1 && value <= 100000000)));
+}
+function validRateAdmission(input) {
+  return Boolean(input && typeof input === 'object' && !Array.isArray(input) &&
+    Object.keys(input).length === 5 &&
+    Number.isSafeInteger(input.timestamp) && input.timestamp >= 0 &&
+    typeof input.provider === 'string' && /^[a-z0-9][a-z0-9._-]{1,63}$/u.test(input.provider) &&
+    Number.isSafeInteger(input.reservedTokens) && input.reservedTokens >= 0 && input.reservedTokens <= 100000000 &&
+    validRateScope(input.globalLimits) && validRateScope(input.providerLimits, true));
+}
+function scopeWait(events, scope, reservedTokens, timestamp) {
+  if (!scope) return 0;
+  let wait = 0;
+  if (scope.requestsPerMinute !== null && events.length >= scope.requestsPerMinute) {
+    const index = events.length - scope.requestsPerMinute;
+    wait = Math.max(wait, events[index].timestamp + 60001 - timestamp);
+  }
+  if (scope.tokensPerMinute !== null) {
+    let used = 0;
+    for (const event of events) used += event.reserved_tokens;
+    if (used + reservedTokens > scope.tokensPerMinute) {
+      let remaining = used;
+      for (const event of events) {
+        remaining -= event.reserved_tokens;
+        if (remaining + reservedTokens <= scope.tokensPerMinute) {
+          wait = Math.max(wait, event.timestamp + 60001 - timestamp);
+          break;
+        }
+      }
+    }
+  }
+  return Math.max(0, wait);
+}
 function err(code, message) { const e = new Error(message); e.code = code; return e; }
 function initialize({ filename, create }) {
   if (db || typeof filename !== 'string' || typeof create !== 'boolean') throw err('AI_LEDGER_INVALID', 'Invalid ledger initialization');
@@ -21,20 +85,38 @@ function initialize({ filename, create }) {
     if (integrity.length !== 1 || integrity[0].integrity_check !== 'ok') throw err('AI_LEDGER_CORRUPT', 'Ledger integrity check failed');
     const appId = db.prepare('PRAGMA application_id').get().application_id;
     const version = db.prepare('PRAGMA user_version').get().user_version;
-    const objects = db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view','trigger') AND name NOT LIKE 'sqlite_%'").all();
+    const objects = db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view','trigger') AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(row => row.name);
     if (create) {
       if (appId !== 0 || version !== 0 || objects.length) throw err('AI_LEDGER_SCHEMA', 'Refusing to initialize a nonempty ledger');
       db.exec('PRAGMA journal_mode=DELETE; BEGIN IMMEDIATE');
       try {
-        db.exec(`CREATE TABLE requests (request_id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, category TEXT NOT NULL, reserved_input INTEGER NOT NULL, reserved_output INTEGER NOT NULL, state TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER, usage_source TEXT, duration_ms INTEGER, attempts INTEGER); PRAGMA application_id=${APP_ID}; PRAGMA user_version=1; COMMIT`);
-      rowCount = 0;
+        db.exec('CREATE TABLE requests (request_id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, category TEXT NOT NULL, reserved_input INTEGER NOT NULL, reserved_output INTEGER NOT NULL, state TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER, usage_source TEXT, duration_ms INTEGER, attempts INTEGER)');
+        createRateTables(0, 0);
+        db.exec(`PRAGMA application_id=${APP_ID}; PRAGMA user_version=2; COMMIT`);
+        rowCount = 0;
       } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
     } else {
-      if (appId !== APP_ID || version !== 1 || objects.length !== 1 || objects[0].name !== 'requests') throw err('AI_LEDGER_SCHEMA', 'Unsupported ledger schema');
-      rowCount = validateStoredRows();
+      if (appId !== APP_ID) throw err('AI_LEDGER_SCHEMA', 'Unsupported ledger application id');
+      if (version === 1 && objects.length === 1 && objects[0] === 'requests') {
+        // Version 1 recorded reservations but not dispatch timestamps. Treat the
+        // migration as a one-minute global cooldown rather than guessing which
+        // historical reservations reached a provider.
+        rowCount = validateStoredRows();
+        const migratedAt = Date.now();
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          createRateTables(migratedAt, migratedAt + 60000);
+          db.exec('PRAGMA user_version=2; COMMIT');
+        } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
+      } else if (version === 2 && objects.join(',') === 'rate_events,rate_state,requests') {
+        rowCount = validateStoredRows();
+        validateRateStorage();
+      } else {
+        throw err('AI_LEDGER_SCHEMA', 'Unsupported ledger schema');
+      }
       db.exec('PRAGMA journal_mode=DELETE');
     }
-    return { schemaVersion: 1 };
+    return { schemaVersion: 2 };
   } catch (e) { try { db.close(); } catch (_) {} db = null; throw e; }
 }
 function record(row) {
@@ -71,6 +153,56 @@ function reserve(input) {
     db.prepare("INSERT INTO requests (request_id,timestamp,provider,model,category,reserved_input,reserved_output,state) VALUES (?,?,?,?,?,?,?,'reserved')").run(input.requestId, input.timestamp, input.provider, input.model, input.category, input.reservedInput, input.reservedOutput);
     commitStarted = true; db.exec('COMMIT'); rowCount++; return { replayed: false, state: 'reserved' };
   } catch (e) { let rolledBack = false; try { db.exec('ROLLBACK'); rolledBack = true; } catch (_) {} if (commitStarted && !rolledBack) throw err('AI_LEDGER_INDETERMINATE', 'Ledger commit may have succeeded'); throw e; }
+}
+
+function admitRate(input) {
+  checkOpen();
+  if (!validRateAdmission(input)) throw err('AI_LEDGER_INVALID', 'Invalid durable rate admission');
+  for (const scope of [input.globalLimits, input.providerLimits]) {
+    if (scope && scope.tokensPerMinute !== null && input.reservedTokens > scope.tokensPerMinute) {
+      throw err('AI_LEDGER_RATE_REQUEST_TOO_LARGE', 'Request exceeds its configured token-per-minute allowance');
+    }
+  }
+  db.exec('BEGIN IMMEDIATE');
+  let commitStarted = false;
+  try {
+    const state = db.prepare('SELECT last_timestamp, legacy_cooldown_until FROM rate_state WHERE id=1').get();
+    if (!state) throw err('AI_LEDGER_CORRUPT', 'Durable rate state is missing');
+    if (input.timestamp < state.last_timestamp) throw err('AI_LEDGER_CLOCK_ROLLBACK', 'System clock moved backward; durable rate admission is paused');
+    db.prepare('UPDATE rate_state SET last_timestamp=? WHERE id=1').run(input.timestamp);
+    if (state.legacy_cooldown_until > input.timestamp) {
+      commitStarted = true;
+      db.exec('COMMIT');
+      return { admitted: false, retryAfterMs: state.legacy_cooldown_until - input.timestamp, reason: 'legacy_migration_cooldown' };
+    }
+    const cutoff = input.timestamp - 60000;
+    db.prepare('DELETE FROM rate_events WHERE timestamp<=?').run(cutoff);
+    const events = db.prepare('SELECT timestamp, provider, reserved_tokens FROM rate_events WHERE timestamp>? ORDER BY timestamp ASC LIMIT ?').all(cutoff, MAX_RATE_EVENTS + 1);
+    let retryAfterMs = 0;
+    if (events.length > MAX_RATE_EVENTS) {
+      retryAfterMs = Math.max(retryAfterMs, events[0].timestamp + 60001 - input.timestamp);
+    } else {
+      const providerEvents = events.filter(event => event.provider === input.provider);
+      retryAfterMs = Math.max(
+        scopeWait(events, input.globalLimits, input.reservedTokens, input.timestamp),
+        scopeWait(providerEvents, input.providerLimits, input.reservedTokens, input.timestamp)
+      );
+    }
+    if (retryAfterMs > 0) {
+      commitStarted = true;
+      db.exec('COMMIT');
+      return { admitted: false, retryAfterMs, reason: 'rate_limit' };
+    }
+    db.prepare('INSERT INTO rate_events (timestamp, provider, reserved_tokens) VALUES (?, ?, ?)').run(input.timestamp, input.provider, input.reservedTokens);
+    commitStarted = true;
+    db.exec('COMMIT');
+    return { admitted: true, retryAfterMs: 0 };
+  } catch (e) {
+    let rolledBack = false;
+    try { db.exec('ROLLBACK'); rolledBack = true; } catch (_) {}
+    if (commitStarted && !rolledBack) throw err('AI_LEDGER_INDETERMINATE', 'Rate admission commit may have succeeded');
+    throw e;
+  }
 }
 function settle(input) {
   checkOpen(); if (!validateSettlement(input)) throw err('AI_LEDGER_INVALID', 'Invalid usage settlement');
@@ -115,6 +247,7 @@ function dispatch(method, input) {
   if (method === 'initialize') return initialize(input);
   if (method === 'reserve') return reserve(input);
   if (method === 'settle') return settle(input);
+  if (method === 'admitRate') return admitRate(input);
   if (method === 'recent') return recent(input);
   if (method === 'summary') return summary(input);
   if (method === 'close') { if (db) db.close(); db = null; return null; }

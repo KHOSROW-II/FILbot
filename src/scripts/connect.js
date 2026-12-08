@@ -85,6 +85,7 @@ const { runProviderSmokeTest } = require('../ai/provider-smoke-test');
 const { createStructuredLogger } = require('../diagnostics/structured-logger');
 const { createDegradedLogger } = require('../diagnostics/degraded-logger');
 const { loggingConfig } = require('../diagnostics/logging-config');
+const { startPerformanceMonitor } = require('../diagnostics/performance-monitor');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
 const { createOllamaProvider } = require('../ai/providers/ollama');
 const { FollowIntent } = require('../behavior/follow-intent');
@@ -180,8 +181,6 @@ let structuredLog, logConfig;
 try { logConfig = loggingConfig(); structuredLog = createStructuredLogger(logConfig); }
 catch (error) {
   if (error.code !== 'LOG_BUDGET_UNSUPPORTED' || !logConfig) { console.error('Invalid logging configuration: ' + error.message); process.exit(2); }
-  // Refuse all persistence rather than ignoring a requested bound, but do not
-  // terminate the bot. Status exposes the degraded state and rejected count.
   structuredLog = createDegradedLogger(logConfig);
   console.error('Structured logging disabled: configured storage budget cannot yet be safely enforced. Records will be rejected; inspect logging status.');
 }
@@ -191,6 +190,10 @@ function diagnostic(subsystem, level, event, context = {}, binding = {}) {
 }
 function traced(fn, binding = {}) { return structuredLog ? structuredLog.withTrace(fn, binding) : fn(); }
 diagnostic('system', 'info', 'APP_START');
+const performanceMonitor = startPerformanceMonitor(structuredLog, {
+  intervalMs: logConfig.performanceSampleMs,
+  directory: logConfig.directory
+});
 
 let bot = null;
 let agent = null;
@@ -319,6 +322,7 @@ function performAuthAction(action, force = false) {
     diagnostic('authentication', 'info', 'AUTH_COMMAND_SENT', {}, { sessionId: connectionSessionId });
     log('AUTH', action === 'login' ? 'Login command sent; waiting for explicit server confirmation.' : 'Registration command sent once; waiting for explicit server confirmation.');
   } catch (error) {
+    diagnostic('authentication', 'warn', 'AUTH_COMMAND_FAILED', {}, { sessionId: connectionSessionId });
     authEngine.applyLifecycleEvent(record, authSession, { type: 'error', reason: 'auth command send failed' }, authProfile);
     persistAuthState();
     log('ERROR', 'Authentication command could not be sent: ' + error.message);
@@ -534,6 +538,7 @@ function scheduleForcedAuth() {
 }
 
 function observeAuthLifecycle(type, reason = '') {
+  if (['respawn', 'kick', 'error', 'disconnect'].includes(type)) diagnostic('authentication', 'info', 'AUTH_LIFECYCLE_' + type.toUpperCase(), {}, { sessionId: connectionSessionId });
   authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type, reason, dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
   persistAuthState();
 }
@@ -2629,6 +2634,7 @@ async function shutdown() {
       try { console.error('Memory shutdown incomplete (' + (error.code || 'MEMORY_ERROR') + '): durability=' + status.durability + ', databaseRevision=' + status.databaseRevision + ', mirror=' + status.mirrorState + ', pending=' + status.pending + '. Inspect the store before restarting.'); } catch (_) {}
     }
   }
+  performanceMonitor.stop();
   if (structuredLog) {
     diagnostic('system', 'info', 'APPLICATION_SHUTDOWN', { success: exitCode === 0 });
     try { await structuredLog.close({ timeoutMs: 5000 }); }
@@ -2981,12 +2987,11 @@ function connect() {
     renderStatus();
   });
 
-  // Canned replies keep using Mineflayer's legacy chat event. AI chat uses
-  // only the raw message event below, avoiding duplicate processing.
   bot.on('chat', (sender, message, translation) => traced(() => {
-    if (connectionBot !== bot || agentConfig.chatMode !== 'canned') return;
-    diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: typeof message === 'string' ? message.length : 0 });
+    if (connectionBot !== bot) return;
     const chatReady = Boolean(ready && !shuttingDown && !authSession.antibotPaused);
+    if (agentConfig.chatMode !== 'canned') return;
+    diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: typeof message === 'string' ? message.length : 0 });
     const privacy = privacyGuard.handle({ sender, botName: connectionBot.username, message, translation, ready: chatReady });
     if (privacy.handled) { if (privacy.reply) sendChat(privacy.reply); return; }
     const reply = profileResponder.respond({ sender, botName: connectionBot.username, message, ready: chatReady });
@@ -3000,20 +3005,23 @@ function connect() {
     handleAuthMessage(messageText);
     handleFollowTpaCooldownMessage(messageText);
     handleIncomingTpaRequest(messageText);
+
     if (agentConfig.chatMode !== 'ai') return;
     traced(() => {
-      const { event, reason, diagnosticReason, componentNodes } = chatIdentityBinding.consumeMessage({ message, position, senderUuid: sender, verified });
-      diagnostic('chat', 'debug', 'MESSAGE_CLASSIFIED', { packetType: ['chat', 'system', 'game_info'].includes(position) ? position : 'unknown', messageLength: Math.min(2048, messageText.length), componentNodes, reason: diagnosticReason });
+      const { event, reason } = chatIdentityBinding.consumeIncoming({ message, position, senderUuid: sender, verified });
       if (!event) {
-        if (!['mention_missing', 'unsupported_position', 'unsupported_chat_type'].includes(reason)) {
-          diagnostic('security', 'warn', 'IDENTITY_BINDING_REJECTED', { reason: diagnosticReason, componentNodes });
+        const addressed = typeof messageText === 'string' && /^[A-Za-z0-9_]{1,16}$/u.test(connectionBot.username || '') &&
+          new RegExp('(?:^|[^A-Za-z0-9_])@?' + connectionBot.username + '(?=$|[^A-Za-z0-9_])', 'iu').test(messageText);
+        if (addressed && !['mention_missing', 'unsupported_position', 'unsupported_chat_type'].includes(reason)) {
+          diagnostic('security', 'warn', 'IDENTITY_BINDING_REJECTED', { reason: 'unbound' });
           const explanations = { sender_not_found: 'sender not found in the current online player registry',
             uuid_missing: 'player record has no UUID', invalid_uuid: 'player record has an invalid UUID',
             invalid_packet_uuid: 'player-chat packet has no valid UUID', ambiguous_sender: 'sender identity is ambiguous or stale',
             sender_header_unavailable: 'sender header could not be identified', body_unavailable: 'message body could not be extracted',
             duplicate_event: 'duplicate message event', invalid_signature: 'player-chat signature was rejected',
             invalid_message: 'message format is invalid or too large', roster_unavailable: 'online player registry is unavailable',
-            bot_not_ready: 'bot identity is unavailable', self_message: 'message is from this bot' };
+            bot_not_ready: 'bot identity is unavailable', self_message: 'message is from this bot',
+            player_chat_unbound_or_unaddressed: 'player-chat identity or addressed message could not be resolved' };
           log('WARN', 'AI chat ignored: ' + (explanations[reason] || 'identity could not be resolved') + '.');
         }
         return;
@@ -3154,6 +3162,7 @@ reconnectController = createReconnectController({
     if (!shuttingDown) connect();
   },
   isActive: () => !shuttingDown,
+  onDiagnostic: (event, context) => diagnostic('connection', event.endsWith('_FAILED') || event.endsWith('_TIMEOUT') ? 'warn' : 'info', event, context, { sessionId: connectionSessionId }),
   log: (message, level = 'INFO') => log(level === 'WARN' ? 'WARN' : 'RECONNECT', message),
   delayMs: 1000,
   disconnectTimeoutMs: 3000
@@ -3220,7 +3229,11 @@ function aiManagementAvailable() {
 function aiGenerationAvailable() {
   try { return aiManagementAvailable() && !aiRequestManager.status().paused; } catch (_) { return false; }
 }
-const socialMemory = agentConfig.socialMemoryDir ? createAsyncMemoryStore({ directory: agentConfig.socialMemoryDir, server: scopeForServer(host, port) }) : null;
+const socialMemory = agentConfig.socialMemoryDir ? createAsyncMemoryStore({
+  directory: agentConfig.socialMemoryDir,
+  server: scopeForServer(host, port),
+  logger: structuredLog
+}) : null;
 if (socialMemory) {
   diagnostic('database', 'info', 'INITIALIZATION_STARTED');
   void socialMemory.initialize().then(() => { diagnostic('database', 'info', 'INITIALIZATION_COMPLETED', { revision: socialMemory.status().databaseRevision }); log('AI', 'Memory storage initialized.'); }).catch(error => { diagnostic('database', 'error', 'INITIALIZATION_FAILED', { error }); log('WARN', 'Memory storage initialization failed (' + (error.code || 'MEMORY_ERROR') + '); operator inspection is required.'); });

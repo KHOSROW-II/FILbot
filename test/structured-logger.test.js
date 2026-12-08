@@ -64,7 +64,7 @@ test('actual dashboard emits connection and local-command logs, retains logger a
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-log-app-')); t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const logDir = path.join(directory, 'structured');
   const child = spawn(process.execPath, [path.resolve('src/scripts/connect.js'), '127.0.0.1', '25678', 'FILbot', '1.20.4', '0', '0', '', '--social-memory-dir', path.join(directory, 'memory')], {
-    cwd: directory, env: { ...process.env, TERM: 'xterm', FILBOT_ALLOWED_SERVERS: '127.0.0.1:25678', FILBOT_STRUCTURED_LOG_DIR: logDir }, stdio: ['pipe', 'pipe', 'pipe']
+    cwd: directory, env: { ...process.env, TERM: 'xterm', FILBOT_ALLOWED_SERVERS: '127.0.0.1:25678', FILBOT_STRUCTURED_LOG_DIR: logDir, FILBOT_LOG_PERFORMANCE_SAMPLE_MS: '1000' }, stdio: ['pipe', 'pipe', 'pipe']
   }); child.stdout.resume(); child.stderr.resume(); t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
   async function waitFor(fn) { const until = Date.now() + 8000; while (Date.now() < until) { try { const value = await fn(); if (value) return value; } catch (_) {} await new Promise(resolve => setTimeout(resolve, 50)); } throw Error('dashboard log timeout'); }
   const connectionDir = path.join(logDir, 'minecraft', 'connection');
@@ -78,6 +78,9 @@ test('actual dashboard emits connection and local-command logs, retains logger a
   await waitFor(async () => (await fs.readdir(dashDir)).find(name => name.startsWith('dashboard-')));
   child.stdin.write('reconnect\r');
   await waitFor(async () => (await fs.readFile(path.join(connectionDir, connectionFile), 'utf8')).split('CONNECTION_ATTEMPT').length >= 3);
+  const perfDir = path.join(logDir, 'application', 'performance');
+  const perfFile = await waitFor(async () => (await fs.readdir(perfDir)).find(name => name.startsWith('performance-')));
+  await waitFor(async () => (await fs.readFile(path.join(perfDir, perfFile), 'utf8')).includes('PERFORMANCE_SAMPLE'));
   child.kill('SIGTERM'); const [code] = await once(child, 'exit'); assert.equal(code, 0);
   const rows = (await fs.readFile(path.join(connectionDir, connectionFile), 'utf8')).trim().split('\n').map(JSON.parse);
   const attempts = rows.filter(row => row.event === 'CONNECTION_ATTEMPT'); assert.equal(attempts.length, 2); assert.notEqual(attempts[0].sessionId, attempts[1].sessionId); assert.equal(attempts[0].applicationId, attempts[1].applicationId);

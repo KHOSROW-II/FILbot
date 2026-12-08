@@ -154,3 +154,111 @@ social lifecycle, configuration, mirror transactions, recovery events and
 cross-subsystem traces are incomplete. The concurrent trace test verifies the
 logger's async context for synthetic sessions, not end-to-end production
 correlation across detached workers or reconnects.
+
+### Additional upstream documentation (reconciliation review)
+
+write-error status; use local dashboard `logging status` for the running logger. It also reports malformed JSON lines, incomplete lines, unreadable or corrupt files and the number and size of legacy files. Legacy file contents are only inspected when `--include-legacy` is specified. These are syntactic checks, not integrity verification; files may change concurrently.
+
+## Durability and recovery audit (partial)
+
+Producer success means accepted into a volatile bounded queue, not written or
+synced. Queue priority eviction can subsequently discard an accepted event.
+`flush()` drains queues, checks accepted-event failures since the preceding
+flush, syncs each active file and its directory, and rejects with
+`LOG_FLUSH_FAILED` on write, eviction or sync failure. An observed failure is
+reported once; a later successful flush does not restore a lost event. A sync
+failure may be retried. This barrier does not sync each physics event. A clean
+close calls the barrier, drains archive work and marks the owner closed; a
+failed close does not promise clean shutdown. The file system and storage device
+must honor sync; neither the tests nor this implementation establish survival of
+kernel panic, power loss, faulty hardware, or a filesystem that ignores sync.
+SIGKILL can interrupt any operation; SIGTERM is only clean when the application
+actually waits for close to finish.
+
+Current transitions and interruption points: the writer opens and appends an
+active file, then explicitly flushes/syncs; sealing syncs it, writes and syncs a
+sidecar, links the sealed name, unlinks the active name, then starts a new
+segment. The archiver writes a temporary gzip, syncs and verifies it, links the
+archive name, then verifies and retires the raw source. Recovery checks owner
+identity, creates an exclusive per-application claim, reconstructs manifests for
+some complete stale active files and resumes safe sealed/archive work. A crash
+can happen between every one of these operations and directory syncs. Active
+claims contain host, PID and Linux process-start identity; older sealed claims
+contain only a PID. Tail recovery maintains a synchronized append-only journal.
+A local stale tail claimant can be resumed once using an exclusive retained
+takeover claim after checking process start, owner, journal and source inode.
+If the takeover itself is interrupted, or any identity is ambiguous, manual
+inspection is required. The journal does not yet cover all recovery paths or
+provide the requested complete versioned transition chain.
+
+Recovery metadata is written to an exclusive, owner-only temporary file,
+synced and published using an atomic no-overwrite hard link. The temporary
+link is intentionally retained: Node's portable path API cannot safely unlink
+a name conditional on its inode. Readers accept two links only when the second
+is the expected staging name and inode. Interrupted staging files remain on
+disk. The raw source is retained during recovery archival; ordinary writer
+archival, sealing, retention and some older recovery cleanup paths still use
+path-based unlink and retain TOCTOU risk. Corrupt archives and readable invalid
+metadata are copied to quarantine without replacing their originals.
+
+A verified raw sealed segment with missing metadata may get a distinct
+reconstructed sidecar. Sequence range, count, bytes, digest and timestamp bounds
+come from the records; the original seal time is explicitly unknown. A retained
+exclusive reconstruction claim prevents competing publication; an interrupted
+claim is not automatically reclaimed. Invalid or future sidecars are never
+overwritten. Non-readable or unsafe sidecars are preserved for inspection but
+may not have a copied quarantine record.
+
+For recovered tails, `quarantine/<application>-<segment>/` contains the exact
+original, isolated tail, checksums, reason and an append-only operation journal.
+The source is not removed. Timeline verifies the recovered prefix and retained
+bytes, emits a degraded warning, and selects the prefix only if all checks pass.
+
+### Filesystem threat model
+
+Owner-only directories and no-follow opens protect against ordinary unprivileged
+processes that lack access, and exclusive claims coordinate cooperating local
+FILbot processes. Foreign or ambiguous claims are not reclaimed. Same-UID
+processes can modify these directories and can race path checks and mutations;
+cooperative claims are not a security boundary against them. Administrator/root
+and malicious filesystems are outside this protection model. In particular,
+Node v22 does not expose a portable inode-conditional unlink or descriptor-
+relative unlink API, so checks followed by path deletion cannot establish full
+same-UID race safety. Do not treat this implementation as an audit-grade or
+power-loss-safe transaction system.
+
+
+Runtime per-subsystem durability counters distinguish accepted, rejected,
+written, synchronized, lost-or-uncertain and synchronization failures.
+`degraded` remains set after a loss or sync failure. These counters are
+process-local aggregates. Runtime status also retains the latest 256 sequence
+states per subsystem; older individual states are unknown. This is not a durable
+ledger: a crash loses it, and offline inventory cannot infer a running process's queue or failure count.
+A successful later flush does not undo a previously reported loss.
+
+
+## Live log following
+
+The npm logs:follow command follows the active JSONL file for every configured subsystem. It detects newly created segment files and drains an already-open file descriptor after rotation, so events written just before a segment is sealed are not lost merely because the active pathname disappears. It follows active files only; historical and compressed segments remain the responsibility of logs:range.
+
+Examples:
+
+```sh
+npm run logs:follow
+npm run logs:follow -- --subsystem minecraft.connection,ai.requests --min-level WARN
+npm run logs:follow -- --trace 0123456789abcdef0123456789abcdef --format jsonl
+npm run logs:follow -- --tail 0
+npm run logs:follow -- --once --tail 50 --format jsonl
+npm run logs:movement-report -- movement-file.jsonl
+```
+
+By default, startup prints the last 10 complete records per active file, then streams new records. The --tail 0 option starts at the current end without replaying existing records. Files created after startup are read from their beginning. --once performs one bounded scan and exits. --context opts into allowlisted structured context; text output omits it by default. Supported filters are subsystem (comma-separated, with top-level subsystem groups), minimum level, session, trace, operation and event. Polling is used rather than relying solely on filesystem notifications; the interval defaults to 250 ms and is configurable from 50–5000 ms. Partial lines are held until their newline arrives. A line buffer is capped at 256 KiB and the active-file discovery set is capped at 512 files. The former movement-report command remains available as logs:movement-report; it is no longer aliased to live follow.
+
+Live-follow output is still a diagnostic view, not an audit guarantee. It cannot show events that were never emitted, accepted only into a process queue and lost before disk write, or data removed before the follower opened the active file. Use the incident timeline for historical queries and preserve the log root as sensitive operational data.
+
+
+## Runtime storage and memory diagnostics
+
+The performance monitor samples host filesystem capacity and the byte totals of active and archived structured JSONL files under the configured log root. These measurements are asynchronous, bounded by the timeline file-discovery limit, and omitted as invalid when the filesystem or inventory scan cannot be read. They are diagnostic snapshots, not reservations or a hard global storage quota. `logs:status` remains the authoritative offline inventory for recovery files, sidecars and other recovery artifacts.
+
+The SQLite-backed memory adapter now emits lifecycle events for initialization, persistence, database commits, JSON-mirror synchronization and queue saturation. Persistence-stage events share a generated trace and operation ID. Events contain counters, state and sanitized error metadata only; record content, source strings and player names are deliberately omitted.

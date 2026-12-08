@@ -6,6 +6,7 @@ function createReconnectController(options = {}) {
     cleanup,
     connect,
     log = () => {},
+    onDiagnostic = () => {},
     isActive = () => true,
     delayMs = 1000,
     disconnectTimeoutMs = 3000,
@@ -30,6 +31,10 @@ function createReconnectController(options = {}) {
 
   function report(message, level = 'INFO') {
     try { log(message, level); } catch (_) {}
+  }
+
+  function diagnostic(event, context = {}) {
+    try { onDiagnostic(event, context); } catch (_) {}
   }
 
   function clearDisconnectTimer() {
@@ -60,17 +65,21 @@ function createReconnectController(options = {}) {
     try {
       cleanup(reason);
     } catch (error) {
+      diagnostic('RECONNECT_CLEANUP_FAILED');
       report('Reconnect cleanup failed: ' + (error && error.message ? error.message : String(error)), 'WARN');
       return false;
     }
 
+    diagnostic('RECONNECT_SCHEDULED', { delayMs });
     report('Old connection closed. Reconnecting in ' + delayMs + ' ms.');
     reconnectTimer = setTimeoutFn(() => {
       reconnectTimer = null;
       if (ticket !== generation || !isActive()) return;
       try {
+        diagnostic('RECONNECT_DISPATCHED');
         connect();
       } catch (error) {
+        diagnostic('RECONNECT_START_FAILED');
         report('Could not start the new connection: ' + (error && error.message ? error.message : String(error)), 'WARN');
       }
     }, delayMs);
@@ -80,11 +89,13 @@ function createReconnectController(options = {}) {
 
   function request() {
     if (pending || reconnectTimer !== null) {
+      diagnostic('RECONNECT_REJECTED');
       report('A reconnect request is already in progress.', 'WARN');
       return false;
     }
 
     pending = true;
+    diagnostic('RECONNECT_REQUESTED');
     const ticket = ++generation;
     let bot;
     try {
@@ -115,6 +126,7 @@ function createReconnectController(options = {}) {
       disconnectTimer = null;
       if (!pending || ticket !== generation) return;
 
+      diagnostic('RECONNECT_CLOSE_TIMEOUT', { durationMs: disconnectTimeoutMs });
       report('The bot did not close its socket after quit; forcing the connection closed.', 'WARN');
       try {
         if (client && typeof client.end === 'function') client.end('Manual reconnect timeout');
@@ -154,6 +166,7 @@ function createReconnectController(options = {}) {
   }
 
   function cancel() {
+    if (pending || reconnectTimer !== null) diagnostic('RECONNECT_CANCELLED');
     generation += 1;
     pending = false;
     clearDisconnectTimer();

@@ -230,6 +230,13 @@ function createTokenManager({ budgetMode = 'warn', budgets = {}, now = Date.now,
       ledgerPendingReservations: Math.max(0, (global && global.pendingRequests || 0) - reservations.size),
       warningCount, aggregateBucketCount: aggregates.size, fault: fault ? fault.code || 'AI_LEDGER_ERROR' : null, aggregates: data };
   }
-  return { initialize, estimateInput, normalizeUsage, reserve, reconcile, status };
+  const manager = { initialize, estimateInput, normalizeUsage, reserve, reconcile, status };
+  if (ledger && typeof ledger.admitRate === 'function') {
+    manager.admitRate = input => {
+      if (state !== 'ready') return Promise.reject(fail('AI_LEDGER_UNAVAILABLE', 'Durable rate accounting is not initialized or is degraded.'));
+      return ledger.admitRate(input);
+    };
+  }
+  return manager;
 }
 module.exports = { createTokenManager, estimateInput, normalizeUsage, MAX_PROMPT_BYTES };

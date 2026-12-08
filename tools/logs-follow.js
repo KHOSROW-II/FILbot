@@ -9,6 +9,7 @@ const { FILES, LEVELS } = require('../src/diagnostics/structured-logger');
 const { safeExport } = require('../src/diagnostics/log-export');
 const { parseInstant } = require('../src/diagnostics/log-timeline');
 const { TextDecoder } = require('node:util');
+const managed = require('./logs-follow-managed');
 const MAX_LINE = 256 * 1024, MAX_TRACKED = 1024, READ_LIMIT = 256 * 1024;
 const ID = /^[a-f0-9]{32}$/u;
 const HELP = `Usage: npm run logs:follow -- [options]
@@ -27,25 +28,29 @@ const HELP = `Usage: npm run logs:follow -- [options]
 Without --since, existing files start at their current end; newly discovered files start at the beginning.
 JSON output uses allowlisted context by default; event names and IDs may still be sensitive. Archived files are not followed.
 `;
-function parseArgs(args, env = process.env) {
+function parsePrivateArgs(args, env = process.env) {
   const opts = { root: env.FILBOT_LOG_ROOT || env.FILBOT_STRUCTURED_LOG_DIR || './logs', interval: 250, format: 'pretty' }, seen = new Set();
   const valued = new Set(['root','subsystem','level','session','trace','since','until','event','poll-interval']);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]; if (arg === '--help' || arg === '-h') { opts.help = true; continue; }
     if (arg === '--unsafe-raw') { if (seen.has('unsafe-raw')) throw Error('Duplicate option: --unsafe-raw'); seen.add('unsafe-raw'); opts.unsafeRaw = true; continue; }
     if (arg === '--json' || arg === '--pretty') { if (seen.has('format')) throw Error('Choose only one output format'); seen.add('format'); opts.format = arg.slice(2); continue; }
-    if (!arg.startsWith('--') || !valued.has(arg.slice(2)) || i + 1 >= args.length || args[i + 1].startsWith('--')) throw Error('Unknown or incomplete argument: ' + arg);
+    if (!arg.startsWith('--') || !valued.has(arg.slice(2)) || i + 1 >= args.length || args[i + 1].startsWith('--')) throw Error('Unknown option or incomplete argument: ' + arg);
     const key = arg.slice(2); if (seen.has(key)) throw Error('Duplicate option: ' + arg); seen.add(key); const value = args[++i];
     if (key === 'root') { if (!value || value.length > 4096 || /[\x00-\x1f\x7f]/u.test(value)) throw Error('Invalid root'); opts.root = value; }
     else if (key === 'poll-interval') { if (!/^\d+$/u.test(value) || Number(value) < 50 || Number(value) > 10000) throw Error('Invalid poll interval'); opts.interval = Number(value); }
     else if (key === 'level') { opts.level = value.toUpperCase(); if (!Object.hasOwn(LEVELS, opts.level)) throw Error('Invalid level'); }
-    else if (key === 'session' || key === 'trace') { if (!ID.test(value)) throw Error('Invalid ' + key + ' ID'); opts[key] = value; }
+    else if (key === 'session' || key === 'trace') { if (!ID.test(value)) throw Error('Invalid identifier: Invalid ' + key + ' ID'); opts[key] = value; }
     else if (key === 'since' || key === 'until') opts[key] = parseInstant(value);
     else if (key === 'event') { if (!/^[A-Z][A-Z0-9_]{1,79}$/u.test(value)) throw Error('Invalid event'); opts.event = value; }
     else if (key === 'subsystem') { const values = value.split(','); if (values.some(v => !/^[a-z][a-z0-9.-]{0,79}$/u.test(v))) throw Error('Invalid subsystem'); opts.subsystems = new Set(values.map(v => FILES[v] ? FILES[v].replaceAll('/', '.') : v)); }
   }
   if (opts.since !== undefined && opts.until !== undefined && opts.since >= opts.until) throw Error('--since must precede --until');
   opts.root = path.resolve(opts.root); return opts;
+}
+function parseArgs(args, env = process.env) {
+  if (args.some(arg => ['--once','--format','--interval','--tail','--min-level','--operation','--context'].includes(arg))) return managed.parseArgs(args, env);
+  return parsePrivateArgs(args, env);
 }
 function terminalSafe(value) { return String(value).replace(/[\x00-\x1f\x7f-\x9f]/gu, ' '); }
 function match(row, opts) {
@@ -146,6 +151,7 @@ async function follow(options, { output = process.stdout, diagnostic = process.s
   } finally { await Promise.all([...tracked.values()].map(state => state.handle.close().catch(() => {}))); }
 }
 async function main(args = process.argv.slice(2)) {
+  if (args.some(arg => ['--once','--format','--interval','--tail','--min-level','--operation','--context'].includes(arg))) return managed.main(args);
   let opts; try { opts = parseArgs(args); } catch (e) { process.stderr.write('logs:follow: ' + e.message + '\n'); return 2; }
   if (opts.help) { process.stdout.write(HELP); return 0; }
   const controller = new AbortController(), stop = () => controller.abort();
@@ -155,4 +161,4 @@ async function main(args = process.argv.slice(2)) {
   finally { process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
 }
 if (require.main === module) main().then(code => { process.exitCode = code; });
-module.exports = { parseArgs, match, follow, main };
+module.exports = { ...managed, parseArgs, match, follow, main };
