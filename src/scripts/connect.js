@@ -88,6 +88,7 @@ const { createDegradedLogger } = require('../diagnostics/degraded-logger');
 const { loggingConfig } = require('../diagnostics/logging-config');
 const { startPerformanceMonitor } = require('../diagnostics/performance-monitor');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
+const { createChatTransportMonitor } = require('../diagnostics/chat-transport-monitor');
 const { createOllamaProvider } = require('../ai/providers/ollama');
 const { FollowIntent } = require('../behavior/follow-intent');
 const {
@@ -250,6 +251,7 @@ let followLookSmoothingCleanup = null;
 let sessionLogger = null;
 let movementLogger = null;
 let gtuiBridge = null;
+let chatTransportMonitor = null;
 let reconnectController = null;
 let networkDiagnosticsTimer = null;
 let networkDiagnosticsClient = null;
@@ -2085,21 +2087,29 @@ async function addCreativeItem(itemName, countText, slotText) {
 }
 
 function sendChat(message) {
-  if (!ready || !bot) return log('WARN', 'Cannot send chat: bot is not connected.');
-  if (!message) return;
+  if (!ready || !bot) { log('WARN', 'Cannot send chat: bot is not connected.'); return false; }
+  if (typeof message !== 'string' || !message) return false;
+  const cancelEcho = chatTransportMonitor ? chatTransportMonitor.expectEcho(message) : () => {};
   try {
     bot.chat(message);
-    log('OUT', `Chat sent: ${message}`);
+    diagnostic('chat', 'info', 'CHAT_SEND_QUEUED', {
+      category: message.startsWith('/') ? 'operator' : 'public',
+      messageLength: message.length
+    }, { sessionId: connectionSessionId });
+    log('OUT', `Chat queued locally: ${message}`);
     return true;
   } catch (error) {
-    log('ERROR', `Chat send failed: ${error.message}`);
+    cancelEcho();
+    diagnostic('chat', 'error', 'CHAT_SEND_QUEUE_FAILED', { error }, { sessionId: connectionSessionId });
+    log('ERROR', 'Chat could not be queued: ' + error.message);
+    return false;
   }
 }
 
 function sendCommand(command) {
   const normalized = command.startsWith('/') ? command : `/${command}`;
-  sendChat(normalized);
-  log('INFO', 'Sent to server; this does not prove the server executed it.');
+  const queued = sendChat(normalized);
+  log('INFO', queued ? 'Command queued through Mineflayer; server receipt and execution are not confirmed.' : 'Command was not queued.');
 }
 
 async function runFile(filename) {
@@ -2724,6 +2734,8 @@ function networkTimeoutDiagnostics() {
 
 
 function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
+  if (chatTransportMonitor) chatTransportMonitor.close();
+  chatTransportMonitor = null;
   playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
   if (serverObserver) serverObserver.clear();
   if (agent) agent.suspend();
@@ -2948,6 +2960,11 @@ function connect() {
   movementTickEndCleanup = tickEndCompatibility.cleanup || null;
 
   bot.on('login', () => {
+    if (chatTransportMonitor) chatTransportMonitor.close();
+    chatTransportMonitor = createChatTransportMonitor(connectionBot, {
+      onEvent: (level, event, context) => diagnostic('chat', level, event, context, { sessionId: connectionSessionId }),
+      log
+    });
     diagnostic('connection', 'info', 'CONNECTION_ACCEPTED', {}, { sessionId: connectionSessionId });
     attachNetworkDiagnostics();
     ready = true;
@@ -3131,6 +3148,8 @@ function connect() {
 
   bot.on('end', reason => {
     if (connectionBot !== bot) return;
+    if (chatTransportMonitor) chatTransportMonitor.close();
+    chatTransportMonitor = null;
     diagnostic('connection', 'warn', 'CONNECTION_ENDED', {}, { sessionId: connectionSessionId });
     playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
     if (serverObserver) serverObserver.clear();

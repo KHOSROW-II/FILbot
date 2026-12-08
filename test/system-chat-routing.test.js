@@ -50,10 +50,11 @@ test('GameUP systemChat resolves roster UUID and reaches the real conversation a
   assert.equal(event.sender, player.username); assert.equal(event.senderUuid, player.uuid);
   assert.equal(event.message, '@blyatBot hello'); assert.equal(event.body, 'hello');
   assert.equal(event.source, 'system_chat_roster_resolved'); assert.equal(event.identityResolution, 'online_player_registry');
-  assert.equal(event.identityContext, null); assert.equal((await h.tasks[0]).status, 'sent');
+  assert.equal(event.identityContext, null); assert.equal((await h.tasks[0]).status, 'queued');
   assert.equal(h.requests.length, 1); assert.equal(h.requests[0].options.category, 'interactive_chat');
   assert.equal(JSON.parse(h.requests[0].request.messages.at(-1).content).playerMessage, 'hello');
-  assert.deepEqual(h.sent, ['Hello there!']); assert.equal(h.conversation.snapshot().rememberedPlayers, 0);
+  assert.deepEqual(h.sent, ['Hello there!']);
+  assert.ok(h.logs.some(x => x.text.includes('server delivery is not yet confirmed'))); assert.equal(h.conversation.snapshot().rememberedPlayers, 0);
   assert.ok(h.logs.some(x => x.text.includes(ALICE))); assert.doesNotMatch(JSON.stringify(h.logs), /hello/i);
 });
 
@@ -61,7 +62,7 @@ test('normal playerChat uses packet UUID and current roster identity', async () 
   const h = fixture(); h.join('WahramV', ALICE);
   const { event } = h.player({ translate: 'chat.type.text', with: [{ text: 'WahramV' }, { text: '@blyatBot hello' }] }, ALICE, true);
   assert.equal(event.sender, 'WahramV'); assert.equal(event.senderUuid, ALICE); assert.equal(event.source, 'player_chat_packet');
-  assert.equal(event.identityContext.signatureStatus, 'verified'); assert.equal((await h.tasks[0]).status, 'sent');
+  assert.equal(event.identityContext.signatureStatus, 'verified'); assert.equal((await h.tasks[0]).status, 'queued');
   assert.equal(h.requests.length, 1); assert.equal(h.sent.length, 1);
 });
 
@@ -75,7 +76,7 @@ test('server-independent headers, structured components and mentions on either s
   for (const value of cases) {
     const h = fixture(); h.join('WahramV', ALICE); const { event } = h.system(value);
     assert.ok(event, JSON.stringify(value)); assert.equal(event.body, 'hello'); assert.equal(event.senderUuid, ALICE);
-    assert.equal((await h.tasks[0]).status, 'sent');
+    assert.equal((await h.tasks[0]).status, 'queued');
   }
 });
 
@@ -134,7 +135,7 @@ test('bounded structured parsing supports only vanilla public-chat translation a
   assert.equal(translated.event.sender, 'WahramV');
   assert.equal(translated.event.message, '@blyatBot hi');
   assert.equal(translated.event.body, 'hi');
-  assert.equal((await h.tasks[0]).status, 'sent');
+  assert.equal((await h.tasks[0]).status, 'queued');
   assert.equal(inspectChatText({ translate: 'chat.type.text', with: [{ text: 'Alice' }, { text: 'hello' }] }).text, '<Alice> hello');
   assert.equal(inspectChatText({ translate: 'commands.message.display.incoming', with: [{ text: 'Alice' }, { text: 'hello' }] }).reason, 'unsupported_component');
   assert.equal(inspectChatText({ text: 123 }).text, '123');
@@ -152,7 +153,7 @@ test('bounded structured parsing supports only vanilla public-chat translation a
 
 test('the real conversation explains cooldown and invalid provider replies without logging content', async () => {
   let h = fixture(); h.join('WahramV', ALICE); h.system({ text: 'WahramV: @blyatBot hello' });
-  assert.equal((await h.tasks[0]).status, 'sent'); h.system({ text: 'WahramV: @blyatBot private words' });
+  assert.equal((await h.tasks[0]).status, 'queued'); h.system({ text: 'WahramV: @blyatBot private words' });
   assert.equal((await h.tasks[1]).status, 'cooldown'); assert.doesNotMatch(JSON.stringify(h.logs), /private words/);
   h = fixture({ invoke: async () => ({ text: 'not json' }) }); h.join('WahramV', ALICE);
   h.system({ text: 'WahramV: @blyatBot hello' });
@@ -172,5 +173,5 @@ test('modern 1.20.4 client-side formatted playerChat goes through the real handl
   h.bot._client.emit('playerChat', { type: { chatType: 0 }, senderName: JSON.stringify({ text: 'WahramV' }),
     formattedMessage: JSON.stringify({ text: '@blyatBot hello' }), sender: ALICE, verified: true });
   assert.equal(h.events[0].source, 'player_chat_packet'); assert.equal(h.events[0].senderUuid, ALICE);
-  assert.equal((await h.tasks[0]).status, 'sent'); assert.deepEqual(h.sent, ['Hello there!']);
+  assert.equal((await h.tasks[0]).status, 'queued'); assert.deepEqual(h.sent, ['Hello there!']);
 });
