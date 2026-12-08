@@ -203,10 +203,10 @@ function createGameTools({
     if (name === 'run_server_command') {
       if (!canControl({ sender, bound })) return { status: 'not_authorized' };
       if (Object.keys(args).length !== 1 || typeof args.command !== 'string' ||
-          args.command.length > 256 || /[\\x00-\\x1f\\x7f]/u.test(args.command)) {
+          args.command.length > 256 || /[\x00-\x1f\x7f]/u.test(args.command)) {
         return { status: 'invalid_arguments' };
       }
-      const command = args.command.trim().replace(/^\\/+/, '');
+      const command = args.command.trim().replace(/^\/+/, '');
       if (!command || command.length > 256 || command.startsWith('/') || command.includes(';')) {
         return { status: 'invalid_arguments' };
       }
