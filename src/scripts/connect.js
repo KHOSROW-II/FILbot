@@ -3584,8 +3584,11 @@ function getLiveConversationContext() {
 const chatGameTools = createGameTools({
   getBot: () => bot,
   isReady: () => Boolean(ready && !shuttingDown && bot && bot.entity && !authSession.antibotPaused),
-  canControl: ({ sender, bound }) => Boolean(bound ||
-    (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase()))),
+  canControl: ({ sender }) => {
+    const identity = typeof sender === 'string' ? identityResolver.get(sender) : null;
+    return Boolean((identity && ownerAuth.isOwner({ sender, uuid: identity.uuid })) ||
+      (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase())));
+  },
   canRunCommands: ({ sender }) => {
     const identity = typeof sender === 'string' ? identityResolver.get(sender) : null;
     return Boolean(identity && ownerAuth.isOwner({ sender, uuid: identity.uuid }));
