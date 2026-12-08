@@ -53,8 +53,8 @@ function extractAddressedMessage(formattedText, sender, botName) {
   return body;
 }
 
-function createChatIdentityBinding({ resolver, getPlayers, getBotName } = {}) {
-  if (!resolver || typeof resolver.resolveUuid !== 'function' || typeof getPlayers !== 'function' || typeof getBotName !== 'function') throw TypeError('Invalid chat identity binding');
+function createChatIdentityBinding({ resolver, getPlayers, getBotName, isConversationActive = () => false } = {}) {
+  if (!resolver || typeof resolver.resolveUuid !== 'function' || typeof getPlayers !== 'function' || typeof getBotName !== 'function' || typeof isConversationActive !== 'function') throw TypeError('Invalid chat identity binding');
   let metadata = new WeakMap(), seen = new WeakSet(), incomingSeen = new WeakSet(), systemSeen = new WeakSet(), eventRefs = new WeakMap();
 
   // Legacy Mineflayer chat-pattern correlation is retained for consumers that
@@ -138,7 +138,18 @@ function createChatIdentityBinding({ resolver, getPlayers, getBotName } = {}) {
       if (verified === false || ![true, null, undefined].includes(verified)) return reject('invalid_signature');
       if (!normalizeUuid(senderUuid)) return reject('invalid_packet_uuid');
       if (!resolver.resolveUuid(senderUuid, getPlayers())) return reject('sender_not_found');
-      const event = consumeMessage({ message, position, senderUuid, verified });
+      let event = consumeMessage({ message, position, senderUuid, verified });
+      if (!event) {
+        let formattedText = '';
+        try { formattedText = typeof message === 'string' ? message : message.toString(); } catch (_) {}
+        const hasMention = new RegExp('(^|[^A-Za-z0-9_])@?' + escapeRegExp(getBotName()) + '(?=$|[^A-Za-z0-9_])', 'iu').test(formattedText);
+        let active = false; try { active = !hasMention && isConversationActive(identity.username) === true; } catch (_) {}
+        if (active && formattedText) {
+          const body = extractAddressedMessage(formattedText + ' @' + getBotName(), identity.username, getBotName());
+          if (body) event = { sender: identity.username, message: '@' + getBotName() + ' ' + body,
+            translation: 'player_chat', identityContext: resolver.issue(identity, verified === true ? 'verified' : 'unsigned_or_unknown') };
+        }
+      }
       if (!event) return reject('player_chat_unbound_or_unaddressed');
       const players = getPlayers(), player = players && players[event.sender];
       const identity = resolver.resolveUuid(senderUuid, players);
@@ -165,7 +176,7 @@ function createChatIdentityBinding({ resolver, getPlayers, getBotName } = {}) {
     text = text.replace(/§[0-9a-fk-orx]/giu, '').replace(/\s+/gu, ' ').trim();
     const escapedBot = botName.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
     const mention = new RegExp('(^|[^A-Za-z0-9_])(@?' + escapedBot + ')(?=$|[^A-Za-z0-9_])', 'iu');
-    if (!mention.test(text)) return reject('mention_missing');
+    const hasMention = mention.test(text);
     let leadingMention = false;
     const leading = new RegExp('^@' + escapedBot + '(?=$|[\\s,:!?])\\s*[, :!?]*\\s*', 'iu').exec(text);
     if (leading) { text = text.slice(leading[0].length); leadingMention = true; }
@@ -189,12 +200,16 @@ function createChatIdentityBinding({ resolver, getPlayers, getBotName } = {}) {
     if (!identity || identity.username !== player.username) return reject('ambiguous_sender');
     source = 'system_chat_roster_resolved';
     if (!player || identity.username.toLowerCase() === botName.toLowerCase()) return reject('self_message');
+    let activeFollowup = false;
+    if (!hasMention) { try { activeFollowup = isConversationActive(identity.username) === true; } catch (_) {} }
+    if (!hasMention && !activeFollowup) return reject('mention_missing');
     let body = header ? text.slice(header[0].length) : text;
     if (!leadingMention) {
       const hit = mention.exec(body);
-      if (!hit) return reject('mention_missing');
-      const start = hit.index + hit[1].length;
-      body = (body.slice(0, start) + ' ' + body.slice(start + hit[2].length));
+      if (hit) {
+        const start = hit.index + hit[1].length;
+        body = (body.slice(0, start) + ' ' + body.slice(start + hit[2].length));
+      } else if (!activeFollowup) return reject('mention_missing');
     }
     body = body.replace(/^[\s:：<>\[\](){}»›|!?.,\-–—•·]+/u, '').replace(/\s+/gu, ' ').trim();
     if (!body || body.length > 240) return reject('body_unavailable');

@@ -19,7 +19,7 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
       !Number.isInteger(followupWindowMs) || followupWindowMs < 1000 || followupWindowMs > 1800000 ||
       typeof onError !== 'function' || (semanticExtractor !== null && (!semanticExtractor || typeof semanticExtractor.observe !== 'function'))) throw TypeError('Invalid asynchronous social memory');
 
-  const followups = new Map(), projectFollowups = new Map(), localOptOut = new Set();
+  const followups = new Map(), projectFollowups = new Map(), activeConversations = new Map(), localOptOut = new Set();
   let optOutOverflow = false, activity = new Map(), readyPromise = null, profileReadyPromise = null;
 
   function waitUntilReady() {
@@ -152,17 +152,17 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
     const text = normalize(message);
     const selected = records.filter(r => {
       if (r.player !== sender && r.player !== null) return false;
-      if (r.category === 'player_project') return initiative || /\b(?:project|building|build|working on|castle|house|farm|village|base)\b/u.test(text);
-      if (r.category === 'player_interest') return initiative || /\b(?:like|enjoy|interest|building|mining|crafting|pvp|redstone|farming|explor)\b/u.test(text);
-      if (r.category === 'player_language') return /\b(?:language|speak|prefer|english|persian|swedish|spanish|french|german)\b/u.test(text);
-      if (r.category === 'player_communication_style') return true;
-      if (r.category === 'player_experience') return initiative || /\b(?:experience|beginner|new to|minecraft|redstone|pvp|builder|about me)\b/u.test(text);
+      // Let the language model judge relevance; keyword gates here hid facts
+      // whenever the player referred to them indirectly or used new wording.
+      if (r.player === sender && ['player_project', 'player_interest', 'player_language',
+        'player_communication_style', 'player_experience'].includes(r.category)) return true;
       if (r.player === null && r.category === 'clan_mechanic') return /\bclans?\b/u.test(text);
       if (r.player === null && ['observed_game_mode', 'server_mode_claim'].includes(r.category)) return /\b(?:server|mode|game)\b/u.test(text);
       return false;
-    }).slice(-10).map(({ category, content, confidence, conflict, source }) => ({
-      category, content, confidence, conflict, provenance: source === 'observation' ? 'observed' : 'player_claim'
-    }));
+    }).sort((a, b) => a.lastConfirmedAt - b.lastConfirmedAt).slice(-10)
+      .map(({ category, content, confidence, conflict, source }) => ({
+        category, content, confidence, conflict, provenance: source === 'observation' ? 'observed' : 'player_claim'
+      }));
     const asksClans = /\bclans?\b/u.test(text) && /\b(?:how|what|know|explain)\b/u.test(text);
     const existing = records.some(r => r.category === 'clan_mechanic');
     const status = await questionStatus(sender, records);
@@ -201,6 +201,11 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
 
   async function onDelivered({ sender, message, reply }) {
     if (!PLAYER.test(sender || '') || typeof message !== 'string' || typeof reply !== 'string' || !await waitUntilReady()) return;
+    const deliveredAt = now();
+    if (Number.isFinite(deliveredAt)) {
+      const key = sender.toLowerCase(); activeConversations.delete(key); activeConversations.set(key, deliveredAt);
+      while (activeConversations.size > 128) activeConversations.delete(activeConversations.keys().next().value);
+    }
     const text = normalize(message);
     let topic = null;
     if (/\b(?:like|enjoy|interest)\b/u.test(text)) topic = 'interests';
@@ -239,8 +244,18 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
     while (projectFollowups.size > 64) projectFollowups.delete(projectFollowups.keys().next().value);
   }
 
+  function isConversationActive(player) {
+    if (!PLAYER.test(player || '')) return false;
+    const key = player.toLowerCase(), at = activeConversations.get(key), time = now();
+    if (!Number.isFinite(at) || !Number.isFinite(time) || time < at || time - at >= followupWindowMs) {
+      activeConversations.delete(key); return false;
+    }
+    return true;
+  }
+
   async function canContinue(player, message) {
     if (!PLAYER.test(player || '') || typeof message !== 'string') return false;
+    if (isConversationActive(player)) return true;
     const text = normalize(message), time = now();
     const answer = /^(?:(?:the )?clans? (?:use|are) (?:teams|individuals)|no|no thanks|i (?:do not|don't) know|skip)$/u.test(text);
     const projectFollowup = projectFollowups.get(player);
@@ -289,9 +304,14 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
     activity.delete(player); activity.set(player, time);
     while (activity.size > 128) activity.delete(activity.keys().next().value);
   }
-  function clear() { followups.clear(); projectFollowups.clear(); localOptOut.clear(); activity.clear(); }
+  function clearPlayer(player) {
+    if (!PLAYER.test(player || '')) return false;
+    const key = player.toLowerCase(); activeConversations.delete(key); followups.delete(player); projectFollowups.delete(player); activity.delete(player);
+    return true;
+  }
+  function clear() { followups.clear(); projectFollowups.clear(); activeConversations.clear(); localOptOut.clear(); activity.clear(); }
   return {
-    prepare, control, isOptedOut, relationship, observePublicMessage, recordJoin, onDelivered, onProactiveDelivered, canContinue, isKnown,
+    prepare, control, isOptedOut, relationship, observePublicMessage, recordJoin, onDelivered, onProactiveDelivered, canContinue, isConversationActive, clearPlayer, isKnown,
     getConversationHistory, saveConversationHistory, clearConversationHistory,
     async clearAllConversationHistory() {
       const records = await list({ category: 'conversation_history', includeExpired: true });
