@@ -163,7 +163,7 @@ function createChatTransportMonitor(bot, {
       const durationMs = Math.max(0, now() - item.queuedAt);
       remove(item);
       emit('warn', 'CHAT_SERVER_ECHO_NOT_OBSERVED', { messageLength: message.length, durationMs });
-      try { log('WARN', 'Mineflayer bot.chat() returned, but no matching server echo was observed; delivery remains unconfirmed.'); } catch (_) {}
+      try { log('WARN', 'Mineflayer wrote the outgoing chat packet, but the server returned no matching chat echo; delivery is unconfirmed. Check server mute, chat filtering, or server-side rejection.'); } catch (_) {}
     }, timeoutMs);
     if (item.timer && typeof item.timer.unref === 'function') item.timer.unref();
     return () => remove(item);
