@@ -86,8 +86,19 @@ test('only enumerated explicit player facts are captured and retrieval isolates 
   const alice = social.prepare({ sender: 'Alice', message: 'what do I like or prefer?' });
   assert.equal(bob.facts.length, 0); assert.equal(alice.facts.length, 2);
   assert.doesNotMatch(fs.readFileSync(a.status().filename, 'utf8'), /password|secret/);
-  assert.equal(social.prepare({ sender: 'Alice', message: 'hello' }).facts.length, 0);
+  assert.equal(social.prepare({ sender: 'Alice', message: 'hello' }).facts.length, 2, 'same-player facts are always passed to the model within a small bound');
 });
+test('active conversation follow-ups are time-bounded and scoped to the same player', t => {
+  const f = fixture(t), a = f.store(), social = createSocialContext({ memory: a, now: f.now });
+  social.onDelivered({ sender: 'Alice', message: 'tell me about the server', reply: 'Sure, what are you curious about?' });
+  assert.equal(social.isConversationActive('Alice'), true);
+  assert.equal(social.canContinue('Alice', 'That is not quite what I meant; explain the other part.'), true);
+  assert.equal(social.canContinue('Bob', 'That is not quite what I meant.'), false);
+  f.advance(180000);
+  assert.equal(social.isConversationActive('Alice'), false);
+  assert.equal(social.canContinue('Alice', 'Another follow-up'), false);
+});
+
 test('curiosity records delivered questions, accepts scoped answer, and avoids reasking', t => {
   const f = fixture(t), a = f.store(), social = createSocialContext({ memory: a, now: f.now });
   assert.ok(social.prepare({ sender: 'Alice', message: 'how do clans work?' }).curiosity);
