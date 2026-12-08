@@ -3613,6 +3613,19 @@ const chatGameTools = createGameTools({
     return Boolean(player && ownerAuth.isOwner({ sender, uuid: player.uuid }));
   },
   sendPublicMessage: (message, callbacks = {}) => sendChat(message, callbacks.onConfirmed, callbacks.onFailure),
+  sendServerCommand: command => sendChat(command),
+  withBuildLock: async operation => {
+    const currentAgent = agent;
+    if (currentAgent && currentAgent.inventoryBusy()) return { status: 'inventory_busy' };
+    if (currentAgent && currentAgent.snapshot().pending) return { status: 'agent_busy' };
+    const wasPaused = Boolean(currentAgent && currentAgent.snapshot().paused);
+    if (currentAgent && !wasPaused) currentAgent.pause();
+    try {
+      return await operation();
+    } finally {
+      if (currentAgent && !wasPaused && !shuttingDown && agent === currentAgent) currentAgent.resume();
+    }
+  },
   isSocialOptedOut: player => socialContext.isOptedOut(player),
   noteAffect: (event, details = {}) => {
     try { playerConversation.updateAffect(event, { player: details.player }); } catch (_) {}
@@ -3636,9 +3649,9 @@ const playerConversation = createPlayerConversation({
   getGameTools: ({ sender, bound }) => chatGameTools.definitions({ sender, bound }),
   observeGame: () => chatGameTools.inspectWorld(),
   executeGameTool: input => chatGameTools.execute(input),
-  toolOutputTokens: Math.max(128, Math.min(512,
+  toolOutputTokens: Math.max(128, Math.min(2048,
     Number.isInteger(agentConfig.modelLimits[agentConfig.model] && agentConfig.modelLimits[agentConfig.model].maxOutput)
-      ? agentConfig.modelLimits[agentConfig.model].maxOutput : 512)),
+      ? agentConfig.modelLimits[agentConfig.model].maxOutput : 2048)),
   rememberExperience: item => experienceMemory.record({
     kind: 'skill',
     skill: item.tool,

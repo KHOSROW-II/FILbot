@@ -72,6 +72,25 @@ test('reply parser accepts a bounded optional affect annotation and rejects malf
 });
 
 
+test('model affect annotations update bounded session state without changing the public reply', async () => {
+  const { instance } = makeConversation({
+    generate: async () => ({ text: JSON.stringify({
+      version: 1,
+      reply: 'Thanks for explaining that.',
+      affect: { interaction: 'positive', curiosity: true }
+    }) })
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot I enjoy building castles', ready: true
+  });
+  assert.equal(reply, 'Thanks for explaining that.');
+  const affect = instance.affect('Alice');
+  assert.equal(affect.kind, 'simulated_affective_state');
+  assert.ok(affect.curiosity > 0.5);
+  assert.ok(affect.relationship.trust > 0);
+  assert.equal(affect.relationship.interactions, 1);
+});
+
 test('an explicit slash command is planned by the model, executed through the tool and reflected on', async () => {
   const executed = [];
   let providerCalls = 0;
@@ -274,6 +293,7 @@ test('an explicit follow request is decided by the model, executed, and reflecte
     generate: async (_provider, request) => {
       providerCalls++;
       assert.ok(request.tools.some(tool => tool.function.name === 'follow_me'));
+      assert.equal(request.maxOutputTokens, 512);
       assert.equal(request.maxOutputTokens, 512);
       if (providerCalls === 1) return { text: '', toolCalls: [{ name: 'follow_me', arguments: {} }] };
       assert.ok(request.messages.some(message => message.role === 'tool'));

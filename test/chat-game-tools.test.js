@@ -139,25 +139,24 @@ test('look-at tool uses only the current sender and server command tool lists su
   assert.match(commands.note, /no server command was executed/);
 });
 
-test('run_server_command sends one command as the bot account and relies on server permissions', async () => {
+test('run_server_command queues one command through the application outbox and relies on server permissions', async () => {
   const bot = makeBot();
-  const sent = [];
-  bot.chat = message => sent.push(message);
+  const commands = [];
   const tools = createGameTools({
-    getBot: () => bot,
-    isReady: () => true,
-    canControl: ({ sender }) => sender.toLowerCase() === 'alice',
-    canRunCommands: ({ sender }) => sender.toLowerCase() === 'alice',
-    getFollowTarget: () => null,
-    followPlayer: () => {},
-    stopMovement: () => {}
+    getBot: () => bot, isReady: () => true,
+    canRunCommands: ({ sender }) => sender === 'Alice',
+    sendServerCommand: command => { commands.push(command); return true; },
+    getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
   });
-  assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: '/spawn' }, sender: 'Alice' }), { status: 'submitted' });
-  assert.deepEqual(sent, ['/spawn']);
-  assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: 'op Bob' }, sender: 'Bob' }), { status: 'not_authorized' });
-  assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: 'spawn\n/op Bob' }, sender: 'Alice' }), { status: 'invalid_arguments' });
-  assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: 'spawn;op Bob' }, sender: 'Alice' }), { status: 'invalid_arguments' });
-  assert.deepEqual(sent, ['/spawn']);
+  assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: '/spawn' }, sender: 'Alice' }),
+    { status: 'queued', delivery: 'unconfirmed' });
+  assert.deepEqual(commands, ['/spawn']);
+  assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: 'op Bob' }, sender: 'Bob' }),
+    { status: 'not_authorized' });
+  assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: 'spawn\n/op Bob' }, sender: 'Alice' }),
+    { status: 'invalid_arguments' });
+  assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: 'spawn;op Bob' }, sender: 'Alice' }),
+    { status: 'invalid_arguments' });
 });
 
 test('chat control allowlist accepts explicit usernames and rejects malformed entries', () => {
@@ -200,7 +199,7 @@ test('social outreach is gated, respects opt-outs, queues one message and does n
   assert.deepEqual(await tools.execute({ name: 'start_social_conversation', sender: 'Alice', arguments: { target: 'Alice', message: 'Hi!' } }), { status: 'target_unavailable' });
   assert.deepEqual(await tools.execute({ name: 'start_social_conversation', sender: 'Alice', arguments: { target: 'Bob', message: 'Hello, want to explore?' } }),
     { status: 'queued', target: 'Bob', waitsForReply: false, confirmation: 'chat_transport_echo' });
-  assert.deepEqual(queued, ['Bob: Hello, want to explore?']);
+  assert.deepEqual(queued, ['@Bob Hello, want to explore?']);
   assert.ok(affect.some(item => item.event === 'social_outreach'));
   assert.equal(tools.notePublicMessage('Bob'), true);
   assert.ok(affect.some(item => item.event === 'social_success'));
@@ -236,7 +235,7 @@ test('social outreach refuses opted-out targets and backs off without waiting wh
   const openTools = createGameTools({
     getBot: () => bot, isReady: () => true, canSocialize: () => true,
     getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {},
-    sendPublicMessage: () => { sent++; return true; },
+    sendPublicMessage: (_message, callbacks) => { sent++; callbacks.onConfirmed(); return true; },
     isSocialOptedOut: async () => false,
     noteAffect: event => affect.push(event),
     setTimer: fn => { callback = fn; return { fn }; },
@@ -256,8 +255,7 @@ test('social outreach refuses opted-out targets and backs off without waiting wh
   tools.close();
 });
 
-test('Creative build tool places and verifies a bounded block without replacing existing blocks', async () => {
-  const Vec3 = require('vec3').Vec3;
+test('Creative build tool runs under a shared inventory lock', async () => {
   const bot = makeBot();
   bot.game.gameMode = 1;
   bot.version = '1.20.4';
@@ -265,6 +263,35 @@ test('Creative build tool places and verifies a bounded block without replacing 
   bot.registry = {
     blocksByName: { oak_planks: { name: 'oak_planks', boundingBox: 'block' } },
     itemsByName: { oak_planks: { id: 5 } }
+  };
+  const placed = new Map(), key = p => [p.x, p.y, p.z].join(',');
+  bot.blockAt = point => {
+    const name = placed.get(key(point)) || (point.x === 11 && point.y === 64 && point.z === -3 ? 'stone' : 'air');
+    return { name, boundingBox: name === 'air' ? 'empty' : 'block', position: point };
+  };
+  bot.equip = async () => {};
+  bot.placeBlock = async (support, face) => placed.set(key(support.position.plus(face)), 'oak_planks');
+  let locked = 0;
+  const tools = createGameTools({
+    getBot: () => bot, isReady: () => true, canBuild: () => true,
+    withBuildLock: async operation => { locked++; return operation(); },
+    getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
+  });
+  const result = await tools.execute({ name: 'build_blocks', sender: 'Alice',
+    arguments: { blocks: [{ block: 'oak_planks', x: 1, y: 1, z: 0 }] } });
+  assert.equal(result.status, 'completed');
+  assert.equal(locked, 1);
+});
+
+test('Creative build tool places and verifies a bounded block without replacing existing blocks', async () => {
+  const Vec3 = require('vec3').Vec3;
+  const bot = makeBot();
+  bot.game.gameMode = 1;
+  bot.version = '1.20.4';
+  bot.creative = { setInventorySlot: async () => {} };
+  bot.registry = {
+    blocksByName: { oak_planks: { name: 'oak_planks', boundingBox: 'block' }, oak_stairs: { name: 'oak_stairs', boundingBox: 'block' } },
+    itemsByName: { oak_planks: { id: 5 }, oak_stairs: { id: 6 } }
   };
   const placed = new Map();
   const key = position => [position.x, position.y, position.z].join(',');

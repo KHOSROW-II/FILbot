@@ -228,6 +228,8 @@ function createGameTools({
   canSocialize = () => false,
   canBuild = () => false,
   sendPublicMessage = () => false,
+  sendServerCommand = null,
+  withBuildLock = async operation => operation(),
   isSocialOptedOut = async () => false,
   noteAffect = () => {},
   now = Date.now,
@@ -239,7 +241,7 @@ function createGameTools({
       typeof canControl !== 'function' || typeof canRunCommands !== 'function' || typeof getFollowTarget !== 'function' ||
       typeof followPlayer !== 'function' || typeof stopMovement !== 'function' ||
       typeof canSocialize !== 'function' || typeof canBuild !== 'function' ||
-      typeof sendPublicMessage !== 'function' || typeof isSocialOptedOut !== 'function' ||
+      typeof sendPublicMessage !== 'function' || (sendServerCommand !== null && typeof sendServerCommand !== 'function') || typeof withBuildLock !== 'function' || typeof isSocialOptedOut !== 'function' ||
       typeof noteAffect !== 'function' || typeof now !== 'function' ||
       typeof setTimer !== 'function' || typeof clearTimer !== 'function' ||
       !Number.isInteger(socialReplyTimeoutMs) || socialReplyTimeoutMs < 1000 || socialReplyTimeoutMs > 120000) {
@@ -409,7 +411,7 @@ function createGameTools({
       let queued = false;
       const targetName = targetRow.username;
       try {
-        queued = Boolean(sendPublicMessage(targetName + ': ' + args.message.trim(), {
+        queued = Boolean(sendPublicMessage('@' + targetName + ' ' + args.message.trim(), {
           onConfirmed: () => {
             if (closed) return;
             armSocialNoResponse(targetName);
@@ -433,7 +435,11 @@ function createGameTools({
       if (!canBuild({ sender, bound })) return { status: 'not_authorized' };
       if (Object.keys(args).length !== 1 || !Array.isArray(args.blocks)) return { status: 'invalid_arguments' };
       if (signal && signal.aborted) return { status: 'cancelled' };
-      return buildBlocks(bot, args.blocks, signal);
+      try {
+        return await withBuildLock(() => buildBlocks(bot, args.blocks, signal));
+      } catch (_) {
+        return { status: 'build_lock_failed' };
+      }
     }
 
     if (name === 'run_server_command') {
@@ -446,9 +452,17 @@ function createGameTools({
       if (!command || command.length > 256 || command.startsWith('/') || command.includes(';')) {
         return { status: 'invalid_arguments' };
       }
-      if (typeof bot.chat !== 'function') return { status: 'unavailable', reason: 'chat_unavailable' };
       if (signal && signal.aborted) return { status: 'cancelled' };
       try {
+        if (sendServerCommand) {
+          return sendServerCommand('/' + command)
+            ? { status: 'queued', delivery: 'unconfirmed' }
+            : { status: 'send_failed' };
+        }
+        // Compatibility fallback for isolated tool runtimes. The application
+        // connection always injects sendServerCommand so production commands
+        // use the paced chat outbox.
+        if (typeof bot.chat !== 'function') return { status: 'unavailable', reason: 'chat_unavailable' };
         bot.chat('/' + command);
         return { status: 'submitted' };
       } catch (_) {
