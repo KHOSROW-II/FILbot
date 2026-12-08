@@ -69,9 +69,15 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
       const isGroqGptOss = isGroq && /^openai\/gpt-oss-(?:20b|120b)$/u.test(request.model || '');
       const tokenLimit = isGroq ? { max_completion_tokens: request.maxOutputTokens }
         : { max_tokens: request.maxOutputTokens };
+      const messages = request.messages.map(message => {
+        if (!message || message.role !== 'tool') return message;
+        // Internal messages keep the tool name for provider-neutral validation.
+        // OpenAI Chat Completions expects tool_call_id and does not use "name".
+        return { role: 'tool', content: message.content, tool_call_id: message.tool_call_id };
+      });
       const responseBody = {
         model: request.model,
-        messages: request.messages,
+        messages,
         temperature: request.temperature,
         ...tokenLimit,
         stream: false,

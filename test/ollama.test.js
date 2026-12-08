@@ -37,6 +37,26 @@ test('native Ollama model discovery, JSON chat, tool calls and diagnostics', asy
   assert.equal(last.body.tools[0].function.name, 'inspect_inventory');
   assert.deepEqual(result.toolCalls, [{ name: 'inspect_inventory', arguments: {} }]);
   assert.equal(result.usage.promptTokens, 9);
+  await adapter.generate({
+    model: 'tiny:latest',
+    messages: [
+      { role: 'system', content: 'Use tools.' },
+      { role: 'user', content: 'inspect inventory' },
+      { role: 'assistant', content: '', tool_calls: [{
+        id: 'filbot-1-1', type: 'function',
+        function: { name: 'inspect_inventory', arguments: '{"slot":2}' }
+      }] },
+      { role: 'tool', tool_call_id: 'filbot-1-1', name: 'inspect_inventory', content: '{"status":"ok"}' }
+    ],
+    tools: [{ type: 'function', function: { name: 'inspect_inventory', parameters: { type: 'object' } } }],
+    structured: false
+  });
+  assert.deepEqual(last.body.messages[2].tool_calls[0].function.arguments, { slot: 2 });
+  assert.equal(last.body.messages[2].tool_calls[0].function.name, 'inspect_inventory');
+  assert.deepEqual(last.body.messages[3], {
+    role: 'tool', content: '{"status":"ok"}', tool_name: 'inspect_inventory'
+  });
+
 });
 
 test('Ollama cancellation and timeout abort hanging requests', async () => {

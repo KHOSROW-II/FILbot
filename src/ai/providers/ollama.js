@@ -56,7 +56,39 @@ function createOllamaProvider({ baseUrl = 'http://127.0.0.1:11434', apiKey = '',
     async health(options) { await listModels(options); return { available: true }; },
     async generate(input) {
       if (!input || typeof input.model !== 'string' || !input.model || !Array.isArray(input.messages)) throw new TypeError('Ollama requires a model and messages');
-      const body = { model: input.model, messages: input.messages, stream: false,
+      const messages = input.messages.map(message => {
+        if (!message || typeof message !== 'object') return message;
+        if (message.role === 'assistant' && Array.isArray(message.tool_calls)) {
+          return {
+            role: 'assistant',
+            content: message.content,
+            tool_calls: message.tool_calls.map(call => {
+              const fn = call && call.function;
+              if (!fn || typeof fn.name !== 'string' || typeof fn.arguments !== 'string') {
+                throw new TypeError('Invalid internal Ollama tool-call history');
+              }
+              let argumentsObject;
+              try { argumentsObject = JSON.parse(fn.arguments); } catch (_) {
+                throw new TypeError('Invalid internal Ollama tool-call arguments');
+              }
+              if (!argumentsObject || typeof argumentsObject !== 'object' || Array.isArray(argumentsObject)) {
+                throw new TypeError('Invalid internal Ollama tool-call arguments');
+              }
+              return { function: { name: fn.name, arguments: argumentsObject } };
+            })
+          };
+        }
+        if (message.role === 'tool') {
+          if (typeof message.name !== 'string' || !message.name) {
+            throw new TypeError('Invalid internal Ollama tool result');
+          }
+          // Ollama represents tool results with tool_name; its ChatMessage
+          // contract does not use the OpenAI "name" field on role=tool.
+          return { role: 'tool', content: message.content, tool_name: message.name };
+        }
+        return message;
+      });
+      const body = { model: input.model, messages, stream: false,
         options: { temperature: input.temperature ?? 0, num_predict: input.maxOutputTokens ?? 128 } };
       if (input.structured !== false) body.format = 'json';
       if (Array.isArray(input.tools) && input.tools.length) body.tools = input.tools;

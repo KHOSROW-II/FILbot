@@ -120,12 +120,25 @@ test('OpenAI-compatible provider submits tools and returns bounded parsed tool c
   });
   const result = await provider.generate({
     model: 'model-a',
-    messages: [{ role: 'system', content: 'Use tools when needed.' }, { role: 'user', content: 'follow me' }],
+    messages: [
+      { role: 'system', content: 'Use tools when needed.' },
+      { role: 'user', content: 'follow me' },
+      { role: 'assistant', content: '', tool_calls: [{
+        id: 'filbot-1-1', type: 'function',
+        function: { name: 'follow_me', arguments: '{}' }
+      }] },
+      { role: 'tool', tool_call_id: 'filbot-1-1', name: 'follow_me', content: '{"status":"started"}' }
+    ],
     tools: [{ type: 'function', function: { name: 'follow_me', parameters: { type: 'object', properties: {}, additionalProperties: false } } }],
     maxOutputTokens: 128,
     structured: false
   });
   assert.equal(captured.tools[0].function.name, 'follow_me');
+  assert.equal(captured.messages[2].tool_calls[0].id, 'filbot-1-1');
+  assert.deepEqual(captured.messages[3], {
+    role: 'tool', content: '{"status":"started"}', tool_call_id: 'filbot-1-1'
+  });
+  assert.equal(Object.hasOwn(captured.messages[3], 'name'), false);
   assert.equal(captured.tool_choice, 'auto');
   assert.equal(Object.hasOwn(captured, 'response_format'), false);
   assert.equal(result.text, '');

@@ -74,4 +74,4 @@ The current build tool is deliberately small and non-destructive: Creative mode 
 
 ## Provider contract
 
-Provider adapters return `{ text, toolCalls }`. The Agent Core creates stable tool-call IDs and records assistant tool-call messages followed by matching tool-result messages. Provider registry, request manager, and token estimation preserve that metadata so the LLM can reason over execution results on the next round.
+Provider adapters return `{ text, toolCalls }`. The Agent Core creates stable tool-call IDs and records assistant tool-call messages followed by matching tool-result messages. The provider-neutral internal tool result stores `name` and `tool_call_id`; the OpenAI-compatible adapter emits `tool_call_id`, while the Ollama adapter emits `tool_name` and converts function arguments from JSON text to an object. Provider registry, request manager, and token estimation preserve the canonical metadata so the LLM can reason over execution results on the next round.
