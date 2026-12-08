@@ -3,7 +3,7 @@
 const DEFAULT_MAX_EVENTS = 256;
 const DEFAULT_SAMPLE_INTERVAL_MS = 250;
 const MOVEMENT_PACKET_NAMES = new Set(['position', 'position_look', 'look', 'flying']);
-const CHAT_PACKET_NAMES = new Set(['chat', 'chat_message', 'chat_command', 'chat_command_signed']);
+const CHAT_PACKET_NAMES = new Set(['chat', 'chat_message', 'chat_command', 'chat_command_signed', 'chat_preview']);
 
 // Persist packet names and safe state metadata only. Packet payloads are never retained.
 
