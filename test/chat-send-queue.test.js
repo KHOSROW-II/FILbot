@@ -33,7 +33,7 @@ test('sends the first chat immediately and preserves FIFO with at least 3.5 seco
   h.advance(0); assert.deepEqual(h.sent, ['first']); assert.equal(h.queue.status().queued, 2);
   h.advance(3499); assert.deepEqual(h.sent, ['first']);
   h.advance(1); assert.deepEqual(h.sent, ['first', 'second']);
-  h.advance(4999); assert.deepEqual(h.sent, ['first', 'second']);
+  h.advance(3499); assert.deepEqual(h.sent, ['first', 'second']);
   h.advance(1); assert.deepEqual(h.sent, ['first', 'second', 'third']); assert.equal(h.queue.status().queued, 0);
 });
 test('a failed send does not bypass the 3.5-second interval or block later messages', () => {
@@ -44,7 +44,7 @@ test('a failed send does not bypass the 3.5-second interval or block later messa
   } });
   h.queue.enqueue('bad'); h.queue.enqueue('good'); h.advance(0);
   assert.equal(h.failures.length, 1); assert.deepEqual(h.sent, []);
-  h.advance(4999); assert.deepEqual(h.sent, []);
+  h.advance(3499); assert.deepEqual(h.sent, []);
   h.advance(1); assert.deepEqual(h.sent, ['good']); assert.equal(calls, 2); assert.equal(h.queue.status().failed, 1);
 });
 test('queue capacity is bounded and close discards pending messages', () => {
