@@ -19,24 +19,24 @@ function fixture({ send = message => sent.push(message), maxQueued = 8 } = {}) {
     }
   }
   const queue = createChatSendQueue({
-    send, intervalMs: 5000, maxQueued, now: () => time, setTimeoutImpl, clearTimeoutImpl,
+    send, intervalMs: 3500, maxQueued, now: () => time, setTimeoutImpl, clearTimeoutImpl,
     onEvent: (event, context) => events.push({ event, context }),
     onFailure: (item, error) => failures.push({ item, error }),
     onDrop: (item, reason) => dropped.push({ item, reason })
   });
   return { queue, sent, failures, dropped, events, advance, timers, get time() { return time; } };
 }
-test('sends the first chat immediately and preserves FIFO with at least five seconds between sends', () => {
+test('sends the first chat immediately and preserves FIFO with at least 3.5 seconds between sends', () => {
   const h = fixture();
   assert.equal(h.queue.enqueue('first'), true); assert.equal(h.queue.enqueue('second'), true); assert.equal(h.queue.enqueue('third'), true);
   assert.deepEqual(h.sent, []);
   h.advance(0); assert.deepEqual(h.sent, ['first']); assert.equal(h.queue.status().queued, 2);
-  h.advance(4999); assert.deepEqual(h.sent, ['first']);
+  h.advance(3499); assert.deepEqual(h.sent, ['first']);
   h.advance(1); assert.deepEqual(h.sent, ['first', 'second']);
   h.advance(4999); assert.deepEqual(h.sent, ['first', 'second']);
   h.advance(1); assert.deepEqual(h.sent, ['first', 'second', 'third']); assert.equal(h.queue.status().queued, 0);
 });
-test('a failed send does not bypass the five-second interval or block later messages', () => {
+test('a failed send does not bypass the 3.5-second interval or block later messages', () => {
   let calls = 0;
   const h = fixture({ send(message) {
     calls++; if (message === 'bad') throw Object.assign(new Error('send failed'), { code: 'CHAT_SEND_TEST_FAILED' });
