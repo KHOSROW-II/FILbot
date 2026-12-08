@@ -3636,6 +3636,9 @@ const playerConversation = createPlayerConversation({
   getGameTools: ({ sender, bound }) => chatGameTools.definitions({ sender, bound }),
   observeGame: () => chatGameTools.inspectWorld(),
   executeGameTool: input => chatGameTools.execute(input),
+  toolOutputTokens: Math.max(128, Math.min(512,
+    Number.isInteger(agentConfig.modelLimits[agentConfig.model] && agentConfig.modelLimits[agentConfig.model].maxOutput)
+      ? agentConfig.modelLimits[agentConfig.model].maxOutput : 512)),
   rememberExperience: item => experienceMemory.record({
     kind: 'skill',
     skill: item.tool,
@@ -3649,8 +3652,12 @@ const playerConversation = createPlayerConversation({
     context: {
       gameMode: item.context && (item.context.gameMode || item.context.self && item.context.self.gameMode) || 'unknown',
       dimension: item.context && (item.context.dimension || item.context.self && item.context.self.dimension) || 'unknown',
-      healthBand: 'unknown',
-      foodBand: 'unknown'
+      healthBand: Number.isFinite(item.context && item.context.self && item.context.self.health)
+        ? item.context.self.health >= 14 ? 'healthy' : item.context.self.health > 6 ? 'low' : 'critical'
+        : 'unknown',
+      foodBand: Number.isFinite(item.context && item.context.self && item.context.self.food)
+        ? item.context.self.food >= 14 ? 'healthy' : item.context.self.food > 6 ? 'low' : 'critical'
+        : 'unknown'
     }
   }),
   onError: (error, details = {}) => {

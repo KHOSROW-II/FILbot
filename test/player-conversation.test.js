@@ -296,6 +296,7 @@ test('an explicit follow request is decided by the model, executed, and reflecte
     generate: async (_provider, request) => {
       providerCalls++;
       assert.ok(request.tools.some(tool => tool.function.name === 'follow_me'));
+      assert.equal(request.maxOutputTokens, 512);
       if (providerCalls === 1) return { text: '', toolCalls: [{ name: 'follow_me', arguments: {} }] };
       assert.ok(request.messages.some(message => message.role === 'tool'));
       return { text: JSON.stringify({ version: 1, reply: 'I have started following you.' }) };

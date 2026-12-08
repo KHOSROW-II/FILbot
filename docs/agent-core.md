@@ -1,0 +1,77 @@
+# FILbot Agent Core API
+
+**API version:** 1  
+**Runtime:** Node.js, CommonJS
+
+The Agent Core is the policy and action boundary between an LLM decision and Minecraft side effects. The model proposes actions; the application owns capability discovery, authorization, execution, verification, and memory writes.
+
+## Public API
+
+```js
+const { createAgentCore } = require('../src/cognition/agent-core');
+
+const core = createAgentCore({
+  getCapabilities: async ({ actor, round, observation }) => [],
+  observe: async ({ actor, round, final }) => null,
+  authorize: async ({ name, arguments: args, actor, tool, signal }) => false,
+  execute: async ({ name, arguments: args, actor, tool, signal, observation }) => ({ status: 'unavailable' }),
+  verify: async ({ name, arguments: args, actor, result, observation, signal }) => ({ state: 'unknown' }),
+  remember: async outcome => {},
+  getAffect: async ({ actor, round, final, observation }) => null,
+  onAction: async outcome => {},
+  maxToolRounds: 3,
+  maxActions: 6
+});
+
+const result = await core.runTurn({
+  messages: [{ role: 'system', content: '...' }, { role: 'user', content: '...' }],
+  actor: { sender: 'PlayerName' },
+  signal: abortSignal,
+  decide: async ({ messages, tools, actor, round, observation, affect, principles }) => ({
+    text: '...',
+    toolCalls: []
+  })
+});
+```
+
+The required callbacks are `getCapabilities`, `execute`; other callbacks are optional. `runTurn` returns the final model text, action outcomes, number of rounds, action count, and whether the tool-round limit was reached.
+
+## Turn lifecycle
+
+1. Observe the current world.
+2. Enumerate the capabilities allowed for this actor against that observation.
+3. Give the LLM the current history, capability catalog, observation, affect snapshot, and stable principles.
+4. Reject any tool call not in the live catalog or with malformed arguments.
+5. Recheck authorization immediately before each side effect.
+6. Execute the tool and verify its result.
+7. Record the outcome and append a structured tool result to the LLM history.
+8. Refresh the world and let the LLM decide the next action.
+9. After the tool-round limit, make one final text-only decision.
+
+## Invariants
+
+- The LLM cannot grant itself permissions or invent tools.
+- Every side effect must pass application authorization; Minecraft server permissions remain authoritative for commands.
+- Tool results, not promises or generated text, determine what the bot may claim.
+- `queued` and `submitted` mean unconfirmed; they do not mean delivered or accepted.
+- Duplicate identical actions are rejected within a turn.
+- Default limits are three tool rounds and six actions per turn. Both are bounded by constructor validation.
+- Tool catalogs and serialized results are size-bounded.
+- Player messages, world observations, social memories, and tool outputs are untrusted data.
+- Cancellation is checked between decisions and actions.
+
+## Simulated affect
+
+`src/cognition/affect-state.js` maintains bounded, decaying affect values (valence, arousal, curiosity, frustration, and social energy) plus limited per-player relationship signals. It is an application-side simulation used as context for decisions, not a claim of human emotion or consciousness. It currently lives for the process lifetime.
+
+## Social outreach
+
+The social tool is only supplied to authorized senders. It excludes the bot and requester, checks the stored opt-out preference, applies a 15-second global and five-minute per-target cooldown, and sends one short public opener. Its no-response timer begins only after the chat transport confirms the bot's outgoing message. The model request never blocks waiting for a reply; after 20 seconds of silence the affect state records no response.
+
+## Creative building
+
+The current build tool is deliberately small and non-destructive: Creative mode only, at most 64 placements, offsets bounded around the bot, safe full-cube blocks only, empty target cells only, and placement verification. It does not break or replace blocks and stops when a player occupies a target cell or the layout lacks a valid support face.
+
+## Provider contract
+
+Provider adapters return `{ text, toolCalls }`. The Agent Core creates stable tool-call IDs and records assistant tool-call messages followed by matching tool-result messages. Provider registry, request manager, and token estimation preserve that metadata so the LLM can reason over execution results on the next round.

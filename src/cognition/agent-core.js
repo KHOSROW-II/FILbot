@@ -197,10 +197,12 @@ function createAgentCore({
 
     // One final text-only turn prevents a model from looping through tools forever.
     if (signal && signal.aborted) throw abortError();
+    let finalObservation = null, finalAffect = null;
+    try { finalObservation = await observe({ actor, final: true }); } catch (_) {}
+    try { finalAffect = await getAffect({ actor, final: true, observation: finalObservation }); } catch (_) {}
     const finalDecision = await decide({
       messages: history, tools: [], actor, round: maxToolRounds,
-      signal, observation: await observe({ actor, final: true }).catch(() => null),
-      affect: await getAffect({ actor, final: true }).catch(() => null),
+      signal, observation: finalObservation, affect: finalAffect,
       principles: CORE_PRINCIPLES
     });
     if (signal && signal.aborted) throw abortError();

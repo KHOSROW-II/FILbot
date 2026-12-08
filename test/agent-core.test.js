@@ -67,6 +67,36 @@ test('Agent Core refreshes observation before capabilities and passes it into to
   assert.deepEqual(order.slice(0, 3), ['observe', 'capabilities:2', 'execute:2']);
 });
 
+test('Agent Core final reflection supports synchronous observation and affect callbacks', async () => {
+  let generations = 0;
+  const core = createAgentCore({
+    getCapabilities: () => [tool('inspect_world')],
+    observe: () => ({ status: 'ok', tick: 7 }),
+    getAffect: () => ({ mood: 'calm' }),
+    execute: () => ({ status: 'ok' }),
+    maxToolRounds: 1
+  });
+  const result = await core.runTurn({
+    messages: [{ role: 'user', content: 'inspect and report' }],
+    decide: async ({ round, tools, observation, affect }) => {
+      generations++;
+      if (round === 0) {
+        assert.equal(tools.length, 1);
+        assert.equal(observation.tick, 7);
+        return { text: '', toolCalls: [{ name: 'inspect_world', arguments: {} }] };
+      }
+      assert.equal(round, 1);
+      assert.equal(tools.length, 0);
+      assert.equal(observation.tick, 7);
+      assert.equal(affect.mood, 'calm');
+      return { text: 'I inspected the world.' };
+    }
+  });
+  assert.equal(generations, 2);
+  assert.equal(result.text, 'I inspected the world.');
+  assert.equal(result.actionCount, 1);
+});
+
 test('Agent Core blocks tools absent from the live capability catalog and lets the model recover', async () => {
   let executed = 0, generation = 0;
   const core = createAgentCore({ getCapabilities: () => [tool()], execute: async () => { executed++; return { status: 'ok' }; } });
