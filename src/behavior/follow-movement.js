@@ -40,11 +40,11 @@ function hasSustainedCreativeFlight(airborneSince, now) {
     airborneSince > 0 && now - airborneSince >= CREATIVE_FLIGHT_CONFIRM_MS;
 }
 
-function shouldMirrorCreativeFlight(targetFlying) {
-  // The caller supplies a sustained unsupported-target heuristic; it is not a
-  // protocol-provided flight flag. Server-granted mayFly remains mandatory at
-  // the local request layer.
-  return targetFlying === true;
+function shouldMirrorCreativeFlight(targetFlying, enabled = false) {
+  // Remote-player flight is inferred from world support, not an authoritative
+  // ability packet. Keep this experimental heuristic disabled by default;
+  // callers must explicitly opt in after considering server anti-cheat rules.
+  return enabled === true && targetFlying === true;
 }
 
 function getCreativeFlightLookAngles(ownPosition, targetPosition, currentYaw) {

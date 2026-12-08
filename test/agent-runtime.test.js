@@ -44,6 +44,7 @@ test('AI player chat is explicit, model-backed, and independently configurable f
   assert.equal(aiChat.chatMode, 'ai');
   assert.equal(aiChat.model, 'local-chat');
   assert.equal(parseAgentConfig([], {}).chatMode, 'canned');
+  assert.equal(parseAgentConfig([], {}).mirrorCreativeFlight, false);
   assert.equal(parseAgentConfig([], {}).chatInputCooldownMs, 5000);
   assert.equal(parseAgentConfig([], {}).chatMaxRequestsPerMinute, 20);
   assert.equal(parseAgentConfig([], {}).chatMaxConcurrentRequests, 4);
@@ -359,4 +360,14 @@ test('incoming AI chat cooldown and global request limits are configurable and b
   assert.throws(() => parseAgentConfig(['--chat-input-cooldown', '500'], {}), /input cooldown/);
   assert.throws(() => parseAgentConfig(['--chat-max-requests-per-minute', '0'], {}), /requests per minute/);
   assert.throws(() => parseAgentConfig(['--chat-max-concurrent-requests', '17'], {}), /concurrent requests/);
+});
+
+test('Creative flight mirroring is opt-in and accepts a strict boolean environment setting', () => {
+  assert.equal(parseAgentConfig([], {}).mirrorCreativeFlight, false);
+  assert.equal(parseAgentConfig(['--allow-creative-follow-flight'], {}).mirrorCreativeFlight, true);
+  assert.equal(parseAgentConfig([], { FILBOT_MIRROR_CREATIVE_FLIGHT: 'true' }).mirrorCreativeFlight, true);
+  assert.equal(parseAgentConfig([], { FILBOT_MIRROR_CREATIVE_FLIGHT: '0' }).mirrorCreativeFlight, false);
+  assert.throws(() => parseAgentConfig([], { FILBOT_MIRROR_CREATIVE_FLIGHT: 'sometimes' }), /must be true or false/);
+  assert.throws(() => parseAgentConfig(['--agent-config', 'config.json'], {}, () =>
+    Buffer.from(JSON.stringify({ mirrorCreativeFlight: 'true' }))), /must be a boolean/);
 });

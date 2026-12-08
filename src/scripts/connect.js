@@ -1908,7 +1908,8 @@ function followPlayer(playerName) {
     const flightRequestRejected = Boolean(
       followFlightController && followFlightController.isBlocked(true)
     );
-    const useCreativeFlight = shouldMirrorCreativeFlight(targetFlying) && !flightRequestRejected;
+    const flightMirroringEnabled = agentConfig.mirrorCreativeFlight === true;
+    const useCreativeFlight = shouldMirrorCreativeFlight(targetFlying, flightMirroringEnabled) && !flightRequestRejected;
     const flightAllowed = isCreativeFlightAllowed(bot);
     const ownY = bot.entity && bot.entity.position && bot.entity.position.y;
     const targetY = target.position && target.position.y;
@@ -1923,7 +1924,9 @@ function followPlayer(playerName) {
     const abilitiesKnown = bot._filbotAbilitiesKnown === true;
     const flightReason = !botIsCreative
       ? 'bot_not_creative'
-      : !abilitiesKnown
+      : !flightMirroringEnabled
+        ? 'flight_mirroring_disabled_by_config'
+        : !abilitiesKnown
         ? 'server_abilities_unknown'
         : bot.abilities?.mayFly !== true
           ? 'server_mayFly_not_granted'
@@ -1949,7 +1952,7 @@ function followPlayer(playerName) {
       flightRequestPending,
       flightAckRemainingMs,
       flightDetection: 'sustained_unsupported_creative_target_heuristic',
-      flightMirroringEnabled: true,
+      flightMirroringEnabled,
       flightAllowed,
       flightRequestRejected,
       useCreativeFlight
@@ -1987,7 +1990,7 @@ function followPlayer(playerName) {
       return;
     }
 
-    if (targetFlying && !isCreativeFlightAllowed(bot) && !followFlightWarningShown) {
+    if (flightMirroringEnabled && targetFlying && !isCreativeFlightAllowed(bot) && !followFlightWarningShown) {
       log('WARN', `Cannot mirror ${followUsername}'s flight: Creative mode and server-granted mayFly are required. Continuing with ground pathfinding.`);
       followFlightWarningShown = true;
     }

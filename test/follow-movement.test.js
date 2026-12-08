@@ -71,10 +71,12 @@ test('short Creative jumps do not pass the sustained-airborne confirmation windo
   assert.equal(hasSustainedCreativeFlight(1000, 900), false);
 });
 
-test('Creative flight mirroring requires a positive target-flight decision', () => {
-  assert.equal(shouldMirrorCreativeFlight(true), true);
-  assert.equal(shouldMirrorCreativeFlight(false), false);
-  assert.equal(shouldMirrorCreativeFlight(undefined), false);
+test('Creative flight mirroring is disabled by default and requires explicit opt-in', () => {
+  assert.equal(shouldMirrorCreativeFlight(true), false);
+  assert.equal(shouldMirrorCreativeFlight(true, false), false);
+  assert.equal(shouldMirrorCreativeFlight(false, true), false);
+  assert.equal(shouldMirrorCreativeFlight(undefined, true), false);
+  assert.equal(shouldMirrorCreativeFlight(true, true), true);
 });
 
 test('Creative flight requests require the local bot to be Creative with server-granted mayFly', () => {
