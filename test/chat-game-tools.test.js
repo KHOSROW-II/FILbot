@@ -72,6 +72,7 @@ test('read-only world and server tools are always available, but movement tools 
     getBot: () => bot,
     isReady: () => true,
     canControl: ({ sender }) => sender.toLowerCase() === 'alice',
+    canRunCommands: ({ sender }) => sender.toLowerCase() === 'alice',
     getFollowTarget: () => null,
     followPlayer: () => {},
     stopMovement: () => {}
@@ -146,6 +147,7 @@ test('run_server_command sends one command as the bot account and relies on serv
     getBot: () => bot,
     isReady: () => true,
     canControl: ({ sender }) => sender.toLowerCase() === 'alice',
+    canRunCommands: ({ sender }) => sender.toLowerCase() === 'alice',
     getFollowTarget: () => null,
     followPlayer: () => {},
     stopMovement: () => {}
