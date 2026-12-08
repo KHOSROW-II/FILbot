@@ -3526,6 +3526,7 @@ const chatGameTools = createGameTools({
   isReady: () => Boolean(ready && !shuttingDown && bot && bot.entity && !authSession.antibotPaused),
   canControl: ({ sender, bound }) => Boolean(bound ||
     (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase()))),
+  canRunCommands: ({ sender }) => Boolean(typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase())),
   getFollowTarget: () => followUsername,
   followPlayer,
   stopMovement
