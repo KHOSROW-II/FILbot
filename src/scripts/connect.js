@@ -3562,7 +3562,7 @@ const socialInitiative = createSocialInitiative({
 const lastAgentEvents = new Map();
 const worldModel = createWorldModel();
 const experienceMemory = createExperienceMemory({
-  filePath: path.resolve(process.cwd(), 'data/agent-memory/experiences.jsonl'),
+  filePath: path.resolve(process.cwd(), 'data/agent-memory', scopeForServer(host, port), 'experiences.jsonl'),
   maxRecords: 2048,
   maxBytes: 2 * 1024 * 1024
 });
