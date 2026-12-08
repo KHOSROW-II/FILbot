@@ -75,23 +75,22 @@ function addPlayer(players, value) {
 
 async function readPlayersFile(filename) {
   const flags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW;
-  let handle;
+  let handle, bytes;
   try {
     handle = await fsp.open(filename, flags);
     const stat = await handle.stat();
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_PLAYERS_FILE_BYTES) {
       throw Error('Players file must be a regular, non-linked file no larger than 32 KiB.');
     }
-    const bytes = await handle.readFile();
+    bytes = await handle.readFile();
     if (bytes.length > MAX_PLAYERS_FILE_BYTES) throw Error('Players file exceeds 32 KiB.');
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    bytes.fill(0);
     return text.split(/\r?\n/u).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
   } finally {
+    if (bytes) bytes.fill(0);
     if (handle) await handle.close();
   }
 }
-
 async function verifyDirectory(directory, privateDirectory = false) {
   const resolved = path.resolve(directory);
   const root = path.parse(resolved).root;
@@ -131,20 +130,24 @@ async function readProfileFile(filename, player, server, env) {
 
 async function writePrivateOutput(filename, contents) {
   const parent = path.dirname(filename);
-  const parentStat = await fsp.lstat(parent);
-  if (!parentStat.isDirectory() || parentStat.isSymbolicLink()) throw Error('Output parent must be an existing real directory.');
+  await verifyDirectory(parent, false);
   const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW;
-  let handle;
+  let handle, created = false;
   try {
     handle = await fsp.open(filename, flags, 0o600);
+    created = true;
     await handle.writeFile(contents, 'utf8');
     await handle.sync();
     await handle.chmod(0o600);
+  } catch (error) {
+    if (created) {
+      try { await fsp.unlink(filename); } catch (_) {}
+    }
+    throw error;
   } finally {
     if (handle) await handle.close();
   }
 }
-
 async function main(args = process.argv.slice(2), env = process.env, io = process) {
   const options = parseArgs(args);
   if (options.help) {
@@ -170,7 +173,7 @@ async function main(args = process.argv.slice(2), env = process.env, io = proces
   const serverDirectory = path.join(options.directory, server);
   await verifyDirectory(serverDirectory, true);
 
-  const profiles = {};
+  const profiles = Object.create(null);
   const missing = [];
   const errors = [];
   for (const player of players) {
