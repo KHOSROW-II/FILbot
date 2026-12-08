@@ -3446,17 +3446,23 @@ const playerConversation = createPlayerConversation({
   timeoutMs: agentConfig.timeoutMs,
   socialContext,
   validateIdentity: identity => agentConfig.socialIdentityPolicy === 'session' && identityResolver.isCurrent(identity),
-  onError: error => {
+  onError: (error, details = {}) => {
     const code = error && typeof error.code === 'string' && /^[A-Z0-9_]{2,64}$/u.test(error.code)
       ? error.code
       : error && error.cause && typeof error.cause.code === 'string' && /^[A-Z0-9_]{2,64}$/u.test(error.cause.code)
         ? error.cause.code : null;
     const httpStatus = error && Number.isInteger(error.status) ? error.status : null;
-    const label = code || (httpStatus ? 'HTTP ' + httpStatus : error && error.name === 'AbortError' ? 'ABORTED' : 'UNKNOWN');
-    diagnostic('ai', 'error', 'AI_CHAT_PROVIDER_FAILED', {
-      provider: agentConfig.provider, ...(httpStatus ? { httpStatus } : {}), error
-    }, { sessionId: connectionSessionId });
-    log('WARN', `AI conversation request failed (${label}); no reply was sent. Check ai/provider and ai/requests logs.`);
+    const label = code || (httpStatus ? 'HTTP_' + httpStatus : error && error.name === 'AbortError' ? 'ABORTED' : error && /^[A-Za-z][A-Za-z0-9]{0,40}$/u.test(error.name || '') ? error.name : 'UNKNOWN');
+    const stage = details && typeof details.stage === 'string' && /^[a-z_]{1,48}$/u.test(details.stage) ? details.stage : 'unknown';
+    const metadata = {
+      provider: agentConfig.provider, model: agentConfig.model, stage, code: label,
+      ...(httpStatus ? { httpStatus } : {}),
+      ...(error && typeof error.providerErrorCode === 'string' ? { providerErrorCode: error.providerErrorCode } : {}),
+      ...(error && typeof error.providerErrorType === 'string' ? { providerErrorType: error.providerErrorType } : {}),
+      ...(error && typeof error.providerErrorParam === 'string' ? { providerErrorParam: error.providerErrorParam } : {})
+    };
+    diagnostic('ai', 'error', 'AI_CHAT_REQUEST_FAILED', metadata, { sessionId: connectionSessionId });
+    log('WARN', `AI conversation request failed (${label}) at ${stage}; no reply was sent. Check ai/requests logs.`);
   }
 });
 const socialInitiative = createSocialInitiative({
