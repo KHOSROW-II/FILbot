@@ -5,7 +5,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const SERVER = /^[0-9a-f]{64}$/u;
 function normalizeUuid(value) {
   if (typeof value !== 'string') return null;
-  const uuid = value.toLowerCase();
+  let uuid = value.toLowerCase();
+  if (/^[0-9a-f]{32}$/u.test(uuid)) uuid = uuid.replace(/^([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})$/u, '$1-$2-$3-$4-$5');
   return UUID.test(uuid) && uuid !== '00000000-0000-0000-0000-000000000000' ? uuid : null;
 }
 // Server-supplied identity, not global account authentication. Player object

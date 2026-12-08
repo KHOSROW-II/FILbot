@@ -20,6 +20,12 @@ test('player-list UUIDs are unverified regardless of apparent online or proxy co
   assert.equal(resolver.snapshot().authenticated, 0); assert.equal(resolver.snapshot().trustedForwarded, 0);
   assert.equal(resolver.snapshot().chatBinding, 'session_only');
 });
+test('compact protocol UUIDs are normalized to canonical UUID form', () => {
+  const r = createIdentityResolver({ server: scope });
+  const player = { username: 'Alice', uuid: UUID1 };
+  const joined = r.observeJoin(player);
+  assert.equal(r.resolveUuid(UUID1.replace(/-/gu, ''), { Alice: player }).sessionKey, joined.sessionKey);
+});
 test('offline-style UUIDs are not authenticated and missing or malformed UUIDs are session only', () => {
   const r = createIdentityResolver({ server: scope });
   assert.equal(r.observeJoin({ username: 'Alice', uuid: 'b8b9e9d3-8f76-3ba4-9118-21fda4730f91' }).assurance, 'unverified');

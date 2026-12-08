@@ -13,14 +13,14 @@ function safeFact(value, max = 120) {
     !/[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu.test(value) && !/(?:\+?\d[\s().-]*){7,}/u.test(value);
 }
 
-function createAsyncSocialContext({ memory, now = Date.now, followupWindowMs = 180000, onError = () => {}, ready = Promise.resolve(true) } = {}) {
+function createAsyncSocialContext({ memory, profileStore = null, profileReady = Promise.resolve(true), now = Date.now, followupWindowMs = 180000, onError = () => {}, ready = Promise.resolve(true) } = {}) {
   if (!memory || memory.asyncOperations !== true || typeof memory.list !== 'function' ||
       typeof memory.put !== 'function' || typeof now !== 'function' ||
       !Number.isInteger(followupWindowMs) || followupWindowMs < 1000 || followupWindowMs > 1800000 ||
       typeof onError !== 'function') throw TypeError('Invalid asynchronous social memory');
 
   const followups = new Map(), projectFollowups = new Map(), localOptOut = new Set();
-  let optOutOverflow = false, activity = new Map(), readyPromise = null;
+  let optOutOverflow = false, activity = new Map(), readyPromise = null, profileReadyPromise = null;
 
   function waitUntilReady() {
     if (!readyPromise) {
@@ -28,6 +28,10 @@ function createAsyncSocialContext({ memory, now = Date.now, followupWindowMs = 1
         .then(value => value !== false).catch(() => false);
     }
     return readyPromise;
+  }
+  function waitUntilProfileReady() {
+    if (!profileReadyPromise) profileReadyPromise = Promise.resolve(profileReady).then(value => value === true).catch(() => false);
+    return profileReadyPromise;
   }
   async function list(options) {
     if (!await waitUntilReady()) return [];
@@ -113,7 +117,27 @@ function createAsyncSocialContext({ memory, now = Date.now, followupWindowMs = 1
   async function relationship(player) {
     const topics = await list({ player, category: 'interaction_topic' });
     const distinctTopics = new Set(topics.map(r => r.content)).size;
-    return { familiarity: distinctTopics >= 2 ? 'familiar' : distinctTopics ? 'newly_met' : 'unknown', distinctTopics };
+    if (profileStore && typeof profileStore.relationship === 'function' && await waitUntilProfileReady()) {
+      try {
+        const profile = await profileStore.relationship(player);
+        return { ...profile, distinctTopics, familiarity: profile.level === 'close' ? 'close' : profile.level === 'familiar' ? 'familiar' : distinctTopics ? 'newly_met' : 'unknown' };
+      } catch (_) { try { onError(); } catch (_) {} }
+    }
+    return { score: 0, level: 'new', familiarity: distinctTopics ? 'newly_met' : 'unknown', distinctTopics,
+      evidence: { botInteractions: 0, activeDays: 0, followups: 0, warmSignals: 0, returnVisits: 0 } };
+  }
+  async function observePublicMessage({ sender, message, mentionedPlayers = [] } = {}) {
+    if (!profileStore || !PLAYER.test(sender || '') || typeof message !== 'string' || !await waitUntilProfileReady()) return false;
+    try {
+      await profileStore.recordPublicMessage({ player: sender, message, mentionedPlayers });
+      await profileStore.recordPersonalData({ player: sender, message });
+      return true;
+    } catch (_) { try { onError(); } catch (_) {} return false; }
+  }
+  async function recordJoin(player) {
+    if (!profileStore || !PLAYER.test(player || '') || !await waitUntilProfileReady()) return false;
+    try { await profileStore.recordJoin(player); return true; }
+    catch (_) { try { onError(); } catch (_) {} return false; }
   }
 
   async function prepare({ sender, message, initiative = false }) {
@@ -144,7 +168,29 @@ function createAsyncSocialContext({ memory, now = Date.now, followupWindowMs = 1
     const curiosity = asksClans && !existing && status !== 'open' && status !== 'declined'
       ? 'The clan mechanic is unknown; ask one brief relevant question if appropriate.' : null;
     const rel = await relationship(sender);
-    return { version: 1, facts: selected, curiosity, ...(rel.distinctTopics ? { relationship: rel } : {}) };
+    let playerProfile = null;
+    if (profileStore && await waitUntilProfileReady()) {
+      try {
+        const stored = await profileStore.get(sender);
+        if (stored) {
+          const recentCutoff = now() - 7 * 86400000;
+          const includePhysical = /(?:phone|number|address|email|contact|شماره|تلفن|آدرس|ایمیل)/iu.test(message);
+          playerProfile = {
+            psychology: stored.psychology.selfDescriptions.slice(-8).map(item => typeof item === 'string' ? item : item.text),
+            recentMood: stored.mood.selfReports.filter(item => item.at >= recentCutoff).slice(-4).map(item => item.text),
+            personalMemories: stored.personalMemories.slice(-8).map(item => item.text),
+            socialBehavior: {
+              publicMessages: stored.socialBehavior.publicMessages,
+              conversationPartners: stored.socialBehavior.conversationPartners.slice(-8).map(item => item.username),
+              relationship: rel
+            },
+            ...(includePhysical ? { physical: stored.physical } : {})
+          };
+        }
+      } catch (_) { try { onError(); } catch (_) {} }
+    }
+    return { version: 1, facts: selected, curiosity, ...(rel.distinctTopics || rel.level === 'close' ? { relationship: rel } : {}),
+      ...(playerProfile ? { playerProfile } : {}) };
   }
 
   async function onDelivered({ sender, message, reply }) {
@@ -170,6 +216,10 @@ function createAsyncSocialContext({ memory, now = Date.now, followupWindowMs = 1
       followups.delete(sender);
       followups.set(sender, now());
       while (followups.size > 64) followups.delete(followups.keys().next().value);
+    }
+    if (profileStore && typeof profileStore.recordBotInteraction === 'function' && await waitUntilProfileReady()) {
+      try { await profileStore.recordBotInteraction({ player: sender, message }); }
+      catch (_) { try { onError(); } catch (_) {} }
     }
   }
 
@@ -235,7 +285,7 @@ function createAsyncSocialContext({ memory, now = Date.now, followupWindowMs = 1
   }
   function clear() { followups.clear(); projectFollowups.clear(); localOptOut.clear(); activity.clear(); }
   return {
-    prepare, control, isOptedOut, relationship, onDelivered, onProactiveDelivered, canContinue, isKnown,
+    prepare, control, isOptedOut, relationship, observePublicMessage, recordJoin, onDelivered, onProactiveDelivered, canContinue, isKnown,
     getConversationHistory, saveConversationHistory, clearConversationHistory,
     async clearAllConversationHistory() {
       const records = await list({ category: 'conversation_history', includeExpired: true });

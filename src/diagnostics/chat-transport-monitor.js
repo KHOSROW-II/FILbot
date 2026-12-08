@@ -6,17 +6,48 @@ function packetDetails(name, params) {
   return { kind: 'command', message: typeof (params && params.command) === 'string' ? '/' + params.command : null };
 }
 function normalizeUuid(value) {
-  if (typeof value !== 'string') return null;
-  const normalized = value.replace(/-/gu, '').toLowerCase();
-  return /^[a-f0-9]{32}$/u.test(normalized) ? normalized : null;
+  if (typeof value === 'string') {
+    const normalized = value.replace(/-/gu, '').toLowerCase();
+    return /^[a-f0-9]{32}$/u.test(normalized) ? normalized : null;
+  }
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    if (value.byteLength !== 16) return null;
+    return Buffer.from(value).toString('hex');
+  }
+  return null;
+}
+function componentText(value, depth = 0) {
+  if (depth > 20 || value === null || value === undefined) return '';
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (Array.isArray(value)) return value.slice(0, 64).map(item => componentText(item, depth + 1)).join('');
+  if (typeof value !== 'object') return '';
+  if (typeof value.type === 'string' && Object.hasOwn(value, 'value')) return componentText(value.value, depth + 1);
+  if (Object.hasOwn(value, 'text')) return componentText(value.text, depth + 1) + componentText(value.extra, depth + 1);
+  if (Object.hasOwn(value, 'translate')) return componentText(value.fallback || value.translate, depth + 1) +
+    componentText(value.with, depth + 1) + componentText(value.extra, depth + 1);
+  if (Object.hasOwn(value, 'extra')) return componentText(value.extra, depth + 1);
+  return '';
+}
+function flattenFormattedMessage(value) {
+  let component = value;
+  if (typeof component === 'string') { try { component = JSON.parse(component); } catch (_) {} }
+  return componentText(component).replace(/§[0-9a-fk-orx]/giu, '').replace(/\s+/gu, ' ').trim();
+}
+function isSelfLabelledEcho(formatted, botName, message) {
+  if (typeof formatted !== 'string' || typeof botName !== 'string' || !/^[A-Za-z0-9_]{1,16}$/u.test(botName) || typeof message !== 'string') return false;
+  const match = new RegExp('(^|[^A-Za-z0-9_])' + botName + '(?=$|[^A-Za-z0-9_])', 'iu').exec(formatted);
+  if (!match) return false;
+  const start = match.index + match[1].length + botName.length;
+  const body = formatted.slice(start).replace(/^[\s:：»›|>[\](){}\-–—]+/u, '').trim();
+  return body === message;
 }
 function createChatTransportMonitor(bot, {
-  onEvent = () => {}, log = () => {}, timeoutMs = 10000, now = Date.now,
-  setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout
+  onEvent = () => {}, onIncoming = () => {}, log = () => {}, timeoutMs = 10000, now = Date.now,
+  setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout, botName = bot && bot.username
 } = {}) {
   const client = bot && bot._client;
   if (!client || typeof client.write !== 'function' || typeof client.on !== 'function' ||
-      typeof onEvent !== 'function' || typeof log !== 'function' ||
+      typeof onEvent !== 'function' || typeof onIncoming !== 'function' || typeof log !== 'function' ||
       !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 60000 ||
       typeof now !== 'function') throw new TypeError('Invalid chat transport monitor configuration');
   const originalWrite = client.write;
@@ -36,19 +67,52 @@ function createChatTransportMonitor(bot, {
     const queue = pending.get(message);
     return queue && queue.length ? queue[0] : null;
   }
-  function localUuid() {
-    return normalizeUuid(client.uuid || bot.uuid || (bot.player && bot.player.uuid) || (bot.entity && bot.entity.uuid));
+  function selfUuids() {
+    const ownPlayer = bot && bot.players && bot.username ? bot.players[bot.username] : null;
+    return new Set([client.uuid, bot && bot.uuid, bot && bot.player && bot.player.uuid,
+      bot && bot.entity && bot.entity.uuid, ownPlayer && ownPlayer.uuid].map(normalizeUuid).filter(Boolean));
+  }
+  function confirm(item, source) {
+    const durationMs = Math.max(0, now() - item.queuedAt);
+    remove(item);
+    emit('info', 'CHAT_SERVER_ECHO_OBSERVED', {
+      messageLength: item.message.length, durationMs, source,
+      identity: source === 'player_chat' ? 'sender_uuid_match' : 'self_name_header_match'
+    });
+    try { log('CHAT', source === 'player_chat'
+      ? 'Server echoed the bot chat message with the bot sender UUID.'
+      : 'Server echoed the bot chat text with the bot username header.'); } catch (_) {}
+    if (typeof item.onConfirmed === 'function') {
+      try { Promise.resolve(item.onConfirmed({ source, durationMs })).catch(() => {}); } catch (_) {}
+    }
   }
   function handleEcho(packet) {
     if (closed || !packet || typeof packet !== 'object') return;
-    const sender = normalizeUuid(packet.sender || packet.senderUuid), self = localUuid();
-    if (!sender || !self || sender !== self || typeof packet.plainMessage !== 'string') return;
-    const item = firstPending(packet.plainMessage);
-    if (!item) return;
-    const durationMs = Math.max(0, now() - item.queuedAt);
-    remove(item);
-    emit('info', 'CHAT_SERVER_ECHO_OBSERVED', { messageLength: packet.plainMessage.length, durationMs });
-    try { log('CHAT', 'Server echoed the bot chat message.'); } catch (_) {}
+    const sender = normalizeUuid(packet.sender || packet.senderUuid);
+    const text = typeof packet.plainMessage === 'string' ? packet.plainMessage :
+      typeof packet.message === 'string' ? packet.message : null;
+    if (sender && text) {
+      const expected = firstPending(text);
+      if (expected && expected.packetSubmitted && selfUuids().has(sender)) confirm(expected, 'player_chat');
+    }
+    if (typeof packet.plainMessage === 'string') {
+      try {
+        onIncoming({ senderUuid: normalizeUuid(packet.sender || packet.senderUuid), message: packet.plainMessage,
+          verified: packet.verified, chatType: packet.type || null });
+      } catch (_) {}
+    }
+  }
+  function handleSystemChat(packet) {
+    if (closed || !packet || typeof packet !== 'object' || packet.positionId !== 1) return;
+    const text = flattenFormattedMessage(packet.formattedMessage);
+    if (!text) return;
+    for (const queue of pending.values()) {
+      const item = queue[0];
+      if (item && item.packetSubmitted && isSelfLabelledEcho(text, botName, item.message)) {
+        confirm(item, 'system_chat_self_labelled');
+        return;
+      }
+    }
   }
   function monitoredWrite(name, params) {
     const details = packetDetails(name, params);
@@ -87,17 +151,16 @@ function createChatTransportMonitor(bot, {
       catch (error) {
         emit('error', 'CHAT_CLIENT_API_FAILED', { messageLength: typeof message === 'string' ? message.length : 0, error });
         try { log('WARN', 'Minecraft chat API threw while preparing the outbound message; the queued send was not completed.'); } catch (_) {}
-        // Mineflayer's internal sendChain does not expose its Promise to bot.chat().
-        // Swallow after recording the failure so one bad send cannot poison later sends.
         return undefined;
       }
     };
     client.chat = monitoredChat;
   }
   client.on('playerChat', handleEcho);
-  function expectEcho(message) {
+  client.on('systemChat', handleSystemChat);
+  function expectEcho(message, onConfirmed = null) {
     if (closed || typeof message !== 'string' || !message || message.startsWith('/') || message.length > 256) return () => {};
-    const item = { message, queuedAt: now(), packetSubmitted: false, timer: null };
+    const item = { message, onConfirmed, queuedAt: now(), packetSubmitted: false, timer: null };
     const queue = pending.get(message) || [];
     queue.push(item); pending.set(message, queue);
     item.timer = setTimeoutImpl(() => {
@@ -108,7 +171,7 @@ function createChatTransportMonitor(bot, {
       emit('warn', event, { messageLength: message.length, durationMs });
       try {
         log('WARN', item.packetSubmitted
-          ? 'Chat packet reached the local protocol writer, but no self-echo from the server was observed; delivery remains unconfirmed.'
+          ? 'Chat packet reached the local protocol writer, but no server echo was observed; delivery remains unconfirmed.'
           : 'Mineflayer queued the chat call, but no outbound chat packet reached the protocol writer.');
       } catch (_) {}
     }, timeoutMs);
@@ -119,6 +182,7 @@ function createChatTransportMonitor(bot, {
     if (closed) return;
     closed = true;
     client.removeListener('playerChat', handleEcho);
+    client.removeListener('systemChat', handleSystemChat);
     if (client.write === monitoredWrite) client.write = originalWrite;
     if (monitoredChat && client.chat === monitoredChat) client.chat = originalChat;
     for (const queue of pending.values()) for (const item of queue) clearTimeoutImpl(item.timer);
@@ -126,4 +190,4 @@ function createChatTransportMonitor(bot, {
   }
   return { expectEcho, close, status: () => ({ pendingEchoes: [...pending.values()].reduce((sum, queue) => sum + queue.length, 0), closed }) };
 }
-module.exports = { createChatTransportMonitor, packetDetails, normalizeUuid };
+module.exports = { createChatTransportMonitor, packetDetails, normalizeUuid, componentText, isSelfLabelledEcho };

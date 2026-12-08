@@ -18,13 +18,13 @@ function createAsyncSocialInitiative({ memory, social, getMode, isAvailable, gen
     const rules = MODES[getMode()], time = now();
     if (disabled || !rules || !Number.isFinite(time) || !PLAYER.test(player || '') ||
         await social.isOptedOut(player) || !await isAvailable(player)) return false;
-    const [topics, facts, seen, priorContacts] = await Promise.all([
+    const relationship = await social.relationship(player);
+    if (!relationship || relationship.level !== 'close') return false;
+    const [topics, seen, priorContacts] = await Promise.all([
       memory.list({ player, category: 'interaction_topic' }),
-      memory.list({ player }),
       memory.list({ player, category: 'player_seen' }),
       memory.list({ player, category: 'proactive_contact' })
     ]);
-    if (!topics.length || !facts.some(r => ['player_project', 'player_interest', 'player_experience'].includes(r.category))) return false;
     const lastInteraction = Math.max(
       ...topics.map(r => r.lastConfirmedAt),
       ...seen.map(r => r.lastConfirmedAt),
@@ -49,9 +49,14 @@ function createAsyncSocialInitiative({ memory, social, getMode, isAvailable, gen
       while (lastAttempt.size > 128) lastAttempt.delete(lastAttempt.keys().next().value);
       const reply = await generate(player);
       if (!reply || ticket !== epoch || !await canContact(player, false)) return;
-      if (!await send(player, reply)) return;
-      await memory.put({ category: 'proactive_contact', player, content: 'return', source: 'system', confidence: 'observed', explicitlyConfirmed: false });
-      if (typeof social.onProactiveDelivered === 'function') await social.onProactiveDelivered(player, reply);
+      const onConfirmed = () => {
+        if (ticket !== epoch) return;
+        Promise.resolve().then(async () => {
+          await memory.put({ category: 'proactive_contact', player, content: 'return', source: 'system', confidence: 'observed', explicitlyConfirmed: false });
+          if (typeof social.onProactiveDelivered === 'function') await social.onProactiveDelivered(player, reply);
+        }).catch(() => { try { onError(); } catch (_) {} });
+      };
+      if (!await send(player, reply, onConfirmed)) return;
     } catch (_) {
       try { onError(); } catch (_) {}
     } finally {

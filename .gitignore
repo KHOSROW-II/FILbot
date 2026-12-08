@@ -57,3 +57,6 @@ social-memory/
 
 # Persistent AI usage accounting database and lock files
 data/ai-usage/
+
+# Encrypted private per-player profile files
+/data/player-profiles/

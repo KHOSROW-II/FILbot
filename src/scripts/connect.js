@@ -74,6 +74,7 @@ const { runMemoryCommand } = require('../social/memory-commands');
 const { createServerObserver } = require('../social/server-observer');
 const { createSocialContext } = require('../social/social-context');
 const { createSocialInitiative } = require('../social/initiative');
+const { createEncryptedPlayerProfileStore } = require('../social/encrypted-player-profile-store');
 const { createIdentityResolver } = require('../social/identity');
 const { createPrivacyGuard } = require('../social/privacy-guard');
 const { createChatIdentityBinding } = require('../social/chat-identity-binding');
@@ -2088,10 +2089,10 @@ async function addCreativeItem(itemName, countText, slotText) {
   }
 }
 
-function sendChat(message) {
+function sendChat(message, onConfirmed = null) {
   if (!ready || !bot) { log('WARN', 'Cannot send chat: bot is not connected.'); return false; }
   if (typeof message !== 'string' || !message) return false;
-  const cancelEcho = chatTransportMonitor ? chatTransportMonitor.expectEcho(message) : () => {};
+  const cancelEcho = chatTransportMonitor ? chatTransportMonitor.expectEcho(message, onConfirmed) : () => {};
   try {
     bot.chat(message);
     diagnostic('chat', 'info', 'CHAT_SEND_QUEUED', {
@@ -2373,7 +2374,8 @@ async function executeCommand(raw) {
         return log('AI', JSON.stringify({ mode: agentConfig.socialMode, memoryEnabled: socialStatus.ready, memoryState: memoryStatus.state,
           database: memoryStatus.databaseState, mirror: memoryStatus.mirrorState, durability: memoryStatus.durability,
           records: socialStatus.records, directory: socialMemoryDirectory, identity: 'server player name; unverified roster match is accepted for ordinary chat memory',
-          initiative: socialInitiative.snapshot() }));
+          initiative: socialInitiative.snapshot(), privateProfiles: playerProfileStore.status(),
+          greetingPolicy: 'close-only; at least 10 replied bot turns, 4 distinct interaction days and 3 followups' }));
       }
       if (parts[0] === 'mode' && parts.length === 2 && ['off', 'quiet', 'balanced', 'active'].includes(parts[1])) {
         if (socialInitiative) socialInitiative.cancel();
@@ -2382,11 +2384,25 @@ async function executeCommand(raw) {
       }
       return log('WARN', 'Usage: ai social status|mode off|quiet|balanced|active');
     }
+    if (sub === 'profile') {
+      const args = rest.split(/\s+/).slice(1);
+      const action = args[0] || 'status';
+      if (action === 'status' && args.length <= 1) return log('AI', JSON.stringify(playerProfileStore.status()));
+      if (action === 'forget' && args.length === 3 && args[2] === 'CONFIRM') {
+        try {
+          const removed = await playerProfileStore.forget(args[1]);
+          await socialMemory.forgetPlayer(args[1]);
+          playerConversation.clear();
+          return log('AI', removed ? 'Encrypted player profile and SQLite player memories removed.' : 'No encrypted player profile existed; SQLite player memories were removed.');
+        } catch (error) { return log('WARN', 'Player-profile erasure failed (' + (error.code || 'PROFILE_ERROR') + ').'); }
+      }
+      return log('WARN', 'Usage: ai profile status|forget PLAYER CONFIRM');
+    }
     if (sub === 'memory') {
       const args = rest.split(/\s+/).slice(1);
       diagnostic('memory', 'info', 'OPERATOR_REQUEST_STARTED', { category: 'operator' });
       const memoryStarted = performance.now();
-      try { return await runMemoryCommand({ memory: socialMemory, args, log, clearSession: () => {
+      try { return await runMemoryCommand({ memory: socialMemory, profileStore: playerProfileStore, args, log, clearSession: () => {
         if (socialInitiative) socialInitiative.cancel();
         playerConversation.clear(); if (socialContext) socialContext.clear();
       } }); } finally {
@@ -2651,6 +2667,11 @@ async function shutdown() {
       exitCode = 1;
       try { process.stderr.write('AI usage-ledger shutdown incomplete (' + (error.code || 'AI_LEDGER_ERROR') + '); inspect its database and lock before restart.\n'); } catch (_) {}
     }
+  }
+  try { await playerProfileReady; await playerProfileStore.close(); }
+  catch (error) {
+    exitCode = 1;
+    try { console.error('Encrypted player-profile shutdown incomplete (' + (error.code || 'PROFILE_ERROR') + ').'); } catch (_) {}
   }
   if (socialMemory) {
     try { await socialMemory.close({ timeoutMs: agentConfig.memoryShutdownTimeoutMs }); }
@@ -2981,7 +3002,17 @@ function connect() {
   bot.on('login', () => {
     if (chatTransportMonitor) chatTransportMonitor.close();
     chatTransportMonitor = createChatTransportMonitor(connectionBot, {
+      botName: connectionBot.username,
       onEvent: (level, event, context) => diagnostic('chat', level, event, context, { sessionId: connectionSessionId }),
+      onIncoming: packet => {
+        if (connectionBot !== bot || shuttingDown || !packet || packet.verified === false || ![true, null, undefined].includes(packet.verified) || typeof packet.message !== 'string') return;
+        const identity = identityResolver.resolveUuid(packet.senderUuid, connectionBot.players);
+        if (!identity || identity.username.toLowerCase() === String(connectionBot.username || '').toLowerCase()) return;
+        const mentionedPlayers = [...packet.message.matchAll(/@([A-Za-z0-9_]{1,16})/gu)].map(match => match[1]);
+        void playerProfileReady.then(enabled => enabled && socialContext.observePublicMessage({
+          sender: identity.username, message: packet.message, mentionedPlayers
+        })).catch(() => diagnostic('social', 'warn', 'PUBLIC_CHAT_PROFILE_OBSERVATION_FAILED'));
+      },
       log
     });
     diagnostic('connection', 'info', 'CONNECTION_ACCEPTED', {}, { sessionId: connectionSessionId });
@@ -3098,7 +3129,12 @@ function connect() {
     if (connectionBot !== bot) return;
     observePlayerIdentity(player);
     serverObserver.player('join', player && player.username);
-    if (player && player.username && socialInitiative) Promise.resolve(socialInitiative.onJoin(player.username)).catch(() => log('WARN', 'Could not evaluate returning-player greeting.'));
+    if (player && player.username) {
+      void playerProfileReady.then(async enabled => {
+        if (enabled) await socialContext.recordJoin(player.username);
+        if (socialInitiative) await socialInitiative.onJoin(player.username);
+      }).catch(() => log('WARN', 'Could not evaluate returning-player greeting.'));
+    }
     observePlayerPopulation(false); renderStatus();
   });
   bot.on('playerUpdated', observePlayerIdentity);
@@ -3287,8 +3323,25 @@ const socialMemoryReady = socialMemory.initialize().then(() => {
   log('WARN', 'Persistent player memory unavailable (' + (error.code || 'MEMORY_ERROR') + '); AI chat will continue without persistence.');
   return false;
 });
+const playerProfileDirectory = path.resolve(process.cwd(), 'data/player-profiles');
+const playerProfileStore = createEncryptedPlayerProfileStore({
+  directory: playerProfileDirectory,
+  server: scopeForServer(host, port),
+  env: process.env
+});
+const playerProfileReady = playerProfileStore.initialize().then(status => {
+  if (status.enabled) log('AI', 'Encrypted per-player profiles are ready (AES-256-GCM).');
+  else log('WARN', 'Encrypted per-player profiles are disabled: configure the three FILBOT_PROFILE_* key variables; no plaintext fallback is used.');
+  return status.enabled;
+}).catch(error => {
+  diagnostic('social', 'error', 'PLAYER_PROFILE_STORAGE_INITIALIZATION_FAILED', { error });
+  log('WARN', 'Encrypted player-profile storage unavailable (' + (error.code || 'PROFILE_ERROR') + ').');
+  return false;
+});
 const socialContext = createSocialContext({
   memory: socialMemory,
+  profileStore: playerProfileStore,
+  profileReady: playerProfileReady,
   ready: socialMemoryReady,
   onError: () => diagnostic('database', 'warn', 'SOCIAL_MEMORY_OPERATION_FAILED')
 });
@@ -3328,9 +3381,9 @@ const socialInitiative = createSocialInitiative({
     sender: player, botName: bot && bot.username, ready: Boolean(ready && !shuttingDown),
     context: getLiveConversationContext()
   }),
-  send: (player, reply) => {
+  send: (player, reply, onConfirmed) => {
     if (!ready || shuttingDown || !bot || !bot.players || !bot.players[player] || agentConfig.chatMode !== 'ai') return false;
-    const queued = sendChat(reply);
+    const queued = sendChat(reply, onConfirmed);
     if (queued) {
       diagnostic('social', 'info', 'PROACTIVE_GREETING_QUEUED', {});
       log('CHAT', 'Returning-player greeting queued locally; server delivery is not confirmed.');
