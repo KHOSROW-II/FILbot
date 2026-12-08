@@ -1,6 +1,6 @@
 'use strict';
 const { normalizeUuid } = require('./identity');
-const { boundedChatText } = require('./bounded-chat-text');
+const { inspectChatText } = require('./bounded-chat-text');
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
 const MAX_FORMATTED_CHAT_CHARS = 2048;
 const MAX_PLAYER_MESSAGE_CHARS = 240;
