@@ -58,10 +58,14 @@ function isPromptExtractionRequest(text) {
 
 function detectExplicitGameIntent(text) {
   if (typeof text !== 'string') return null;
-  const value = text.normalize('NFKC').toLowerCase().replace(/[.!?؟]+$/u, '').replace(/\s+/gu, ' ').trim();
+  let value = text.normalize('NFKC').toLowerCase().replace(/[.!?؟]+$/u, '').replace(/\s+/gu, ' ').trim();
+  // Strip only harmless conversational lead-ins. This keeps local, deterministic
+  // action routing reliable for messages such as "ok, follow me" without
+  // turning quoted or negated requests into actions.
+  value = value.replace(/^(?:(?:ok(?:ay)?|alright|sure|yes|well|hey)[,\s]+)+/u, '').trim();
   // High-confidence local shortcuts; the model handles the broader semantic
   // space through the tool definitions below.
-  if (/^(?:(?:please|hey|can you|could you|would you) )?(?:(?:come|walk|run|stay|stick|travel) (?:along )?with me|follow me|accompany me|keep up with me|walk after me|tag along with me)(?: please)?$/u.test(value)) return 'follow_me';
+  if (/^(?:(?:please|can you|could you|would you) )?(?:(?:come|walk|run|stay|stick|travel) (?:along )?with me|follow me|accompany me|keep up with me|walk after me|tag along with me|stay close|keep following me|you are not following me(?:[,; ]+(?:please )?(?:call|use|run) (?:your )?(?:tool|follow tool))?)(?: please)?$/u.test(value)) return 'follow_me';
   if (/^(?:(?:please )?(?:stop|quit) (?:following|trailing|chasing) me|(?:please )?(?:don't|do not) (?:follow|chase|trail) me|unfollow me|leave me alone|stay (?:there|here))(?: please)?$/u.test(value)) return 'stop_following_me';
   if (/^(?:(?:please )?(?:look at me|turn and look at me|turn toward me|turn towards me|face me|watch me|look this way|pay attention to me))(?: please)?$/u.test(value)) return 'look_at_me';
   if (/^(?:where are you|what is your position|what's your position|what do you see|what can you see|what's around you|what is around you|who is nearby|who's nearby|what's nearby|check your inventory|show your inventory|show me your inventory|what are you carrying|what are you holding|what's in your inventory|what is in your inventory|check your health|give me your status|status report|inspect the world|inspect your surroundings|look around)$/u.test(value)) return 'inspect_world';
