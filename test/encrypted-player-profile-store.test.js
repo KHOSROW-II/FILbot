@@ -48,7 +48,7 @@ test('per-player JSON profiles are encrypted, private, durable and keyed to serv
   await f.store.recordPersonalData({ player: 'Alice', message: 'my phone number is +1 202 555 0142' });
   await f.store.recordPersonalData({ player: 'Alice', message: 'my address is 12 Private Street' });
   const profile = await f.store.get('Alice');
-  assert.deepEqual(profile.personalMemories.map(item => item.text), ['have two dogs', 'am introverted']);
+  assert.deepEqual(profile.personalMemories.map(item => item.text), ['I have two dogs', 'I am introverted']);
   assert.equal(profile.psychology.selfDescriptions[0].text, 'introverted');
   assert.equal(profile.mood.selfReports[0].text, 'happy');
   assert.equal(profile.physical.phoneNumbers[0], '+1 202 555 0142');
