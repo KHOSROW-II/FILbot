@@ -100,18 +100,37 @@ test('Groq HTTP errors expose only allowlisted metadata and never retain provide
     !error.message.includes('secret prompt'));
 });
 
-test('OpenAI-compatible provider rejects tool requests rather than silently dropping them', async () => {
-  let called = false;
+test('OpenAI-compatible provider submits tools and returns bounded parsed tool calls', async () => {
+  let captured;
   const provider = createOpenAICompatibleProvider({
     baseUrl: 'https://provider.example/v1',
-    fetchImpl: async () => { called = true; throw new Error('must not fetch'); }
+    fetchImpl: async (_url, options) => {
+      captured = JSON.parse(options.body);
+      return new Response(JSON.stringify({
+        model: 'model-a',
+        choices: [{ message: {
+          content: null,
+          tool_calls: [{ id: 'call_1', type: 'function', function: {
+            name: 'follow_me', arguments: '{}'
+          } }]
+        } }],
+        usage: { prompt_tokens: 40, completion_tokens: 8 }
+      }), { status: 200 });
+    }
   });
-  await assert.rejects(provider.generate({
+  const result = await provider.generate({
     model: 'model-a',
-    messages: [{ role: 'system', content: 'x' }, { role: 'user', content: 'y' }],
-    tools: [{ type: 'function', function: { name: 'inspect', parameters: { type: 'object' } } }]
-  }), { code: 'AI_PROVIDER_TOOLS_UNSUPPORTED' });
-  assert.equal(called, false);
+    messages: [{ role: 'system', content: 'Use tools when needed.' }, { role: 'user', content: 'follow me' }],
+    tools: [{ type: 'function', function: { name: 'follow_me', parameters: { type: 'object', properties: {}, additionalProperties: false } } }],
+    maxOutputTokens: 128,
+    structured: false
+  });
+  assert.equal(captured.tools[0].function.name, 'follow_me');
+  assert.equal(captured.tool_choice, 'auto');
+  assert.equal(Object.hasOwn(captured, 'response_format'), false);
+  assert.equal(result.text, '');
+  assert.deepEqual(result.toolCalls, [{ name: 'follow_me', arguments: {} }]);
+  assert.equal(result.usage.promptTokens, 40);
 });
 
 test('OpenAI-compatible provider exposes only bounded Retry-After metadata', async () => {

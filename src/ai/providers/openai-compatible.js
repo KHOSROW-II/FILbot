@@ -64,11 +64,6 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
 
   return {
     async generate(request) {
-      if (Array.isArray(request.tools) && request.tools.length) {
-        const error = new TypeError('OpenAI-compatible tool execution is not connected for this adapter');
-        error.code = 'AI_PROVIDER_TOOLS_UNSUPPORTED';
-        throw error;
-      }
       const headers = { 'content-type': 'application/json' };
       if (apiKey) headers.authorization = `Bearer ${apiKey}`;
       const isGroqGptOss = isGroq && /^openai\/gpt-oss-(?:20b|120b)$/u.test(request.model || '');
@@ -81,6 +76,8 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
         ...tokenLimit,
         stream: false,
         ...(isGroqGptOss ? { reasoning_effort: 'low', include_reasoning: false } : {}),
+        ...(Array.isArray(request.tools) && request.tools.length
+          ? { tools: request.tools, tool_choice: 'auto' } : {}),
         ...(request.structured === false ? {} : { response_format: { type: 'json_object' } })
       };
       const response = await fetchImpl(endpoint, {
@@ -122,10 +119,32 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
       }
       let data;
       try { data = JSON.parse(text); } catch (_) { throw Object.assign(new Error('Invalid AI provider JSON'), { code: 'AI_PROVIDER_INVALID_JSON' }); }
-      const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-      if (typeof content !== 'string' || content.length > 2048) throw Object.assign(new Error('Invalid AI provider response'), { code: 'AI_PROVIDER_INVALID_RESPONSE' });
+      const message = data && data.choices && data.choices[0] && data.choices[0].message;
+      const rawCalls = message && Array.isArray(message.tool_calls) ? message.tool_calls : [];
+      if (rawCalls.length > 8) throw Object.assign(new Error('Too many AI tool calls'), { code: 'AI_PROVIDER_INVALID_TOOL_CALLS' });
+      const toolCalls = rawCalls.map(call => {
+        if (!call || !call.function || typeof call.function.name !== 'string' ||
+            !/^[a-z][a-z0-9_]{1,63}$/u.test(call.function.name) ||
+            typeof call.function.arguments !== 'string' || call.function.arguments.length > 4096) {
+          throw Object.assign(new Error('Invalid AI tool call'), { code: 'AI_PROVIDER_INVALID_TOOL_CALLS' });
+        }
+        let args;
+        try { args = JSON.parse(call.function.arguments); } catch (_) {
+          throw Object.assign(new Error('Invalid AI tool arguments'), { code: 'AI_PROVIDER_INVALID_TOOL_CALLS' });
+        }
+        if (!args || typeof args !== 'object' || Array.isArray(args)) {
+          throw Object.assign(new Error('Invalid AI tool arguments'), { code: 'AI_PROVIDER_INVALID_TOOL_CALLS' });
+        }
+        return { name: call.function.name, arguments: args };
+      });
+      const content = message && message.content;
+      if ((typeof content !== 'string' && !(content === null && toolCalls.length > 0)) ||
+          (typeof content === 'string' && content.length > 2048)) {
+        throw Object.assign(new Error('Invalid AI provider response'), { code: 'AI_PROVIDER_INVALID_RESPONSE' });
+      }
       return {
-        text: content,
+        text: typeof content === 'string' ? content : '',
+        toolCalls,
         model: typeof data.model === 'string' ? data.model.slice(0, 128) : request.model,
         usage: data.usage && typeof data.usage === 'object' ? {
           promptTokens: Number.isFinite(data.usage.prompt_tokens) ? data.usage.prompt_tokens : null,

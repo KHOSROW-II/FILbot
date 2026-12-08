@@ -319,7 +319,7 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
     let messages = input.messages.map(item => item && { role: item.role, content: item.content });
     if (messages.some(item => !item || !['system', 'user', 'assistant', 'tool'].includes(item.role) || typeof item.content !== 'string' || item.content.length > 16000)) throw failure('AI_INVALID_REQUEST', 'Invalid message structure or provider message-size limit.');
     if (input.tools !== undefined) {
-      if (!Array.isArray(input.tools) || input.tools.length > 4 || input.tools.some(tool => !tool || typeof tool !== 'object' || Array.isArray(tool))) throw failure('AI_INVALID_REQUEST', 'Invalid tool definitions.');
+      if (!Array.isArray(input.tools) || input.tools.length > 8 || input.tools.some(tool => !tool || typeof tool !== 'object' || Array.isArray(tool))) throw failure('AI_INVALID_REQUEST', 'Invalid tool definitions.');
       let encoded;
       try { encoded = JSON.stringify(input.tools); } catch (_) { throw failure('AI_INVALID_REQUEST', 'Invalid tool definitions.'); }
       if (Buffer.byteLength(encoded) > 8000) throw failure('AI_INVALID_REQUEST', 'Tool definitions exceed the provider limit.');

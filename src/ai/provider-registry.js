@@ -52,7 +52,7 @@ class ProviderRegistry {
 
     let tools = null;
     if (request.tools !== undefined) {
-      if (!Array.isArray(request.tools) || request.tools.length > 4 ||
+      if (!Array.isArray(request.tools) || request.tools.length > 8 ||
           request.tools.some(tool => !tool || typeof tool !== 'object' || Array.isArray(tool)) ||
           JSON.stringify(request.tools).length > 8000) throw new TypeError('Invalid AI tools');
       tools = request.tools;

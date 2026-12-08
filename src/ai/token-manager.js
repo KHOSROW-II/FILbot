@@ -26,7 +26,7 @@ function estimateInput({ provider, model, messages, tools, tokenizer } = {}) {
     if (bytes > MAX_PROMPT_BYTES) throw fail('AI_INPUT_TOO_LARGE', 'Input exceeds the estimation bound.');
   }
   if (tools !== undefined && tools !== null) {
-    if (!Array.isArray(tools) || tools.length > 4) throw fail('AI_INVALID_REQUEST', 'Invalid tools.');
+    if (!Array.isArray(tools) || tools.length > 8) throw fail('AI_INVALID_REQUEST', 'Invalid tools.');
     let serialized;
     try { serialized = JSON.stringify(tools); } catch (_) { throw fail('AI_INVALID_REQUEST', 'Invalid tools.'); }
     bytes += Buffer.byteLength(serialized, 'utf8') + 32;
