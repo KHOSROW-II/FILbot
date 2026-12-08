@@ -1,5 +1,6 @@
 'use strict';
 
+const { performance } = require('node:perf_hooks');
 const { compileCommunicationPrompt } = require('./profile-registry');
 
 const PLAYER_NAME = /^[A-Za-z0-9_]{1,16}$/u;
@@ -9,7 +10,7 @@ const SERVER_EVENTS = new Set(['join', 'leave', 'game_mode_changed', 'dimension_
 const MAX_INPUT_CHARS = 256;
 const MAX_REPLY_BYTES = 220;
 const MAX_PLAYERS_WITH_MEMORY = 64;
-const PLAYER_REPLY_COOLDOWN_MS = 5000;
+const PLAYER_REPLY_COOLDOWN_MS = 3500;
 const MAX_HISTORY_MESSAGES = 8;
 const MAX_ONLINE_PLAYERS = 200;
 
@@ -57,7 +58,7 @@ function createPlayerConversation({
   getModel,
   getProfile,
   timeoutMs = 10000,
-  now = Date.now,
+  now = () => performance.now(),
   onError = () => {},
   onSkip = () => {},
   socialContext = null,
@@ -162,7 +163,8 @@ function createPlayerConversation({
          time - lastReplyByPlayer.get(playerKey) < PLAYER_REPLY_COOLDOWN_MS))) return skip('cooldown');
 
     if (!initiative && /^(?:are you (?:an? )?(?:ai|bot|human)(?: or (?:an? )?(?:ai|bot|human))?|are you (?:a )?real (?:person|human)|are you real)[?!. ]*$/iu.test(playerMessage)) {
-      rememberPlayer(lastReplyByPlayer, playerKey, time);
+      const repliedAt = now();
+      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
       return 'I am an AI bot, not a human.';
     }
 
@@ -196,7 +198,6 @@ function createPlayerConversation({
     const timer = setTimeout(abort, timeoutMs);
     const requestToken = { controller };
     pendingPlayers.set(playerKey, requestToken);
-    rememberPlayer(lastReplyByPlayer, playerKey, time);
 
     let rejectOnAbort;
     const aborted = new Promise((_, reject) => { rejectOnAbort = () => reject(new Error('Conversation request aborted')); });
@@ -227,6 +228,8 @@ function createPlayerConversation({
       const parsed = parsePlayerConversationReply(result && result.text);
       if (!parsed) return skip('invalid_provider_response');
 
+      const repliedAt = now();
+      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
       if (initiative) return parsed.reply;
       const updated = [
         ...history,
