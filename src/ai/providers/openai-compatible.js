@@ -92,6 +92,7 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
       });
       if (!response.ok) {
         const error = new Error(`AI provider HTTP ${response.status}`);
+        error.code = 'AI_PROVIDER_HTTP_ERROR';
         error.status = response.status;
         Object.assign(error, await readProviderErrorMetadata(response));
         const retry = retryAfterMs(response.headers && response.headers.get('retry-after'));
@@ -100,7 +101,7 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
       }
       // Bound response memory even for a misbehaving endpoint.
       const reader = response.body && response.body.getReader();
-      if (!reader) throw new Error('AI provider response body unavailable');
+      if (!reader) throw Object.assign(new Error('AI provider response body unavailable'), { code: 'AI_PROVIDER_BODY_UNAVAILABLE' });
       const decoder = new TextDecoder();
       let text = '';
       let bytes = 0;
@@ -111,7 +112,7 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
           bytes += part.value.length;
           if (bytes > 65536) {
             await reader.cancel();
-            throw new Error('AI provider response too large');
+            throw Object.assign(new Error('AI provider response too large'), { code: 'AI_PROVIDER_RESPONSE_TOO_LARGE' });
           }
           text += decoder.decode(part.value, { stream: true });
         }
@@ -120,9 +121,9 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
         reader.releaseLock();
       }
       let data;
-      try { data = JSON.parse(text); } catch (_) { throw new Error('Invalid AI provider JSON'); }
+      try { data = JSON.parse(text); } catch (_) { throw Object.assign(new Error('Invalid AI provider JSON'), { code: 'AI_PROVIDER_INVALID_JSON' }); }
       const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-      if (typeof content !== 'string' || content.length > 2048) throw new Error('Invalid AI provider response');
+      if (typeof content !== 'string' || content.length > 2048) throw Object.assign(new Error('Invalid AI provider response'), { code: 'AI_PROVIDER_INVALID_RESPONSE' });
       return {
         text: content,
         model: typeof data.model === 'string' ? data.model.slice(0, 128) : request.model,
