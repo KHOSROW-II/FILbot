@@ -39,7 +39,7 @@ async function fixture(t) {
 async function waitFor(fn, timeout = 5000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    if (fn()) return;
+    if (await fn()) return;
     await new Promise(resolve => setTimeout(resolve, 10));
   }
   throw Error('Timed out waiting for social operation');
@@ -162,7 +162,7 @@ test('async proactive greetings use prior player facts, respect social mode and 
   const callback = timerCallback;
   timerCallback = null;
   callback();
-  await waitFor(() => sent === 1);
+  await waitFor(async () => sent === 1 && (await f.memory.list({ player: 'Alice', category: 'proactive_contact' })).length === 1);
   assert.equal(generated, 1);
   assert.equal(sent, 1);
   assert.equal((await f.memory.list({ player: 'Alice', category: 'proactive_contact' })).length, 1);
