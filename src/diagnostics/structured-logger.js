@@ -89,7 +89,15 @@ function safeError(error) {
     const match = /^\s*at\s+(?:[A-Za-z0-9_$.<>]+\s+\()?([^\s():]+\.(?:js|cjs|mjs)):(\d+):(\d+)\)?$/u.exec(line);
     return match && STACK_FILES.has(path.basename(match[1])) ? `${path.basename(match[1])}:${match[2]}:${match[3]}` : null;
   }).filter(Boolean) : [];
-  return { name, code: safeCode, message: '[redacted]', stack: frames };
+  const providerErrorType = typeof error.providerErrorType === 'string' && /^[A-Za-z0-9_.-]{1,80}$/u.test(error.providerErrorType) ? error.providerErrorType : null;
+  const providerErrorCode = typeof error.providerErrorCode === 'string' && /^[A-Za-z0-9_.-]{1,80}$/u.test(error.providerErrorCode) ? error.providerErrorCode : null;
+  const providerErrorParam = ['model', 'messages', 'temperature', 'max_tokens', 'max_completion_tokens', 'response_format', 'reasoning_effort', 'include_reasoning'].includes(error.providerErrorParam) ? error.providerErrorParam : null;
+  const providerRequestId = typeof error.providerRequestId === 'string' && /^[A-Za-z0-9_.-]{1,80}$/u.test(error.providerRequestId) ? error.providerRequestId : null;
+  return { name, code: safeCode, message: '[redacted]', stack: frames,
+    ...(providerErrorType ? { providerErrorType } : {}),
+    ...(providerErrorCode ? { providerErrorCode } : {}),
+    ...(providerErrorParam ? { providerErrorParam } : {}),
+    ...(providerRequestId ? { providerRequestId } : {}) };
 }
 async function secureDirectory(directory) {
   const root = path.parse(directory).root;

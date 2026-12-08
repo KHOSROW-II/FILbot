@@ -7,7 +7,7 @@ async function runProviderSmokeTest({ requestManager, provider, model, maxOutput
   if (!requestManager || typeof requestManager.generate !== 'function' ||
       typeof requestManager.hasModel !== 'function' || typeof provider !== 'string' ||
       !provider || typeof model !== 'string' || !model ||
-      !Number.isInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > 16) {
+      !Number.isInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > 512) {
     throw new TypeError('Invalid AI provider smoke-test configuration');
   }
   if (!requestManager.hasModel(model)) {

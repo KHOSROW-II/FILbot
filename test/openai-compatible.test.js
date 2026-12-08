@@ -59,6 +59,47 @@ test('OpenAI-compatible provider omits JSON response format for plain-text maint
   assert.equal(result.text, 'FILBOT_OK');
 });
 
+test('Groq GPT-OSS uses completion-token limits and low visible-output reasoning settings', async () => {
+  let captured;
+  const provider = createOpenAICompatibleProvider({
+    baseUrl: 'https://api.groq.com/openai/v1',
+    fetchImpl: async (_url, options) => {
+      captured = JSON.parse(options.body);
+      return new Response(JSON.stringify({ model: 'openai/gpt-oss-120b',
+        choices: [{ message: { content: 'FILBOT_OK' } }] }), { status: 200 });
+    }
+  });
+  const result = await provider.generate({
+    model: 'openai/gpt-oss-120b',
+    messages: [{ role: 'system', content: 'Plain text.' }, { role: 'user', content: 'Reply.' }],
+    structured: false, maxOutputTokens: 128
+  });
+  assert.equal(captured.max_completion_tokens, 128);
+  assert.equal(Object.hasOwn(captured, 'max_tokens'), false);
+  assert.equal(captured.reasoning_effort, 'low');
+  assert.equal(captured.include_reasoning, false);
+  assert.equal(result.text, 'FILBOT_OK');
+});
+
+test('Groq HTTP errors expose only allowlisted metadata and never retain provider messages', async () => {
+  const provider = createOpenAICompatibleProvider({
+    baseUrl: 'https://api.groq.com/openai/v1',
+    fetchImpl: async () => new Response(JSON.stringify({ error: {
+      message: 'secret prompt and bearer token must not be logged',
+      type: 'invalid_request_error', code: 'unsupported_value', param: 'reasoning_effort'
+    } }), { status: 400, headers: { 'content-type': 'application/json', 'x-request-id': 'req_abc123' } })
+  });
+  await assert.rejects(provider.generate({
+    model: 'openai/gpt-oss-120b',
+    messages: [{ role: 'user', content: 'x' }], maxOutputTokens: 64
+  }), error => error.status === 400 &&
+    error.providerErrorType === 'invalid_request_error' &&
+    error.providerErrorCode === 'unsupported_value' &&
+    error.providerErrorParam === 'reasoning_effort' &&
+    error.providerRequestId === 'req_abc123' &&
+    !error.message.includes('secret prompt'));
+});
+
 test('OpenAI-compatible provider rejects tool requests rather than silently dropping them', async () => {
   let called = false;
   const provider = createOpenAICompatibleProvider({

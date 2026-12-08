@@ -21,15 +21,23 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
       }
       const headers = { 'content-type': 'application/json' };
       if (apiKey) headers.authorization = `Bearer ${apiKey}`;
+      const isGroqGptOss = isGroq && /^openai\/gpt-oss-(?:20b|120b)$/u.test(request.model || '');
+      const tokenLimit = isGroq ? { max_completion_tokens: request.maxOutputTokens }
+        : { max_tokens: request.maxOutputTokens };
+      const responseBody = {
+        model: request.model, messages: request.messages,
+        temperature: request.temperature, ...tokenLimit, stream: false,
+        ...(isGroqGptOss ? { reasoning_effort: 'low', include_reasoning: false } : {}),
+        ...(request.structured === false ? {} : { response_format: { type: 'json_object' } })
+      };
       const response = await fetchImpl(endpoint, {
         method: 'POST', headers, redirect: 'error', signal: request.signal,
-        body: JSON.stringify({ model: request.model, messages: request.messages,
-          temperature: request.temperature, max_tokens: request.maxOutputTokens, stream: false,
-          ...(request.structured === false ? {} : { response_format: { type: 'json_object' } }) })
+        body: JSON.stringify(responseBody)
       });
       if (!response.ok) {
         const error = new Error(`AI provider HTTP ${response.status}`);
         error.status = response.status;
+        Object.assign(error, await readProviderErrorMetadata(response));
         const retry = retryAfterMs(response.headers && response.headers.get('retry-after'));
         if (retry !== null) error.retryAfterMs = retry;
         throw error;

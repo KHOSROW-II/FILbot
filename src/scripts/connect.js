@@ -2442,7 +2442,7 @@ async function executeCommand(raw) {
       if (!modelLimit || !aiRequestManager.hasModel(agentConfig.model)) return log('WARN', 'Configure explicit context/maxInput/maxOutput limits for the exact model before running ai test.');
       try {
         const result = await runProviderSmokeTest({ requestManager: aiRequestManager, provider: agentConfig.provider,
-          model: agentConfig.model, maxOutputTokens: Math.min(8, modelLimit.maxOutput) });
+          model: agentConfig.model, maxOutputTokens: Math.min(128, modelLimit.maxOutput) });
         return log('AI', `Inference succeeded via ${result.provider}/${result.model}; usage input=${result.inputTokens ?? 'unknown'}, output=${result.outputTokens ?? 'unknown'} tokens.`);
       } catch (error) {
         return log('WARN', 'AI inference test failed (' + (error.code || 'AI_ERROR') + '). Check provider availability, model context limits and usage ledger status.');

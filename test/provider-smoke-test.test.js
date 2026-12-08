@@ -14,6 +14,7 @@ test('provider smoke test submits a bounded maintenance inference through the sh
     }
   };
   const result = await runProviderSmokeTest({ requestManager, provider: 'ollama', model: 'verified-model', maxOutputTokens: 8 });
+  assert.equal(captured.request.maxOutputTokens, 8);
   assert.equal(result.success, true);
   assert.equal(result.provider, 'ollama');
   assert.equal(result.inputTokens, 12);
@@ -34,4 +35,14 @@ test('provider smoke test refuses missing model limits before calling the manage
 test('provider smoke test rejects empty inference responses', async () => {
   const requestManager = { hasModel: () => true, async generate() { return { text: '  ' }; } };
   await assert.rejects(runProviderSmokeTest({ requestManager, provider: 'ollama', model: 'verified-model' }), { code: 'AI_SMOKE_TEST_EMPTY' });
+});
+
+
+test('provider smoke test permits larger output budgets for reasoning models', async () => {
+  let captured;
+  const requestManager = { hasModel: () => true, async generate(_provider, request) {
+    captured = request; return { text: 'FILBOT_OK' };
+  } };
+  await runProviderSmokeTest({ requestManager, provider: 'openai-compatible', model: 'openai/gpt-oss-120b' });
+  assert.equal(captured.maxOutputTokens, 128);
 });

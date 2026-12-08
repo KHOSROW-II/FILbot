@@ -54,6 +54,25 @@ test('redacts exception text and arbitrary nested/circular objects', async t => 
   assert.equal(entry.error.message, '[redacted]'); assert.equal(entry.error.name, 'Error');
   assert.doesNotMatch(JSON.stringify(entry), /hunter2|Bearer|secret/u);
 });
+test('safe provider diagnostics retain parameter metadata but redact error body contents', async t => {
+  const { logger } = await fixture(t);
+  const error = Object.assign(new Error('secret prompt and bearer token'), {
+    status: 400, providerErrorType: 'invalid_request_error',
+    providerErrorCode: 'unsupported_value', providerErrorParam: 'reasoning_effort',
+    providerRequestId: 'req_abc123'
+  });
+  logger.provider.error('REQUEST_FAILED', { provider: 'openai-compatible', httpStatus: 400, error });
+  await logger.close();
+  const [entry] = await events(logger, 'provider');
+  assert.equal(entry.context.httpStatus, 400);
+  assert.equal(entry.error.providerErrorType, 'invalid_request_error');
+  assert.equal(entry.error.providerErrorCode, 'unsupported_value');
+  assert.equal(entry.error.providerErrorParam, 'reasoning_effort');
+  assert.equal(entry.error.providerRequestId, 'req_abc123');
+  assert.equal(entry.error.message, '[redacted]');
+  assert.doesNotMatch(JSON.stringify(entry), /secret prompt|bearer token/);
+});
+
 test('bounded priority queue drops lower-priority entries and rotates compressed archives', async t => {
   const { logger, directory } = await fixture(t, { maxEvents: 3, maxFileBytes: 1024, defaultLevel: 'TRACE' });
   for (let i = 0; i < 100; i++) logger.movement.trace('POSITION_SAMPLE', { x: i });
