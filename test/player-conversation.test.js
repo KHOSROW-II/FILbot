@@ -20,7 +20,7 @@ const profile = {
   messages: { greeting: 'Hi, I am FILbot, a bot.', response: 'I am FILbot, a bot.' }
 };
 
-function makeConversation({ generate, now = () => 100000, cooldownMs = 10000, timeoutMs = 1000, validateIdentity = () => false, onError = () => {} } = {}) {
+function makeConversation({ generate, now = () => 100000, timeoutMs = 1000, validateIdentity = () => false, onError = () => {} } = {}) {
   const requests = [];
   const registry = {
     has: () => true,
@@ -34,7 +34,6 @@ function makeConversation({ generate, now = () => 100000, cooldownMs = 10000, ti
     getProvider: () => 'ollama',
     getModel: () => 'test-model',
     getProfile: () => profile,
-    cooldownMs,
     timeoutMs,
     now, validateIdentity, onError
   });
@@ -110,6 +109,20 @@ test('conversation history is local, per-player, bounded by the player cooldown 
   assert.equal(requests[1].request.messages.filter(message => message.role !== 'system').length, 3);
   instance.clear();
   assert.deepEqual(instance.snapshot(), { rememberedPlayers: 0, pendingPlayers: 0 });
+});
+
+
+test('different players can obtain replies concurrently while each player has a five-second guard', async () => {
+  let time = 100000;
+  const { instance, requests } = makeConversation({ now: () => time });
+  assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot hello', ready: true }), 'Hello! I am FILbot.');
+  assert.equal(await instance.respond({ sender: 'Bob', botName: 'FILbot', message: '@FILbot hello', ready: true }), 'Hello! I am FILbot.');
+  assert.equal(requests.length, 2);
+  time += 4999;
+  assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot again', ready: true }), null);
+  time += 1;
+  assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot again', ready: true }), 'Hello! I am FILbot.');
+  assert.equal(requests.length, 3);
 });
 
 test('invalid model output and provider errors fail closed without sending chat', async () => {

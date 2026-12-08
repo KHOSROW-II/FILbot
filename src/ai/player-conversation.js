@@ -9,6 +9,7 @@ const SERVER_EVENTS = new Set(['join', 'leave', 'game_mode_changed', 'dimension_
 const MAX_INPUT_CHARS = 256;
 const MAX_REPLY_BYTES = 220;
 const MAX_PLAYERS_WITH_MEMORY = 64;
+const PLAYER_REPLY_COOLDOWN_MS = 5000;
 const MAX_HISTORY_MESSAGES = 8;
 const MAX_ONLINE_PLAYERS = 200;
 
@@ -55,7 +56,6 @@ function createPlayerConversation({
   getProvider,
   getModel,
   getProfile,
-  cooldownMs = 10000,
   timeoutMs = 10000,
   now = Date.now,
   onError = () => {},
@@ -65,14 +65,12 @@ function createPlayerConversation({
 } = {}) {
   if (!registry || typeof registry.generate !== 'function' ||
       typeof getProvider !== 'function' || typeof getModel !== 'function' ||
-      typeof getProfile !== 'function' || !Number.isInteger(cooldownMs) ||
-      cooldownMs < 1000 || cooldownMs > 600000 ||
+      typeof getProfile !== 'function' ||
       !Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 60000 ||
       typeof now !== 'function' || typeof onError !== 'function' || typeof onSkip !== 'function' || typeof validateIdentity !== 'function') {
     throw new TypeError('Invalid player conversation configuration');
   }
 
-  let lastGlobalReplyAt = null;
   const lastReplyByPlayer = new Map();
   const conversations = new Map();
   const pendingPlayers = new Map();
@@ -142,15 +140,15 @@ function createPlayerConversation({
     const time = now();
     // A single narrowly recognized answer gets a shorter turn-taking delay;
     // unsolicited messages still use the configured full cooldown.
-    const globalDelay = followup ? Math.min(5000, cooldownMs) : cooldownMs;
-    const playerDelay = followup ? Math.min(5000, cooldownMs) : cooldownMs * 2;
-    if (!Number.isFinite(time) || (lastGlobalReplyAt !== null &&
-        (time < lastGlobalReplyAt || time - lastGlobalReplyAt < globalDelay)) ||
-        (lastReplyByPlayer.has(playerKey) &&
-        (time < lastReplyByPlayer.get(playerKey) || time - lastReplyByPlayer.get(playerKey) < playerDelay))) return skip('cooldown');
+    // Global five-second spacing belongs to the outbound FIFO queue.
+    // Keep only a per-player guard so other players can still receive replies
+    // while their responses wait their turn in the shared send queue.
+    if (!Number.isFinite(time) || (lastReplyByPlayer.has(playerKey) &&
+        (time < lastReplyByPlayer.get(playerKey) ||
+         time - lastReplyByPlayer.get(playerKey) < PLAYER_REPLY_COOLDOWN_MS))) return skip('cooldown');
 
     if (!initiative && /^(?:are you (?:an? )?(?:ai|bot|human)(?: or (?:an? )?(?:ai|bot|human))?|are you (?:a )?real (?:person|human)|are you real)[?!. ]*$/iu.test(playerMessage)) {
-      lastGlobalReplyAt = time; rememberPlayer(lastReplyByPlayer, playerKey, time);
+      rememberPlayer(lastReplyByPlayer, playerKey, time);
       return 'I am an AI bot, not a human.';
     }
 
@@ -184,7 +182,6 @@ function createPlayerConversation({
     const timer = setTimeout(abort, timeoutMs);
     const requestToken = { controller };
     pendingPlayers.set(playerKey, requestToken);
-    lastGlobalReplyAt = time;
     rememberPlayer(lastReplyByPlayer, playerKey, time);
 
     let rejectOnAbort;
@@ -251,7 +248,6 @@ function createPlayerConversation({
       pending.controller.abort();
       lastReplyByPlayer.delete(key);
     }
-    if (entries.length) lastGlobalReplyAt = null;
     return entries.length;
   }
 
@@ -262,7 +258,6 @@ function createPlayerConversation({
     pendingHistory.clear();
     sessionConversationKeys.clear();
     lastReplyByPlayer.clear();
-    lastGlobalReplyAt = null;
   }
 
   return {

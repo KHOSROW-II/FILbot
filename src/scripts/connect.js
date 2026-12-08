@@ -3439,7 +3439,6 @@ const playerConversation = createPlayerConversation({
   getProvider: () => agentConfig.provider,
   getModel: () => agentConfig.model,
   getProfile: () => activeProfile,
-  cooldownMs: agentConfig.chatCooldownMs,
   timeoutMs: agentConfig.timeoutMs,
   socialContext,
   validateIdentity: identity => agentConfig.socialIdentityPolicy === 'session' && identityResolver.isCurrent(identity),

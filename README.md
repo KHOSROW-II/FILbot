@@ -239,8 +239,7 @@ server chat are not sent to the model. The addressed message text itself is
 sent to the configured model
 endpoint; use local Ollama by default, or enable an external endpoint only when
 you accept its data handling. Replies are validated plain text and cannot run
-commands or game actions. Replies have a global cooldown and a per-player
-cooldown; set `--chat-cooldown` / `FILBOT_CHAT_COOLDOWN` to 10000–600000 ms.
+commands or game actions. AI replies can be generated independently for different players; each player has a five-second reply guard. All outgoing chat, including AI/canned replies, commands, authentication and TPA requests, passes through one bounded FIFO queue that submits at most one `bot.chat()` call every five seconds. Pending messages are discarded on disconnect/reconnect. `--chat-cooldown` / `FILBOT_CHAT_COOLDOWN` (10000–600000 ms) applies to the legacy canned responder, not AI conversations or the outbound queue.
 
 ```sh
 # Mention-triggered AI conversation using an installed local Ollama model.
