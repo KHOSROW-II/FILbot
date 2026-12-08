@@ -28,9 +28,14 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
     diagnostic('chat', 'info', 'CONVERSATION_STARTED', {});
     reply = await conversation.respond({ sender: event.sender, botName, message: event.message,
       ready: true, identityContext, context: getContext(), onOutcome: reason => { skipReason = reason; } });
-  } catch (_) {
-    log('WARN', 'AI conversation failed; no reply was sent.');
-    return { status: 'provider_failed' };
+  } catch (error) {
+    const code = error && typeof error.code === 'string' && /^[A-Z0-9_]{2,64}$/u.test(error.code)
+      ? error.code : error && /^[A-Za-z][A-Za-z0-9]{0,40}$/u.test(error.name || '') ? error.name : 'UNKNOWN';
+    diagnostic('chat', 'error', 'AI_CONVERSATION_ROUTING_FAILED', {
+      stage: 'conversation_respond', code
+    });
+    log('WARN', `AI conversation failed unexpectedly (${code}); no reply was sent.`);
+    return { status: 'provider_failed', code };
   }
   if (!reply) {
     diagnostic('chat', 'info', 'CONVERSATION_SKIPPED', { reason: skipReason });
