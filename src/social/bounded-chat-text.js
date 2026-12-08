@@ -17,9 +17,10 @@ function inspectChatText(component, { maxNodes = 256, maxDepth = 16, maxChars = 
   function visit(value, depth) {
     if (++nodes > maxNodes) throw Error('component_node_limit');
     if (depth > maxDepth) throw Error('component_depth_limit');
-    if (typeof value === 'string') {
-      if (value.length > maxChars) throw Error('formatted_text_too_long');
-      return value;
+    if (typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))) {
+      const text = String(value);
+      if (text.length > maxChars) throw Error('formatted_text_too_long');
+      return text;
     }
     if (!value || typeof value !== 'object') throw Error('invalid_component');
     if (active.has(value)) throw Error('invalid_component');
@@ -28,7 +29,7 @@ function inspectChatText(component, { maxNodes = 256, maxDepth = 16, maxChars = 
     if (Array.isArray(value)) {
       if (value.length > maxNodes) throw Error('component_node_limit');
       output = join(value.map(item => visit(item, depth + 1)));
-    } else if (Object.hasOwn(value, 'translate')) {
+    } else if (Object.hasOwn(value, 'translate') && typeof value.translate === 'string') {
       // System-chat relays on supported servers can preserve vanilla's
       // chat.type.text component instead of flattening it to a literal string.
       // Synthesize the vanilla sender header so the roster-bound parser below
@@ -39,12 +40,25 @@ function inspectChatText(component, { maxNodes = 256, maxDepth = 16, maxChars = 
       const sender = visit(value.with[0], depth + 1);
       const message = visit(value.with[1], depth + 1);
       output = join(['<', sender, '> ', message]);
-      if (Object.hasOwn(value, 'extra')) output = join([output, visit(value.extra, depth + 1)]);
     } else {
-      if (Object.hasOwn(value, 'selector') || Object.hasOwn(value, 'score') || Object.hasOwn(value, 'keybind')) throw Error('unsupported_component');
-      if (Object.hasOwn(value, 'text')) output = visit(value.text, depth + 1);
-      else if (!Object.hasOwn(value, 'extra')) throw Error('invalid_component');
-      if (Object.hasOwn(value, 'extra')) output = join([output, visit(value.extra, depth + 1)]);
+      // Match Prismarine-chat's literal-text variants: numeric text and the
+      // legacy empty-string key are valid component payloads. An unusable
+      // text value may coexist with a valid extra array, so ignore the value
+      // rather than rejecting the entire component.
+      const literal = typeof value.text === 'string' || (typeof value.text === 'number' && Number.isFinite(value.text))
+        ? value.text
+        : typeof value[''] === 'string' || (typeof value[''] === 'number' && Number.isFinite(value['']))
+          ? value[''] : null;
+      if (literal !== null) output = visit(literal, depth + 1);
+      if (Object.hasOwn(value, 'selector') || Object.hasOwn(value, 'score') || Object.hasOwn(value, 'keybind')) {
+        if (literal === null && !Array.isArray(value.extra)) throw Error('unsupported_component');
+      }
+      if (Object.hasOwn(value, 'extra')) {
+        if (!Array.isArray(value.extra)) throw Error('invalid_component');
+        output = join([output, visit(value.extra, depth + 1)]);
+      } else if (literal === null) {
+        throw Error('invalid_component');
+      }
     }
     active.delete(value);
     return output;

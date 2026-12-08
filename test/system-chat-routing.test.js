@@ -137,6 +137,10 @@ test('bounded structured parsing supports only vanilla public-chat translation a
   assert.equal((await h.tasks[0]).status, 'sent');
   assert.equal(inspectChatText({ translate: 'chat.type.text', with: [{ text: 'Alice' }, { text: 'hello' }] }).text, '<Alice> hello');
   assert.equal(inspectChatText({ translate: 'commands.message.display.incoming', with: [{ text: 'Alice' }, { text: 'hello' }] }).reason, 'unsupported_component');
+  assert.equal(inspectChatText({ text: 123 }).text, '123');
+  assert.equal(inspectChatText({ '': 'legacy literal' }).text, 'legacy literal');
+  assert.equal(inspectChatText({ text: null, extra: [{ text: '[Member] WahramV ? @blyatBot hi' }] }).text, '[Member] WahramV ? @blyatBot hi');
+  assert.equal(inspectChatText({ text: null, extra: [] }).text, '');
   assert.equal(boundedChatText({ text: 'x'.repeat(2049) }), null);
   assert.equal(inspectChatText({ text: 'x'.repeat(2049) }).reason, 'formatted_text_too_long');
   let nested = { text: 'WahramV: @blyatBot hi' };
