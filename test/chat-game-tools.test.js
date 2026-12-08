@@ -166,3 +166,128 @@ test('chat control allowlist accepts explicit usernames and rejects malformed en
   assert.deepEqual(parseAgentConfig([], {}).chatControlUsers, []);
   assert.throws(() => parseAgentConfig(['--chat-control-users', 'not a name'], {}), /Chat control users/);
 });
+
+test('online roster includes players outside render distance', () => {
+  const bot = makeBot();
+  bot.players.Remote = { username: 'Remote', entity: null };
+  const result = inspectWorld(bot);
+  const remote = result.players.find(player => player.name === 'Remote');
+  assert.ok(remote);
+  assert.equal(remote.visible, false);
+  assert.equal(remote.position, null);
+});
+
+test('social outreach is gated, respects opt-outs, queues one message and does not wait', async () => {
+  const bot = makeBot();
+  bot.players.Bob = { username: 'Bob', entity: null };
+  let now = 100000, queued = [], affect = [], timerCallback = null;
+  const tools = createGameTools({
+    getBot: () => bot, isReady: () => true,
+    canControl: () => false, canRunCommands: () => false,
+    canSocialize: ({ sender }) => sender === 'Alice',
+    getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {},
+    sendPublicMessage: message => { queued.push(message); return true; },
+    isSocialOptedOut: async player => player === 'OptOut',
+    noteAffect: (event, details) => affect.push({ event, details }),
+    now: () => now,
+    setTimer: callback => { timerCallback = callback; return { callback }; },
+    clearTimer: () => {}
+  });
+  const names = tools.definitions({ sender: 'Alice' }).map(tool => tool.function.name);
+  assert.ok(names.includes('inspect_world'));
+  assert.ok(names.includes('start_social_conversation'));
+  assert.ok(!tools.definitions({ sender: 'Remote' }).some(tool => tool.function.name === 'start_social_conversation'));
+  assert.deepEqual(await tools.execute({ name: 'start_social_conversation', sender: 'Alice', arguments: { target: 'Alice', message: 'Hi!' } }), { status: 'target_unavailable' });
+  assert.deepEqual(await tools.execute({ name: 'start_social_conversation', sender: 'Alice', arguments: { target: 'Bob', message: 'Hello, want to explore?' } }),
+    { status: 'queued', target: 'Bob', waitsForReply: false });
+  assert.deepEqual(queued, ['Bob: Hello, want to explore?']);
+  assert.ok(affect.some(item => item.event === 'social_outreach'));
+  assert.equal(tools.notePublicMessage('Bob'), true);
+  assert.ok(affect.some(item => item.event === 'social_success'));
+  now += 20000;
+  assert.equal(typeof timerCallback, 'function');
+  tools.close();
+});
+
+test('social outreach refuses opted-out targets and backs off without waiting when ignored', async () => {
+  const bot = makeBot();
+  bot.players.Bob = { username: 'Bob', entity: null };
+  let affect = [], callback = null, sent = 0, cleared = 0;
+  const tools = createGameTools({
+    getBot: () => bot, isReady: () => true, canSocialize: () => true,
+    getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {},
+    sendPublicMessage: () => { sent++; return true; },
+    isSocialOptedOut: async player => player === 'OptOut',
+    noteAffect: event => affect.push(event),
+    setTimer: fn => { callback = fn; return { fn }; },
+    clearTimer: () => { cleared++; }, now: () => 200000
+  });
+  const denied = await tools.execute({ name: 'start_social_conversation', sender: 'Alice',
+    arguments: { target: 'OptOut', message: 'Hello.' } });
+  assert.equal(denied.status, 'target_unavailable'); // OptOut is not in this server's online roster.
+  const refused = await tools.execute({ name: 'start_social_conversation', sender: 'Alice',
+    arguments: { target: 'Bob', message: 'Hello.' } });
+  assert.equal(refused.status, 'target_opted_out');
+  assert.equal(sent, 0);
+  assert.equal(callback, null);
+
+  // Now allow Bob and verify that the tool returns immediately; silence is handled
+  // asynchronously by the bounded timer, not by holding the model request open.
+  const openTools = createGameTools({
+    getBot: () => bot, isReady: () => true, canSocialize: () => true,
+    getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {},
+    sendPublicMessage: () => { sent++; return true; },
+    isSocialOptedOut: async () => false,
+    noteAffect: event => affect.push(event),
+    setTimer: fn => { callback = fn; return { fn }; },
+    clearTimer: () => { cleared++; }, now: () => 250000
+  });
+  const queued = await openTools.execute({ name: 'start_social_conversation', sender: 'Alice',
+    arguments: { target: 'Bob', message: 'Want to explore?' } });
+  assert.equal(queued.status, 'queued');
+  assert.equal(queued.waitsForReply, false);
+  assert.equal(typeof callback, 'function');
+  callback();
+  assert.ok(affect.includes('social_outreach'));
+  assert.ok(affect.includes('social_no_response'));
+  assert.equal(sent, 1);
+  assert.ok(cleared >= 0);
+  openTools.close();
+  tools.close();
+});
+
+test('Creative build tool places and verifies a bounded block without replacing existing blocks', async () => {
+  const Vec3 = require('vec3').Vec3;
+  const bot = makeBot();
+  bot.game.gameMode = 1;
+  bot.version = '1.20.4';
+  bot.creative = { setInventorySlot: async () => {} };
+  bot.registry = {
+    blocksByName: { oak_planks: { name: 'oak_planks', boundingBox: 'block' } },
+    itemsByName: { oak_planks: { id: 5 } }
+  };
+  const placed = new Map();
+  const key = position => [position.x, position.y, position.z].join(',');
+  bot.blockAt = point => {
+    const name = placed.get(key(point)) || (point.x === 11 && point.y === 64 && point.z === -3 ? 'stone' : 'air');
+    return { name, boundingBox: name === 'air' ? 'empty' : 'block', position: point };
+  };
+  bot.equip = async () => {};
+  bot.placeBlock = async (support, face) => {
+    const target = support.position.plus(face);
+    placed.set(key(target), 'oak_planks');
+  };
+  const tools = createGameTools({
+    getBot: () => bot, isReady: () => true, canBuild: ({ sender }) => sender === 'Alice',
+    getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
+  });
+  assert.ok(tools.definitions({ sender: 'Alice' }).some(tool => tool.function.name === 'build_blocks'));
+  const result = await tools.execute({ name: 'build_blocks', sender: 'Alice',
+    arguments: { blocks: [{ block: 'oak_planks', x: 1, y: 1, z: 0 }] } });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.count, 1);
+  assert.equal(placed.get('11,65,-3'), 'oak_planks');
+  const blocked = await tools.execute({ name: 'build_blocks', sender: 'Alice',
+    arguments: { blocks: [{ block: 'tnt', x: 2, y: 1, z: 0 }] } });
+  assert.equal(blocked.status, 'invalid_blueprint');
+});

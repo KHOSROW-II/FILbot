@@ -316,8 +316,34 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
     if (!limit) throw failure('AI_MODEL_LIMITS_REQUIRED', 'Explicit model limits are required.');
     if (!integer(input.maxOutputTokens, 1, limit.maxOutput)) throw failure('AI_OUTPUT_LIMIT', 'Invalid output token limit.');
     if (!Array.isArray(input.messages) || input.messages.length < 1 || input.messages.length > 128) throw failure('AI_INVALID_REQUEST', 'Missing or excessive messages.');
-    let messages = input.messages.map(item => item && { role: item.role, content: item.content });
-    if (messages.some(item => !item || !['system', 'user', 'assistant', 'tool'].includes(item.role) || typeof item.content !== 'string' || item.content.length > 16000)) throw failure('AI_INVALID_REQUEST', 'Invalid message structure or provider message-size limit.');
+    let messages = input.messages.map(item => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+      const clean = { role: item.role, content: item.content };
+      if (item.role === 'assistant' && item.tool_calls !== undefined) {
+        if (!Array.isArray(item.tool_calls) || !item.tool_calls.length || item.tool_calls.length > 8) return null;
+        clean.tool_calls = item.tool_calls.map(call => {
+          const fn = call && call.function;
+          if (!call || typeof call.id !== 'string' || !/^filbot-[1-9][0-9]*-[1-9][0-9]*$/u.test(call.id) ||
+              call.type !== 'function' || !fn || typeof fn.name !== 'string' ||
+              !/^[a-z][a-z0-9_]{1,63}$/u.test(fn.name) ||
+              typeof fn.arguments !== 'string' || fn.arguments.length > 4096) return null;
+          let args;
+          try { args = JSON.parse(fn.arguments); } catch (_) { return null; }
+          if (!args || typeof args !== 'object' || Array.isArray(args)) return null;
+          return { id: call.id, type: 'function', function: { name: fn.name, arguments: fn.arguments } };
+        });
+        if (clean.tool_calls.some(call => call === null)) return null;
+      }
+      if (item.role === 'tool') {
+        if (typeof item.tool_call_id !== 'string' || !/^filbot-[1-9][0-9]*-[1-9][0-9]*$/u.test(item.tool_call_id) ||
+            typeof item.name !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/u.test(item.name)) return null;
+        clean.tool_call_id = item.tool_call_id;
+        clean.name = item.name;
+      }
+      return clean;
+    });
+    if (messages.some(item => !item || !['system', 'user', 'assistant', 'tool'].includes(item.role) ||
+        typeof item.content !== 'string' || item.content.length > 16000)) throw failure('AI_INVALID_REQUEST', 'Invalid message structure or provider message-size limit.');
     if (input.tools !== undefined) {
       if (!Array.isArray(input.tools) || input.tools.length > 8 || input.tools.some(tool => !tool || typeof tool !== 'object' || Array.isArray(tool))) throw failure('AI_INVALID_REQUEST', 'Invalid tool definitions.');
       let encoded;

@@ -1,0 +1,92 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { CORE_API_VERSION, createAgentCore } = require('../src/cognition/agent-core');
+
+function tool(name = 'inspect_world') {
+  return { type: 'function', function: { name, description: 'test', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } } };
+}
+
+test('Agent Core returns tool observations to the model before producing a final answer', async () => {
+  const calls = [], remembered = [];
+  let generation = 0;
+  const core = createAgentCore({
+    getCapabilities: () => [tool()],
+    observe: () => ({ gameMode: 'creative' }),
+    execute: async input => ({ status: 'ok', value: input.name }),
+    remember: item => remembered.push(item)
+  });
+  const result = await core.runTurn({
+    messages: [{ role: 'system', content: 'core' }, { role: 'user', content: 'inspect' }],
+    actor: { sender: 'Alice' },
+    decide: async input => {
+      calls.push(input);
+      generation++;
+      if (generation === 1) return { text: '', toolCalls: [{ name: 'inspect_world', arguments: {} }] };
+      assert.equal(input.tools.length, 1);
+      const assistant = input.messages.find(message => message.role === 'assistant' && message.tool_calls);
+      const toolResult = input.messages.find(message => message.role === 'tool');
+      assert.equal(assistant.tool_calls[0].function.name, 'inspect_world');
+      assert.match(toolResult.content, /"value":"inspect_world"/);
+      assert.equal(toolResult.tool_call_id, assistant.tool_calls[0].id);
+      return { text: '{"version":1,"reply":"I checked the world."}', toolCalls: [] };
+    }
+  });
+  assert.equal(CORE_API_VERSION, 1);
+  assert.equal(result.text, '{"version":1,"reply":"I checked the world."}');
+  assert.equal(result.actionCount, 1);
+  assert.equal(result.outcomes[0].verification.state, 'verified');
+  assert.equal(remembered.length, 1);
+});
+
+test('Agent Core blocks tools absent from the live capability catalog and lets the model recover', async () => {
+  let executed = 0, generation = 0;
+  const core = createAgentCore({ getCapabilities: () => [tool()], execute: async () => { executed++; return { status: 'ok' }; } });
+  const result = await core.runTurn({
+    messages: [{ role: 'user', content: 'do an unavailable action' }],
+    decide: async input => {
+      generation++;
+      if (generation === 1) return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: 'op Alice' } }] };
+      assert.match(input.messages.find(message => message.role === 'tool').content, /tool_not_available/);
+      return { text: '{"version":1,"reply":"That capability is not available."}' };
+    }
+  });
+  assert.equal(executed, 0);
+  assert.match(result.text, /capability is not available/);
+});
+
+test('Agent Core rejects repeated identical side effects in one turn', async () => {
+  let executed = 0, generation = 0;
+  const core = createAgentCore({ getCapabilities: () => [tool('follow_me')], execute: async () => { executed++; return { status: 'started' }; }, maxToolRounds: 2 });
+  const result = await core.runTurn({
+    messages: [{ role: 'user', content: 'follow me' }],
+    decide: async input => {
+      generation++;
+      if (generation <= 2) return { text: '', toolCalls: [{ name: 'follow_me', arguments: {} }] };
+      assert.match(input.messages.filter(message => message.role === 'tool')[1].content, /duplicate_action_in_same_turn/);
+      return { text: '{"version":1,"reply":"I am following you."}' };
+    }
+  });
+  assert.equal(executed, 1);
+  assert.equal(result.actionCount, 1);
+});
+
+test('Agent Core rechecks authorization before every side effect', async () => {
+  let executed = 0;
+  const core = createAgentCore({
+    getCapabilities: () => [tool('build_blocks')],
+    authorize: () => false,
+    execute: async () => { executed++; return { status: 'completed' }; }
+  });
+  const result = await core.runTurn({
+    messages: [{ role: 'user', content: 'build' }],
+    decide: async input => {
+      if (input.round === 0) return { text: '', toolCalls: [{ name: 'build_blocks', arguments: { blocks: [] } }] };
+      assert.match(input.messages.find(message => message.role === 'tool').content, /not_authorized/);
+      return { text: '{"version":1,"reply":"I cannot perform that action with this account."}' };
+    }
+  });
+  assert.equal(executed, 0);
+  assert.equal(result.actionCount, 1);
+});

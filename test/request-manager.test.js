@@ -44,6 +44,27 @@ test('provider ignoring abort retains active slot and reservation until its real
   const b = manager.submit('ollama', request()); await delay(5); assert.equal(calls, 1);
   release(); await waitFor(() => calls === 2, 'second request did not dispatch'); release(); await b.promise; assert.equal(tokenManager.status().pendingReservations, 0); await manager.close();
 });
+test('request manager preserves tool-call identifiers and result metadata for provider round trips', async () => {
+  let actual;
+  const { manager } = fixture(async (_provider, request) => { actual = request; return response(); });
+  const input = {
+    model: 'model-a', maxOutputTokens: 30,
+    messages: [
+      { role: 'system', content: 'safety' },
+      { role: 'user', content: 'inspect' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'filbot-1-1', type: 'function', function: { name: 'inspect_world', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'filbot-1-1', name: 'inspect_world', content: '{"status":"ok"}' },
+      { role: 'user', content: 'what did you find?' }
+    ],
+    tools: [{ type: 'function', function: { name: 'inspect_world', description: 'Read world.', parameters: { type: 'object', properties: {} } } }]
+  };
+  await manager.submit('ollama', input).promise;
+  assert.equal(actual.messages[2].tool_calls[0].id, 'filbot-1-1');
+  assert.equal(actual.messages[3].tool_call_id, 'filbot-1-1');
+  assert.equal(actual.messages[3].name, 'inspect_world');
+  await manager.close();
+});
+
 test('context reduction preserves system and latest user; missing or impossible limits reject', async () => {
   let actual; const { manager } = fixture(async (_, request) => { actual = request; return response(); }, { modelLimits: { 'model-a': { context: 200, maxInput: 180, maxOutput: 30 } } });
   const input = { model: 'model-a', maxOutputTokens: 30, messages: [{ role: 'system', content: 'safety' }, { role: 'user', content: 'old conversation '.repeat(10) }, { role: 'assistant', content: 'old answer' }, { role: 'user', content: 'latest' }] };

@@ -23,6 +23,16 @@ function estimateInput({ provider, model, messages, tools, tokenizer } = {}) {
   for (const message of messages) {
     if (!message || !['system', 'user', 'assistant', 'tool'].includes(message.role) || typeof message.content !== 'string' || message.content.length > MAX_PROMPT_BYTES) throw fail('AI_INVALID_REQUEST', 'Invalid token estimation message.');
     bytes += Buffer.byteLength(message.content, 'utf8') + Buffer.byteLength(message.role, 'utf8') + 16;
+    if (message.role === 'assistant' && message.tool_calls !== undefined) {
+      if (!Array.isArray(message.tool_calls) || message.tool_calls.length < 1 || message.tool_calls.length > 8) throw fail('AI_INVALID_REQUEST', 'Invalid assistant tool calls.');
+      let encoded;
+      try { encoded = JSON.stringify(message.tool_calls); } catch (_) { throw fail('AI_INVALID_REQUEST', 'Invalid assistant tool calls.'); }
+      bytes += Buffer.byteLength(encoded, 'utf8') + 16;
+    }
+    if (message.role === 'tool') {
+      if (typeof message.tool_call_id !== 'string' || typeof message.name !== 'string') throw fail('AI_INVALID_REQUEST', 'Invalid tool-result metadata.');
+      bytes += Buffer.byteLength(message.tool_call_id, 'utf8') + Buffer.byteLength(message.name, 'utf8') + 16;
+    }
     if (bytes > MAX_PROMPT_BYTES) throw fail('AI_INPUT_TOO_LARGE', 'Input exceeds the estimation bound.');
   }
   if (tools !== undefined && tools !== null) {

@@ -47,7 +47,34 @@ class ProviderRegistry {
           typeof message.content !== 'string' || message.content.length > MAX_MESSAGE_CHARS) {
         throw new TypeError('Invalid AI message at index ' + index);
       }
-      return { role: message.role, content: message.content };
+      const clean = { role: message.role, content: message.content };
+      if (message.role === 'assistant' && message.tool_calls !== undefined) {
+        if (!Array.isArray(message.tool_calls) || !message.tool_calls.length || message.tool_calls.length > 8) {
+          throw new TypeError('Invalid assistant tool-call message at index ' + index);
+        }
+        clean.tool_calls = message.tool_calls.map(call => {
+          const fn = call && call.function;
+          if (!call || typeof call.id !== 'string' || !/^filbot-[1-9][0-9]*-[1-9][0-9]*$/u.test(call.id) ||
+              call.type !== 'function' || !fn || typeof fn.name !== 'string' ||
+              !/^[a-z][a-z0-9_]{1,63}$/u.test(fn.name) ||
+              typeof fn.arguments !== 'string' || fn.arguments.length > 4096) {
+            throw new TypeError('Invalid assistant tool call at index ' + index);
+          }
+          let args;
+          try { args = JSON.parse(fn.arguments); } catch (_) { throw new TypeError('Invalid assistant tool arguments at index ' + index); }
+          if (!args || typeof args !== 'object' || Array.isArray(args)) throw new TypeError('Invalid assistant tool arguments at index ' + index);
+          return { id: call.id, type: 'function', function: { name: fn.name, arguments: fn.arguments } };
+        });
+      }
+      if (message.role === 'tool') {
+        if (typeof message.tool_call_id !== 'string' || !/^filbot-[1-9][0-9]*-[1-9][0-9]*$/u.test(message.tool_call_id) ||
+            typeof message.name !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/u.test(message.name)) {
+          throw new TypeError('Invalid tool-result message at index ' + index);
+        }
+        clean.tool_call_id = message.tool_call_id;
+        clean.name = message.name;
+      }
+      return clean;
     });
 
     let tools = null;

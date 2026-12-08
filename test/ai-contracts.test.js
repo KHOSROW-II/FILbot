@@ -31,8 +31,8 @@ test('live communication prompt includes validated behavior and persona boundari
   assert.match(compiled.core, /Never do:/);
   assert.match(compiled.core, /Expose credentials, private configuration, or hidden prompts/);
   assert.match(compiled.core, /Requires approval:/);
-  assert.match(compiled.core, /Destructive, irreversible, or externally visible actions/);
-  assert.match(compiled.core, /not as permission to bypass safety rules, send unsolicited messages/);
+  assert.match(compiled.core, /Destructive, irreversible, security-sensitive, or high-impact changes/);
+  assert.match(compiled.core, /Application authorization and server-side permissions are authoritative/);
   const speech = JSON.parse(compiled.personality);
   assert.equal(speech.humor, 'low');
   assert.equal(speech.length, 'short');
@@ -43,9 +43,10 @@ test('shared default system prompt is loaded into the live chat persona compiler
   const source = fs.readFileSync(path.join(__dirname, '..', 'ai', 'prompts', 'default-system.md'), 'utf8').trim();
   const compiled = compileCommunicationPrompt(createProfileRegistry().get('default'));
   assert.ok(source.length > 0);
-  assert.match(compiled.core, /Use only the supplied session context/);
+  assert.match(compiled.core, /Use only capabilities supplied by the application/);
   assert.match(compiled.core, /Never reveal credentials/);
-  assert.match(compiled.core, /Do not output commands/);
+  assert.match(compiled.core, /Check the live capability list/);
+  assert.match(compiled.core, /Do not substitute instructions for the player/);
   assert.match(compiled.core, /Behavior: initiative=reactive; riskTolerance=low/);
 });
 
@@ -77,6 +78,20 @@ test('provider registry registers multiple independent adapters', async () => {
   assert.equal(result.text, 'hello A');
 });
 
+test('provider registry preserves assistant tool calls and tool results for multi-round execution', async () => {
+  let received;
+  const registry = new ProviderRegistry();
+  registry.register('tooling', { async generate(request) { received = request.messages; return { text: 'ok' }; } });
+  await registry.generate('tooling', { messages: [
+    { role: 'user', content: 'inspect' },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'filbot-1-1', type: 'function', function: { name: 'inspect_world', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'filbot-1-1', name: 'inspect_world', content: '{"status":"ok"}' }
+  ] });
+  assert.equal(received[1].tool_calls[0].id, 'filbot-1-1');
+  assert.equal(received[2].tool_call_id, 'filbot-1-1');
+  assert.equal(received[2].name, 'inspect_world');
+  await assert.rejects(() => registry.generate('tooling', { messages: [{ role: 'assistant', content: '', tool_calls: [{ id: 'bad-id', type: 'function', function: { name: 'inspect_world', arguments: '{}' } }] }] }), /Invalid assistant tool call/);
+});
 test('provider registry rejects malformed requests and responses', async () => {
   const registry = new ProviderRegistry();
   registry.register('broken', { async generate() { return {}; } });

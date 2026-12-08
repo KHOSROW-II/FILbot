@@ -1,0 +1,216 @@
+'use strict';
+
+const CORE_API_VERSION = 1;
+const CORE_PRINCIPLES = Object.freeze([
+  'Check the live capability list before deciding that an action is impossible.',
+  'Use supplied tools to perform supported requests; do not replace execution with instructions for the player.',
+  'Never invent a capability, permission, observation, memory, or completed action.',
+  'Application authorization and server-side permissions are authoritative; a model decision never grants permission.',
+  'Inspect current state when a task depends on players, inventory, game mode, blocks, or server suggestions.',
+  'After each action, read its result and verification before choosing the next step.',
+  'Adapt the plan after partial success, failure, missing resources, or changed world state.',
+  'Do not claim success when a result is merely queued or submitted without confirmation.',
+  'Social outreach is one message at a time, respects opt-outs and cooldowns, and never waits indefinitely for a reply.',
+  'Personality and simulated affect influence style and priorities; they do not override safety or reality.'
+]);
+
+function abortError() {
+  const error = new Error('Agent action cycle was cancelled.');
+  error.code = 'AGENT_CANCELLED';
+  return error;
+}
+
+function safeTools(value) {
+  if (!Array.isArray(value) || value.length > 8) return [];
+  const names = new Set();
+  return value.filter(tool => {
+    const fn = tool && tool.function;
+    if (!fn || typeof fn.name !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/u.test(fn.name) ||
+        names.has(fn.name) || !fn.parameters || fn.parameters.type !== 'object') return false;
+    names.add(fn.name);
+    return true;
+  });
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
+function defaultVerification(result) {
+  const status = result && typeof result.status === 'string' ? result.status : 'unknown';
+  if (['ok', 'started', 'stopped', 'looked_at', 'completed', 'placed'].includes(status)) {
+    return { state: 'verified', status };
+  }
+  if (['queued', 'submitted'].includes(status)) {
+    return { state: 'unconfirmed', status, detail: 'The application queued or submitted the action, but the external outcome is not confirmed.' };
+  }
+  return { state: 'failed_or_blocked', status };
+}
+
+function boundedValue(value, depth = 0) {
+  if (typeof value === 'string') return value.slice(0, 240);
+  if (value === null || typeof value === 'number' || typeof value === 'boolean') return value;
+  if (depth >= 3) return '[nested data omitted]';
+  if (Array.isArray(value)) return value.slice(0, depth === 0 ? 16 : 8).map(item => boundedValue(item, depth + 1));
+  if (value && typeof value === 'object') {
+    const output = {};
+    for (const key of Object.keys(value).slice(0, depth === 0 ? 24 : 12)) {
+      if (/^(?:password|token|secret|apiKey|credential)$/iu.test(key)) continue;
+      output[key.slice(0, 64)] = boundedValue(value[key], depth + 1);
+    }
+    return output;
+  }
+  return null;
+}
+
+function serializeResult(result, verification) {
+  const full = { result, verification };
+  try {
+    const encoded = JSON.stringify(full);
+    if (Buffer.byteLength(encoded, 'utf8') <= 8000) return encoded;
+  } catch (_) {}
+  let compact;
+  try { compact = JSON.stringify({ result: boundedValue(result), verification: boundedValue(verification) }); }
+  catch (_) { compact = ''; }
+  if (compact && Buffer.byteLength(compact, 'utf8') <= 8000) return compact;
+  const fallback = result && typeof result === 'object'
+    ? { status: typeof result.status === 'string' ? result.status.slice(0, 48) : 'result_compacted',
+        reason: typeof result.reason === 'string' ? result.reason.slice(0, 120) : undefined,
+        target: typeof result.target === 'string' ? result.target.slice(0, 16) : undefined,
+        count: Number.isSafeInteger(result.count) ? result.count : undefined,
+        verified: result.verified === true }
+    : { status: 'result_compacted' };
+  return JSON.stringify({ result: fallback, verification: boundedValue(verification) });
+}
+
+function createAgentCore({
+  getCapabilities,
+  observe = () => null,
+  authorize = () => true,
+  execute,
+  verify = defaultVerification,
+  remember = () => {},
+  getAffect = () => null,
+  onAction = () => {},
+  maxToolRounds = 3,
+  maxActions = 6
+} = {}) {
+  if (typeof getCapabilities !== 'function' || typeof observe !== 'function' ||
+      typeof authorize !== 'function' || typeof execute !== 'function' ||
+      typeof verify !== 'function' || typeof remember !== 'function' ||
+      typeof getAffect !== 'function' || typeof onAction !== 'function' ||
+      !Number.isInteger(maxToolRounds) || maxToolRounds < 1 || maxToolRounds > 5 ||
+      !Number.isInteger(maxActions) || maxActions < 1 || maxActions > 12) {
+    throw new TypeError('Invalid Agent Core configuration');
+  }
+
+  async function runTurn({ messages, actor, signal = null, decide } = {}) {
+    if (!Array.isArray(messages) || messages.length < 1 || messages.length > 120 ||
+        typeof decide !== 'function') throw new TypeError('Invalid Agent Core turn');
+    const history = messages.map(message => ({ ...message }));
+    const outcomes = [];
+    const repeatedActions = new Set();
+    let actionCount = 0;
+
+    for (let round = 0; round < maxToolRounds; round++) {
+      if (signal && signal.aborted) throw abortError();
+      const capabilities = safeTools(await getCapabilities({ actor, round }));
+      let observation = null, affect = null;
+      try { observation = await observe({ actor, round }); } catch (_) {}
+      try { affect = await getAffect({ actor, round }); } catch (_) {}
+      const decision = await decide({ messages: history, tools: capabilities, actor,
+        round, signal, observation, affect, principles: CORE_PRINCIPLES });
+      if (signal && signal.aborted) throw abortError();
+      const calls = Array.isArray(decision && decision.toolCalls) ? decision.toolCalls : [];
+      if (!calls.length) {
+        return { text: decision && typeof decision.text === 'string' ? decision.text : '',
+          messages: history, outcomes, rounds: round + 1, actionCount, limitReached: false };
+      }
+
+      const byName = new Map(capabilities.map(tool => [tool.function.name, tool]));
+      const recordedCalls = [];
+      const pendingResults = [];
+      for (let index = 0; index < calls.length; index++) {
+        const call = calls[index] || {};
+        const name = call.name;
+        let args = call.arguments;
+        if (typeof args === 'string') {
+          try { args = JSON.parse(args); } catch (_) { args = null; }
+        }
+        const valid = typeof name === 'string' && byName.has(name) &&
+          args && typeof args === 'object' && !Array.isArray(args) &&
+          Buffer.byteLength(JSON.stringify(args), 'utf8') <= 4096;
+        const id = 'filbot-' + (round + 1) + '-' + (index + 1);
+        recordedCalls.push({
+          id, type: 'function',
+          function: { name: valid ? name : 'invalid_tool', arguments: JSON.stringify(valid ? args : {}) }
+        });
+
+        let result, verification;
+        if (!valid) {
+          result = { status: 'rejected', reason: 'tool_not_available_or_invalid_arguments' };
+          verification = { state: 'rejected' };
+        } else if (actionCount >= maxActions) {
+          result = { status: 'rejected', reason: 'turn_action_budget_reached' };
+          verification = { state: 'rejected' };
+        } else {
+          const key = name + ':' + canonical(args);
+          if (repeatedActions.has(key)) {
+            result = { status: 'rejected', reason: 'duplicate_action_in_same_turn' };
+            verification = { state: 'rejected' };
+          } else {
+            repeatedActions.add(key);
+            actionCount++;
+            try {
+              const allowed = await authorize({ name, arguments: args, actor, tool: byName.get(name), signal });
+              if (!allowed) result = { status: 'not_authorized' };
+              else if (signal && signal.aborted) throw abortError();
+              else result = await execute({ name, arguments: args, actor, signal, tool: byName.get(name) });
+            } catch (error) {
+              if (error && error.code === 'AGENT_CANCELLED') throw error;
+              result = { status: 'failed', reason: 'execution_error' };
+            }
+            try { verification = await verify({ name, arguments: args, actor, result, observation, signal }); }
+            catch (_) { verification = { state: 'unknown' }; }
+            const item = { tool: name, arguments: args, result, verification, context: observation };
+            outcomes.push(item);
+            try { await remember(item); } catch (_) {}
+            try { await onAction(item); } catch (_) {}
+          }
+        }
+        pendingResults.push({ id, name: valid ? name : 'invalid_tool', result, verification });
+      }
+
+      history.push({ role: 'assistant', content: typeof decision.text === 'string' ? decision.text : '',
+        tool_calls: recordedCalls });
+      for (const item of pendingResults) {
+        history.push({ role: 'tool', tool_call_id: item.id, name: item.name,
+          content: serializeResult(item.result, item.verification) });
+      }
+    }
+
+    // One final text-only turn prevents a model from looping through tools forever.
+    if (signal && signal.aborted) throw abortError();
+    const finalDecision = await decide({
+      messages: history, tools: [], actor, round: maxToolRounds,
+      signal, observation: await observe({ actor, final: true }).catch(() => null),
+      affect: await getAffect({ actor, final: true }).catch(() => null),
+      principles: CORE_PRINCIPLES
+    });
+    if (signal && signal.aborted) throw abortError();
+    if (finalDecision && Array.isArray(finalDecision.toolCalls) && finalDecision.toolCalls.length) {
+      return { text: '', messages: history, outcomes, rounds: maxToolRounds + 1,
+        actionCount, limitReached: true };
+    }
+    return { text: finalDecision && typeof finalDecision.text === 'string' ? finalDecision.text : '',
+      messages: history, outcomes, rounds: maxToolRounds + 1, actionCount, limitReached: false };
+  }
+
+  return Object.freeze({ apiVersion: CORE_API_VERSION, principles: CORE_PRINCIPLES, runTurn });
+}
+
+module.exports = { CORE_API_VERSION, CORE_PRINCIPLES, createAgentCore, defaultVerification };

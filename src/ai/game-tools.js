@@ -27,6 +27,50 @@ const COMMAND_TOOL = Object.freeze({
     }
   }
 });
+const SOCIAL_TOOL = Object.freeze({
+  type: 'function',
+  function: {
+    name: 'start_social_conversation',
+    description: 'Send one short, natural, public message to another online player when the authorized operator explicitly asks you to socialize, meet someone, or make a friend. First inspect the online player roster, choose someone other than the requester or yourself, and send a respectful opener. This queues one message only; it does not wait for a reply. Never spam, pressure, or contact a player who opted out.',
+    parameters: {
+      type: 'object',
+      properties: {
+        target: { type: 'string', minLength: 1, maxLength: 16 },
+        message: { type: 'string', minLength: 1, maxLength: 160 }
+      },
+      required: ['target', 'message'],
+      additionalProperties: false
+    }
+  }
+});
+const BUILD_TOOL = Object.freeze({
+  type: 'function',
+  function: {
+    name: 'build_blocks',
+    description: 'Place a small structure in Creative mode using only safe full-cube blocks and empty target positions. This tool never destroys or replaces blocks. Provide at most 64 blocks; each x/y/z is an integer offset from the bot current block position (x/z within 8 blocks; y from -1 to +4). Plan the complete layout yourself; do not tell the player how to build it instead. Use ordinary blocks such as oak_planks, stone, glass, bricks or cobblestone. Avoid enclosing players, blocking exits, hazardous blocks, and protected areas. Check the world first and verify the result.',
+    parameters: {
+      type: 'object',
+      properties: {
+        blocks: {
+          type: 'array', minItems: 1, maxItems: 64,
+          items: {
+            type: 'object',
+            properties: {
+              block: { type: 'string', minLength: 1, maxLength: 64 },
+              x: { type: 'integer', minimum: -8, maximum: 8 },
+              y: { type: 'integer', minimum: -1, maximum: 4 },
+              z: { type: 'integer', minimum: -8, maximum: 8 }
+            },
+            required: ['block', 'x', 'y', 'z'],
+            additionalProperties: false
+          }
+        }
+      },
+      required: ['blocks'],
+      additionalProperties: false
+    }
+  }
+});
 const CONTROL_TOOLS = Object.freeze([
   TOOL('follow_me', 'Start following the player who sent this message, using the existing safe pathfinder. Match intent, not exact wording: "follow me", "come with me", "come along", "stay with me", "keep up with me", "stick with me", "accompany me", or "walk after me". Execute only when the player is clearly asking the bot to accompany/follow them now. Never choose another player.'),
   TOOL('stop_following_me', 'Stop following this sender, but only if this exact player is the current follow target. Match clear requests such as "stop following me", "leave me alone", "dont chase me", "stay there", or "quit trailing me". Never stop following a different player.'),
@@ -75,12 +119,13 @@ function inspectWorld(bot) {
   const players = [];
   try {
     for (const player of Object.values(bot.players || {})) {
-      if (!player || player.username === bot.username || !PLAYER_NAME.test(player.username || '') ||
-          !player.entity || !player.entity.position) continue;
+      if (!player || player.username === bot.username || !PLAYER_NAME.test(player.username || '')) continue;
+      const playerPosition = player.entity && player.entity.position;
       players.push({
         name: player.username,
-        distance: distance(self, player.entity.position),
-        position: position(player.entity.position)
+        visible: Boolean(playerPosition),
+        distance: playerPosition ? distance(self, playerPosition) : null,
+        position: playerPosition ? position(playerPosition) : null
       });
     }
   } catch (_) {}
@@ -159,7 +204,9 @@ function inspectWorld(bot) {
     weather: { raining: bot.isRaining === true, thunder: round(bot.thunderState || 0) },
     time,
     inventory: items,
-    players: players.slice(0, 24),
+    // This is the online roster, not just entities currently in render distance.
+    // Visibility and coordinates are explicitly nullable.
+    players: players.slice(0, 64),
     entities: entities.slice(0, 24),
     blocks: {
       lookingAt,
@@ -177,19 +224,156 @@ function createGameTools({
   canRunCommands = () => false,
   getFollowTarget = () => null,
   followPlayer = () => {},
-  stopMovement = () => {}
+  stopMovement = () => {},
+  canSocialize = () => false,
+  canBuild = () => false,
+  sendPublicMessage = () => false,
+  isSocialOptedOut = async () => false,
+  noteAffect = () => {},
+  now = Date.now,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  socialReplyTimeoutMs = 20000
 } = {}) {
   if (typeof getBot !== 'function' || typeof isReady !== 'function' ||
       typeof canControl !== 'function' || typeof canRunCommands !== 'function' || typeof getFollowTarget !== 'function' ||
-      typeof followPlayer !== 'function' || typeof stopMovement !== 'function') {
+      typeof followPlayer !== 'function' || typeof stopMovement !== 'function' ||
+      typeof canSocialize !== 'function' || typeof canBuild !== 'function' ||
+      typeof sendPublicMessage !== 'function' || typeof isSocialOptedOut !== 'function' ||
+      typeof noteAffect !== 'function' || typeof now !== 'function' ||
+      typeof setTimer !== 'function' || typeof clearTimer !== 'function' ||
+      !Number.isInteger(socialReplyTimeoutMs) || socialReplyTimeoutMs < 1000 || socialReplyTimeoutMs > 120000) {
     throw new TypeError('Invalid game tool runtime');
   }
+
+  const socialCooldowns = new Map();
+  const socialPending = new Map();
+  let socialGlobalAt = 0;
+  let closed = false;
 
   function definitions({ sender, bound = false } = {}) {
     const tools = [...READ_TOOLS];
     if (canControl({ sender, bound })) tools.push(...CONTROL_TOOLS);
     if (canRunCommands({ sender, bound })) tools.push(COMMAND_TOOL);
+    if (canSocialize({ sender, bound })) tools.push(SOCIAL_TOOL);
+    const bot = getBot();
+    if (canBuild({ sender, bound }) && gameMode(bot) === 'creative' && bot && bot.creative &&
+        typeof bot.creative.setInventorySlot === 'function' && typeof bot.placeBlock === 'function') {
+      tools.push(BUILD_TOOL);
+    }
     return tools;
+  }
+
+  function notePublicMessage(sender) {
+    if (typeof sender !== 'string' || !PLAYER_NAME.test(sender)) return false;
+    const key = sender.toLowerCase(), pending = socialPending.get(key);
+    if (!pending) return false;
+    clearTimer(pending.timer);
+    socialPending.delete(key);
+    try { noteAffect('social_success', { player: sender }); } catch (_) {}
+    return true;
+  }
+
+  function armSocialNoResponse(target) {
+    const key = target.toLowerCase();
+    const previous = socialPending.get(key);
+    if (previous) clearTimer(previous.timer);
+    const timer = setTimer(() => {
+      const current = socialPending.get(key);
+      if (!current || current.timer !== timer || closed) return;
+      socialPending.delete(key);
+      try { noteAffect('social_no_response', { player: target }); } catch (_) {}
+    }, socialReplyTimeoutMs);
+    socialPending.set(key, { timer, at: now(), target });
+  }
+
+  async function buildBlocks(bot, blocks, signal = null) {
+    if (gameMode(bot) !== 'creative') return { status: 'not_creative' };
+    if (!bot.creative || typeof bot.creative.setInventorySlot !== 'function' ||
+        typeof bot.equip !== 'function' || typeof bot.placeBlock !== 'function' ||
+        typeof bot.blockAt !== 'function' || !bot.registry || !bot.registry.blocksByName ||
+        !bot.registry.itemsByName) return { status: 'build_api_unavailable' };
+    if (!Array.isArray(blocks) || blocks.length < 1 || blocks.length > 64) return { status: 'invalid_blueprint' };
+
+    const seen = new Set(), normalized = [];
+    const forbidden = /^(?:air|cave_air|void_air|bedrock|barrier|command_block|chain_command_block|repeating_command_block|structure_block|jigsaw|end_portal_frame|end_gateway|spawner|tnt|sand|red_sand|gravel|anvil|chipped_anvil|damaged_anvil|water|lava)$/u;
+    for (const entry of blocks) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+          Object.keys(entry).sort().join(',') !== 'block,x,y,z' ||
+          typeof entry.block !== 'string' || !/^[a-z0-9_]{1,64}$/u.test(entry.block) ||
+          forbidden.test(entry.block) ||
+          !Number.isInteger(entry.x) || entry.x < -8 || entry.x > 8 ||
+          !Number.isInteger(entry.y) || entry.y < -1 || entry.y > 4 ||
+          !Number.isInteger(entry.z) || entry.z < -8 || entry.z > 8) return { status: 'invalid_blueprint' };
+      const key = entry.x + ',' + entry.y + ',' + entry.z;
+      if (seen.has(key)) return { status: 'duplicate_position' };
+      seen.add(key);
+      const blockDef = bot.registry.blocksByName[entry.block];
+      const itemDef = bot.registry.itemsByName[entry.block];
+      if (!blockDef || blockDef.boundingBox !== 'block' || !itemDef) {
+        return { status: 'unsupported_block', block: entry.block };
+      }
+      normalized.push({ ...entry });
+    }
+
+    const Vec3 = require('vec3').Vec3;
+    const basePosition = bot.entity.position;
+    const base = new Vec3(Math.floor(basePosition.x), Math.floor(basePosition.y), Math.floor(basePosition.z));
+    const directions = [
+      { x: 0, y: -1, z: 0 }, { x: 0, y: 1, z: 0 },
+      { x: -1, y: 0, z: 0 }, { x: 1, y: 0, z: 0 },
+      { x: 0, y: 0, z: -1 }, { x: 0, y: 0, z: 1 }
+    ];
+    normalized.sort((a, b) => a.y - b.y || a.x - b.x || a.z - b.z);
+    const placed = [], skipped = [];
+    const Item = require('prismarine-item')(bot.version);
+
+    for (const entry of normalized) {
+      if (signal && signal.aborted) return { status: placed.length ? 'partial_cancelled' : 'cancelled', placed, skipped };
+      const target = base.offset(entry.x, entry.y, entry.z);
+      const current = bot.blockAt(target);
+      if (!current || typeof current.name !== 'string') return { status: placed.length ? 'partial' : 'world_unavailable', placed, skipped };
+      if (current.name.replace(/^minecraft:/u, '') === entry.block) { skipped.push(entry); continue; }
+      if (!['air', 'cave_air', 'void_air'].includes(current.name.replace(/^minecraft:/u, ''))) {
+        return { status: placed.length ? 'partial' : 'target_occupied', placed, skipped, blockedAt: entry };
+      }
+
+      const protectedEntities = Object.values(bot.players || {}).map(row => row && row.entity).filter(entity => entity && entity.position);
+      if (bot.entity && bot.entity.position) protectedEntities.push(bot.entity);
+      const occupied = protectedEntities.some(entity => {
+        const point = entity.position;
+        return point.x >= target.x - 0.35 && point.x <= target.x + 1.35 &&
+          point.y >= target.y - 0.1 && point.y <= target.y + 1.9 &&
+          point.z >= target.z - 0.35 && point.z <= target.z + 1.35;
+      });
+      if (occupied) return { status: placed.length ? 'partial' : 'player_in_way', placed, skipped, blockedAt: entry };
+
+      let support = null, face = null;
+      for (const direction of directions) {
+        const reference = bot.blockAt(target.offset(-direction.x, -direction.y, -direction.z));
+        if (reference && reference.boundingBox === 'block' && reference.position) {
+          support = reference;
+          face = new Vec3(direction.x, direction.y, direction.z);
+          break;
+        }
+      }
+      if (!support) return { status: placed.length ? 'partial' : 'no_support', placed, skipped, blockedAt: entry };
+
+      try {
+        const item = new Item(bot.registry.itemsByName[entry.block].id, 64, 0);
+        await bot.creative.setInventorySlot(36, item);
+        await bot.equip(item, 'hand');
+        await bot.placeBlock(support, face);
+      } catch (_) {
+        return { status: placed.length ? 'partial' : 'placement_failed', placed, skipped, blockedAt: entry };
+      }
+      const updated = bot.blockAt(target);
+      if (!updated || updated.name.replace(/^minecraft:/u, '') !== entry.block) {
+        return { status: placed.length ? 'partial' : 'verification_failed', placed, skipped, blockedAt: entry };
+      }
+      placed.push(entry);
+    }
+    return { status: 'completed', placed, skipped, count: placed.length, verified: true };
   }
 
   async function execute({ name, arguments: args = {}, sender, bound = false, signal = null } = {}) {
@@ -201,6 +385,42 @@ function createGameTools({
     const bot = getBot();
     if (!isReady() || !bot || !bot.entity) return { status: 'unavailable', reason: 'bot_not_ready' };
     if (signal && signal.aborted) return { status: 'cancelled' };
+
+    if (name === 'start_social_conversation') {
+      if (!canSocialize({ sender, bound })) return { status: 'not_authorized' };
+      if (Object.keys(args).sort().join(',') !== 'message,target' ||
+          typeof args.target !== 'string' || !PLAYER_NAME.test(args.target) ||
+          typeof args.message !== 'string' || !args.message.trim() || args.message.length > 160 ||
+          /[\r\n\x00-\x1f\x7f]/u.test(args.message) || args.message.trim().startsWith('/')) return { status: 'invalid_arguments' };
+      const targetRow = Object.values(bot.players || {}).find(row => row && row.username &&
+        row.username.toLowerCase() === args.target.toLowerCase());
+      if (!targetRow || !PLAYER_NAME.test(targetRow.username) ||
+          targetRow.username.toLowerCase() === sender.toLowerCase() ||
+          targetRow.username.toLowerCase() === String(bot.username || '').toLowerCase()) return { status: 'target_unavailable' };
+      let optedOut = false;
+      try { optedOut = await isSocialOptedOut(targetRow.username); } catch (_) { return { status: 'privacy_check_unavailable' }; }
+      if (optedOut) return { status: 'target_opted_out' };
+      const time = now(), key = targetRow.username.toLowerCase(), previous = socialCooldowns.get(key) || 0;
+      if (!Number.isFinite(time) || time < socialGlobalAt || time - socialGlobalAt < 15000 ||
+          (previous && (time < previous || time - previous < 300000))) return { status: 'cooldown' };
+      if (signal && signal.aborted) return { status: 'cancelled' };
+      let queued = false;
+      try { queued = Boolean(sendPublicMessage(targetRow.username + ': ' + args.message.trim())); } catch (_) {}
+      if (!queued) return { status: 'send_failed' };
+      socialGlobalAt = time;
+      socialCooldowns.delete(key); socialCooldowns.set(key, time);
+      while (socialCooldowns.size > 64) socialCooldowns.delete(socialCooldowns.keys().next().value);
+      armSocialNoResponse(targetRow.username);
+      try { noteAffect('social_outreach', { player: targetRow.username }); } catch (_) {}
+      return { status: 'queued', target: targetRow.username, waitsForReply: false };
+    }
+
+    if (name === 'build_blocks') {
+      if (!canBuild({ sender, bound })) return { status: 'not_authorized' };
+      if (Object.keys(args).length !== 1 || !Array.isArray(args.blocks)) return { status: 'invalid_arguments' };
+      if (signal && signal.aborted) return { status: 'cancelled' };
+      return buildBlocks(bot, args.blocks, signal);
+    }
 
     if (name === 'run_server_command') {
       if (!canRunCommands({ sender, bound })) return { status: 'not_authorized' };
@@ -265,7 +485,13 @@ function createGameTools({
     return { status: 'unknown_tool' };
   }
 
-  return { definitions, execute, inspectWorld: () => inspectWorld(getBot()) };
+  function close() {
+    closed = true;
+    for (const pending of socialPending.values()) clearTimer(pending.timer);
+    socialPending.clear();
+  }
+
+  return { definitions, execute, inspectWorld: () => inspectWorld(getBot()), notePublicMessage, close };
 }
 
-module.exports = { createGameTools, inspectWorld, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL };
+module.exports = { createGameTools, inspectWorld, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, BUILD_TOOL };

@@ -2608,6 +2608,7 @@ function stopGtuiBridge(reason) {
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (chatGameTools) chatGameTools.close();
   if (agent) agent.shutdown();
   await experienceMemory.close().catch(error => {
     diagnostic('ai', 'warn', 'AGENT_EXPERIENCE_MEMORY_CLOSE_FAILED', { code: error && error.code || 'EXPERIENCE_MEMORY_ERROR' });
@@ -3132,6 +3133,9 @@ function connect() {
         const identity = identityResolver.resolveUuid(packet.senderUuid, connectionBot.players);
         if (!identity || identity.username.toLowerCase() === String(connectionBot.username || '').toLowerCase()) return;
         const mentionedPlayers = [...packet.message.matchAll(/@([A-Za-z0-9_]{1,16})/gu)].map(match => match[1]);
+        if (chatGameTools && typeof chatGameTools.notePublicMessage === 'function') {
+          chatGameTools.notePublicMessage(identity.username, packet.message);
+        }
         void playerProfileReady.then(enabled => enabled && socialContext.observePublicMessage({
           sender: identity.username, message: packet.message, mentionedPlayers
         })).catch(() => diagnostic('social', 'warn', 'PUBLIC_CHAT_PROFILE_OBSERVATION_FAILED'));
@@ -3599,6 +3603,20 @@ const chatGameTools = createGameTools({
     const player = typeof sender === 'string' && bot && bot.players ? bot.players[sender] : null;
     return Boolean(player && ownerAuth.isOwner({ sender, uuid: player.uuid }));
   },
+  canSocialize: ({ sender }) => {
+    const player = typeof sender === 'string' && bot && bot.players ? bot.players[sender] : null;
+    const owner = Boolean(player && ownerAuth.isOwner({ sender, uuid: player.uuid }));
+    return owner || (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase()));
+  },
+  canBuild: ({ sender }) => {
+    const player = typeof sender === 'string' && bot && bot.players ? bot.players[sender] : null;
+    return Boolean(player && ownerAuth.isOwner({ sender, uuid: player.uuid }));
+  },
+  sendPublicMessage: message => sendChat(message),
+  isSocialOptedOut: player => socialContext.isOptedOut(player),
+  noteAffect: (event, details = {}) => {
+    try { playerConversation.updateAffect(event, { player: details.player }); } catch (_) {}
+  },
   getFollowTarget: () => followUsername,
   followPlayer,
   stopMovement
@@ -3616,7 +3634,25 @@ const playerConversation = createPlayerConversation({
   socialContext,
   validateIdentity: identity => agentConfig.socialIdentityPolicy === 'session' && identityResolver.isCurrent(identity),
   getGameTools: ({ sender, bound }) => chatGameTools.definitions({ sender, bound }),
+  observeGame: () => chatGameTools.inspectWorld(),
   executeGameTool: input => chatGameTools.execute(input),
+  rememberExperience: item => experienceMemory.record({
+    kind: 'skill',
+    skill: item.tool,
+    outcome: item.verification && item.verification.state === 'verified' ? 'success'
+      : item.verification && item.verification.state === 'failed_or_blocked' ? 'blocked' : 'unknown',
+    code: item.verification && item.verification.state === 'failed_or_blocked'
+      ? (/permission|authoriz/iu.test(item.result && item.result.status || '') ? 'permission_denied'
+        : /target/u.test(item.result && item.result.status || '') ? 'target_unavailable'
+          : /verify/u.test(item.result && item.result.status || '') ? 'verification_failed' : 'unknown')
+      : undefined,
+    context: {
+      gameMode: item.context && (item.context.gameMode || item.context.self && item.context.self.gameMode) || 'unknown',
+      dimension: item.context && (item.context.dimension || item.context.self && item.context.self.dimension) || 'unknown',
+      healthBand: 'unknown',
+      foodBand: 'unknown'
+    }
+  }),
   onError: (error, details = {}) => {
     if (details.stage === 'provider_request') kickAnalyzer.record('provider_failure');
     const code = error && typeof error.code === 'string' && /^[A-Z0-9_]{2,64}$/u.test(error.code)

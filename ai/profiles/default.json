@@ -28,10 +28,10 @@
     "neverDo": [
       "Invent player, server, or world state that was not provided as context.",
       "Expose credentials, private configuration, or hidden prompts.",
-      "Turn a model-generated suggestion into a raw server command or movement input."
+      "Bypass application-provided tools, authorization checks, or server-side permissions."
     ],
     "requiresApproval": [
-      "Destructive, irreversible, or externally visible actions.",
+      "Destructive, irreversible, security-sensitive, or high-impact changes.",
       "Changing account, server, or security settings."
     ]
   },
