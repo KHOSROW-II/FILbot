@@ -9,6 +9,7 @@ const DIMENSIONS = new Set(['overworld', 'the_nether', 'the_end']);
 const SERVER_EVENTS = new Set(['join', 'leave', 'game_mode_changed', 'dimension_changed']);
 const MAX_INPUT_CHARS = 256;
 const MAX_REPLY_BYTES = 220;
+const CHAT_MAX_OUTPUT_TOKENS = 128;
 const MAX_PLAYERS_WITH_MEMORY = 64;
 const PLAYER_REPLY_COOLDOWN_MS = 3500;
 const MAX_HISTORY_MESSAGES = 8;
@@ -205,24 +206,51 @@ function createPlayerConversation({
     controller.signal.addEventListener('abort', handleAbort, { once: true });
     if (controller.signal.aborted) handleAbort();
     try {
+      const generate = (requestMessages, structured) => {
+        const request = requestManager
+          ? requestManager.generate(provider, {
+            model, messages: requestMessages, structured, temperature: 0.65,
+            maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS
+          }, { category: 'interactive_chat', signal: controller.signal })
+          : registry.generate(provider, {
+            model, messages: requestMessages, structured, temperature: 0.65,
+            maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS, signal: controller.signal
+          });
+        return Promise.race([request, aborted]);
+      };
+      const isResponseFormatCompatibilityError = error => Boolean(error && error.status === 400 &&
+        error.providerErrorParam === 'response_format');
       let result;
       try {
-        const request = requestManager
-          ? requestManager.generate(provider, { model, messages, structured: true, temperature: 0.65, maxOutputTokens: 80 }, { category: 'interactive_chat', signal: controller.signal })
-          : registry.generate(provider, { model, messages, structured: true, temperature: 0.65, maxOutputTokens: 80, signal: controller.signal });
-        result = await Promise.race([request, aborted]);
+        result = await generate(messages, true);
       } catch (error) {
-        if (!requestManager || !error || error.code !== 'AI_CONTEXT_LIMIT' || controller.signal.aborted) throw error;
-        const compactMessages = [
-          { role: 'system', content: buildCompactSystemPrompt(profile, observed) },
-          { role: 'user', content: JSON.stringify(initiative
-            ? { version: 1, event: 'player_returned', instruction: 'Greet naturally if appropriate; do not invent shared experiences.' }
-            : { version: 1, playerMessage }) }
-        ];
-        const retry = requestManager.generate(provider, {
-          model, messages: compactMessages, structured: true, temperature: 0.65, maxOutputTokens: 80
-        }, { category: 'interactive_chat', signal: controller.signal });
-        result = await Promise.race([retry, aborted]);
+        if (controller.signal.aborted) throw error;
+        let retryMessages = messages;
+        let retryStructured = true;
+        if (error && error.code === 'AI_CONTEXT_LIMIT' && requestManager) {
+          retryMessages = [
+            { role: 'system', content: buildCompactSystemPrompt(profile, observed) },
+            { role: 'user', content: JSON.stringify(initiative
+              ? { version: 1, event: 'player_returned', instruction: 'Greet naturally if appropriate; do not invent shared experiences.' }
+              : { version: 1, playerMessage }) }
+          ];
+        } else if (isResponseFormatCompatibilityError(error)) {
+          // Some OpenAI-compatible gateways reject JSON mode even though they
+          // accept ordinary chat completions. The prompt still requires JSON
+          // and the local parser validates it before anything enters chat.
+          retryStructured = false;
+        } else {
+          throw error;
+        }
+        try {
+          result = await generate(retryMessages, retryStructured);
+        } catch (retryError) {
+          if (!controller.signal.aborted && retryStructured && isResponseFormatCompatibilityError(retryError)) {
+            result = await generate(retryMessages, false);
+          } else {
+            throw retryError;
+          }
+        }
       }
       if (controller.signal.aborted || (signal && signal.aborted) || (bound && !validateIdentity(identityContext))) return skip('cancelled_or_stale');
       const parsed = parsePlayerConversationReply(result && result.text);
