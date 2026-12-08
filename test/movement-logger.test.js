@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { MovementLogger } = require('../src/diagnostics/movement-logger');
+const { parseMovementLog } = require('../tools/follow-log');
 
 function makeBot() {
   const bot = new EventEmitter(), client = new EventEmitter();
@@ -37,7 +38,7 @@ async function flush(logger) {
 test('creates a private movement JSONL with physics, look, packet and head-rotation detail', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(),'filbot-movement-'));
   const bot = makeBot();
-  const logger = new MovementLogger({ bot, directory, getContext: () => ({
+  const logger = new MovementLogger({ bot, directory, defaultLevel: 'DEBUG', getContext: () => ({
     active:true, target:{username:'target',entityId:91,sprinting:false},
     pathfinder:{mode:'ground_pathfinding',status:'success'}
   }) });
@@ -56,7 +57,7 @@ test('creates a private movement JSONL with physics, look, packet and head-rotat
   bot.emit('forcedMove'); logger.record('path_update',{status:'success',pathLength:4});
   logger.stop('test_complete'); await flush(logger);
 
-  const records = fs.readFileSync(filePath,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
+  const records = parseMovementLog(fs.readFileSync(filePath,'utf8')).records;
   const types = records.map(record=>record.type);
   for (const type of ['movement_session_start','physics_tick','look_request','server_position_correction','server_abilities_packet','target_packet','outbound_movement_packet','server_forced_move','teleport_confirm','path_update','movement_session_end']) assert.ok(types.includes(type),type);
   assert.equal(records.at(-1).detail.reason,'test_complete');
@@ -75,6 +76,9 @@ test('creates a private movement JSONL with physics, look, packet and head-rotat
   const teleportAck = records.find(record=>record.type==='teleport_confirm').detail.packet;
   assert.equal(teleportAck.teleportId,7);
   const physics = records.find(record=>record.type==='physics_tick').detail;
+  assert.equal(physics.target.onGround, null);
+  assert.equal(physics.target.onGroundField, true);
+  assert.equal(physics.target.groundStateReliable, false);
   assert.equal(physics.bot.headYawAvailable,true);
   assert.ok(Math.abs(physics.geometry.bodyToMovementDeltaDegrees)<1e-9);
   assert.ok(Math.abs(physics.geometry.targetBearing.degrees-45)<1e-9);
@@ -86,12 +90,12 @@ test('creates a private movement JSONL with physics, look, packet and head-rotat
 
 test('records only the selected follow target head movement packets', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(),'filbot-target-head-'));
-  const bot = makeBot(), logger = new MovementLogger({bot,directory,getContext:()=>({active:true})});
+  const bot = makeBot(), logger = new MovementLogger({bot,directory,defaultLevel:'DEBUG',getContext:()=>({active:true})});
   logger.start({target:'target',targetEntityId:91});
   bot._client.emit('packet',{entityId:92,headYaw:10},{name:'entity_head_rotation',state:'play'});
   bot._client.emit('packet',{entityId:91,headYaw:20},{name:'entity_head_rotation',state:'play'});
   logger.stop(); await flush(logger);
-  const records = fs.readFileSync(logger.filePath,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
+  const records = parseMovementLog(fs.readFileSync(logger.filePath,'utf8')).records;
   const headRecords = records.filter(record=>record.type==='target_packet');
   assert.equal(headRecords.length,1); assert.equal(headRecords[0].detail.packet.entityId,91);
   fs.rmSync(directory,{recursive:true,force:true});
@@ -100,7 +104,7 @@ test('records only the selected follow target head movement packets', async () =
 test('movement logger can bind a target that becomes visible after TPA', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-target-bind-'));
   const bot = makeBot();
-  const logger = new MovementLogger({ bot, directory });
+  const logger = new MovementLogger({ bot, directory, defaultLevel: 'DEBUG' });
   logger.start({ target: 'target', targetEntityId: null });
 
   assert.equal(logger.setTargetEntityId(91), true);
@@ -111,8 +115,7 @@ test('movement logger can bind a target that becomes visible after TPA', async (
 
   logger.stop('test');
   await flush(logger);
-  const records = fs.readFileSync(logger.filePath, 'utf8').trim()
-    .split(/\r?\n/).map(line => JSON.parse(line));
+  const records = parseMovementLog(fs.readFileSync(logger.filePath, 'utf8')).records;
   assert.equal(records.find(record => record.type === 'movement_target_bound').detail.targetEntityId, 91);
   assert.equal(records.filter(record => record.type === 'target_packet').length, 1);
   fs.rmSync(directory, { recursive: true, force: true });
@@ -124,13 +127,12 @@ test('movement logger records outbound flight ability requests without changing 
   bot.game = { gameMode: 'creative' };
   bot.abilities = { mayFly: true, flying: false };
   bot.entity.flying = true;
-  const logger = new MovementLogger({ bot, directory });
+  const logger = new MovementLogger({ bot, directory, defaultLevel: 'DEBUG' });
   logger.start({ target: 'target' });
   bot._client.write('abilities', { flags: 0x02 });
   logger.stop('test');
   await flush(logger);
-  const records = fs.readFileSync(logger.filePath, 'utf8').trim()
-    .split(/\r?\n/).map(line => JSON.parse(line));
+  const records = parseMovementLog(fs.readFileSync(logger.filePath, 'utf8')).records;
   const request = records.find(record => record.type === 'client_abilities_request');
   assert.ok(request);
   assert.deepEqual(request.detail.packet, { flags: 0x02 });

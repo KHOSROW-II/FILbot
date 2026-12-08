@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const zlib = require('node:zlib');
 
 function formatNumber(value, digits = 2) {
   return Number.isFinite(value) ? value.toFixed(digits) : '?';
@@ -63,7 +64,10 @@ function parseMovementLog(content) {
     try {
       const value = JSON.parse(line);
       if (value && typeof value === 'object' && typeof value.type === 'string') records.push(value);
-      else malformed += 1;
+      else if (value && value.subsystem === 'gameplay.movement' && typeof value.event === 'string' && /^MOVEMENT_[A-Z0-9_]+$/u.test(value.event) && value.context && value.context.movement) {
+        records.push({ timestamp: value.timestamp, sequence: value.context.movementSequence, elapsedMs: value.context.elapsedMs,
+          type: value.event.slice('MOVEMENT_'.length).toLowerCase(), detail: value.context.movement });
+      } else malformed += 1;
     } catch (_) {
       malformed += 1;
     }
@@ -326,11 +330,17 @@ function formatFollowLog(records, options = {}) {
 }
 
 function findLatestMovementLog(directory = path.resolve(process.cwd(), 'logs')) {
-  if (!fs.existsSync(directory)) return null;
-  const names = fs.readdirSync(directory)
-    .filter(name => /^movement-.+\.jsonl$/u.test(name))
-    .sort();
-  return names.length ? path.join(directory, names[names.length - 1]) : null;
+  const candidates = [];
+  for (const folder of [directory, path.join(directory, 'gameplay', 'movement')]) {
+    if (!fs.existsSync(folder)) continue;
+    for (const name of fs.readdirSync(folder)) {
+      if (!/^movement-.+\.jsonl$/u.test(name)) continue;
+      const file = path.join(folder, name), stat = fs.lstatSync(file);
+      if (stat.isFile() && !stat.isSymbolicLink()) candidates.push({ file, mtime: stat.mtimeMs });
+    }
+  }
+  candidates.sort((a, b) => b.mtime - a.mtime || b.file.localeCompare(a.file));
+  return candidates.length ? candidates[0].file : null;
 }
 
 function main(argv = process.argv.slice(2)) {
@@ -340,7 +350,7 @@ function main(argv = process.argv.slice(2)) {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '--help' || argument === '-h') {
-      process.stdout.write('Usage: npm run logs:follow -- [movement-log.jsonl] [--interval 250]\n');
+      process.stdout.write('Usage: npm run logs:movement -- [movement-log.jsonl] [--interval 250]\n');
       return 0;
     }
     if (argument === '--interval') {
@@ -372,7 +382,13 @@ function main(argv = process.argv.slice(2)) {
     return 1;
   }
 
-  const parsed = parseMovementLog(fs.readFileSync(filePath, 'utf8'));
+  const stat = fs.lstatSync(filePath);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 100 * 1024 * 1024) { process.stderr.write('Movement log is unsafe or exceeds the 100 MiB input limit.\n'); return 1; }
+  const data = fs.readFileSync(filePath);
+  let contents;
+  try { contents = filePath.endsWith('.gz') ? zlib.gunzipSync(data, { maxOutputLength: 100 * 1024 * 1024 }).toString('utf8') : data.toString('utf8'); }
+  catch (_) { process.stderr.write('Cannot safely decompress movement log.\n'); return 1; }
+  const parsed = parseMovementLog(contents);
   process.stdout.write(`FILE ${filePath}\n`);
   process.stdout.write(formatFollowLog(parsed.records, { intervalMs, malformed: parsed.malformed }) + '\n');
   return 0;

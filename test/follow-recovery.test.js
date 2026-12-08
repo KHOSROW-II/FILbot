@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   DEFAULT_TARGET_LOST_TPA_DELAY_MS,
   DEFAULT_TARGET_TPA_COOLDOWN_MS,
@@ -12,6 +14,49 @@ const {
   shouldRequestInitialTargetTpa,
   FollowTargetLifecycle
 } = require('../src/behavior/follow-recovery');
+
+test('connect imports the follow-recovery members it uses', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../src/scripts/connect.js'), 'utf8');
+  const importBlock = source.match(/const\s*\{([^}]*)\}\s*=\s*require\(['"]\.\.\/behavior\/follow-recovery['"]\);/);
+  assert.ok(importBlock, 'connect.js must import its follow-recovery members');
+
+  const importedNames = new Set(importBlock[1].split(',').map(name => name.trim()).filter(Boolean));
+  const connectBody = source.replace(importBlock[0], '');
+  const usedMembers = [
+    'DEFAULT_TARGET_LOST_TPA_DELAY_MS',
+    'DEFAULT_TARGET_TPA_COOLDOWN_MS',
+    'isValidPlayerName',
+    'parseTpaCooldownMessage',
+    'FollowTargetLifecycle',
+    'shouldRequestInitialTargetTpa',
+    'shouldRequestTargetTpa'
+  ];
+  for (const member of usedMembers) {
+    assert.ok(importedNames.has(member), `${member} must be imported by connect.js`);
+    assert.match(connectBody, new RegExp(`\\b${member}\\b`), `${member} must be used by connect.js`);
+  }
+});
+
+test('follow start attempts an initial TPA before target visibility controls pathfinding', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../src/scripts/connect.js'), 'utf8');
+  const followStart = source.indexOf('function followPlayer(playerName)');
+  const timerStart = source.indexOf('followTimer = setInterval(', followStart);
+  assert.notEqual(followStart, -1, 'connect.js must define followPlayer');
+  assert.notEqual(timerStart, -1, 'followPlayer must start its follow timer');
+
+  const setup = source.slice(followStart, timerStart);
+  assert.match(
+    setup,
+    /movement = `following \$\{playerName\}`;\s*trySendFollowTpaRequest\('follow_started'\);/,
+    'the initial TPA must be checked unconditionally at follow start, even for an already-visible target'
+  );
+  assert.match(source, /function trySendFollowTpaRequest\(reason, now = Date\.now\(\)\)/);
+  assert.match(
+    source,
+    /shouldRequestInitialTargetTpa\(\{ now, lastSentAt, blockedUntil \}\)/,
+    'follow-start requests must retain the per-target and server cooldown gate'
+  );
+});
 
 test('TPA fallback waits until a target has been missing for one minute', () => {
   assert.equal(DEFAULT_TARGET_LOST_TPA_DELAY_MS, 60000);

@@ -11,6 +11,7 @@ const {
   decodeServerAbilities,
   installServerAbilities
 } = require('../src/behavior/server-abilities');
+const { requestCreativeFlight } = require('../src/behavior/creative-flight');
 
 function makeBot() {
   const bot = new EventEmitter();
@@ -54,13 +55,42 @@ test('server abilities packet populates permissions and syncs the physics entity
 
   assert.equal(bot._filbotAbilitiesKnown, true);
   assert.equal(bot._filbotLastAbilitiesAt > 0, true);
-  assert.equal(bot._filbotFlightPrediction, null);
+  assert.equal(bot._filbotFlightRequest, null);
   assert.equal(bot.abilities.mayFly, true);
   assert.equal(bot.abilities.flying, true);
   assert.equal(bot.entity.flying, true);
   assert.equal(bot.entity.flyingSpeed, 0.06);
   assert.equal(emitted.length, 1);
   assert.equal(emitted[0], bot.abilities);
+  plugin.cleanup();
+});
+
+test('a later server abilities packet overrides the local flight toggle', () => {
+  const bot = makeBot();
+  const plugin = installServerAbilities(bot);
+  bot._client.emit('packet', {
+    flags: FLAG_MAY_FLY,
+    flyingSpeed: 0.05,
+    walkingSpeed: 0.1
+  }, { name: 'abilities', state: 'play' });
+
+  const packets = [];
+  bot._client.write = (name, packet) => packets.push({ name, packet });
+  const request = requestCreativeFlight(bot, true);
+  assert.equal(request.ok, true);
+  assert.equal(request.appliedLocally, true);
+  assert.equal(bot.entity.flying, true);
+  assert.equal(bot.abilities.flying, false);
+
+  bot._client.emit('packet', {
+    flags: FLAG_MAY_FLY,
+    flyingSpeed: 0.05,
+    walkingSpeed: 0.1
+  }, { name: 'abilities', state: 'play' });
+  assert.equal(bot.abilities.flying, false);
+  assert.equal(bot.entity.flying, false, 'the server packet overrides the optimistic client toggle');
+  assert.equal(bot._filbotFlightRequest, null);
+  assert.deepEqual(packets, [{ name: 'abilities', packet: { flags: FLAG_FLYING } }]);
   plugin.cleanup();
 });
 

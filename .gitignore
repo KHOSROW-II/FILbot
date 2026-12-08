@@ -50,3 +50,9 @@ config.local.json
 # Local Minecraft authentication credentials (contains plaintext passwords)
 auth-data.json
 auth-data.json.tmp
+
+# Optional local social memory and exports
+social-memory/
+
+# Persistent AI usage accounting database and lock files
+data/ai-usage/

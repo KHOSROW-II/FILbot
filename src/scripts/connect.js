@@ -4,6 +4,9 @@
 
 'use strict';
 
+try { require('../bootstrap/environment').loadEnvironment(); }
+catch (error) { console.error(error.message); process.exit(2); }
+
 const mineflayer = require('mineflayer');
 const blessed = require('blessed');
 const {
@@ -18,6 +21,7 @@ const authEngine = require('../auth/auth-engine');
 const commandCompletion = require('../terminal/command-completion');
 const vanillaClient = require('../behavior/vanilla-client');
 const { installServerAbilities } = require('../behavior/server-abilities');
+const { createMovementLifecycle } = require('../behavior/movement-lifecycle');
 const {
   isCreativeFlightTarget,
   isEntitySprinting,
@@ -28,20 +32,21 @@ const {
 const { installMovementTickEnd } = require('../behavior/movement-tick-end');
 const {
   isCreativeFlightAllowed,
-  getBotFlyingState,
-  requestCreativeFlight
+  getEffectiveFlyingState
 } = require('../behavior/creative-flight');
+const { createFlightRequestController } = require('../behavior/flight-request-controller');
 const {
   DEFAULT_FOLLOW_RANGE,
   configureSafeFollowMovements,
   createFollowGoal,
   setDynamicFollowGoal,
-  shouldHoldFollowPosition,
+  createFollowProximityController,
   FOLLOW_HOLD_DISTANCE,
   FOLLOW_RESUME_DISTANCE,
   shouldAllowFollowSprint,
   shouldRepathAfterFollowStall,
   FOLLOW_STALL_WINDOW_MS,
+  createFollowCorrectionBurstTracker,
   shouldRepathAfterServerCorrection,
   FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
   FOLLOW_CORRECTION_REPATH_MIN_DISTANCE,
@@ -52,9 +57,47 @@ const { MovementLogger } = require('../diagnostics/movement-logger');
 const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
+const { parseAgentConfig } = require('../agents/config');
+const { createFollowAgent } = require('../agents/follow-agent');
+const { createAiPauseState } = require('../agents/ai-pause-state');
+const { createCraftAgent } = require('../agents/craft-agent');
+const { recordAgentEvent } = require('../diagnostics/agent-events');
+const { createAutoAgent } = require('../agents/auto-agent');
+const { createResourceHost } = require('../world/resource-host');
+const { createCraftingHost } = require('../world/crafting-host');
+const { safetyReason } = require('../cognition/goal-catalog');
+const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
+const { createPlayerConversation } = require('../ai/player-conversation');
+const { scopeForServer } = require('../social/memory-store');
+const { createAsyncMemoryStore } = require('../social/async-memory-store');
+const { runMemoryCommand } = require('../social/memory-commands');
+const { createServerObserver } = require('../social/server-observer');
+const { createIdentityResolver } = require('../social/identity');
+const { createPrivacyGuard } = require('../social/privacy-guard');
+const { createChatIdentityBinding } = require('../social/chat-identity-binding');
+const { routeAiChat } = require('../social/ai-chat-router');
+const { WOODS, WOOD_INPUTS } = require('../skills/inventory-crafting');
+const { ProviderRegistry } = require('../ai/provider-registry');
+const { createRequestManager } = require('../ai/request-manager');
+const { createTokenManager } = require('../ai/token-manager');
+const { createUsageLedger } = require('../ai/usage-ledger');
+const { runProviderSmokeTest } = require('../ai/provider-smoke-test');
+const { createStructuredLogger } = require('../diagnostics/structured-logger');
+const { createDegradedLogger } = require('../diagnostics/degraded-logger');
+const { loggingConfig } = require('../diagnostics/logging-config');
+const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
+const { createOllamaProvider } = require('../ai/providers/ollama');
 const { FollowIntent } = require('../behavior/follow-intent');
-const { shouldRequestTargetTpa, shouldRequestInitialTargetTpa, isValidPlayerName, parseTpaCooldownMessage, DEFAULT_TARGET_LOST_TPA_DELAY_MS, DEFAULT_TARGET_TPA_COOLDOWN_MS, FollowTargetLifecycle } = require('../behavior/follow-recovery');
-const { FollowTrailTracker, DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS } = require('../behavior/follow-trail');
+const {
+  DEFAULT_TARGET_LOST_TPA_DELAY_MS,
+  DEFAULT_TARGET_TPA_COOLDOWN_MS,
+  isValidPlayerName,
+  parseTpaCooldownMessage,
+  FollowTargetLifecycle,
+  shouldRequestInitialTargetTpa,
+  shouldRequestTargetTpa
+} = require('../behavior/follow-recovery');
+const { FollowTrailTracker, createTrailWaypointProgress, DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS } = require('../behavior/follow-trail');
 const { flattenChatComponentText } = require('../behavior/chat-component-text');
 const { parseIncomingTpaRequest, shouldAcceptIncomingTpa } = require('../behavior/tpa-requests');
 const { BotBridge } = require('../gtui/bot-bridge');
@@ -67,14 +110,19 @@ const { buildMineflayerOptions } = require('../terminal/mineflayer-options');
 const { computeDashboardLayout } = require('../terminal/dashboard-layout');
 const { isCtrlCKey } = require('../terminal/dashboard-input');
 const { CommandLineEditor } = require('../terminal/command-line-editor');
+const {
+  ALLOWLIST_ENVIRONMENT_VARIABLE,
+  authorizeServer,
+  formatAuthorizationFailure
+} = require('../behavior/server-authorization');
 
 if (process.argv.length < 6) {
   console.error('Usage: node connect.js <host> <port> <username> <version> <spaces>');
   process.exit(1);
 }
 
-const host = process.argv[2];
-const port = Number.parseInt(process.argv[3], 10);
+let host = process.argv[2];
+let port = Number(process.argv[3]);
 const username = process.argv[4];
 const version = process.argv[5];
 const spaces = process.argv[6] || '0';
@@ -97,7 +145,55 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   process.exit(1);
 }
 
+let agentConfig;
+try {
+  agentConfig = parseAgentConfig(process.argv.slice(9));
+} catch (error) {
+  console.error('Invalid agent configuration: ' + error.message);
+  process.exit(2);
+}
+let profiles, activeProfile;
+try {
+  profiles = createProfileRegistry({ customDir: agentConfig.profileDir || null });
+  activeProfile = profiles.get(agentConfig.profile);
+} catch (error) {
+  console.error('Invalid profile configuration: ' + error.message);
+  process.exit(2);
+}
+const profileResponder = createProfileResponder({ getProfile: () => activeProfile, cooldownMs: agentConfig.chatCooldownMs });
+let serverAuthorization;
+try {
+  serverAuthorization = authorizeServer(host, port, process.env[ALLOWLIST_ENVIRONMENT_VARIABLE]);
+} catch (error) {
+  console.error(`Invalid ${ALLOWLIST_ENVIRONMENT_VARIABLE} configuration: ${error.message}`);
+  process.exit(2);
+}
+if (!serverAuthorization.allowed) {
+  console.error(formatAuthorizationFailure(serverAuthorization));
+  process.exit(3);
+}
+host = serverAuthorization.target.host;
+port = serverAuthorization.target.port;
+// One application-scoped logger survives reconnects. Invalid configuration is
+// reported before attempting a network connection.
+let structuredLog, logConfig;
+try { logConfig = loggingConfig(); structuredLog = createStructuredLogger(logConfig); }
+catch (error) {
+  if (error.code !== 'LOG_BUDGET_UNSUPPORTED' || !logConfig) { console.error('Invalid logging configuration: ' + error.message); process.exit(2); }
+  // Refuse all persistence rather than ignoring a requested bound, but do not
+  // terminate the bot. Status exposes the degraded state and rejected count.
+  structuredLog = createDegradedLogger(logConfig);
+  console.error('Structured logging disabled: configured storage budget cannot yet be safely enforced. Records will be rejected; inspect logging status.');
+}
+let connectionSessionId = null, movementTraceId = null;
+function diagnostic(subsystem, level, event, context = {}, binding = {}) {
+  try { if (structuredLog) structuredLog.child(subsystem, binding)[level](event, context); } catch (_) {}
+}
+function traced(fn, binding = {}) { return structuredLog ? structuredLog.withTrace(fn, binding) : fn(); }
+diagnostic('system', 'info', 'APP_START');
+
 let bot = null;
+let agent = null;
 let ready = false;
 let shuttingDown = false;
 let statusTimer = null;
@@ -111,7 +207,8 @@ let followMovements = null;
 let followLastGoalPosition = null;
 let followLastGoalAt = 0;
 let followLastSprintState = null;
-let followProximityPaused = false;
+const followProximityController = createFollowProximityController();
+const followCorrectionTracker = createFollowCorrectionBurstTracker();
 let followLastPathStatus = null;
 let followLastNoPathLogAt = 0;
 let followLastCorrectionRepathAt = 0;
@@ -119,15 +216,17 @@ let followLastStallRepathAt = 0;
 let followProgressSample = null;
 let followLastPhysicsPosition = null;
 let followFlightMode = false;
-let followFlightPending = null;
-let followFlightRequestedAt = 0;
-let followFlightRetryAt = 0;
+let followFlightController = null;
 let followFlightWarningShown = false;
+let movementLifecycle = null;
+let movementControlsNeedRelease = false;
+let serverAbilitiesCleanup = null;
 let followFlightDecisionSignature = null;
 let followAirborneSince = 0;
 let followTargetLifecycle = new FollowTargetLifecycle();
 let followFlightHeadingGated = null;
 let followTrailTracker = new FollowTrailTracker();
+const followTrailProgress = createTrailWaypointProgress();
 let followTrailLastGoal = null;
 let followTrailLastGoalAt = 0;
 let followTrailGoalActive = false;
@@ -139,6 +238,7 @@ let followFlightSprintAllowed = false;
 let incomingTpaLastAcceptedAt = 0;
 const followTpaLastSentAtByTarget = new Map();
 const followTpaServerCooldownUntilByTarget = new Map();
+const MAX_TRACKED_FOLLOW_TPA_TARGETS = 128;
 let followLookAtAt = 0;
 let behaviorMonitor = null;
 let movementTickEndCleanup = null;
@@ -216,6 +316,7 @@ function performAuthAction(action, force = false) {
   persistAuthState(); // Persist pending/in-flight state before sending.
   try {
     bot.chat(commandInfo.command);
+    diagnostic('authentication', 'info', 'AUTH_COMMAND_SENT', {}, { sessionId: connectionSessionId });
     log('AUTH', action === 'login' ? 'Login command sent; waiting for explicit server confirmation.' : 'Registration command sent once; waiting for explicit server confirmation.');
   } catch (error) {
     authEngine.applyLifecycleEvent(record, authSession, { type: 'error', reason: 'auth command send failed' }, authProfile);
@@ -233,6 +334,7 @@ function handleAuthMessage(rawMessage) {
   authProfile.authentication.chatPrompts = 'observed';
   const result = authEngine.applyMessageEvidence(getAuthRecord(), authSession, evidence, { autoAuth: autoAuth && !forceAuthMode });
   if (result.action === 'pause') {
+    aiPauseState.pauseManually(agent);
     authProfile.antibot.challengeObserved = true;
     authProfile.antibot.automationPaused = true;
     log('WARN', 'AntiBot challenge detected. Authentication automation is paused; no challenge interaction will be attempted.');
@@ -242,18 +344,40 @@ function handleAuthMessage(rawMessage) {
   } else if (result.action === 'register') {
     log('AUTH', 'Explicit register-required evidence received.');
     performAuthAction('register');
-  } else if (evidence.type === 'login_success') log('AUTH', 'Server explicitly confirmed successful login.');
-  else if (evidence.type === 'register_success') log('AUTH', 'Server explicitly confirmed successful registration.');
+  } else if (evidence.type === 'login_success') { diagnostic('authentication', 'info', 'AUTH_CONFIRMED', {}, { sessionId: connectionSessionId }); log('AUTH', 'Server explicitly confirmed successful login.'); }
+  else if (evidence.type === 'register_success') { diagnostic('authentication', 'info', 'AUTH_CONFIRMED', {}, { sessionId: connectionSessionId }); log('AUTH', 'Server explicitly confirmed successful registration.'); }
   else if (evidence.type === 'trusted_transfer_success') log('AUTH', 'A manually configured trusted server marker confirmed registration.');
   persistAuthState();
 }
 
 
+function getFollowTpaTargetValue(map, playerName) {
+  if (typeof playerName !== 'string') return 0;
+  const key = playerName.toLowerCase();
+  if (!map.has(key)) return 0;
+  const value = map.get(key);
+  // Keep the bounded target history least-recently-used rather than letting a
+  // frequently followed player age out while other names are tried.
+  map.delete(key);
+  map.set(key, value);
+  return value;
+}
+
+function setFollowTpaTargetValue(map, playerName, value) {
+  if (typeof playerName !== 'string') return;
+  const key = playerName.toLowerCase();
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > MAX_TRACKED_FOLLOW_TPA_TARGETS) {
+    map.delete(map.keys().next().value);
+  }
+}
+
 function handleFollowTpaCooldownMessage(rawMessage) {
   if (!followUsername) return;
 
   const now = Date.now();
-  const lastSentAt = followTpaLastSentAtByTarget.get(followUsername) || 0;
+  const lastSentAt = getFollowTpaTargetValue(followTpaLastSentAtByTarget, followUsername);
   // Only associate a cooldown response with a recent TPA we actually sent.
   // This avoids treating an unrelated player's chat as a server rejection.
   if (!lastSentAt || now - lastSentAt > 10 * 60 * 1000) return;
@@ -262,10 +386,10 @@ function handleFollowTpaCooldownMessage(rawMessage) {
   if (!cooldown) return;
 
   const retryAt = Math.max(
-    followTpaServerCooldownUntilByTarget.get(followUsername) || 0,
+    getFollowTpaTargetValue(followTpaServerCooldownUntilByTarget, followUsername),
     now + cooldown.retryAfterMs
   );
-  followTpaServerCooldownUntilByTarget.set(followUsername, retryAt);
+  setFollowTpaTargetValue(followTpaServerCooldownUntilByTarget, followUsername, retryAt);
 
   const detail = {
     target: followUsername,
@@ -289,6 +413,63 @@ function handleFollowTpaCooldownMessage(rawMessage) {
 
   const waitSeconds = Math.ceil(detail.retryAfterMs / 1000);
   log('WARN', `Server TPA cooldown detected for ${followUsername}; next request is blocked for about ${waitSeconds}s (${cooldown.durationSource}).`);
+}
+
+function trySendFollowTpaRequest(reason, now = Date.now()) {
+  if (!bot || !followUsername) return false;
+  if (!isValidPlayerName(followUsername)) {
+    log('WARN', `Cannot send TPA for invalid Minecraft player name: ${followUsername}.`);
+    return false;
+  }
+
+  const lastSentAt = getFollowTpaTargetValue(followTpaLastSentAtByTarget, followUsername);
+  const blockedUntil = getFollowTpaTargetValue(followTpaServerCooldownUntilByTarget, followUsername);
+  if (!shouldRequestInitialTargetTpa({ now, lastSentAt, blockedUntil })) {
+    if (reason === 'follow_started') {
+      const waitMs = blockedUntil > now
+        ? blockedUntil - now
+        : Math.max(0, DEFAULT_TARGET_TPA_COOLDOWN_MS - (now - lastSentAt));
+      const cooldownType = blockedUntil > now ? 'server' : 'per-target';
+      log('INFO', `Skipping initial /tpa ${followUsername}; ${cooldownType} cooldown remains for about ${Math.ceil(waitMs / 1000)}s.`);
+    }
+    return false;
+  }
+
+  const command = `/tpa ${followUsername}`;
+  try {
+    bot.chat(command);
+  } catch (error) {
+    log('WARN', `Could not send TPA request for ${followUsername}: ${error.message}`);
+    return false;
+  }
+
+  setFollowTpaTargetValue(followTpaLastSentAtByTarget, followUsername, now);
+  const detail = {
+    target: followUsername,
+    command,
+    reason,
+    cooldownMs: DEFAULT_TARGET_TPA_COOLDOWN_MS
+  };
+  if (movementLogger && movementLogger.active) {
+    movementLogger.record('follow_tpa_request', detail);
+  }
+  if (sessionLogger) {
+    sessionLogger.write({
+      kind: 'follow',
+      name: 'tpa_request',
+      state: bot._client && bot._client.state || 'unknown',
+      detail
+    });
+  }
+
+  if (reason === 'follow_started') {
+    log('INFO', `Sent initial ${command} as follow started; continuing to pathfind if the target remains visible.`);
+  } else if (reason === 'target_never_acquired') {
+    log('INFO', `Target ${followUsername} is outside visibility and has no recoverable trail; sent initial ${command}.`);
+  } else {
+    log('INFO', `Target ${followUsername} has been missing for at least 60 seconds; sent ${command}.`);
+  }
+  return true;
 }
 
 function handleIncomingTpaRequest(rawMessage) {
@@ -729,6 +910,18 @@ function renderStatus() {
   screen.render();
 }
 
+function getFlightRequestPending() {
+  return followFlightController ? followFlightController.pending : null;
+}
+
+function hasFlightRequestPending() {
+  return getFlightRequestPending() !== null;
+}
+
+function isMovementReady() {
+  return Boolean(movementLifecycle && movementLifecycle.isReady());
+}
+
 function getFollowDiagnosticsSnapshot() {
   if (!bot || !followUsername) return null;
   try {
@@ -736,7 +929,7 @@ function getFollowDiagnosticsSnapshot() {
       bot,
       followUsername,
       followFlightMode,
-      followFlightPending,
+      followFlightPending: getFlightRequestPending(),
       movement,
       pathStatus: followLastPathStatus,
       lastGoalPosition: followLastGoalPosition,
@@ -749,70 +942,131 @@ function getFollowDiagnosticsSnapshot() {
   }
 }
 
-function releaseFollowFlightControls() {
+function releaseFollowMovementControls() {
   if (!bot) return;
+  // Ground pathfinding owns forward/sprint while a ground path goal is active.
+  // This cleanup runs only after that goal is cleared (or while flight/manual
+  // steering owns movement), so two active controllers never fight over inputs.
   for (const control of ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak']) {
     try { bot.setControlState(control, false); } catch (_) {}
   }
 }
 
+function releaseAllMovementOwners() {
+  stopGroundFollowPath();
+  releaseFollowMovementControls();
+  if (gtuiBridge) gtuiBridge.releaseAllControls({ force: true });
+}
+
+function suspendMovementForLifecycle(reason) {
+  if (agent) agent.suspend();
+  const canSendMovementPackets = Boolean(bot && bot._client && bot._client.state === 'play');
+  if (canSendMovementPackets) {
+    releaseAllMovementOwners();
+    movementControlsNeedRelease = false;
+  } else {
+    // Do not emit Play-state entity_action packets during configuration. Defer
+    // clearing Pathfinder and GTUI state until Mineflayer applies the next
+    // position correction and resumes physics in Play.
+    movementControlsNeedRelease = true;
+  }
+  followFlightMode = false;
+  followFlightHeadingGated = null;
+  followProgressSample = null;
+  followTrailProgress.reset();
+  followLastPhysicsPosition = null;
+  followProximityController.reset();
+  followCorrectionTracker.reset();
+  movement = followUsername
+    ? `following ${followUsername} [movement suspended: ${reason}]`
+    : null;
+  const detail = { reason, followActive: Boolean(followUsername), deferredRelease: movementControlsNeedRelease };
+  if (movementLogger && movementLogger.active) {
+    movementLogger.record('movement_lifecycle_suspended', detail);
+  }
+  if (sessionLogger) {
+    sessionLogger.write({
+      kind: 'movement',
+      name: 'lifecycle_suspended',
+      state: bot && bot._client && bot._client.state || 'unknown',
+      detail
+    });
+  }
+}
+
+function resumeMovementAfterLifecycle(reason) {
+  if (!movementControlsNeedRelease) return;
+  releaseAllMovementOwners();
+  movementControlsNeedRelease = false;
+  if (!followUsername) stopFollowFlight();
+  const detail = { reason, followActive: Boolean(followUsername) };
+  if (movementLogger && movementLogger.active) {
+    movementLogger.record('movement_lifecycle_resumed', detail);
+  }
+  if (sessionLogger) {
+    sessionLogger.write({
+      kind: 'movement',
+      name: 'lifecycle_resumed',
+      state: bot && bot._client && bot._client.state || 'unknown',
+      detail
+    });
+  }
+}
+
+function cleanupMovementIntegrations() {
+  movementControlsNeedRelease = false;
+  if (followFlightController) {
+    followFlightController.cleanup();
+    followFlightController = null;
+  }
+  if (movementLifecycle) {
+    movementLifecycle.cleanup();
+    movementLifecycle = null;
+  }
+  if (serverAbilitiesCleanup) {
+    serverAbilitiesCleanup();
+    serverAbilitiesCleanup = null;
+  }
+}
+
 function requestFollowFlight(enabled, now = Date.now()) {
-  const desired = Boolean(enabled);
-  const current = getBotFlyingState(bot);
-
-  // A Player Abilities request is not guaranteed to be echoed by the server.
-  // Mirror the vanilla client's local prediction instead of waiting for an ACK.
-  if (current === desired) return true;
-  if (!isCreativeFlightAllowed(bot)) return false;
-  if (now < followFlightRetryAt) return false;
-
-  const request = requestCreativeFlight(bot, desired, { force: true });
-  if (!request.ok) {
-    followFlightRetryAt = now + 2000;
+  if (!followFlightController) return false;
+  const result = followFlightController.request(enabled, now);
+  if (!result.ok) {
     if (!followFlightWarningShown) {
-      const reason = request.reason === 'creative_flight_not_allowed'
+      const reason = result.reason === 'creative_flight_not_allowed'
         ? 'the server has not granted Creative flight to this bot'
-        : request.reason === 'protocol_client_unavailable'
+        : result.reason === 'protocol_client_unavailable'
           ? 'the Minecraft protocol client is unavailable'
-          : request.error ? request.error.message : request.reason;
+          : result.error ? result.error.message : result.reason;
       log('WARN', `Creative flight was not requested: ${reason}.`);
       followFlightWarningShown = true;
     }
     return false;
   }
-
-  followFlightPending = null;
-  followFlightRequestedAt = now;
-  followFlightRetryAt = 0;
-  log('INFO', `Requested Creative flight ${desired ? 'on' : 'off'}; local physics toggled immediately while server permissions remain authoritative.`);
+  if (!result.ready) return false;
   return true;
 }
 
 function stopFollowFlight() {
-  const wasFlyingOrPending = getBotFlyingState(bot) || followFlightPending === true;
+  const wasFlyingOrPending = getEffectiveFlyingState(bot) ||
+    Boolean(followFlightController && followFlightController.pending === true);
   followFlightMode = false;
   followFlightHeadingGated = null;
-  if (!wasFlyingOrPending || !bot || !isCreativeFlightAllowed(bot)) return false;
-
-  // If an enable request is still in flight, write the off flag after it.
-  // Minecraft processes packets in order, so the final server state is off.
-  const result = requestCreativeFlight(bot, false, { force: true });
-  if (result.ok && result.changed) {
-    followFlightPending = null;
-    followFlightRequestedAt = Date.now();
-    followFlightRetryAt = 0;
-    log('INFO', 'Requested Creative flight off while stopping follow.');
-  } else if (!result.ok && result.reason !== 'creative_flight_not_allowed') {
-    log('WARN', 'Could not request Creative flight release: ' +
-      (result.error ? result.error.message : result.reason));
+  if (!wasFlyingOrPending || !followFlightController) return false;
+  const result = followFlightController.request(false);
+  if (!result.ok) {
+    log('WARN', 'Could not request Creative flight release: ' + result.reason);
+  } else if (result.sent) {
+    log('INFO', 'Sent the Creative flight-off toggle while stopping follow.');
   }
   return true;
 }
 
 function updateCreativeFlightFollow(target, targetSprinting, now) {
   if (!requestFollowFlight(true, now)) {
-    releaseFollowFlightControls();
-    movement = `following ${followUsername} [double-jump flight pending]`;
+    releaseFollowMovementControls();
+    movement = `following ${followUsername} [flight request pending]`;
     return false;
   }
 
@@ -915,6 +1169,7 @@ function stopMovement(reason = 'follow_stopped', options = {}) {
   followAirborneSince = 0;
   followTargetLifecycle.reset();
   followTrailTracker.reset();
+  followTrailProgress.reset();
   followTrailLastGoal = null;
   followTrailLastGoalAt = 0;
   followTrailGoalActive = false;
@@ -928,15 +1183,22 @@ function stopMovement(reason = 'follow_stopped', options = {}) {
   followProgressSample = null;
   followLastPhysicsPosition = null;
   followLookAtAt = 0;
-  followProximityPaused = false;
-  stopGroundFollowPath();
-  stopFollowFlight();
+  followProximityController.reset();
+  followCorrectionTracker.reset();
   if (!bot) {
-    followFlightPending = null;
     movement = null;
     return;
   }
-  releaseFollowFlightControls();
+  if (bot._client && bot._client.state === 'play') {
+    stopGroundFollowPath();
+    stopFollowFlight();
+    releaseFollowMovementControls();
+    if (gtuiBridge) gtuiBridge.releaseAllControls({ force: true });
+  } else {
+    movementControlsNeedRelease = true;
+    followFlightMode = false;
+    followFlightHeadingGated = null;
+  }
   movement = null;
   renderStatus();
 }
@@ -944,6 +1206,10 @@ function stopMovement(reason = 'follow_stopped', options = {}) {
 function setMovement(control) {
   if (!ready || !bot) {
     log('WARN', 'Bot is not connected yet.');
+    return;
+  }
+  if (!isMovementReady()) {
+    log('WARN', 'Movement is suspended until the bot is spawned, unmounted, alive, and back in the Play state.');
     return;
   }
   const allowed = ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak'];
@@ -965,6 +1231,7 @@ function setMovement(control) {
 }
 
 function updateGroundFollowPath(target, allowSprint, now, targetSprinting = false) {
+  if (followProximityController.paused) return;
   if (!bot || !bot.pathfinder || !followMovements) {
     if (!followFlightWarningShown) {
       log('ERROR', 'Ground pathfinding is unavailable; check mineflayer-pathfinder installation.');
@@ -983,8 +1250,8 @@ function updateGroundFollowPath(target, allowSprint, now, targetSprinting = fals
 
   // GoalFollow references the live target entity. Register it as a dynamic
   // goal so mineflayer-pathfinder polls GoalFollow.hasChanged() and replans
-  // when the moving target advances. The proximity controller owns the wider
-  // stop/resume deadband.
+  // when the moving target advances. The motion-aware proximity controller is
+  // the sole owner of the wider stop/resume deadband.
   const currentGoal = bot.pathfinder.goal;
   if (!currentGoal || currentGoal.entity !== target) {
     const goal = createFollowGoal(GoalFollow, target, DEFAULT_FOLLOW_RANGE);
@@ -1027,11 +1294,13 @@ function recoverStalledGroundFollow(target, targetDistance, now, targetSprinting
   const ownPosition = bot && bot.entity && bot.entity.position;
   const targetPosition = target && target.position;
   const goal = bot && bot.pathfinder && bot.pathfinder.goal;
+  const serverCorrectionBurst = followCorrectionTracker.isActive(now);
 
   if (!ready || !bot || !ownPosition || !targetPosition ||
       !goal || goal.entity !== target || followFlightMode ||
-      followFlightPending === true || followProximityPaused ||
-      !Number.isFinite(targetDistance) || followLastPathStatus === 'noPath') {
+      hasFlightRequestPending() || followProximityController.paused ||
+      serverCorrectionBurst || !Number.isFinite(targetDistance) ||
+      followLastPathStatus === 'noPath') {
     followProgressSample = null;
     return false;
   }
@@ -1064,9 +1333,10 @@ function recoverStalledGroundFollow(target, targetDistance, now, targetSprinting
 
   if (!shouldRepathAfterFollowStall({
     followActive: Boolean(followUsername),
-    flightMode: followFlightMode || getBotFlyingState(bot),
+    flightMode: followFlightMode || getEffectiveFlyingState(bot),
     targetVisible: true,
-    proximityPaused: followProximityPaused,
+    proximityPaused: followProximityController.paused,
+    serverCorrectionBurst,
     elapsedMs,
     distanceGain,
     botDisplacement,
@@ -1141,7 +1411,8 @@ function updateFollowTrailRecovery(now) {
     followTrailLastGoalAt = 0;
     followTrailWaypoints = [];
     followTrailWaypointIndex = 0;
-    releaseFollowFlightControls();
+    followTrailProgress.reset();
+    releaseFollowMovementControls();
     movement = `following ${followUsername} [waiting for target / TPA]`;
     return;
   }
@@ -1167,6 +1438,28 @@ function updateFollowTrailRecovery(now) {
     followTrailWaypointIndex += 1;
   }
 
+  // An unreachable breadcrumb can otherwise trap recovery retrying the same
+  // point. Try the next recorded point after sustained, grounded lack of
+  // progress; A* still chooses only routes that need no digging or building.
+  const shouldSkipWaypoint = followTrailProgress.shouldSkip({
+    now,
+    position: ownPosition,
+    waypointIndex: followTrailWaypointIndex,
+    waypointCount: followTrailWaypoints.length,
+    status: followTrailGoalActive ? followLastPathStatus : null,
+    onGround: bot.entity.onGround === true && !followCorrectionTracker.isActive(now)
+  });
+  if (shouldSkipWaypoint) {
+    const skippedIndex = followTrailWaypointIndex;
+    followTrailWaypointIndex += 1;
+    const detail = { target: followUsername, skippedIndex, nextIndex: followTrailWaypointIndex,
+      waypointCount: followTrailWaypoints.length, reason: 'no_ground_progress' };
+    if (movementLogger && movementLogger.active) movementLogger.record('follow_trail_waypoint_skipped', detail);
+    if (sessionLogger) sessionLogger.write({ kind: 'follow', name: 'trail_waypoint_skipped',
+      state: bot._client && bot._client.state || 'unknown', detail });
+    log('WARN', `No progress toward recorded waypoint ${skippedIndex + 1}; trying the next recorded point without changing blocks.`);
+  }
+
   const followingRecordedTrail = followTrailWaypointIndex < followTrailWaypoints.length;
   const destination = followingRecordedTrail
     ? followTrailWaypoints[followTrailWaypointIndex]
@@ -1190,7 +1483,7 @@ function updateFollowTrailRecovery(now) {
     followTrailGoalActive = false;
     followTrailLastGoal = null;
     followTrailLastGoalAt = 0;
-    releaseFollowFlightControls();
+    releaseFollowMovementControls();
     movement = `following ${followUsername} [last trail reached]`;
     return;
   }
@@ -1259,7 +1552,7 @@ function updateFollowTrailRecovery(now) {
       }
     } catch (error) {
       log('WARN', 'Could not continue the last known follow route: ' + error.message);
-      releaseFollowFlightControls();
+      releaseFollowMovementControls();
     }
   }
 
@@ -1291,23 +1584,27 @@ function handleFollowServerCorrection() {
         currentPosition.z - previousPosition.z
       )
     : null;
-  // Advance the baseline for every server sync. Tiny corrections are normal
-  // synchronization and must not restart an in-progress A* search.
+  // Every forced move is already applied to bot.entity by Mineflayer; retain
+  // that authoritative position. A single small correction should not reset A*,
+  // but the correction tracker below coalesces a burst into one recovery path.
   if (currentPosition) followLastPhysicsPosition = currentPosition;
 
   const goal = bot.pathfinder.goal;
   const targetPlayer = bot.players && bot.players[followUsername];
   const target = targetPlayer && targetPlayer.entity;
   const now = Date.now();
+  const correctionBurst = followCorrectionTracker.record(correctionDistance, now);
   const inFlightMode = followFlightMode ||
-    followFlightPending === true ||
-    getBotFlyingState(bot);
+    hasFlightRequestPending() ||
+    getEffectiveFlyingState(bot);
 
   if (!shouldRepathAfterServerCorrection({
     followActive: Boolean(followUsername),
     flightMode: inFlightMode,
     targetVisible: Boolean(target && target.position),
     goalMatchesTarget: Boolean(goal && target && goal.entity === target),
+    proximityPaused: followProximityController.paused,
+    correctionBurst: correctionBurst.burstStarted,
     correctionDistance,
     now,
     lastRepathAt: followLastCorrectionRepathAt,
@@ -1321,9 +1618,14 @@ function handleFollowServerCorrection() {
   const ownPosition = bot.entity && bot.entity.position;
   const targetPosition = target.position;
   const detail = {
-    reason: 'significant_server_position_correction',
+    reason: correctionBurst.burstStarted
+      ? 'repeated_small_server_position_corrections'
+      : 'significant_server_position_correction',
     target: followUsername,
     correctionDistance,
+    correctionBurst: correctionBurst.burstStarted,
+    correctionCountInWindow: correctionBurst.count,
+    correctionDistanceInWindow: correctionBurst.cumulativeDistance,
     minCorrectionDistance: FOLLOW_CORRECTION_REPATH_MIN_DISTANCE,
     cooldownMs: FOLLOW_CORRECTION_REPATH_COOLDOWN_MS,
     previousPosition,
@@ -1384,6 +1686,8 @@ function followPlayer(playerName) {
   if (!bot.pathfinder || !followMovements) return log('ERROR', 'Pathfinding is not initialized; wait for the bot to finish spawning.');
 
   stopMovement();
+  movementTraceId = structuredLog ? structuredLog.newId() : null;
+  diagnostic('movement', 'info', 'FOLLOW_REQUESTED', {}, { traceId: movementTraceId, sessionId: connectionSessionId });
   followUsername = playerName;
   followIntent.remember(playerName);
   rememberFollowPhysicsPosition();
@@ -1417,6 +1721,7 @@ function followPlayer(playerName) {
   followProgressSample = null;
   followTargetLifecycle.reset();
   followTrailTracker.reset();
+  followTrailProgress.reset();
   followTrailLastGoal = null;
   followTrailLastGoalAt = 0;
   followTrailGoalActive = false;
@@ -1424,16 +1729,26 @@ function followPlayer(playerName) {
   followTrailWaypointIndex = 0;
   followFlightSprintAllowed = false;
   followFlightHeadingGated = null;
-  followProximityPaused = false;
-  followFlightRetryAt = 0;
+  followProximityController.reset();
+  followCorrectionTracker.reset();
   followAirborneSince = 0;
   followLookAtAt = 0;
   movement = `following ${playerName}`;
-  log('INFO', `Following ${playerName}. Waiting for the first sighting; the 60-second recovery and TPA timer start only after the target has been seen and then lost. Use stop or .unfollow to cancel.`);
+  trySendFollowTpaRequest('follow_started');
+  log('INFO', `Following ${playerName}. An initial TPA is attempted immediately when per-target and server cooldowns allow; pathfinding continues if the target remains visible. The 60-second recovery delay applies only after an acquired target goes missing. Use stop or .unfollow to cancel.`);
 
   followTimer = setInterval(() => {
     if (!ready || !bot || !followUsername) {
       stopMovement();
+      return;
+    }
+
+    if (!isMovementReady()) {
+      followProgressSample = null;
+      // Lifecycle suspension already cleared controls in Play or deferred the
+      // release until a fresh Play position update. Avoid setControlState here:
+      // sprint/sneak changes write entity_action packets immediately.
+      movement = `following ${followUsername} [movement suspended]`;
       return;
     }
 
@@ -1448,54 +1763,17 @@ function followPlayer(playerName) {
       const targetVisibility = followTargetLifecycle.observe(false, now);
       if (targetVisibility === 'searching') {
         // There is no recorded trail to recover when the target has never
-        // entered render distance. Request a teleport immediately instead of
-        // waiting for the post-acquisition 60-second trail-recovery window.
-        const lastTpaAt = followTpaLastSentAtByTarget.get(followUsername) || 0;
-        const blockedUntil = followTpaServerCooldownUntilByTarget.get(followUsername) || 0;
-        if (!isValidPlayerName(followUsername)) {
-          log('WARN', `Cannot send initial TPA for invalid Minecraft player name: ${followUsername}.`);
-        } else if (shouldRequestInitialTargetTpa({
-          now,
-          lastSentAt: lastTpaAt,
-          blockedUntil
-        })) {
-          try {
-            const command = `/tpa ${followUsername}`;
-            bot.chat(command);
-            followTpaLastSentAtByTarget.set(followUsername, now);
-            if (followTpaLastSentAtByTarget.size > 128) {
-              const oldestTarget = followTpaLastSentAtByTarget.keys().next().value;
-              followTpaLastSentAtByTarget.delete(oldestTarget);
-            }
-            const detail = {
-              target: followUsername,
-              command,
-              reason: 'target_never_acquired',
-              cooldownMs: DEFAULT_TARGET_TPA_COOLDOWN_MS
-            };
-            if (movementLogger && movementLogger.active) {
-              movementLogger.record('follow_tpa_request', detail);
-            }
-            if (sessionLogger) {
-              sessionLogger.write({
-                kind: 'follow',
-                name: 'tpa_request',
-                state: bot._client && bot._client.state || 'unknown',
-                detail
-              });
-            }
-            log('INFO', `Target ${followUsername} is outside visibility and has no recoverable trail; sent initial ${command}.`);
-          } catch (error) {
-            log('WARN', `Could not send initial TPA request for ${followUsername}: ${error.message}`);
-          }
-        }
-        releaseFollowFlightControls();
+        // entered render distance. The follow-start attempt is subject to the
+        // same per-target and server cooldowns, then retried here when due.
+        trySendFollowTpaRequest('target_never_acquired', now);
+        releaseFollowMovementControls();
         movement = `following ${followUsername} [searching / initial TPA fallback]`;
         return;
       }
 
       if (targetVisibility === 'lost_started') {
-        followProximityPaused = false;
+        followProximityController.reset();
+        followCorrectionTracker.reset();
         if (movementLogger && movementLogger.active) {
           movementLogger.record('follow_target_lost', {
             target: followUsername,
@@ -1524,43 +1802,22 @@ function followPlayer(playerName) {
         followTrailGoalActive = false;
         stopGroundFollowPath();
         stopFollowFlight();
-        releaseFollowFlightControls();
+        releaseFollowMovementControls();
         log('WARN', `Previously acquired target ${followUsername} is no longer visible; replaying ${followTrailWaypoints.length} recorded trail waypoint(s) for up to 60 seconds.`);
       }
 
       updateFollowTrailRecovery(now);
-      const lastTpaAt = followTpaLastSentAtByTarget.get(followUsername) || 0;
+      const lastTpaAt = getFollowTpaTargetValue(followTpaLastSentAtByTarget, followUsername);
+      const blockedUntil = getFollowTpaTargetValue(followTpaServerCooldownUntilByTarget, followUsername);
       if (!isValidPlayerName(followUsername)) {
         log('WARN', `Cannot send TPA for invalid Minecraft player name: ${followUsername}.`);
       } else if (shouldRequestTargetTpa({
         lostSince: followTargetLifecycle.lostSince,
         now,
         lastSentAt: lastTpaAt,
-        blockedUntil: followTpaServerCooldownUntilByTarget.get(followUsername) || 0
+        blockedUntil
       })) {
-        try {
-          const command = `/tpa ${followUsername}`;
-          bot.chat(command);
-          followTpaLastSentAtByTarget.set(followUsername, now);
-          if (followTpaLastSentAtByTarget.size > 128) {
-            const oldestTarget = followTpaLastSentAtByTarget.keys().next().value;
-            followTpaLastSentAtByTarget.delete(oldestTarget);
-          }
-          if (movementLogger && movementLogger.active) {
-            movementLogger.record('follow_tpa_request', { target: followUsername, command });
-          }
-          if (sessionLogger) {
-            sessionLogger.write({
-              kind: 'follow',
-              name: 'tpa_request',
-              state: bot._client && bot._client.state || 'unknown',
-              detail: { target: followUsername, command }
-            });
-          }
-          log('INFO', `Target ${followUsername} has been missing for at least 60 seconds; sent ${command}.`);
-        } catch (error) {
-          log('WARN', `Could not send TPA request for ${followUsername}: ${error.message}`);
-        }
+        trySendFollowTpaRequest('target_missing_after_recovery_delay', now);
       }
 
       return;
@@ -1602,6 +1859,7 @@ function followPlayer(playerName) {
       followTrailGoalActive = false;
       followTrailWaypoints = [];
       followTrailWaypointIndex = 0;
+      followTrailProgress.reset();
       if (movementLogger && movementLogger.active) {
         movementLogger.record('follow_target_visible', { target: followUsername });
       }
@@ -1623,26 +1881,26 @@ function followPlayer(playerName) {
       followAirborneSince = 0;
     }
 
-    // Remote-player Creative flight is inferred from a sustained airborne
-    // state. The bot itself only starts flying when the server has granted
-    // mayFly and receives the vanilla abilities toggle; no coordinates are
-    // changed locally and no gravity/velocity values are spoofed.
-    // A normal Creative jump also leaves the support block for several ticks.
-    // Require a much longer uninterrupted airborne interval, and reject entities
-    // Mineflayer still reports as grounded, before switching away from A* routes.
+    // Java does not broadcast another player's flight ability. Treat this as a
+    // heuristic only: the target must be Creative, unsupported, and airborne
+    // continuously beyond the short-jump window. Mineflayer's remote entity
+    // onGround field is not authoritative and is deliberately not used here.
+    // The bot only toggles flight after server-granted mayFly; subsequent
+    // abilities packets and position corrections remain authoritative.
     const targetFlying = targetAirborne && hasSustainedCreativeFlight(followAirborneSince, now);
-    const alreadyFlyingOrPending = followFlightMode ||
-      getBotFlyingState(bot) || followFlightPending === true;
-    const useCreativeFlight = shouldMirrorCreativeFlight(
-      targetFlying
+    const flightRequestRejected = Boolean(
+      followFlightController && followFlightController.isBlocked(true)
     );
+    const useCreativeFlight = shouldMirrorCreativeFlight(targetFlying) && !flightRequestRejected;
     const flightAllowed = isCreativeFlightAllowed(bot);
     const ownY = bot.entity && bot.entity.position && bot.entity.position.y;
     const targetY = target.position && target.position.y;
     const verticalDelta = Number.isFinite(ownY) && Number.isFinite(targetY)
       ? Math.abs(targetY - ownY) : null;
-    const flightHoldRemainingMs = alreadyFlyingOrPending && followFlightRequestedAt > 0
-      ? Math.max(0, 1200 - (now - followFlightRequestedAt)) : 0;
+    const flightRequestPending = getFlightRequestPending();
+    const flightAckRemainingMs = flightRequestPending !== null &&
+      followFlightController && followFlightController.retryAt > now
+      ? followFlightController.retryAt - now : 0;
     const botIsCreative = Boolean(bot.game &&
       (bot.game.gameMode === 1 || String(bot.game.gameMode).trim().toLowerCase() === 'creative'));
     const abilitiesKnown = bot._filbotAbilitiesKnown === true;
@@ -1652,33 +1910,41 @@ function followPlayer(playerName) {
         ? 'server_abilities_unknown'
         : bot.abilities?.mayFly !== true
           ? 'server_mayFly_not_granted'
-          : targetFlying ? 'target_sustained_flight_confirmed' : 'target_not_sustained_flight';
+          : flightRequestRejected
+            ? 'server_rejected_flight_toggle'
+            : targetFlying ? 'target_sustained_airborne_heuristic' : 'target_not_sustained_airborne';
     const flightDecision = {
       action: useCreativeFlight && flightAllowed ? 'creative_flight' : 'ground_follow',
       reason: flightReason,
       botGameMode: bot.game ? bot.game.gameMode ?? null : null,
       abilitiesKnown,
       mayFly: bot.abilities && typeof bot.abilities.mayFly === 'boolean' ? bot.abilities.mayFly : null,
-      flying: getBotFlyingState(bot),
+      flying: getEffectiveFlyingState(bot),
       serverReportedFlying: bot.abilities && typeof bot.abilities.flying === 'boolean'
         ? bot.abilities.flying : null,
       targetGameMode: targetPlayer.gamemode ?? null,
       targetAirborne,
-      targetOnGround: typeof target.onGround === 'boolean' ? target.onGround : null,
+      targetOnGround: null,
+      targetOnGroundField: typeof target.onGround === 'boolean' ? target.onGround : null,
+      targetGroundStateReliable: false,
       targetFlying,
       verticalDelta,
-      flightHoldRemainingMs,
+      flightRequestPending,
+      flightAckRemainingMs,
+      flightDetection: 'sustained_unsupported_creative_target_heuristic',
       flightMirroringEnabled: true,
-      elevationEligible: false,
       flightAllowed,
+      flightRequestRejected,
       useCreativeFlight
     };
     const flightSignature = JSON.stringify([
       flightDecision.action, flightDecision.reason, flightDecision.botGameMode,
       flightDecision.abilitiesKnown, flightDecision.mayFly, flightDecision.flying,
       flightDecision.serverReportedFlying, flightDecision.targetGameMode,
-      flightDecision.targetAirborne, flightDecision.targetOnGround, flightDecision.targetFlying,
-      flightDecision.flightMirroringEnabled, flightDecision.useCreativeFlight
+      flightDecision.targetAirborne, flightDecision.targetOnGround,
+      flightDecision.targetOnGroundField, flightDecision.targetFlying,
+      flightDecision.flightRequestPending, flightDecision.flightMirroringEnabled,
+      flightDecision.flightRequestRejected, flightDecision.useCreativeFlight
     ]);
     if (flightSignature !== followFlightDecisionSignature) {
       followFlightDecisionSignature = flightSignature;
@@ -1687,10 +1953,17 @@ function followPlayer(playerName) {
       }
     }
 
+    if (flightRequestRejected && targetFlying && !followFlightWarningShown) {
+      log('WARN', 'The server reported Creative flight is not enabled; respecting that state and continuing with ground following until permissions change.');
+      followFlightWarningShown = true;
+    }
+
     if (useCreativeFlight && flightAllowed) {
       followProgressSample = null;
       if (!followFlightMode) {
         stopGroundFollowPath();
+        followProximityController.reset();
+        followCorrectionTracker.reset();
         followFlightMode = true;
       }
       updateCreativeFlightFollow(target, targetSprinting, now);
@@ -1702,17 +1975,19 @@ function followPlayer(playerName) {
       followFlightWarningShown = true;
     }
 
-    if (followFlightMode || getBotFlyingState(bot) || followFlightPending === true) {
+    if (followFlightMode || getEffectiveFlyingState(bot) || hasFlightRequestPending()) {
       if (!requestFollowFlight(false, now)) {
-        releaseFollowFlightControls();
+        releaseFollowMovementControls();
         movement = `following ${followUsername} [landing / flight-off pending]`;
         return;
       }
       followFlightMode = false;
+      followProximityController.reset();
+      followCorrectionTracker.reset();
       followLastGoalPosition = null;
       followLastGoalAt = 0;
       followLastPathStatus = null;
-      log('INFO', 'Follow target landed; Creative flight is off and ground pathfinding is resuming.');
+      log('INFO', 'Creative flight is off; ground pathfinding is resuming.');
     }
 
     const ownPosition = bot.entity && bot.entity.position;
@@ -1724,42 +1999,54 @@ function followPlayer(playerName) {
         )
       : Infinity;
 
-    const holdPosition = shouldHoldFollowPosition(targetDistance, followProximityPaused);
-    if (holdPosition !== followProximityPaused) {
-      followProximityPaused = holdPosition;
-      if (followProximityPaused) {
-        // setGoal(null) resets the current A* route and clears its controls.
-        // Release controls again explicitly so no stale forward/sprint survives.
+    const proximity = followProximityController.update({
+      distance: targetDistance,
+      now,
+      botPosition: ownPosition,
+      targetPosition: target.position
+    });
+    if (proximity.changed) {
+      followProgressSample = null;
+      if (proximity.paused) {
+        // Clearing the dynamic goal also clears Pathfinder-owned controls. The
+        // correction and stall recovery handlers are gated on this same state,
+        // so neither can recreate a route until proximity resumes.
         stopGroundFollowPath();
-        releaseFollowFlightControls();
+        releaseFollowMovementControls();
         movement = `following ${followUsername} [holding distance]`;
         if (movementLogger && movementLogger.active) {
           movementLogger.record('follow_proximity', {
             paused: true,
             distance: targetDistance,
             stopDistance: FOLLOW_HOLD_DISTANCE,
-            resumeDistance: FOLLOW_RESUME_DISTANCE
+            resumeDistance: FOLLOW_RESUME_DISTANCE,
+            confirmedForMs: proximity.pendingMs,
+            targetReceding: proximity.targetReceding,
+            reason: proximity.reason
           });
         }
-        log('DEBUG', `Follow paused at ${targetDistance.toFixed(2)} blocks; waiting until the target is at least ${FOLLOW_RESUME_DISTANCE} blocks away.`);
+        log('DEBUG', `Follow paused at ${targetDistance.toFixed(2)} blocks after a stable proximity interval.`);
       } else {
         if (movementLogger && movementLogger.active) {
           movementLogger.record('follow_proximity', {
             paused: false,
             distance: targetDistance,
             stopDistance: FOLLOW_HOLD_DISTANCE,
-            resumeDistance: FOLLOW_RESUME_DISTANCE
+            resumeDistance: FOLLOW_RESUME_DISTANCE,
+            confirmedForMs: proximity.pendingMs,
+            targetReceding: proximity.targetReceding,
+            reason: proximity.reason
           });
         }
-        log('DEBUG', `Follow resumed; target is ${targetDistance.toFixed(2)} blocks away.`);
+        log('DEBUG', proximity.reason === 'target_receding'
+          ? `Follow resumed because ${followUsername} is moving away inside the proximity band.`
+          : `Follow resumed; target is ${targetDistance.toFixed(2)} blocks away.`);
       }
     }
 
-    if (followProximityPaused) {
+    if (followProximityController.paused) {
       followProgressSample = null;
-      // Enforce the hold on every 50 ms follow update, even if another
-      // subsystem accidentally toggles a movement control between ticks.
-      releaseFollowFlightControls();
+      // No active path or movement owner remains while proximity is held.
       movement = `following ${followUsername} [holding distance]`;
       return;
     }
@@ -1804,6 +2091,7 @@ function sendChat(message) {
   try {
     bot.chat(message);
     log('OUT', `Chat sent: ${message}`);
+    return true;
   } catch (error) {
     log('ERROR', `Chat send failed: ${error.message}`);
   }
@@ -1882,6 +2170,15 @@ function showHelp() {
     '  Incoming TPA          Automatically accept clear incoming requests that instruct the bot to use /tpaccept',
     '  .unfollow / stop      Stop following and release movement',
     '  reconnect / .reconnect Reconnect; restore the saved follow target after spawn',
+    '  agent status|profile [list|show|set ID]|goal auto|show|follow:PLAYER|none',
+    '  agent goals|plan|explain|memory [clear]|pause|resume|stop|approve|mode MODE',
+    '  ai status|providers    Inspect AI provider configuration',
+    '  ai requests|usage|history|limits  Inspect request queue, token usage, and configured limits',
+    '  ai pause|resume|cancel ID  Control local AI request admission',
+    '  ai chat [status|off|canned|ai|clear]  Control player conversations',
+    '  ai memory status|list|forget PLAYER CONFIRM|clear CONFIRM|export CONFIRM',
+    '  ai social status|mode [off|quiet|balanced|active]  Proactive social settings',
+    '  ai identity status    Inspect identity assurance counts',
     '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
     '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
     '  .behavior [trace [n]] Inspect protocol phases, packet flow and Mineflayer physics',
@@ -1914,7 +2211,7 @@ function initializePathfinding() {
       // Let mineflayer-pathfinder own forward/sprint state. An additional
       // heading gate races its physicsTick and repeatedly emits START/STOP
       // sprint actions during turns, which is not valid vanilla movement.
-      log('INFO', 'Follow steering uses dynamic A* GoalFollow replanning and Mineflayer-native turn control; significant server corrections trigger a throttled route rebuild.');
+      log('INFO', 'Ground follow is owned by dynamic A* GoalFollow; proximity holds are motion-aware, and significant corrections or repeated small-correction bursts request throttled route rebuilds.');
     }
     configureSafeFollowMovements(followMovements, false);
     bot.pathfinder.setMovements(followMovements);
@@ -1970,6 +2267,13 @@ function cleanDashboard() {
 async function executeCommand(raw) {
   const text = raw.trim();
   if (!text) return;
+  diagnostic('dashboard', 'info', 'COMMAND_RECEIVED', { category: 'operator' });
+  if (text === 'logging status') return log('INFO', structuredLog ? JSON.stringify(structuredLog.status()) : 'Structured logging is disabled.');
+  const loggingLevel = /^logging level ([a-z]+) (TRACE|DEBUG|INFO|WARN|ERROR|FATAL)$/u.exec(text);
+  if (loggingLevel) {
+    try { if (!structuredLog) return log('WARN', 'Structured logging is disabled.'); structuredLog.setLevel(loggingLevel[1], loggingLevel[2]); return log('INFO', 'Logging level changed.'); }
+    catch (_) { return log('WARN', 'Invalid logging subsystem or level.'); }
+  }
   const cleanCommand = text.toLowerCase();
   if (cleanCommand === 'clean' || cleanCommand === '.clean' ||
       cleanCommand === 'clear' || cleanCommand === '.clear') {
@@ -2001,7 +2305,152 @@ async function executeCommand(raw) {
     return sendCommand(rest);
   }
 
+  if (command === 'agent' || command === '.agent') {
+    if (!agent) return log('WARN', 'Agent is not initialized.');
+    const [subcommand = 'status', value, extra] = rest.split(/\s+/);
+    try {
+      if (subcommand === 'profile') {
+        if (!value || value === 'show') return log('AGENT', `profile=${activeProfile.id}; name=${activeProfile.displayName}; description=${activeProfile.description}`);
+        if (value === 'list') return log('AGENT', 'profiles=' + profiles.list().join(', '));
+        if (value === 'set' && extra) { activeProfile = profiles.get(extra); return log('AGENT', 'Profile set to ' + activeProfile.id); }
+        return log('WARN', 'Usage: agent profile [list|show|set ID]');
+      }
+      if (subcommand === 'status' || subcommand === 'plan' || subcommand === 'explain' || (subcommand === 'goal' && (!value || value === 'show'))) {
+        const state = agent.snapshot();
+        return log('AGENT', `profile=${activeProfile.id}; worldChanges=${agentConfig.allowWorldChanges}; mode=${state.mode}; goal=${state.goal || (state.target ? 'follow:' + state.target : 'none')}; current=${state.currentGoal || 'none'}; state=${state.status}; paused=${state.paused}; pending=${state.pending}; approval=${state.pendingApproval}; reason=${state.reason || 'none'}; plan=${state.plan ? JSON.stringify(state.plan) : 'none'}; last=${state.lastResult ? state.lastResult.action + '/' + state.lastResult.status : 'none'}`);
+      }
+      if (subcommand === 'goals') return log('AGENT', agent.getGoals ? JSON.stringify(agent.getGoals()) : 'Auto goal is not active.');
+      if (subcommand === 'memory') {
+        if (!agent.memory) return log('AGENT', 'Auto goal is not active.');
+        if (value === 'clear') { agent.clearMemory(); return log('AGENT', 'Auto session memory cleared.'); }
+        return log('AGENT', JSON.stringify(agent.memory()));
+      }
+      if (subcommand === 'skills') return log('AGENT', agent.listSkills ? JSON.stringify(agent.listSkills()) : 'Follow agent supports the existing follow controller.');
+      if (subcommand === 'pause' || subcommand === 'stop') { aiPauseState.pauseManually(agent); return log('AGENT', 'Agent paused and its owned follow released.'); }
+      if (subcommand === 'resume') {
+        if (agent.snapshot().mode !== 'default' && !aiGenerationAvailable()) return log('WARN', 'AI is not accepting requests (paused or usage accounting unavailable); run ai resume after checking the ledger.');
+        aiPauseState.resumeManually(agent); return log('AGENT', 'Agent resumed.');
+      }
+      if (subcommand === 'approve') return log('AGENT', agent.approve() ? 'Proposal approved.' : 'No executable proposal to approve.');
+      if (subcommand === 'mode' && value) {
+        if (value !== 'default' && !aiGenerationAvailable()) return log('WARN', 'AI is not accepting requests (paused or usage accounting unavailable); run ai resume after checking the ledger.');
+        aiPauseState.clear();
+        agent.setMode(value); return log('AGENT', 'Mode set to ' + value);
+      }
+      if (subcommand === 'goal' && value) {
+        if (value !== 'auto' && value !== 'collect_logs' && value !== 'obtain_wooden_pickaxe' && value !== 'none' && !/^follow:[A-Za-z0-9_]{1,16}$/.test(value) && !/^craft:(stick|crafting_table):(?:[1-9]|[1-5][0-9]|6[0-4])$/.test(value)) return log('WARN', 'Usage: agent goal auto|collect_logs|obtain_wooden_pickaxe|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none');
+        switchAgentGoal(value);
+        return log('AGENT', 'Goal set to ' + value);
+      }
+      return log('WARN', 'Usage: agent status|profile|goal|goals|plan|explain|memory|pause|resume|stop|approve|mode');
+    } catch (error) { return log('WARN', error.message); }
+  }
+  if (command === 'ai' || command === '.ai') {
+    const [sub = 'status', value] = rest.split(/\s+/);
+    if (sub === 'identity') {
+      if (value && value !== 'status') return log('WARN', 'Usage: ai identity status');
+      return log('AI', JSON.stringify(identityResolver.snapshot()));
+    }
+    if (sub === 'social') {
+      const parts = rest.split(/\s+/).slice(1);
+      if (!parts.length || parts[0] === 'status') return log('AI', JSON.stringify({ mode: agentConfig.socialMode, memoryEnabled: Boolean(socialMemory), identityPolicy: agentConfig.socialIdentityPolicy, personalMemory: 'paused_unverified_identity', initiative: 'paused_unverified_identity' }));
+      if (parts[0] === 'mode' && parts.length === 2 && ['off', 'quiet', 'balanced', 'active'].includes(parts[1])) {
+        if (socialInitiative) socialInitiative.cancel();
+        playerConversation.clear();
+        agentConfig.socialMode = parts[1]; return log('AI', 'Social mode configured as ' + parts[1] + '; proactive greetings remain paused until identity can be authenticated.');
+      }
+      return log('WARN', 'Usage: ai social status|mode off|quiet|balanced|active');
+    }
+    if (sub === 'memory') {
+      const args = rest.split(/\s+/).slice(1);
+      diagnostic('memory', 'info', 'OPERATOR_REQUEST_STARTED', { category: 'operator' });
+      const memoryStarted = performance.now();
+      try { return await runMemoryCommand({ memory: socialMemory, args, log, clearSession: () => {
+        if (socialInitiative) socialInitiative.cancel();
+        playerConversation.clear(); if (socialContext) socialContext.clear();
+      } }); } finally {
+        try {
+          const memoryStatus = structuredLog && socialMemory && socialMemory.status();
+          diagnostic('memory', 'info', 'OPERATOR_REQUEST_FINISHED', { durationMs: performance.now() - memoryStarted, state: memoryStatus && memoryStatus.state, revision: memoryStatus && memoryStatus.databaseRevision, pending: memoryStatus && memoryStatus.pending });
+        } catch (_) {}
+      }
+    }
+    if (sub === 'requests') return log('AI', JSON.stringify(aiRequestManager.status()));
+    if (sub === 'limits') return log('AI', JSON.stringify({ modelLimits: agentConfig.modelLimits, budgetMode: agentConfig.aiBudgetMode, budgets: agentConfig.aiBudgets, rateLimits: agentConfig.aiRateLimits }));
+    if (sub === 'usage') {
+      try {
+        const [accounting, recent] = await Promise.all([Promise.resolve(aiTokenManager.status()), aiUsageLedger.recent(20)]);
+        return log('AI', JSON.stringify({ accounting, ledger: aiUsageLedger.status(), recent }));
+      } catch (error) { return log('WARN', 'AI usage ledger unavailable (' + (error.code || 'AI_LEDGER_ERROR') + ').'); }
+    }
+    if (sub === 'history') {
+      try { return log('AI', JSON.stringify(await aiUsageLedger.recent(50))); }
+      catch (error) { return log('WARN', 'AI usage history unavailable (' + (error.code || 'AI_LEDGER_ERROR') + ').'); }
+    }
+    if (sub === 'pause') {
+      aiRequestManager.pause();
+      playerConversation.cancelPending();
+      const pausedAgent = aiPauseState.pauseForAi(agent);
+      return log('AI', pausedAgent
+        ? 'AI requests and the AI-mode agent are paused; active provider work may still settle.'
+        : 'New AI requests paused; active provider work may still settle.');
+    }
+    if (sub === 'resume') {
+      if (!aiManagementAvailable()) return log('WARN', 'AI management is not ready; requests remain paused.');
+      aiRequestManager.resume();
+      const resumeAgent = aiPauseState.resumeFromAi(agent);
+      return log('AI', resumeAgent ? 'AI request admission resumed and the AI-mode agent restarted.' : 'AI request admission resumed.');
+    }
+    if (sub === 'cancel' && value) return log('AI', aiRequestManager.cancel(value) ? 'Cancellation requested for ' + value : 'No cancellable request found.');
+    if (sub === 'chat') {
+      const chatMode = value || 'status';
+      if (chatMode === 'status') return log('AI', `chatMode=${agentConfig.chatMode}; rememberedPlayers=${playerConversation.snapshot().rememberedPlayers}`);
+      if (chatMode === 'clear') { playerConversation.clear(); if (socialContext) socialContext.clear(); return log('AI', 'Local player conversation memory cleared.'); }
+      if (!['off', 'canned', 'ai'].includes(chatMode)) return log('WARN', 'Usage: ai chat [status|off|canned|ai|clear]');
+      if (chatMode === 'ai' && (!agentConfig.model || !agentConfig.baseUrl || !agentRegistry.has(agentConfig.provider))) return log('WARN', 'AI chat requires a configured model and available AI provider.');
+      if (chatMode === 'ai' && !aiRequestManager.hasModel(agentConfig.model)) return log('WARN', 'Configure an explicit context/maxInput/maxOutput entry for this model in modelLimits before enabling AI chat.');
+      if (chatMode === 'ai' && !aiGenerationAvailable()) return log('WARN', 'AI is not accepting requests (paused or usage accounting unavailable); run ai resume after checking the ledger.');
+      playerConversation.clear(); if (socialContext) socialContext.clear();
+      agentConfig.chatMode = chatMode;
+      return log('AI', 'Player chat mode set to ' + chatMode);
+    }
+    if (sub === 'status' || sub === 'providers' || (sub === 'provider' && !value)) {
+      return log('AI', `provider=${agentConfig.provider}; endpointConfigured=${Boolean(agentConfig.baseUrl)}; model=${agentConfig.model || 'none'}; mode=${agent ? agent.snapshot().mode : 'none'}; chatMode=${agentConfig.chatMode}; managerReady=${aiManagementAvailable()}; requestsPaused=${aiRequestManager.status().paused}`);
+    }
+    if (sub === 'provider' && value === 'ollama') {
+      agentConfig.provider = 'ollama';
+      agentConfig.baseUrl = 'http://127.0.0.1:11434';
+      agentConfig.apiKeyEnv = '';
+      reloadAgentProvider();
+      return log('AI', 'Provider set to local Ollama; no model is downloaded automatically.');
+    }
+    if (sub === 'reload') { reloadAgentProvider(); return log('AI', 'Provider settings reloaded; in-flight advice cancelled.'); }
+    if (sub === 'models') {
+      if (agentConfig.provider !== 'ollama' || !agentRegistry.has('ollama')) return log('WARN', 'Installed-model discovery is available for Ollama only.');
+      try {
+        const models = await agentRegistry.get('ollama').listModels();
+        return log('AI', models.length ? `Installed models: ${models.slice(0, 30).join(', ')}` : 'Ollama is available, but no models are installed.');
+      } catch (_) { return log('WARN', 'Ollama model discovery failed. Check the local endpoint with ai status.'); }
+    }
+    if (sub === 'test') {
+      if (!aiManagementAvailable()) return log('WARN', 'Durable AI usage accounting is unavailable; inference test is disabled.');
+      if (aiRequestManager.status().paused) return log('WARN', 'AI requests are paused; run ai resume before the inference test.');
+      if (!agentRegistry.has(agentConfig.provider) || !agentConfig.model) return log('WARN', 'Configure an available provider and exact model before running ai test.');
+      const modelLimit = agentConfig.modelLimits[agentConfig.model];
+      if (!modelLimit || !aiRequestManager.hasModel(agentConfig.model)) return log('WARN', 'Configure explicit context/maxInput/maxOutput limits for the exact model before running ai test.');
+      try {
+        const result = await runProviderSmokeTest({ requestManager: aiRequestManager, provider: agentConfig.provider,
+          model: agentConfig.model, maxOutputTokens: Math.min(8, modelLimit.maxOutput) });
+        return log('AI', `Inference succeeded via ${result.provider}/${result.model}; usage input=${result.inputTokens ?? 'unknown'}, output=${result.outputTokens ?? 'unknown'} tokens.`);
+      } catch (error) {
+        return log('WARN', 'AI inference test failed (' + (error.code || 'AI_ERROR') + '). Check provider availability, model context limits and usage ledger status.');
+      }
+    }
+    return log('WARN', 'Usage: ai status|models|test|provider [ollama]|reload|requests|usage|history|limits|pause|resume|cancel ID|chat [status|off|canned|ai|clear]');
+  }
+
   if (command === 'stop') {
+    aiPauseState.pauseManually(agent);
     stopMovement();
     log('INFO', 'All movement controls released.');
     return;
@@ -2009,14 +2458,16 @@ async function executeCommand(raw) {
 
   if (command === '.move') {
     if (!rest) return log('WARN', 'Usage: .move <forward|back|left|right|jump|sprint|sneak>');
+    aiPauseState.pauseManually(agent);
     return setMovement(rest.split(/\s+/)[0]);
   }
 
   if (command === '.players') return showPlayers();
   if (command === '.entities') return showEntities();
-  if (command === '.follow') return followPlayer(rest.split(/\s+/)[0]);
-  if (command === '.unfollow') { stopMovement(); log('INFO', 'Follow stopped.'); return; }
+  if (command === '.follow') { aiPauseState.pauseManually(agent); return followPlayer(rest.split(/\s+/)[0]); }
+  if (command === '.unfollow') { aiPauseState.pauseManually(agent); stopMovement(); log('INFO', 'Follow stopped.'); return; }
   if (command === '.item') {
+    if (agent && agent.inventoryBusy && agent.inventoryBusy()) return log('WARN', 'Inventory is busy with a crafting operation.');
     const parts = rest.split(/\s+/).filter(Boolean);
     if (!parts.length) return log('WARN', 'Usage: .item <item_name> [count] [slot]');
     return addCreativeItem(parts[0], parts[1], parts[2]);
@@ -2045,8 +2496,10 @@ function startGtuiBridge() {
   if (!ready || !bot || !bot.entity || shuttingDown || gtuiBridge) return;
   const bridge = new BotBridge(bot, {
     isReady: () => ready && !shuttingDown,
+    canMove: isMovementReady,
     onLog: message => log('GTUI', message),
     onViewerConnected: () => {
+      aiPauseState.pauseManually(agent);
       stopMovement();
       log('INFO', 'GTUI attached. WASD controls the live bot; X/Esc releases movement.');
     },
@@ -2071,8 +2524,10 @@ function stopGtuiBridge(reason) {
   bridge.stop(reason || 'FILbot connection ended');
 }
 
-function shutdown() {
+async function shutdown() {
   if (shuttingDown) return;
+  if (agent) agent.shutdown();
+  playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
   shuttingDown = true;
   closeMovementLogger('dashboard_shutdown');
   if (reconnectController) reconnectController.cancel();
@@ -2102,12 +2557,16 @@ function shutdown() {
   followUsername = null;
   followIntent.clear();
   followAirborneSince = 0;
-  stopGroundFollowPath();
-  stopFollowFlight();
+  const canSendMovementPackets = Boolean(bot && bot._client && bot._client.state === 'play');
+  if (canSendMovementPackets) {
+    stopGroundFollowPath();
+    stopFollowFlight();
+  }
   stopGtuiBridge('FILbot dashboard is shutting down');
 
-  // Release every control before closing the socket.
-  if (bot) {
+  // Release every control before closing the socket, but never emit Play-only
+  // entity_action / abilities packets during a configuration transition.
+  if (canSendMovementPackets) {
     for (const control of ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak']) {
       try { bot.setControlState(control, false); } catch (_) {}
     }
@@ -2118,16 +2577,68 @@ function shutdown() {
 
   try { if (bot && bot.quit) bot.quit('Dashboard closed'); } catch (_) {}
 
-  // Restore the terminal even if Mineflayer does not emit `end` promptly.
-  const cleanup = () => {
-    try { screen.destroy(); } catch (_) {}
-    process.exitCode = 0;
-  };
-  const fallback = setTimeout(() => {
-    cleanup();
-    process.exit(0);
-  }, 700);
-  if (!bot) cleanup();
+  // The store belongs to the process, not the Minecraft connection. Stop
+  // accepting requests and keep its lock until accepted work has settled.
+  let exitCode = 0;
+  let aiRequestsDrained = false;
+  // Startup may still be acquiring/initializing the ledger lock. Wait only
+  // for the configured shutdown deadline; never race close() against init.
+  let aiInitializationSettled = false;
+  let aiInitializationTimer;
+  try {
+    await Promise.race([
+      aiManagementInitialization.then(() => { aiInitializationSettled = true; }),
+      new Promise((_, reject) => {
+        aiInitializationTimer = setTimeout(() => {
+          const error = new Error('AI accounting initialization did not settle before shutdown deadline');
+          error.code = 'AI_SHUTDOWN_TIMEOUT';
+          reject(error);
+        }, agentConfig.memoryShutdownTimeoutMs);
+      })
+    ]);
+  } catch (error) {
+    exitCode = 1;
+    try { process.stderr.write('AI accounting initialization did not settle during shutdown (' + (error.code || 'AI_ERROR') + '); usage-ledger lock will be left for manual inspection.\\n'); } catch (_) {}
+  } finally { clearTimeout(aiInitializationTimer); }
+  try {
+    if (!aiInitializationSettled) throw Object.assign(new Error('AI accounting initialization is indeterminate'), { code: 'AI_SHUTDOWN_TIMEOUT' });
+    await aiRequestManager.close({ timeoutMs: agentConfig.memoryShutdownTimeoutMs });
+    const accountingStatus = aiTokenManager.status();
+    if (accountingStatus.state !== 'ready' || accountingStatus.pendingReservations !== 0) {
+      const error = new Error('AI usage settlements remain pending or accounting is degraded');
+      error.code = 'AI_USAGE_UNSETTLED';
+      throw error;
+    }
+    aiRequestsDrained = true;
+  } catch (error) {
+    exitCode = 1;
+    try { process.stderr.write('AI request shutdown incomplete (' + (error.code || 'AI_ERROR') + '); usage reservations may remain pending. The usage-ledger lock will be left for manual inspection.\n'); } catch (_) {}
+  }
+  if (aiRequestsDrained) {
+    try { await aiUsageLedger.close({ timeoutMs: agentConfig.memoryShutdownTimeoutMs }); }
+    catch (error) {
+      exitCode = 1;
+      try { process.stderr.write('AI usage-ledger shutdown incomplete (' + (error.code || 'AI_LEDGER_ERROR') + '); inspect its database and lock before restart.\n'); } catch (_) {}
+    }
+  }
+  if (socialMemory) {
+    try { await socialMemory.close({ timeoutMs: agentConfig.memoryShutdownTimeoutMs }); }
+    catch (error) {
+      exitCode = 1;
+      const status = socialMemory.status();
+      try { console.error('Memory shutdown incomplete (' + (error.code || 'MEMORY_ERROR') + '): durability=' + status.durability + ', databaseRevision=' + status.databaseRevision + ', mirror=' + status.mirrorState + ', pending=' + status.pending + '. Inspect the store before restarting.'); } catch (_) {}
+    }
+  }
+  if (structuredLog) {
+    diagnostic('system', 'info', 'APPLICATION_SHUTDOWN', { success: exitCode === 0 });
+    try { await structuredLog.close({ timeoutMs: 5000 }); }
+    catch (_) { exitCode = 1; try { process.stderr.write('Structured logging shutdown incomplete.\n'); } catch (_) {} }
+  }
+  try { screen.destroy(); } catch (_) {}
+  process.exitCode = exitCode;
+  // Give terminal/log streams the same grace period as before. Never force
+  // exit before storage has closed or its deadline has reported failure.
+  setTimeout(() => process.exit(exitCode), 700);
 }
 
 input.on('submit', value => {
@@ -2136,7 +2647,7 @@ input.on('submit', value => {
   commandLineEditor.clear();
   input.focus();
   completionState = null;
-  if (submitted) executeCommand(submitted).catch(error => log('ERROR', error.stack || error.message));
+  if (submitted) traced(() => executeCommand(submitted).catch(error => { diagnostic('errors', 'error', 'DASHBOARD_COMMAND_FAILED', { error }); log('ERROR', error.stack || error.message); }), { sessionId: connectionSessionId });
   screen.render();
 });
 
@@ -2160,6 +2671,7 @@ process.on('SIGTERM', shutdown);
 // Tab is intercepted by the textbox listener below; a screen-level binding
 // allows the focused textbox to process the same key as text on some terminals.
 screen.key(['escape'], () => {
+  aiPauseState.pauseManually(agent);
   stopMovement();
   log('INFO', 'Escape: movement stopped.');
 });
@@ -2209,6 +2721,9 @@ function networkTimeoutDiagnostics() {
 
 
 function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
+  playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
+  if (serverObserver) serverObserver.clear();
+  if (agent) agent.suspend();
   ready = false;
   if (followUsername) followIntent.remember(followUsername);
   closeMovementLogger(reason);
@@ -2234,6 +2749,7 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followLookSmoothingCleanup = null;
 
   stopGtuiBridge('Minecraft connection is being restarted');
+  cleanupMovementIntegrations();
   if (behaviorMonitor) {
     try { behaviorMonitor.destroy(); } catch (_) {}
   }
@@ -2253,19 +2769,18 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   followLastPathStatus = null;
   followLastStallRepathAt = 0;
   followProgressSample = null;
-  followProximityPaused = false;
+  followProximityController.reset();
+  followCorrectionTracker.reset();
   followLastNoPathLogAt = 0;
   followFlightMode = false;
-  followFlightPending = null;
   followTargetLifecycle.reset();
   followTrailTracker.reset();
+  followTrailProgress.reset();
   followTrailLastGoal = null;
   followTrailLastGoalAt = 0;
   followTrailGoalActive = false;
   followFlightSprintAllowed = false;
   followFlightHeadingGated = null;
-  followFlightRequestedAt = 0;
-  followFlightRetryAt = 0;
   followFlightWarningShown = false;
   followAirborneSince = 0;
   followLookAtAt = 0;
@@ -2280,16 +2795,20 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
 }
 
 function connect() {
+  connectionSessionId = structuredLog ? structuredLog.newId() : null;
+  diagnostic('connection', 'info', 'CONNECTION_ATTEMPT', {}, { sessionId: connectionSessionId });
   sessionLogger = new SessionLogger({
+    logger: structuredLog, sessionId: connectionSessionId,
     target: host + ':' + port,
     username,
     version
   });
-  log('INFO', 'Detailed diagnostics are being written to ' + path.relative(process.cwd(), sessionLogger.filePath));
+  if (sessionLogger.filePath) log('INFO', 'Detailed diagnostics are being written to ' + path.relative(process.cwd(), sessionLogger.filePath));
+  else log('WARN', 'Structured diagnostics are unavailable; logging status reports rejected records.');
   loadAuthStore();
   log('INFO', `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
-  log('INFO', 'Creative follow flight mirroring: enabled; sustained target flight confirmation and server-granted mayFly are required.');
+  log('INFO', 'Creative follow flight sends the vanilla toggle only with server-granted mayFly; server ability updates and position corrections remain authoritative. Target-flight inference is heuristic, not vanilla equivalence.');
   log('INFO', 'Follow intent is retained across manual reconnects; kicks never trigger an automatic reconnect.');
   if (forceAuthMode) log('WARN', `Forced authentication mode: ${forceAuthMode.toUpperCase()} after 5 seconds from spawn.`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
@@ -2302,13 +2821,31 @@ function connect() {
     }));
     // Mineflayer 4.39.0 does not expose bot.abilities. Read the protocol
     // ability packet directly so Creative flight follows server-granted state.
-    installServerAbilities(bot);
+    const abilityTracking = installServerAbilities(bot);
+    serverAbilitiesCleanup = abilityTracking.cleanup || null;
+    followFlightController = createFlightRequestController(bot, {
+      onUpdate: update => {
+        if (movementLogger && movementLogger.active) {
+          movementLogger.record('flight_request_state', update);
+        }
+        if (sessionLogger) {
+          sessionLogger.write({
+            kind: 'movement',
+            name: 'flight_request_state',
+            state: bot && bot._client && bot._client.state || 'unknown',
+            detail: update
+          });
+        }
+      }
+    });
+    movementLifecycle = createMovementLifecycle(bot, suspendMovementForLifecycle, resumeMovementAfterLifecycle);
     bot.loadPlugin(pathfinderPlugin);
     bot.on('physicsTick', rememberFollowPhysicsPosition);
     bot.on('forcedMove', handleFollowServerCorrection);
     bot.on('path_update', result => {
       if (!followUsername || !result) return;
       followLastPathStatus = result.status || 'unknown';
+      diagnostic('pathfinding', 'info', 'PATH_UPDATED', { status: result.status, pathLength: Array.isArray(result.path) ? result.path.length : 0, visitedNodes: result.visitedNodes, generatedNodes: result.generatedNodes }, { traceId: movementTraceId, sessionId: connectionSessionId });
       if (movementLogger && movementLogger.active) {
         movementLogger.record('path_update', {
           followTarget: followUsername,
@@ -2344,6 +2881,7 @@ function connect() {
       }
     });
     bot.on('goal_reached', () => {
+      diagnostic('movement', 'info', 'GOAL_REACHED', {}, { traceId: movementTraceId, sessionId: connectionSessionId });
       if (followUsername) followLastPathStatus = 'reached';
       if (movementLogger && movementLogger.active && followUsername) {
         movementLogger.record('goal_reached', { followTarget: followUsername });
@@ -2362,6 +2900,7 @@ function connect() {
     return;
   }
 
+  const connectionBot = bot;
   attachNetworkDiagnostics();
   behaviorMonitor = vanillaClient.attach(bot, {
     maxEvents: 256,
@@ -2386,7 +2925,9 @@ function connect() {
     }
   });
   const runtimeSnapshot = behaviorMonitor.getSnapshot();
-  movementLogger = new MovementLogger({ bot, getContext: getFollowDiagnosticsSnapshot });
+  movementLogger = logConfig.movementEnabled ? new MovementLogger({ bot, logger: structuredLog, getContext: getFollowDiagnosticsSnapshot,
+    sampleMs: logConfig.movementSampleMs, packetLevel: logConfig.movementPacketLevel,
+    getBinding: () => ({ sessionId: connectionSessionId, traceId: movementTraceId }) }) : null;
   log('INFO', 'Vanilla behavior monitor attached; Mineflayer protocol plugins are ' +
     runtimeSnapshot.physics.initialization + '.');
 
@@ -2404,6 +2945,7 @@ function connect() {
   movementTickEndCleanup = tickEndCompatibility.cleanup || null;
 
   bot.on('login', () => {
+    diagnostic('connection', 'info', 'CONNECTION_ACCEPTED', {}, { sessionId: connectionSessionId });
     attachNetworkDiagnostics();
     ready = true;
     log('CONNECTED', `Minecraft login accepted by ${host}:${port}`);
@@ -2411,6 +2953,7 @@ function connect() {
   });
 
   bot.on('spawn', () => {
+    diagnostic('connection', 'info', 'PLAYER_SPAWNED', {}, { sessionId: connectionSessionId });
     ready = true;
     initializePathfinding();
     authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'spawn', dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
@@ -2432,26 +2975,99 @@ function connect() {
   });
 
   bot.on('respawn', () => {
+    if (connectionBot === bot && bot.game) serverObserver.world(bot.game);
     observeAuthLifecycle('respawn');
     log('INFO', 'Respawn observed; treated as weak world-context evidence only.');
     renderStatus();
   });
 
-  bot.on('message', message => {
-    // Use one chat event only to avoid duplicate output from message + messagestr.
+  // Canned replies keep using Mineflayer's legacy chat event. AI chat uses
+  // only the raw message event below, avoiding duplicate processing.
+  bot.on('chat', (sender, message, translation) => traced(() => {
+    if (connectionBot !== bot || agentConfig.chatMode !== 'canned') return;
+    diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: typeof message === 'string' ? message.length : 0 });
+    const chatReady = Boolean(ready && !shuttingDown && !authSession.antibotPaused);
+    const privacy = privacyGuard.handle({ sender, botName: connectionBot.username, message, translation, ready: chatReady });
+    if (privacy.handled) { if (privacy.reply) sendChat(privacy.reply); return; }
+    const reply = profileResponder.respond({ sender, botName: connectionBot.username, message, ready: chatReady });
+    if (reply) sendChat(reply);
+  }, { sessionId: connectionSessionId }));
+
+  bot.on('message', (message, position, sender, verified) => {
+    if (connectionBot !== bot) return;
     const messageText = message && typeof message.toString === 'function' ? message.toString() : String(message);
     chat(message);
     handleAuthMessage(messageText);
     handleFollowTpaCooldownMessage(messageText);
     handleIncomingTpaRequest(messageText);
+    if (agentConfig.chatMode !== 'ai') return;
+    traced(() => {
+      const { event, reason, diagnosticReason, componentNodes } = chatIdentityBinding.consumeMessage({ message, position, senderUuid: sender, verified });
+      diagnostic('chat', 'debug', 'MESSAGE_CLASSIFIED', { packetType: ['chat', 'system', 'game_info'].includes(position) ? position : 'unknown', messageLength: Math.min(2048, messageText.length), componentNodes, reason: diagnosticReason });
+      if (!event) {
+        if (!['mention_missing', 'unsupported_position', 'unsupported_chat_type'].includes(reason)) {
+          diagnostic('security', 'warn', 'IDENTITY_BINDING_REJECTED', { reason: diagnosticReason, componentNodes });
+          const explanations = { sender_not_found: 'sender not found in the current online player registry',
+            uuid_missing: 'player record has no UUID', invalid_uuid: 'player record has an invalid UUID',
+            invalid_packet_uuid: 'player-chat packet has no valid UUID', ambiguous_sender: 'sender identity is ambiguous or stale',
+            sender_header_unavailable: 'sender header could not be identified', body_unavailable: 'message body could not be extracted',
+            duplicate_event: 'duplicate message event', invalid_signature: 'player-chat signature was rejected',
+            invalid_message: 'message format is invalid or too large', roster_unavailable: 'online player registry is unavailable',
+            bot_not_ready: 'bot identity is unavailable', self_message: 'message is from this bot' };
+          log('WARN', 'AI chat ignored: ' + (explanations[reason] || 'identity could not be resolved') + '.');
+        }
+        return;
+      }
+      const chatReady = () => Boolean(connectionBot === bot && ready && !shuttingDown && !authSession.antibotPaused);
+      const context = () => {
+        const rawMode = connectionBot.game ? connectionBot.game.gameMode : null;
+        const names = ['survival', 'creative', 'adventure', 'spectator'];
+        const gameMode = typeof rawMode === 'number' ? (names[rawMode] || 'unknown') : (names.includes(rawMode) ? rawMode : 'unknown');
+        const serverContext = serverObserver.snapshot();
+        return { gameMode, onlinePlayers: connectionBot.players ? Object.keys(connectionBot.players).length : 0,
+          dimension: serverContext.dimension, recentServerEvents: serverContext.recentEvents };
+      };
+      void routeAiChat({ event, binding: chatIdentityBinding, conversation: playerConversation, privacyGuard,
+        botName: connectionBot.username, identityPolicy: agentConfig.socialIdentityPolicy, isReady: chatReady,
+        isEnabled: () => agentConfig.chatMode === 'ai', getContext: context, send: sendChat, log, diagnostic })
+        .catch(() => log('WARN', 'AI chat routing failed; no reply was sent.'));
+    }, { sessionId: connectionSessionId });
   });
 
   // Player join/leave traffic belongs to the server/player feed, not bot logs.
   // Refresh the status panel without polluting the bot event log.
-  bot.on('playerJoined', () => { observePlayerPopulation(false); renderStatus(); });
-  bot.on('playerLeft', () => { observePlayerPopulation(false); renderStatus(); });
+  bot.on('game', () => { if (connectionBot === bot && bot.game) serverObserver.world(bot.game); });
+  function observePlayerIdentity(player) {
+    if (connectionBot !== bot) return;
+    const name = player && player.username;
+    const previous = [identityResolver.getByPlayer(player), identityResolver.get(name)].filter(Boolean);
+    const identity = identityResolver.observeJoin(player);
+    for (const before of previous) {
+      if (!identity || before.sessionKey !== identity.sessionKey) {
+        playerConversation.clearPlayer(before.sessionKey); privacyGuard.clearPlayer(before.sessionKey);
+      }
+    }
+  }
+  bot.on('playerJoined', player => {
+    if (connectionBot !== bot) return;
+    observePlayerIdentity(player);
+    serverObserver.player('join', player && player.username); observePlayerPopulation(false); renderStatus();
+  });
+  bot.on('playerUpdated', observePlayerIdentity);
+  bot.on('playerLeft', player => {
+    if (connectionBot !== bot) return;
+    const previous = identityResolver.getByPlayer(player);
+    if (previous && identityResolver.observeLeave(player)) {
+      playerConversation.clearPlayer(previous.sessionKey); privacyGuard.clearPlayer(previous.sessionKey);
+    }
+    serverObserver.player('leave', player && player.username); observePlayerPopulation(false); renderStatus();
+  });
 
   bot.on('kicked', reason => {
+    if (connectionBot !== bot) return;
+    diagnostic('connection', 'warn', 'CONNECTION_KICKED', {}, { sessionId: connectionSessionId });
+    playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
+    if (serverObserver) serverObserver.clear();
     ready = false;
     stopGtuiBridge('Bot was kicked from the server');
     let rawDetail;
@@ -2487,6 +3103,9 @@ function connect() {
   });
 
   bot.on('error', error => {
+    if (connectionBot !== bot) return;
+    diagnostic('connection', 'error', 'CONNECTION_ERROR', { error }, { sessionId: connectionSessionId });
+    playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
     if (error && /client timed out after \d+ milliseconds/i.test(String(error.message || error))) {
       log('WARN', networkTimeoutDiagnostics());
     }
@@ -2503,6 +3122,10 @@ function connect() {
   });
 
   bot.on('end', reason => {
+    if (connectionBot !== bot) return;
+    diagnostic('connection', 'warn', 'CONNECTION_ENDED', {}, { sessionId: connectionSessionId });
+    playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
+    if (serverObserver) serverObserver.clear();
     if (movementLogger && movementLogger.active) {
       movementLogger.record('connection_end', { reason: reason || 'connection_ended' });
     }
@@ -2515,6 +3138,7 @@ function connect() {
     stopGtuiBridge(reason || 'Minecraft connection ended');
     observeAuthLifecycle('disconnect', reason || 'connection ended');
     stopMovement(reason || 'connection_ended', { preserveFollowIntent: true });
+    cleanupMovementIntegrations();
     log('DISCONNECTED', reason || 'Connection ended');
     renderStatus();
   });
@@ -2535,8 +3159,201 @@ reconnectController = createReconnectController({
   disconnectTimeoutMs: 3000
 });
 
+let agentRegistry = new ProviderRegistry({ diagnostics: structuredLog && structuredLog.ai });
+let aiRequestManager = null;
+function reloadAgentProvider() {
+  if (agent) agent.suspend();
+  if (aiRequestManager) aiRequestManager.cancelAll();
+  const registry = new ProviderRegistry();
+  if (agentConfig.baseUrl && (!agentConfig.apiKeyEnv || process.env[agentConfig.apiKeyEnv])) {
+    const options = { baseUrl: agentConfig.baseUrl, timeoutMs: agentConfig.timeoutMs,
+      apiKey: agentConfig.apiKeyEnv ? process.env[agentConfig.apiKeyEnv] : '' };
+    registry.register(agentConfig.provider, agentConfig.provider === 'ollama'
+      ? createOllamaProvider(options) : createOpenAICompatibleProvider(options));
+  }
+  // Retain the registry object used by the running agent.
+  agentRegistry.providers = registry.providers;
+}
+reloadAgentProvider();
+const aiUsageDirectory = agentConfig.aiUsageDir || path.resolve(process.cwd(), 'data', 'ai-usage');
+const aiUsageLedger = createUsageLedger({ directory: aiUsageDirectory });
+const aiTokenManager = createTokenManager({ budgetMode: agentConfig.aiBudgetMode, budgets: agentConfig.aiBudgets, ledger: aiUsageLedger });
+aiRequestManager = createRequestManager({
+  invoke: (provider, request) => agentRegistry.generate(provider, request),
+  tokenManager: aiTokenManager,
+  diagnostics: structuredLog && structuredLog.ai,
+  modelLimits: agentConfig.modelLimits,
+  rateLimits: agentConfig.aiRateLimits,
+  queueTimeoutMs: agentConfig.timeoutMs,
+  executionTimeoutMs: agentConfig.timeoutMs,
+  overallTimeoutMs: agentConfig.timeoutMs,
+  maxQueued: 32,
+  maxActive: 4,
+  maxPerModel: 2,
+  maxAttempts: 2,
+  circuitBreakerThreshold: 3,
+  circuitBreakerCooldownMs: 30000
+});
+aiRequestManager.pause();
+let aiManagementReady = false;
+const aiPauseState = createAiPauseState();
+const aiManagementInitialization = (async () => {
+  try {
+    const status = await aiTokenManager.initialize();
+    if (shuttingDown) return status;
+    aiManagementReady = true;
+    aiRequestManager.resume();
+    diagnostic('ai', 'info', 'AI_MANAGEMENT_READY', { ledger: status.ledger, day: status.day });
+    log('AI', 'AI request manager and durable token accounting initialized.');
+  } catch (error) {
+    aiRequestManager.pause();
+    diagnostic('ai', 'error', 'AI_MANAGEMENT_INITIALIZATION_FAILED', { error });
+    if (agent && agent.snapshot().mode !== 'default') { agent.pause(); log('WARN', 'Configured AI gameplay mode was paused because durable usage accounting did not initialize.'); }
+    log('WARN', 'AI request management unavailable (' + (error.code || 'AI_ERROR') + '); AI generation remains paused.');
+  }
+})();
+function aiManagementAvailable() {
+  if (!aiManagementReady || shuttingDown) return false;
+  try { return aiTokenManager.status().state === 'ready' && aiUsageLedger.status().state === 'ready' && aiTokenManager.status().persistent === true; }
+  catch (_) { return false; }
+}
+function aiGenerationAvailable() {
+  try { return aiManagementAvailable() && !aiRequestManager.status().paused; } catch (_) { return false; }
+}
+const socialMemory = agentConfig.socialMemoryDir ? createAsyncMemoryStore({ directory: agentConfig.socialMemoryDir, server: scopeForServer(host, port) }) : null;
+if (socialMemory) {
+  diagnostic('database', 'info', 'INITIALIZATION_STARTED');
+  void socialMemory.initialize().then(() => { diagnostic('database', 'info', 'INITIALIZATION_COMPLETED', { revision: socialMemory.status().databaseRevision }); log('AI', 'Memory storage initialized.'); }).catch(error => { diagnostic('database', 'error', 'INITIALIZATION_FAILED', { error }); log('WARN', 'Memory storage initialization failed (' + (error.code || 'MEMORY_ERROR') + '); operator inspection is required.'); });
+}
+// The legacy chat event does not carry a reliably authenticated sender. Never
+// bind player memories or proactive contact to its formatted username.
+const socialContext = null;
+if (socialMemory) log('WARN', 'Personal social memory and proactive greetings are paused: chat identity cannot be authenticated. Legacy records remain available to the local operator.');
+const identityResolver = createIdentityResolver({ server: scopeForServer(host, port), getPlayers: () => bot && bot.players });
+const chatIdentityBinding = createChatIdentityBinding({ resolver: identityResolver, getPlayers: () => bot && bot.players, getBotName: () => bot && bot.username });
+const privacyGuard = createPrivacyGuard();
+// Preserve legacy files until an identity-aware migration is available; the
+// observer still tracks bounded live observations without automatic writes.
+const serverObserver = createServerObserver();
+const playerConversation = createPlayerConversation({
+  registry: agentRegistry,
+  requestManager: aiRequestManager,
+  getProvider: () => agentConfig.provider,
+  getModel: () => agentConfig.model,
+  getProfile: () => activeProfile,
+  cooldownMs: agentConfig.chatCooldownMs,
+  timeoutMs: agentConfig.timeoutMs,
+  socialContext,
+  validateIdentity: identity => agentConfig.socialIdentityPolicy === 'session' && identityResolver.isCurrent(identity),
+  onError: () => log('WARN', 'AI conversation request failed; no reply was sent.')
+});
+const socialInitiative = null; // Paused while player-chat identity is unverified.
+const lastAgentEvents = new Map();
+const agentHost = {
+    observe() {
+      const target = followUsername && bot && bot.players && bot.players[followUsername];
+      const targetPosition = target && target.entity && target.entity.position;
+      const ownPosition = bot && bot.entity && bot.entity.position;
+      const distance = targetPosition && ownPosition
+        ? Math.hypot(targetPosition.x - ownPosition.x, targetPosition.y - ownPosition.y, targetPosition.z - ownPosition.z) : null;
+      const names = new Set(['stick', 'crafting_table', 'cobblestone', 'wooden_pickaxe', 'wooden_axe', 'wooden_shovel', 'stone_pickaxe', 'stone_axe', 'stone_shovel', ...Object.keys(WOOD_INPUTS), ...WOODS.map(wood => wood + '_planks')]);
+      const inventory = {};
+      if (bot && bot.inventory && typeof bot.inventory.items === 'function') {
+        for (const item of bot.inventory.items()) {
+          if (names.has(item.name) && Number.isSafeInteger(item.count) && item.count > 0) inventory[item.name] = (inventory[item.name] || 0) + item.count;
+        }
+      }
+      return {
+        inventory,
+        health: bot && bot.health, food: bot && bot.food,
+        threatNearby: Boolean(ownPosition && bot && bot.entities && Object.values(bot.entities).some(entity => entity && entity.position && (entity.type === 'mob' || entity.mobType) && Math.hypot(entity.position.x - ownPosition.x, entity.position.y - ownPosition.y, entity.position.z - ownPosition.z) < 12)),
+        ready: Boolean(ready && bot && followMovements && isMovementReady() && !shuttingDown && !authSession.antibotPaused),
+        followTarget: followUsername,
+        manualMovement: Boolean((movement && !followUsername) || (gtuiBridge && gtuiBridge.client)),
+        follow: { followActive: Boolean(followUsername), targetVisible: Boolean(targetPosition), targetDistance: distance,
+          mode: followFlightMode ? 'flight' : 'ground', pathStatus: followLastPathStatus, recentEvents: [] }
+      };
+    },
+    canCraft(item) {
+      if (!ready || !bot || !isMovementReady() || bot.currentWindow || !bot.inventory || bot.inventory.selectedItem ||
+          !bot.registry || !bot.registry.itemsByName[item] || typeof bot.recipesFor !== 'function') return false;
+      try { return bot.recipesFor(bot.registry.itemsByName[item].id, null, 1, null).some(recipe => !recipe.requiresTable); } catch (_) { return false; }
+    },
+    async craftOne(item, signal) {
+      if (signal.aborted || !this.canCraft(item)) throw new Error('Crafting unavailable');
+      const currentBot = bot;
+      const recipe = currentBot.recipesFor(currentBot.registry.itemsByName[item].id, null, 1, null).find(value => !value.requiresTable);
+      if (!recipe || signal.aborted || !isMovementReady() || currentBot !== bot) throw new Error('Crafting unavailable');
+      await currentBot.craft(recipe, 1, null);
+    },
+    follow(target) { followPlayer(target); },
+    stop() { stopMovement(); },
+    repath(target) {
+      const player = bot && bot.players && bot.players[target];
+      const entity = player && player.entity;
+      if (!isMovementReady() || followFlightMode || followProximityController.paused ||
+          !bot || !bot.pathfinder || !entity || !entity.position || followUsername !== target) return false;
+      try {
+        setDynamicFollowGoal(bot.pathfinder, createFollowGoal(GoalFollow, entity, DEFAULT_FOLLOW_RANGE));
+        followLastGoalAt = Date.now();
+        followLastPathStatus = 'pending';
+        return true;
+      } catch (_) { return false; }
+    }
+  };
+const resourceHost = createResourceHost({ getBot: () => bot, allowWorldChanges: () => agentConfig.allowWorldChanges === true, isSafe: () => Boolean(bot && bot.inventory && !bot.currentWindow && !bot.inventory.selectedItem && !safetyReason(agentHost.observe())) });
+const basicAgentObserve = agentHost.observe;
+agentHost.observe = () => {
+  const state = basicAgentObserve();
+  const world = ready && bot && typeof bot.blockAt === 'function' ? resourceHost.observation() : null;
+  return { ...state, world, dangerNearby: Boolean(world && world.hazardNearby) };
+};
+agentHost.findLogs = resourceHost.findLogs;
+agentHost.gatherLog = resourceHost.gatherLog;
+agentHost.approachStation = resourceHost.approachStation;
+const craftingHost = createCraftingHost({ getBot: () => bot, allowWorldChanges: () => agentConfig.allowWorldChanges === true, isSafe: () => Boolean(bot && bot.inventory && !bot.currentWindow && !bot.inventory.selectedItem && !safetyReason(agentHost.observe())) });
+Object.assign(agentHost, craftingHost);
+agentHost.progressionFeasible = state => {
+  if (!state.world || !state.world.dimension) return false;
+  if ((state.inventory.wooden_pickaxe || 0) > 0) return agentHost.canEquip('wooden_pickaxe');
+  const materialsPossible = Object.entries(state.inventory).some(([name, count]) => count > 0 && (Object.hasOwn(WOOD_INPUTS, name) || name.endsWith('_planks'))) || (agentConfig.allowWorldChanges && agentHost.findLogs().length > 0);
+  const stationPossible = Boolean(agentHost.findStation()) || (agentConfig.allowWorldChanges && (state.inventory.crafting_table > 0 || materialsPossible));
+  return Boolean(stationPossible && materialsPossible);
+};
+function onAgentEvent(event) {
+    recordAgentEvent(event, diagnostic, { sessionId: connectionSessionId });
+    const signature = JSON.stringify(event);
+    if (signature === lastAgentEvents.get(event.type)) return;
+    lastAgentEvents.set(event.type, signature);
+    if (event.type === 'fallback' && agentConfig.provider === 'ollama') {
+      log('WARN', 'Ollama advice unavailable or invalid; using the offline policy. Run ai test to check availability and model installation.');
+    }
+    log('AGENT', signature);
+    if (sessionLogger) sessionLogger.write({ kind: 'agent', name: event.type,
+      state: bot && bot._client && bot._client.state || 'unknown', detail: event });
+  }
+function makeAgent(config) {
+  const factory = ['auto', 'collect_logs', 'obtain_wooden_pickaxe'].includes(config.goal) ? createAutoAgent : config.craftGoal ? createCraftAgent : createFollowAgent;
+  return factory({ config, registry: agentRegistry, requestManager: aiRequestManager, host: agentHost, onEvent: onAgentEvent });
+}
+function switchAgentGoal(value) {
+  if (agent.inventoryBusy && agent.inventoryBusy()) throw new Error('Inventory is busy; wait for the crafting operation to settle.');
+  const current = agent.snapshot();
+  if (current.mode !== 'default' && !aiGenerationAvailable()) throw new Error('AI is not accepting requests (paused or usage accounting unavailable); run ai resume after checking the ledger.');
+  const match = /^craft:(stick|crafting_table):([0-9]+)$/.exec(value);
+  const config = { ...agentConfig, mode: current.mode, goal: value === 'none' ? '' : value, target: value.startsWith('follow:') ? value.slice(7) : null, craftGoal: match ? { item: match[1], count: Number(match[2]) } : null };
+  agent.shutdown();
+  agent = makeAgent(config);
+  if (current.paused) agent.pause();
+  agent.start();
+}
+agent = makeAgent(agentConfig);
 screen.on('resize', layoutPanels);
 layoutPanels();
 input.focus();
 showHelp();
-connect();
+void aiManagementInitialization.finally(() => {
+  if (shuttingDown) return;
+  connect();
+  agent.start();
+});

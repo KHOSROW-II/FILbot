@@ -37,10 +37,13 @@ function installServerAbilities(bot) {
       };
   bot._filbotAbilitiesKnown = false;
   bot._filbotLastAbilitiesAt = 0;
-  bot._filbotFlightPrediction = null;
+  bot._filbotFlightRequest = null;
 
   const syncEntity = () => {
     if (!bot.entity || !bot.abilities || !bot._filbotAbilitiesKnown) return;
+    // This is the authoritative server snapshot. A subsequent client flight
+    // toggle may optimistically change entity.flying (vanilla behavior); any
+    // later server abilities packet always wins and can revoke that state.
     bot.entity.flying = bot.abilities.flying;
     bot.entity.flyingSpeed = bot.abilities.flyingSpeed;
   };
@@ -52,7 +55,9 @@ function installServerAbilities(bot) {
     bot.abilities = abilities;
     bot._filbotAbilitiesKnown = true;
     bot._filbotLastAbilitiesAt = Date.now();
-    bot._filbotFlightPrediction = null;
+    // Clientbound abilities is the authority for physics state. It also ends
+    // any outstanding local flight request without assuming it was accepted.
+    bot._filbotFlightRequest = null;
     syncEntity();
     bot.emit('abilities', abilities);
   };

@@ -21,9 +21,12 @@ GTUI attaches to the already-running FILbot Mineflayer session over a local Unix
 
 ## Run
 
-Start FILbot in one terminal and wait for its spawn event:
+Set `FILBOT_ALLOWED_SERVERS` to the exact server endpoint where you are permitted to use automation, then start FILbot in one terminal and wait for its spawn event:
 
+    export FILBOT_ALLOWED_SERVERS="HOST:25565"
     ./start --host HOST [--port PORT] [--username NAME]
+
+A server not listed in this allowlist is refused before FILbot connects.
 
 Then, from the same repository checkout, attach GTUI in a second terminal:
 

@@ -1,7 +1,7 @@
 'use strict';
 
-const fs = require('node:fs');
-const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const { createStructuredLogger } = require('./structured-logger');
 
 const OUTBOUND_MOVEMENT_PACKETS = new Set(['position', 'position_look', 'look', 'flying', 'entity_action']);
 const TARGET_MOVEMENT_PACKETS = new Set(['entity_move_look', 'rel_entity_move', 'entity_teleport', 'entity_head_rotation', 'entity_look']);
@@ -59,7 +59,14 @@ class MovementLogger {
     this.bot = options.bot;
     this.client = options.bot._client;
     this.getContext = typeof options.getContext === 'function' ? options.getContext : () => null;
-    this.directory = path.resolve(options.directory || path.join(process.cwd(), 'logs'));
+    this.logger = options.logger || createStructuredLogger({ directory: options.directory, defaultLevel: options.defaultLevel || 'INFO' });
+    this.ownsLogger = !options.logger;
+    this.getBinding = typeof options.getBinding === 'function' ? options.getBinding : () => ({});
+    this.sampleMs = options.sampleMs === undefined ? 250 : options.sampleMs;
+    this.packetLevel = options.packetLevel || 'DEBUG';
+    if (!['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR', 'FATAL'].includes(this.packetLevel)) throw TypeError('Invalid movement packet level');
+    if (!Number.isInteger(this.sampleMs) || this.sampleMs < 0 || this.sampleMs > 60000) throw TypeError('Invalid movement sample interval');
+    this.lastSampleAt = -Infinity; this.omittedSamples = 0; this.pendingPhysicsSample = false; this.generation = 0;
     this.now = typeof options.now === 'function' ? options.now : Date.now;
     this.stream = null; this.filePath = null; this.active = false; this.closed = false; this.writeFailed = false;
     this.sequence = 0; this.startedAt = 0; this.target = null; this.targetEntityId = null; this.lastSample = null;
@@ -68,11 +75,13 @@ class MovementLogger {
   }
 
   _write(type, detail = {}) {
-    if (!this.active || this.writeFailed || !this.stream || this.stream.destroyed) return false;
-    const record = { timestamp: new Date().toISOString(), sequence: ++this.sequence,
-      elapsedMs: Math.max(0, this.now() - this.startedAt), type, detail };
-    try { return this.stream.write(JSON.stringify(record) + '\n'); }
-    catch (_) { this.writeFailed = true; return false; }
+    if (!this.active || typeof type !== 'string' || !/^[a-z][a-z0-9_]{0,60}$/u.test(type)) return false;
+    const level = ['target_packet', 'outbound_movement_packet'].includes(type) ? this.packetLevel.toLowerCase() : 'info';
+    const context = { movementSequence: ++this.sequence, elapsedMs: Math.max(0, this.now() - this.startedAt),
+      omittedSamples: this.omittedSamples, movement: detail };
+    const accepted = this.logger.child('movement', this.getBinding())[level]('MOVEMENT_' + type.toUpperCase(), context);
+    if (accepted) this.omittedSamples = 0;
+    return accepted;
   }
 
   _getContext() {
@@ -143,7 +152,9 @@ class MovementLogger {
       target: target ? {
         username: this.target, entityId: Number.isInteger(target.id) ? target.id : this.targetEntityId,
         position: targetPosition, velocity: finiteVector(target.velocity), bodyYaw: angleSnapshot(target.yaw),
-        headYaw: angleSnapshot(target.headYaw), onGround: typeof target.onGround === 'boolean' ? target.onGround : null,
+        headYaw: angleSnapshot(target.headYaw), onGround: null,
+        onGroundField: typeof target.onGround === 'boolean' ? target.onGround : null,
+        groundStateReliable: false,
         sprinting: context && context.target ? context.target.sprinting : null,
         gameMode: targetPlayer.gamemode ?? null, distance: targetDistance
       } : { username: this.target, entityId: this.targetEntityId, unavailable: true },
@@ -161,7 +172,14 @@ class MovementLogger {
 
   _onPhysicsTick() {
     if (!this.active) return;
-    queueMicrotask(() => this._capturePhysicsSample());
+    const time = this.now();
+    if (this.pendingPhysicsSample || (time >= this.lastSampleAt && time - this.lastSampleAt < this.sampleMs)) { this.omittedSamples++; return; }
+    this.lastSampleAt = time; this.pendingPhysicsSample = true;
+    const generation = this.generation;
+    queueMicrotask(() => {
+      if (generation !== this.generation) return;
+      this.pendingPhysicsSample = false; this._capturePhysicsSample();
+    });
   }
 
   _onInboundPacket(packet, metadata) {
@@ -218,11 +236,9 @@ class MovementLogger {
 
   start(options = {}) {
     if (this.active) this.stop('restarted');
-    fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 });
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    this.filePath = path.join(this.directory, 'movement-' + stamp + '.jsonl');
-    this.stream = fs.createWriteStream(this.filePath, { flags: 'wx', mode: 0o600 });
-    this.stream.on('error', () => { this.writeFailed = true; });
+    this.stream = new EventEmitter();
+    this.stream.destroyed = false;
+    this.lastSampleAt = -Infinity; this.omittedSamples = 0; this.pendingPhysicsSample = false; this.generation++;
     this.sequence = 0; this.startedAt = this.now(); this.target = typeof options.target === 'string' ? options.target : null;
     this.targetEntityId = Number.isInteger(options.targetEntityId) ? options.targetEntityId : null;
     this.lastSample = null; this.closed = false; this.writeFailed = false; this.active = true;
@@ -230,6 +246,7 @@ class MovementLogger {
       protocolState: this.client.state || 'unknown',
       gameMode: this.bot.game ? this.bot.game.gameMode ?? null : null,
       abilities: snapshotAbilities(this.bot.abilities, this.bot._filbotAbilitiesKnown === true) });
+    this.filePath = this.logger.status().subsystems.movement.file;
 
     this.physicsListener = () => this._onPhysicsTick();
     this.packetListener = (packet, metadata) => this._onInboundPacket(packet, metadata);
@@ -309,13 +326,15 @@ class MovementLogger {
   stop(reason = 'follow_stopped') {
     if (!this.active) return this.filePath;
     this._write('movement_session_end', { reason });
-    this.active = false; this._detach();
-    if (this.stream && !this.stream.destroyed) this.stream.end();
+    this.active = false; this.generation++; this.pendingPhysicsSample = false; this._detach();
+    const stream = this.stream;
+    this.finished = this.logger.flush()
+      .then(() => { stream.emit('finish'); }, () => { this.writeFailed = true; stream.emit('finish'); });
     this.closed = true;
     return this.filePath;
   }
 
-  destroy() { this.stop('destroyed'); this._detach(); }
+  destroy() { this.stop('destroyed'); this._detach(); if (this.ownsLogger) void this.logger.close().catch(() => { this.writeFailed = true; }); }
 }
 
 module.exports = { MovementLogger, OUTBOUND_MOVEMENT_PACKETS, TARGET_MOVEMENT_PACKETS, finiteVector, angleSnapshot, viewForward, movementHeading, snapshotAbilities };

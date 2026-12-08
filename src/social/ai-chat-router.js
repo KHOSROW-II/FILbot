@@ -1,0 +1,52 @@
+'use strict';
+
+// Route only an already-resolved event. Roster-derived names identify the
+// record, not the author of a system message, so they never authorize history.
+async function routeAiChat({ event, binding, conversation, privacyGuard, botName, identityPolicy,
+  isReady, isEnabled, getContext, send, log = () => {}, diagnostic = () => {} }) {
+  if (!event || !binding.isCurrentMessage(event)) return { status: 'stale_identity' };
+  if (!isReady()) { diagnostic('chat', 'info', 'MESSAGE_REJECTED', { reason: 'bot_not_ready' }); log('WARN', 'Addressed chat ignored: bot is not ready.'); return { status: 'not_ready' }; }
+  if (!isEnabled()) return { status: 'disabled' };
+  const identityContext = event.source === 'player_chat_packet' && identityPolicy === 'session' ? event.identityContext : null;
+  log('CHAT', 'Incoming addressed message');
+  log('CHAT', 'Identity resolution: ' + event.source + (event.source === 'system_chat_roster_resolved' ? ' (roster match, not authenticated)' : ''));
+  log('CHAT', 'Player: ' + event.sender);
+  log('CHAT', 'UUID: ' + event.senderUuid);
+  // Do not duplicate unredacted player chat into the bot event log.
+  log('CHAT', 'Message received (' + event.body.length + ' characters); routing to AI conversation.');
+  diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: event.message.length });
+  diagnostic('chat', 'info', 'IDENTITY_RESOLVED', { source: event.source });
+  diagnostic('chat', 'info', 'MESSAGE_ROUTED', { mode: 'ai' });
+  const privacy = privacyGuard.handle({ ...event, identityContext, botName, ready: true });
+  if (privacy.handled) {
+    diagnostic('security', 'info', 'PRIVACY_GUARD_HANDLED', { handled: true });
+    if (privacy.reply && isReady() && isEnabled() && binding.isCurrentMessage(event)) send(privacy.reply);
+    return { status: 'privacy_guard' };
+  }
+  let reply, skipReason = 'unknown';
+  try {
+    diagnostic('chat', 'info', 'CONVERSATION_STARTED', {});
+    reply = await conversation.respond({ sender: event.sender, botName, message: event.message,
+      ready: true, identityContext, context: getContext(), onOutcome: reason => { skipReason = reason; } });
+  } catch (_) {
+    log('WARN', 'AI conversation failed; no reply was sent.');
+    return { status: 'provider_failed' };
+  }
+  if (!reply) {
+    diagnostic('chat', 'info', 'CONVERSATION_SKIPPED', { reason: skipReason });
+    log('WARN', 'AI conversation produced no reply: ' + skipReason + '.');
+    return { status: skipReason };
+  }
+  if (!isReady() || !isEnabled() || !binding.isCurrentMessage(event)) {
+    log('WARN', 'AI reply discarded because the connection or player record changed.');
+    return { status: 'stale_identity' };
+  }
+  diagnostic('chat', 'info', 'AI_RESPONSE_RECEIVED', {});
+  log('CHAT', 'AI response generated');
+  if (!send(reply)) { diagnostic('chat', 'warn', 'REPLY_FAILED', { sent: false }); log('WARN', 'AI reply could not be sent.'); return { status: 'send_failed' }; }
+  diagnostic('chat', 'info', 'REPLY_SENT', { sent: true });
+  log('CHAT', 'Reply sent');
+  conversation.delivered({ sender: event.sender, botName, message: event.message, reply });
+  return { status: 'sent' };
+}
+module.exports = { routeAiChat };

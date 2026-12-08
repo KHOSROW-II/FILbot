@@ -12,13 +12,13 @@ command -v curl >/dev/null 2>&1 || die "curl is required."
 command -v git >/dev/null 2>&1 || die "git is required."
 command -v npm >/dev/null 2>&1 || true
 
-NODE_MAJOR=0
+NODE_OK=0
 if command -v node >/dev/null 2>&1; then
-  NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)"
+  NODE_OK="$(node -p 'const [major,minor]=process.versions.node.split(".").map(Number); Number(major>22 || (major===22 && minor>=13))' 2>/dev/null || echo 0)"
 fi
 
-if (( NODE_MAJOR < 22 )); then
-  say "Node.js 22+ is required; preparing NVM and Node.js 22."
+if (( NODE_OK == 0 )); then
+  say "Node.js 22.13+ is required; preparing NVM and Node.js 22."
   export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
   if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
     tmp="$(mktemp)"
@@ -37,8 +37,8 @@ fi
 
 command -v node >/dev/null 2>&1 || die "Node.js is still unavailable."
 command -v npm >/dev/null 2>&1 || die "npm is still unavailable."
-NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
-(( NODE_MAJOR >= 22 )) || die "Node.js 22 or newer is required; found $(node -v)."
+NODE_OK="$(node -p 'const [major,minor]=process.versions.node.split(".").map(Number); Number(major>22 || (major===22 && minor>=13))')"
+(( NODE_OK == 1 )) || die "Node.js 22.13 or newer is required; found $(node -v)."
 
 printf 'Node.js: %s\n' "$(node -v)"
 printf 'npm:     %s\n' "$(npm -v)"
@@ -48,6 +48,9 @@ npm install --no-audit --no-fund
 
 say "Checking JavaScript syntax."
 node --check src/scripts/connect.js
+node --check src/behavior/direct-server-connection.js
+node --check src/behavior/server-authorization.js
+node --check tools/apply-pathfinder-patch.js
 node --check tools/diagnose.js
 
 say "Checking required runtime modules and Minecraft 1.20.4 data."

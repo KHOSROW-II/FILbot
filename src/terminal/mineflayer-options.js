@@ -1,5 +1,7 @@
 'use strict';
 
+const { createDirectServerConnector } = require('../behavior/direct-server-connection');
+
 // Mineflayer's built-in error logger writes raw Error objects to stdout.
 // Blessed owns the terminal, so FILbot reports errors through its own handler.
 function buildMineflayerOptions({ host, port, username, version }) {
@@ -7,6 +9,8 @@ function buildMineflayerOptions({ host, port, username, version }) {
     host,
     port,
     username,
+    // minecraft-protocol's default may replace this endpoint via SRV lookup.
+    connect: createDirectServerConnector(host, port),
     version,
     hideErrors: true,
     logErrors: false,

@@ -6,8 +6,9 @@ FILbot is a Mineflayer-based Minecraft bot with a Blessed terminal dashboard.
 
 - Linux or macOS (the installer uses Bash).
 - Internet access for the first installation.
-- Node.js 22 or newer. The installer can install Node.js 22 through NVM when the available Node.js is too old.
-- A Minecraft Java server and a username accepted by that server.
+- Node.js 22.13 or newer. The installer can install Node.js 22 through NVM when the available Node.js is too old.
+- A Minecraft Java server where bot automation is permitted and a username accepted by that server.
+- An explicit `FILBOT_ALLOWED_SERVERS` allowlist entry for each server FILbot or its diagnostic tool may contact.
 
 ## Quick start
 
@@ -19,9 +20,10 @@ cd FILbot
 npm run setup
 ```
 
-Then start the bot:
+Configure the exact server endpoint you are authorized to use automation on, then start the bot:
 
 ```bash
+export FILBOT_ALLOWED_SERVERS="mc.example.net:25565"
 ./start --host mc.example.net --port 25565 --username FILbot --version 1.20.4
 ```
 
@@ -54,8 +56,18 @@ The installer does not configure or bypass server-side access controls.
 | `--auto-login [N]` | off; N defaults to `2` | Alias for `--auto-auth` |
 | `--force-auth login\|register` | off | Requires `--auto-auth`. Waits 5 seconds after first spawn, then sends the selected command once regardless of stored account classification or chat prompts. `login` uses the saved password; `register` reuses the saved password or generates one if none exists. An explicit AntiBot challenge still pauses the command. |
 | `--check` | — | Check Node.js, dependencies, and Minecraft data without connecting |
-| `--diagnose` | — | Run DNS and TCP reachability checks only |
+| `--diagnose` | — | Run DNS and TCP reachability checks only for an allowlisted endpoint |
 | `--help` | — | Show usage |
+
+### Server authorization allowlist (required)
+
+FILbot and `--diagnose` refuse to contact a server unless its exact hostname/IP and port are in `FILBOT_ALLOWED_SERVERS`. The variable is a comma-separated list; a missing port means `25565`. Hostname matching is case-insensitive, and IPv6 endpoints with a port use `[address]:port`. Wildcards and CIDR ranges are not supported. An unset or empty variable denies all connections. Bot connections go directly to the configured host and port; implicit Minecraft SRV discovery is intentionally disabled so it cannot redirect the connection to a different endpoint. For an SRV-based server, configure and allowlist its destination hostname and port explicitly.
+
+```bash
+export FILBOT_ALLOWED_SERVERS="mc.example.net:25565,localhost:25565,[::1]:25565"
+```
+
+Only list servers where you have permission to use automated clients. This is an operator-maintained client-side guard; it does not establish server permission or override server policies. `./start --check` remains available without an allowlist because it makes no server connection.
 
 Enable evidence-based automatic authentication with:
 
@@ -63,7 +75,7 @@ Enable evidence-based automatic authentication with:
 ./start --host mc.example.net --username FILbot --auto-auth 2
 ```
 
-For servers that do not send login/register prompts, force one specific action five seconds after the bot's first spawn:
+For any of the examples below, first ensure `FILBOT_ALLOWED_SERVERS` includes that exact host and port and that automation is permitted there. For servers that do not send login/register prompts, force one specific action five seconds after the bot's first spawn:
 
 ```bash
 # Force login using the password already stored for this username in auth-data.json
@@ -98,7 +110,7 @@ The evidence-driven authentication design, state model, AntiBot pause behavior, 
 - `.move <direction>` — toggle forward/back/left/right/jump/sprint/sneak.
 - `stop` — release all movement controls.
 - `.players` — show players currently known to Mineflayer.
-- `.follow <player>` — A* pathfinding follow: route around obstacles, use safe jumps/parkour and mirror sprinting. When the bot is in Creative with server-granted flight permission, it toggles flight through the same abilities packet used by the vanilla double-jump action, then uses normal jump/sneak/forward controls. It never teleports or changes local gravity/velocity, and never breaks or places blocks.
+- `.follow <player>` — Requests `/tpa <player>` immediately when the per-target and server cooldowns allow, then continues A* pathfinding while the target is visible (routing around obstacles, using safe jumps/parkour, and mirroring sprinting). If an acquired target disappears, the bot recovers along its recorded trail before the 60-second lost-target TPA fallback; after sustained lack of ground progress it can try a later recorded waypoint without modifying blocks. If the target appears to be airborne for a sustained period and the server has granted this Creative bot `mayFly`, it sends the vanilla flight toggle and applies that client-side toggle for local physics; later server ability updates and position corrections remain authoritative. Target airborne status is a heuristic, not a server-provided flight flag or a claim of vanilla-client equivalence. The bot never fabricates flight permission, directly teleports or writes movement velocity, or breaks/places blocks; any server-side teleport depends on the recipient accepting the TPA request.
 - `.unfollow` — stop following.
 - `.item <name> [count] [slot]` — put an item into a slot in Creative mode; default slot is 36 (first hotbar slot).
 - `.plugins` — query tab-completion suggestions; this is not a guaranteed plugin list.
@@ -114,7 +126,7 @@ Plain text is sent as public chat. Ctrl+C disconnects and exits. Tab is handled 
 ./start --diagnose --host mc.example.net --port 25565
 ```
 
-This checks DNS resolution and TCP reachability only. A successful TCP connection does not prove that Minecraft login will succeed. It does not attempt proxy rotation, source-IP evasion, or bypassing server restrictions.
+This checks DNS resolution and TCP reachability only, and only for a server in `FILBOT_ALLOWED_SERVERS`. A successful TCP connection does not prove that Minecraft login will succeed. It does not attempt proxy rotation, source-IP evasion, or bypassing server restrictions.
 
 ## Updating
 
@@ -128,7 +140,7 @@ The repository tracks `package-lock.json`. Run `npm ci` from the repository root
 ## Troubleshooting
 
 - **Unsupported protocol version:** run `./start --check`, then `npm install`. Confirm that the selected version is supported by the installed Mineflayer/minecraft-data packages.
-- **Node.js engine warning:** use Node.js 22 or newer. Run `bash ./install.sh` again; it will select the project Node version when NVM is installed.
+- **Node.js engine warning:** use Node.js 22.13 or newer. Run `bash ./install.sh` again; it will select the project Node version when NVM is installed.
 - **Permission denied for ./start:** run `chmod +x start` or rerun the installer with `bash ./install.sh`.
 - **Connection timeout/refused:** verify the hostname, port, server status, routing, and server-side network rules.
 
@@ -171,4 +183,148 @@ Dashboard cleanup now avoids duplicate input focus entries. Panel content viewpo
 
 ## AI integration foundation
 
-FILbot includes an inactive, provider-neutral foundation for future LLM adapters, prompt sets, and versioned persona profiles. It is disabled by default and makes no AI network calls. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md). The AI layer is intentionally separate from deterministic movement, authentication, and server-control code.
+FILbot includes offline follow, experimental autonomous wooden-pickaxe progression, and opt-in AI conversations with players who mention the bot in public chat. Optional `llm`, `hybrid`, and `assisted` gameplay modes and `--chat-mode ai` use the configured model (local Ollama by default); OpenAI-compatible endpoints remain available. No provider is contacted by default. AI chat is text-only: model output cannot issue commands or directly control gameplay. FILbot is not yet a general-purpose Minecraft autonomous agent. See [docs/AI-ARCHITECTURE.md](docs/AI-ARCHITECTURE.md) for goals, flags, runtime commands, privacy, and limitations.
+
+### Experimental autonomous gathering, crafting and personalities
+
+**World changes are disabled by default.** `--allow-world-changes` explicitly
+opts into automated log breaking and crafting-table placement. Use it only on a
+server **and in a region** where you are authorized to modify blocks. The
+connection allowlist, nearby leaves, and the opt-in flag do not prove ownership
+or bypass server claims. Refusal or an unexplained action failure pauses the
+agent for inspection.
+
+```sh
+./start --help
+# Example only: replace with your authorized endpoint and area.
+FILBOT_ALLOWED_SERVERS="example.org:25565" ./start --host example.org \
+  --agent default --goal obtain_wooden_pickaxe --allow-world-changes
+```
+
+`--goal obtain_wooden_pickaxe` experimentally gathers tree logs, crafts planks,
+sticks and a table, places or reuses a nearby table, crafts a pickaxe with the
+3×3 table recipe, then equips and checks it. `--goal auto` can select that
+objective and then another feasible goal; `--goal collect_logs` collects one
+verified log. Without the opt-in, existing inventory crafting and use of an
+already available table remain possible, but autonomous breaking and placing
+are blocked. The table placement search requires nearby air, solid full-block
+support, and no detected local hazards; it cannot guarantee a safe area or
+recognize protection claims.
+
+This progression has a deterministic simulated integration test, **not a
+live-server gameplay test**. Mineflayer's local inventory can be optimistic;
+a local verification is not proof of server acceptance. The bot does not yet
+gather stone, manage inventory space, fight, eat, or autonomously progress to a
+stone pickaxe. A blocked or cancelled Mineflayer crafting/placement operation
+may be non-cancellable; its lock stays held until the underlying operation
+settles, which may require reconnecting if it hangs.
+
+`--profile` (or `FILBOT_PROFILE`) selects `default`, `boy`, `cool-girl`, `man`,
+or `cool-boy`. `--profile-dir` / `FILBOT_PROFILE_DIR` loads additional validated
+JSON files named after their unique IDs; use a built-in profile as a template.
+Profile prompts are passed to the conversation model only when AI chat is
+explicitly enabled; they never authorize or choose gameplay skills.
+
+`--chat-mode` selects `off`, `canned` (the compatibility default), or `ai`.
+AI mode responds only when a player explicitly mentions the bot in public chat.
+It uses the selected profile, game mode, dimension, bounded online-player
+count and up to eight recent server event types (without player names), plus a
+short per-player in-memory conversation. The sender username as
+metadata, server hostname, coordinates, inventory, credentials and unrelated
+server chat are not sent to the model. The addressed message text itself is
+sent to the configured model
+endpoint; use local Ollama by default, or enable an external endpoint only when
+you accept its data handling. Replies are validated plain text and cannot run
+commands or game actions. Replies have a global cooldown and a per-player
+cooldown; set `--chat-cooldown` / `FILBOT_CHAT_COOLDOWN` to 10000–600000 ms.
+
+```sh
+# Mention-triggered AI conversation using an installed local Ollama model.
+./start --host mc.example.net --agent default --chat-mode ai --ai-model YOUR_MODEL \
+  --ai-model-limits '{"YOUR_MODEL":{"context":8192,"maxInput":7000,"maxOutput":1024,"margin":128}}'
+# Dashboard runtime controls:
+# ai chat status | ai chat ai | ai chat canned | ai chat off | ai chat clear
+```
+
+Dashboard commands include `ai chat [status|off|canned|ai|clear]`, `agent profile [list|show|set ID]`, `agent goal
+[show|auto|collect_logs|obtain_wooden_pickaxe|follow:PLAYER|craft:stick:N|craft:crafting_table:N|none]`, `agent
+status`, `agent goals`, `agent plan`, `agent explain`, `agent memory [clear]`,
+`agent pause`, `agent resume`, `agent stop`, and `agent approve`. Memory is
+bounded and session-only. Switching objectives is refused while an inventory
+operation remains in flight. Pausing does not interrupt Mineflayer's underlying
+inventory click; its lock is held until that operation settles.
+
+In `default` mode decisions are deterministic and never call a provider.
+`hybrid` asks the configured model to select only among currently feasible goal
+IDs, then plans/executes deterministically. `llm` also asks the model to select
+or wait on each already-planned craft step; the skill executor revalidates it.
+`assisted` requires approval of the proposed goal **and each progression action**, including breaking and placement;
+proposals expire after 30 seconds and are rechecked against the observation.
+Invalid or unavailable model responses fall back to deterministic choices,
+which still require approval in assisted mode. Local Ollama remains the default;
+models are never downloaded automatically and there is no remote fallback.
+
+### Asynchronous memory storage (Phase 8.2.2)
+
+When `--social-memory-dir DIR` is set, the local operator's structured memory store uses **SQLite as the authority** and a revisioned JSON mirror. The memory manager owns one bounded FIFO queue and one directory-wide lock; SQLite runs on a worker thread. Persistent player-memory reads/writes, proactive greetings, player self-service and identity migration remain paused. This is not a social-feature activation.
+
+```
+Local dashboard → bounded memory queue → SQLite transaction → JSON mirror
+```
+
+Memory storage requires Node.js **22.13 or newer** with the experimental built-in `node:sqlite` module; no separate database service or npm native module is needed. Initialization happens asynchronously; memory commands fail safely until it completes. A valid legacy v0/v1 `<server-hash>.json` is imported transactionally into `<server-hash>.sqlite`, with a preserved `.legacy-<hash>.json` source and an import-intent file to resume interrupted imports. The primary JSON then becomes a v2 mirror with revision and generation timestamp. No username or identity reassignment occurs.
+
+`ai memory status` shows readiness, queue, lock, database revision, mirror state and errors. `list`, `forget PLAYER CONFIRM`, `clear CONFIRM`, and `export CONFIRM` are local operator commands. A normal success means SQLite committed and the mirror reached its fsync/rename/directory-fsync boundary. If SQLite commits but mirror synchronization fails, the command reports **database committed, JSON pending**, and writes are disabled until recovery. Restart with the lock safely released: the manager verifies SQLite and rebuilds a missing, stale or malformed mirror, preserving mismatched JSON in a `.recovery-*` file. A corrupt database or a conflicting legacy file is never replaced automatically; stop and inspect backups. Exports and backups are separate files, not erased by forget or clear.
+
+Only one cooperating writer may use a directory. `.filbot-memory.lock` is never automatically removed as stale; after a crash, stop all possible writers, verify ownership and back up the directory before an operator removes it. If ownership is uncertain, do not remove it. Older versions and non-cooperating processes ignore this lock. `--memory-shutdown-timeout MS` (or `FILBOT_MEMORY_SHUTDOWN_TIMEOUT`, JSON `memoryShutdownTimeoutMs`) bounds shutdown to 1–120 seconds, default 10 seconds; timeouts report failure and can leave the lock behind. Reconnect does not close storage. Filesystem fsync cannot guarantee survival of every hardware or power failure. See [AI architecture](docs/AI-ARCHITECTURE.md) for recovery and limitations.
+
+### Experimental session-only conversation continuity (Phase 8.2.1)
+
+AI chat history is **off by default**. To opt in for a single connection, use `--social-identity-policy session`, `FILBOT_SOCIAL_IDENTITY_POLICY=session`, or JSON `socialIdentityPolicy: "session"` (CLI overrides environment, which overrides JSON). This is independent of `--social-memory-dir`; it does not read or write persistent personal memory. Only a vanilla public chat packet whose sender UUID matches exactly one current player-list entry can get a random per-connection history key. Missing sender metadata can still receive a history-free, addressed one-off response; ambiguous, malformed, unmatched or rejected signature metadata is dropped. A disconnect, chat-mode change or player leave clears the relevant history and pending work; a rejoin starts fresh.
+
+This binds a message to **what the current server says**, not to an authenticated account. Server UUIDs and player-list names can be spoofed or reused, particularly offline or through proxies. The signature status does not establish server, key or account trust. Mineflayer/minecraft-protocol sometimes reports `verified: false` for unsigned, modified or unverifiable messages, not only a definitively invalid signature. FILbot conservatively drops these messages on the AI path, which can prevent AI replies on some server/protocol versions. Missing/unknown signature status is allowed only as session binding, never persistent authorization. No trusted-proxy switch or private player management is implemented.
+
+Session history is bounded (up to 64 players and 8 messages each). A best-effort sensitive-text filter discards the affected history for common credentials and personal-data indicators, but cannot detect everything. **Do not share secrets or sensitive data in public chat:** current messages are sent to the configured provider and can appear in server/session logs; the provider and logs have independent retention. Recognized English and Persian privacy-management requests are intercepted with a denial and referral to the operator, not executed; the patterns are not a complete natural-language classifier.
+
+### Experimental persistent social memory (partial Phase 7; player use paused)
+
+Persistence is **off by default**. Player-linked memory retrieval and new player memories are currently paused because public chat cannot be reliably authenticated. Existing files remain available to the local operator. To open the existing store, add `--social-memory-dir ./social-memory` (or set `FILBOT_SOCIAL_MEMORY_DIR`); AI dialogue still separately requires `--chat-mode ai`, a configured provider/model, and explicit `--ai-model-limits` for that exact model. Example, after configuring the server allowlist:
+
+```bash
+./start --host mc.example.net --username FILbot --chat-mode ai --ai-model MODEL --social-memory-dir ./social-memory \
+  --ai-model-limits '{"MODEL":{"context":8192,"maxInput":7000,"maxOutput":1024,"margin":128}}'
+```
+
+Only vanilla `chat.type.text` public chat is accepted for AI responses; custom/unknown formats and private messages are not handled. Previously, with memory enabled, a player could explicitly say e.g. `FILbot remember I like mining` or `FILbot remember I prefer Swedish`; only a short enumerated vocabulary is stored, not arbitrary text. That player-linked storage and clan-question follow-up are paused, and no player records are automatically associated by username. AI responses can still be wrong; neither chat nor model output grants permission or executes an action.
+
+Local dashboard: `ai memory status`, `ai memory list`, `ai memory forget PLAYER CONFIRM`, `ai memory clear CONFIRM`, `ai memory export CONFIRM`. `ai chat clear` clears session conversation, not persistent memory. Player deletion also clears session conversations; it cannot remove separate exports, backups, logs, or provider-held data. The store uses endpoint-hashed files in the selected directory; the hash is not encryption. Protect that directory and any exports. Only `./social-memory/` is ignored by Git; paths chosen elsewhere need their own exclusion. See [AI architecture](docs/AI-ARCHITECTURE.md) for privacy and remaining Phase 7 gaps.
+
+### Experimental returning-player interaction (partial Phase 8; paused)
+
+Returning-player greetings and player-memory retrieval are currently **paused**, even if a proactive mode is configured, because the installed chat path cannot establish a trustworthy sender binding. The default is `off` for backward compatibility; `quiet`, `balanced`, and `active` remain configurable but cannot currently enable greetings. This is **not** general autonomous group chat. For example:
+
+```bash
+./start --host mc.example.net --username FILbot --chat-mode ai --ai-model MODEL \
+  --ai-model-limits '{"MODEL":{"context":8192,"maxInput":7000,"maxOutput":1024,"margin":128}}' \
+  --social-memory-dir ./social-memory --social-mode balanced
+```
+
+Previously FILbot could remember a limited player-stated project such as `FILbot I'm building a castle`, alongside supported interests. That automatic retrieval and greeting is paused. Project corrections through player chat are currently unavailable. Player self-service memory preferences are not available without reliable identity; proactive greetings are currently disabled for everyone.
+
+Use `ai identity status` for assurance counts and `ai social status` or `ai social mode off|quiet|balanced|active` in the local dashboard. Configuring a mode does not enable greetings while identity is unverified. Mode changes there last only for the current process. Memory is still opt-in, and `ai memory forget PLAYER CONFIRM` deletes records associated with that exact legacy name; exports, backups and logs must be handled separately. It does not establish account ownership. See [AI architecture](docs/AI-ARCHITECTURE.md) for timing, privacy, and incomplete features.
+
+### Experimental structured logging (incomplete)
+
+Structured diagnostics are enabled by default under `./logs`; set `FILBOT_LOG_ROOT` to change the root and use the local dashboard command `logging status`. Session and movement adapters now write through the shared logger, but coverage, live follow and crash recovery remain incomplete. Historical logs are not sanitized. Treat all log directories as sensitive. See [logging diagnostics](docs/LOGGING.md) for current coverage, privacy limitations, and known gaps. Phase 8.2.3 is not complete.
+
+### AI request and token management (Phase 8.2.4 merged; verification required)
+
+Phase 8.2.4 has been merged into `main` via PR #46. All four production AI generation paths use the process-scoped request manager and separate SQLite usage ledger. The manager applies bounded queues/concurrency, explicit model context limits, per-minute request/token limits, provider circuit breakers, bounded HTTP 429 retries with Retry-After, cancellation and shutdown accounting. Daily token-budget usage is reconstructed from the persistent ledger in UTC.
+
+**Before enabling AI generation, configure an exact provider model tag and its verified context limits** (`modelLimits`) in the agent JSON file or with `--ai-model-limits`. FILbot deliberately does not guess model context sizes. Without an explicit entry, requests are rejected safely. The example values in the detailed documentation are illustrative only; confirm actual limits for the installed model.
+
+The dashboard provides `ai test` for a real, token-accounted inference check, `ai models` for Ollama model discovery, plus `ai requests`, `ai usage`, `ai history`, `ai limits`, `ai pause`, `ai resume`, and `ai cancel REQUEST_ID`. `ai pause` cancels pending public-chat replies and pauses an AI-mode agent to prevent delayed replies or silent offline fallback; `ai resume` only restarts an agent it paused itself; a later manual stop, movement, Escape, GTUI or AntiBot pause keeps the agent stopped.
+
+Limitations: rate windows and circuit-breaker state reset on restart; only per-minute request/token windows are implemented; no monetary pricing calculation exists; only 429 with Retry-After is retried; usage estimates are byte-based rather than an exact model tokenizer; strict mode caps estimated reservations, not guaranteed final provider billing; ledger history currently has no automatic retention policy. Player-linked persistent memory and proactive social features remain disabled.
+
+The merged implementation still requires CI verification and local/server smoke testing. No live Minecraft or real-provider validation is claimed. See [AI request management](docs/AI-REQUEST-MANAGEMENT.md) for configuration and [AI post-integration roadmap](docs/AI-POST-INTEGRATION-ROADMAP.md) for the next Agent assignment and remaining work.

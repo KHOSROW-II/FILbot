@@ -12,6 +12,8 @@ const LOCAL_COMMANDS = [
   'stop',
   '.players',
   '.entities',
+  'agent ',
+  'ai ',
   '.follow ',
   '.unfollow',
   '.item ',

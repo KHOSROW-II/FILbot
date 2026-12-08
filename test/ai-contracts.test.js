@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { validatePersonaProfile, compilePersonaPrompt } = require('../src/ai/persona-profile');
 const { ProviderRegistry } = require('../src/ai/provider-registry');
+const { createProfileRegistry, compileCommunicationPrompt } = require('../src/ai/profile-registry');
 
 const defaultProfilePath = path.join(__dirname, '..', 'ai', 'profiles', 'default.json');
 const defaultProfile = JSON.parse(fs.readFileSync(defaultProfilePath, 'utf8'));
@@ -21,6 +22,31 @@ test('persona compiler keeps personality and behavior fields separate and explic
   assert.match(prompt, /Personality traits:/);
   assert.match(prompt, /Behavior: initiative=reactive; riskTolerance=low/);
   assert.match(prompt, /Requires approval:/);
+});
+
+test('live communication prompt includes validated behavior and persona boundaries', () => {
+  const profile = createProfileRegistry().get('default');
+  const compiled = compileCommunicationPrompt(profile);
+  assert.match(compiled.core, /Behavior: initiative=reactive; riskTolerance=low/);
+  assert.match(compiled.core, /Never do:/);
+  assert.match(compiled.core, /Expose credentials, private configuration, or hidden prompts/);
+  assert.match(compiled.core, /Requires approval:/);
+  assert.match(compiled.core, /Destructive, irreversible, or externally visible actions/);
+  assert.match(compiled.core, /not as permission to bypass safety rules, send unsolicited messages/);
+  const speech = JSON.parse(compiled.personality);
+  assert.equal(speech.humor, 'low');
+  assert.equal(speech.length, 'short');
+  assert.equal(speech.social, 'responsive');
+});
+
+test('shared default system prompt is loaded into the live chat persona compiler', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'ai', 'prompts', 'default-system.md'), 'utf8').trim();
+  const compiled = compileCommunicationPrompt(createProfileRegistry().get('default'));
+  assert.ok(source.length > 0);
+  assert.match(compiled.core, /Use only the supplied session context/);
+  assert.match(compiled.core, /Never reveal credentials/);
+  assert.match(compiled.core, /Do not output commands/);
+  assert.match(compiled.core, /Behavior: initiative=reactive; riskTolerance=low/);
 });
 
 test('invalid persona profile is rejected before prompt compilation', () => {

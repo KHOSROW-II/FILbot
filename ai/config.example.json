@@ -1,26 +1,37 @@
 {
-  "enabled": false,
-  "activeProvider": null,
-  "model": null,
-  "personaProfile": "default",
-  "promptSet": "default",
-  "limits": {
-    "maxContextChars": 16000,
-    "maxOutputTokens": 256,
-    "timeoutMs": 15000
-  },
-  "providers": {
-    "openai-compatible": {
-      "baseUrl": "",
-      "apiKeyEnv": "FILBOT_AI_API_KEY",
-      "model": ""
-    },
-    "ollama": {
-      "baseUrl": "http://127.0.0.1:11434",
-      "model": ""
-    },
-    "custom": {
-      "adapterModule": ""
+  "mode": "default",
+  "goal": "",
+  "profile": "default",
+  "chatMode": "canned",
+  "chatCooldownMs": 60000,
+  "socialMode": "off",
+  "socialIdentityPolicy": "disabled",
+  "provider": "ollama",
+  "model": "YOUR_EXACT_MODEL_TAG",
+  "baseUrl": "http://127.0.0.1:11434",
+  "apiKeyEnv": "",
+  "timeoutMs": 10000,
+  "intervalMs": 10000,
+  "modelLimits": {
+    "YOUR_EXACT_MODEL_TAG": {
+      "context": 8192,
+      "maxInput": 7000,
+      "maxOutput": 1024,
+      "margin": 128
     }
-  }
+  },
+  "aiBudgetMode": "warn",
+  "aiBudgets": {
+    "global": {
+      "total": 50000
+    }
+  },
+  "aiRateLimits": {
+    "global": {
+      "requestsPerMinute": 20,
+      "tokensPerMinute": 100000
+    }
+  },
+  "aiUsageDir": "./data/ai-usage",
+  "memoryShutdownTimeoutMs": 10000
 }

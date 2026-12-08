@@ -24,8 +24,34 @@ Options:
   --auto-login [N]  Alias for --auto-auth
   --force-auth MODE Force /login or /register 5 seconds after first spawn; requires --auto-auth
   --check           Check runtime dependencies and Minecraft data
-  --diagnose        Check DNS and TCP reachability only
+  --diagnose        Check DNS and TCP reachability only (also allowlist-gated)
+  --agent MODE      default, llm, hybrid, or assisted (default: default)
+  --goal GOAL       auto, collect_logs, obtain_wooden_pickaxe, follow:PLAYER, craft:stick:N or craft:crafting_table:N (1–64)
+  --allow-world-changes  Permit automated block breaking and placement (default: disabled)
+  --profile ID      default, boy, cool-girl, man, cool-boy, or a custom profile
+  --profile-dir DIR Load additional validated JSON profiles from DIR
+  --chat-cooldown MS  Minimum reply interval (10000–600000; default 60000)
+  --chat-mode MODE   off, canned, or ai (default: canned; ai requires a model)
+  --social-identity-policy POLICY  disabled (default) or session-only
+  --social-mode MODE  off, quiet, balanced, or active (default: off)
+  --memory-shutdown-timeout MS  Memory shutdown deadline (1000–120000; default 10000)
+  --social-memory-dir DIR  Opt in to persistent structured social memory
+  --agent-config FILE  JSON agent settings file
+  --ai-provider ID  ollama (default) or openai-compatible
+  --ai-model MODEL  Model identifier for AI modes (models are not downloaded)
+  --ai-base-url URL Provider base (Ollama default: http://127.0.0.1:11434)
+  --ai-api-key-env NAME  Environment variable holding the key; never pass the key itself
+  --ai-timeout MS   Model request timeout (100–60000; default 10000)
+  --ai-model-limits JSON  Explicit model context/maxInput/maxOutput limits (required for AI requests)
+  --ai-rate-limits JSON  Global and optional per-provider request/token limits per minute
+  --ai-budget-mode MODE  off, warn (default), or strict
+  --ai-usage-dir DIR  Persistent AI usage-ledger directory (default: ./data/ai-usage)
+  --decision-interval MS  Decision interval (1000–300000; default 10000)
   -h, --help        Show this help
+
+Required for bot and diagnostic connections:
+  FILBOT_ALLOWED_SERVERS="host[:port],host[:port]" exact operator-authorized endpoints
+  Wildcards are not accepted; an unset or empty list denies all connections.
 
 Legacy positional form:
   ./start HOST[:PORT] [PORT USERNAME VERSION SPACES]
@@ -41,6 +67,7 @@ SPACES="0"
 AUTO_AUTH="0"
 FORCE_AUTH=""
 MODE="run"
+AGENT_ARGS=()
 
 if [[ "${1:-}" != "" && "${1:0:1}" != "-" ]]; then
   HOST="${1:-}"; PORT="${2:-25565}"; if (($# >= 2)); then PORT_EXPLICIT="1"; fi; USERNAME="${3:-FILbot}"
@@ -61,6 +88,10 @@ else
       --force-auth)
         (($# >= 2)) || { echo "Missing value for --force-auth (login|register)" >&2; exit 2; }
         FORCE_AUTH="$2"; shift 2 ;;
+      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-mode|--social-identity-policy|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--ai-model-limits|--ai-rate-limits|--ai-budget-mode|--ai-usage-dir|--decision-interval)
+        (($# >= 2)) && [[ "$2" != --* ]] || { echo "Missing value for $1" >&2; exit 2; }
+        AGENT_ARGS+=("$1" "$2"); shift 2 ;;
+      --allow-world-changes) AGENT_ARGS+=("$1"); shift ;;
       --check) MODE="check"; shift ;;
       --diagnose) MODE="diagnose"; shift ;;
       -h|--help) usage; exit 0 ;;
@@ -113,8 +144,8 @@ if [[ -s "$NVM_DIR/nvm.sh" ]]; then
 fi
 
 command -v node >/dev/null 2>&1 || { echo "Node.js is missing. Run: bash ./install.sh" >&2; exit 1; }
-NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
-(( NODE_MAJOR >= 22 )) || { echo "Node.js 22+ required; found $(node -v). Run: bash ./install.sh" >&2; exit 1; }
+NODE_OK="$(node -p 'const [major,minor]=process.versions.node.split(".").map(Number); Number(major>22 || (major===22 && minor>=13))')"
+(( NODE_OK == 1 )) || { echo "Node.js 22.13+ required; found $(node -v). Run: bash ./install.sh" >&2; exit 1; }
 
 if [[ ! -d node_modules/mineflayer || ! -d node_modules/blessed ]]; then
   echo "Dependencies are missing. Run: bash ./install.sh" >&2
@@ -177,7 +208,7 @@ if [[ -n "${GNOME_TERMINAL_SCREEN:-}" ]] && command -v gsettings >/dev/null 2>&1
   fi
 fi
 set +e
-node src/scripts/connect.js "$HOST" "$PORT" "$USERNAME" "$MC_VERSION" "$SPACES" "$AUTO_AUTH" "$FORCE_AUTH"
+node src/scripts/connect.js "$HOST" "$PORT" "$USERNAME" "$MC_VERSION" "$SPACES" "$AUTO_AUTH" "$FORCE_AUTH" "${AGENT_ARGS[@]}"
 STATUS=$?
 set -e
 exit "$STATUS"

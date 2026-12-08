@@ -231,6 +231,37 @@ class FollowTrailTracker {
   }
 }
 
+// An unreachable breadcrumb should not pin recovery to the same place for the
+// entire loss window. Only skip when another recorded point exists, the bot is
+// grounded, and no meaningful movement occurred for longer than an A* search.
+function createTrailWaypointProgress({ stallMs = 8000, minDisplacement = 1 } = {}) {
+  if (!Number.isFinite(stallMs) || stallMs <= 0 ||
+      !Number.isFinite(minDisplacement) || minDisplacement <= 0) {
+    throw new RangeError('Trail progress settings must be positive');
+  }
+  let sample = null;
+  function reset() { sample = null; }
+  function shouldSkip({ now, position, waypointIndex, waypointCount, status, onGround } = {}) {
+    if (!Number.isFinite(now) || now < 0 || !isFinitePosition(position) ||
+        !Number.isInteger(waypointIndex) || !Number.isInteger(waypointCount) ||
+        waypointIndex < 0 || waypointIndex + 1 >= waypointCount || !onGround ||
+        !['pending', 'partial', 'noPath', 'timeout', 'success'].includes(status)) {
+      reset();
+      return false;
+    }
+    if (!sample || sample.index !== waypointIndex || now < sample.at ||
+        Math.hypot(position.x - sample.position.x, position.y - sample.position.y,
+          position.z - sample.position.z) >= minDisplacement) {
+      sample = { index: waypointIndex, at: now, position: { x: position.x, y: position.y, z: position.z } };
+      return false;
+    }
+    if (now - sample.at < stallMs) return false;
+    reset();
+    return true;
+  }
+  return { shouldSkip, reset };
+}
+
 module.exports = {
   DEFAULT_FOLLOW_TRAIL_SAMPLE_INTERVAL_MS,
   DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS,
@@ -241,5 +272,6 @@ module.exports = {
   DEFAULT_FOLLOW_TRAIL_MAX_SAMPLES,
   DEFAULT_FOLLOW_TRAIL_ESTIMATION_WINDOW_MS,
   FollowTrailTracker,
+  createTrailWaypointProgress,
   isFinitePosition
 };

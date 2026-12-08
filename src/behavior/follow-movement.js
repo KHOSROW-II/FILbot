@@ -2,9 +2,6 @@
 
 const SPRINTING_FLAG = 0x08;
 const CREATIVE_FLIGHT_CONFIRM_MS = 1200;
-const CREATIVE_FLIGHT_ELEVATION_ENTER = 2.25;
-const CREATIVE_FLIGHT_ELEVATION_EXIT = 0.75;
-const CREATIVE_FLIGHT_MIN_HOLD_MS = 1200;
 const CREATIVE_FLIGHT_MAX_LOOK_PITCH_DEGREES = 60;
 const CREATIVE_FLIGHT_MIN_LOOK_HORIZONTAL_DISTANCE = 1.2;
 
@@ -44,40 +41,10 @@ function hasSustainedCreativeFlight(airborneSince, now) {
 }
 
 function shouldMirrorCreativeFlight(targetFlying) {
-  // Flight mirroring is always enabled after sustained target flight is
-  // confirmed. Server-granted mayFly remains mandatory at the request layer.
+  // The caller supplies a sustained unsupported-target heuristic; it is not a
+  // protocol-provided flight flag. Server-granted mayFly remains mandatory at
+  // the local request layer.
   return targetFlying === true;
-}
-
-function shouldUseCreativeFlightForElevation(bot, target, currentlyFlying = false, now = Date.now(), lastTransitionAt = 0) {
-  if (!bot || !isCreativeGameMode(bot.game && bot.game.gameMode) ||
-      bot._filbotAbilitiesKnown !== true ||
-      !bot.abilities || bot.abilities.mayFly !== true) {
-    return false;
-  }
-
-  const ownPosition = bot.entity && bot.entity.position;
-  const targetPosition = target && target.position;
-  if (!ownPosition || !targetPosition ||
-      ![ownPosition.x, ownPosition.y, ownPosition.z,
-        targetPosition.x, targetPosition.y, targetPosition.z].every(Number.isFinite)) {
-    return false;
-  }
-
-  // Hold a requested flight state briefly so position jitter does not cause
-  // repeated on/off abilities packets around the elevation threshold.
-  if (currentlyFlying && Number.isFinite(now) && Number.isFinite(lastTransitionAt) &&
-      lastTransitionAt > 0 && now >= lastTransitionAt &&
-      now - lastTransitionAt < CREATIVE_FLIGHT_MIN_HOLD_MS) {
-    return true;
-  }
-
-  // Enter flight only for a meaningful vertical gap. Once flying, use a wider
-  // hysteresis band so short tracking fluctuations do not toggle flight rapidly.
-  const threshold = currentlyFlying
-    ? CREATIVE_FLIGHT_ELEVATION_EXIT
-    : CREATIVE_FLIGHT_ELEVATION_ENTER;
-  return Math.abs(targetPosition.y - ownPosition.y) >= threshold;
 }
 
 function getCreativeFlightLookAngles(ownPosition, targetPosition, currentYaw) {
@@ -114,10 +81,12 @@ function isFinitePosition(position) {
 
 function isCreativeFlightTarget(bot, player, entity) {
   if (!isCreativeGameMode(player && player.gamemode)) return false;
-  // Mineflayer exposes onGround for tracked entities. Do not mistake a player
-  // standing on a slab/stair or another partial block for a flying player.
-  if (entity && entity.onGround === true) return false;
-  const position = entity && entity.position;
+  // Mineflayer 4.39.0 does not receive an onGround flag for remote entities;
+  // prismarine-entity initializes it to true and leaves it unchanged. Infer only
+  // that the target is unsupported from world collision data, then require the
+  // separate sustained-airborne window before mirroring any flight.
+  if (!entity) return false;
+  const position = entity.position;
   if (!position || ![position.x, position.y, position.z].every(Number.isFinite) ||
       !bot || typeof bot.blockAt !== 'function') {
     return false;
@@ -152,10 +121,6 @@ module.exports = {
   getSharedFlags,
   isEntitySprinting,
   isCreativeFlightTarget,
-  shouldUseCreativeFlightForElevation,
-  CREATIVE_FLIGHT_ELEVATION_ENTER,
-  CREATIVE_FLIGHT_ELEVATION_EXIT,
-  CREATIVE_FLIGHT_MIN_HOLD_MS,
   CREATIVE_FLIGHT_MAX_LOOK_PITCH_DEGREES,
   CREATIVE_FLIGHT_MIN_LOOK_HORIZONTAL_DISTANCE,
   getCreativeFlightLookAngles,
