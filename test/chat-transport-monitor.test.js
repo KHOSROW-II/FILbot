@@ -23,13 +23,17 @@ function fixture({ chat = null, onIncoming = () => {} } = {}) {
 }
 test('outgoing chat is confirmed by matching player-chat sender UUID and plain message', () => {
   const h = fixture(), originalWrite = h.client.write;
-  h.monitor.expectEcho('Hello from FILbot');
+  const confirmations = [];
+  h.monitor.expectEcho('Hello from FILbot', detail => confirmations.push(detail));
   h.client.write('chat_message', { message: 'Hello from FILbot' });
+  assert.equal(confirmations.length, 0);
   assert.equal(h.writes.length, 1);
   assert.equal(h.events.at(-1).event, 'CHAT_PACKET_SUBMITTED');
   h.client.emit('playerChat', { sender: SELF, plainMessage: 'Hello from FILbot' });
   assert.equal(h.events.at(-1).event, 'CHAT_SERVER_ECHO_OBSERVED');
   assert.equal(h.events.at(-1).context.source, 'player_chat');
+  assert.equal(confirmations.length, 1);
+  assert.equal(confirmations[0].source, 'player_chat');
   assert.equal(h.monitor.status().pendingEchoes, 0);
   assert.equal(h.timers[0].cleared, true);
   h.monitor.close(); assert.equal(h.client.write, originalWrite);

@@ -141,7 +141,9 @@ test('async SQLite social facts and conversation history survive restart and sta
 
 test('async proactive greetings use prior player facts, respect social mode and opt-out', async t => {
   const f = await fixture(t);
-  const social = createSocialContext({ memory: f.memory, now: f.now });
+  let relationshipLevel = 'familiar';
+  const profileStore = { get: async () => null, relationship: async player => ({ score: player === 'Alice' ? 80 : 0, level: player === 'Alice' ? relationshipLevel : 'new', evidence: { botInteractions: 12, activeDays: 4, followups: 6, warmSignals: 4, returnVisits: 3 } }) };
+  const social = createSocialContext({ memory: f.memory, profileStore, now: f.now });
   await social.prepare({ sender: 'Alice', message: "I'm building a castle" });
   await social.onDelivered({ sender: 'Alice', message: "I'm building a castle", reply: 'Nice project.' });
   f.advance(7 * 60 * 60 * 1000);
@@ -152,12 +154,14 @@ test('async proactive greetings use prior player facts, respect social mode and 
     getMode: () => mode,
     isAvailable: () => true,
     generate: async player => { generated++; return 'Welcome back, ' + player + '! How is your castle?'; },
-    send: async () => { sent++; return true; },
+    send: async (player, reply, onConfirmed) => { sent++; onConfirmed(); return true; },
     setTimer: callback => { timerCallback = callback; return { timer: true }; },
     clearTimer: () => { timerCallback = null; }
   });
   assert.equal(await initiative.onJoin('Alice'), false);
   mode = 'balanced';
+  assert.equal(await initiative.onJoin('Alice'), false, 'familiar is not close enough for a proactive greeting');
+  relationshipLevel = 'close';
   assert.equal(await initiative.onJoin('Alice'), true);
   const callback = timerCallback;
   timerCallback = null;

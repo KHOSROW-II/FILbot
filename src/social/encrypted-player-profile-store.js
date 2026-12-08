@@ -233,6 +233,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
   }
   function enqueue(player, operation) {
     if (!PLAYER.test(player || '')) return Promise.reject(TypeError('Invalid Minecraft player name.'));
+    player = player.toLowerCase();
     if (state === 'disabled') return Promise.resolve(null);
     if (state !== 'ready' || closed || maintenance) return Promise.reject(fail('PROFILE_NOT_READY', 'Encrypted profile store is not ready for writes.'));
     const prior = chains.get(player) || Promise.resolve();
@@ -250,6 +251,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
   }
   async function get(player) {
     if (!PLAYER.test(player || '')) throw TypeError('Invalid Minecraft player name.');
+    player = player.toLowerCase();
     if (state === 'disabled') return null;
     if (state !== 'ready' || closed) throw fail('PROFILE_NOT_READY', 'Encrypted profile store is not ready.');
     const previous = chains.get(player);
@@ -346,6 +348,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
   }
   function forget(player) {
     if (!PLAYER.test(player || '')) return Promise.reject(TypeError('Invalid Minecraft player name.'));
+    player = player.toLowerCase();
     if (state === 'disabled') return Promise.resolve(false);
     if (state !== 'ready' || closed || maintenance) return Promise.reject(fail('PROFILE_NOT_READY', 'Encrypted profile store is not ready.'));
     const prior = chains.get(player) || Promise.resolve();

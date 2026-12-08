@@ -66,6 +66,7 @@ test('per-player JSON profiles are encrypted, private, durable and keyed to serv
   assert.equal((await fs.stat(serverDirectory)).mode & 0o077, 0);
   assert.equal((await fs.stat(path.join(serverDirectory, profileFiles[0]))).mode & 0o077, 0);
   assert.equal(await f.store.get('Bob'), null);
+  assert.equal((await f.store.get('alice')).player, 'alice');
 
   await f.reopen();
   assert.equal((await f.store.get('Alice')).physical.phoneNumbers[0], '+1 202 555 0142');
