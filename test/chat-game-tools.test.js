@@ -22,7 +22,14 @@ function makeBot() {
       FILbot: { username: 'FILbot', entity: { position: pos } }
     },
     entities: {
-      1: { name: 'zombie', type: 'mob', position: makeVector(13, 64, -2) },
+      1: (() => {
+        const entity = { name: 'zombie', type: 'mob', displayName: 'Zombie', position: makeVector(13, 64, -2) };
+        Object.defineProperty(entity, 'mobType', {
+          configurable: true,
+          get() { throw new Error('deprecated mobType getter was accessed'); }
+        });
+        return entity;
+      })(),
       2: { username: 'Alice', position: targetPos }
     },
     inventory: { items: () => [{ name: 'stone', count: 12 }, { name: 'bread', count: 3 }] },

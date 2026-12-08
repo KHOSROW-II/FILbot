@@ -80,7 +80,7 @@ function inspectWorld(bot) {
       const d = distance(self, entity.position);
       if (d === null || d > 24) continue;
       entities.push({
-        name: safeName(entity.name || entity.mobType || entity.type || 'unknown'),
+        name: safeName(entity.name || entity.type || (typeof entity.displayName === 'string' ? entity.displayName : 'unknown')),
         type: safeName(entity.type || 'unknown'),
         distance: d,
         relative: {

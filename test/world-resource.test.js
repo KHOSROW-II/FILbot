@@ -135,3 +135,21 @@ test('world changes are denied by default even if a caller supplies a target', a
   await assert.rejects(denied.gatherLog(target, new AbortController().signal), /not authorized/);
   assert.deepEqual(w.actions, []);
 });
+
+test('entity observation never reads deprecated mobType accessor', () => {
+  const w = simulatedWorld();
+  const entity = {
+    name: 'zombie',
+    type: 'mob',
+    displayName: 'Zombie',
+    position: new Vec3(2, 64, 0)
+  };
+  Object.defineProperty(entity, 'mobType', {
+    configurable: true,
+    get() { throw new Error('deprecated mobType getter was accessed'); }
+  });
+  w.bot.entities = { 1: entity };
+  const observed = w.resource.observation();
+  assert.equal(observed.entities[0].type, 'zombie');
+  assert.equal(observed.entities[0].potentialThreat, true);
+});

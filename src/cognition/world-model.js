@@ -108,7 +108,8 @@ function createWorldModel({
     const currentlyVisiblePlayers = new Set();
     const entityCounts = new Map();
     for (const entity of entityRows) {
-      const type = cleanName(entity && (entity.type || entity.name || entity.mobType));
+      const type = cleanName(entity && (entity.name || entity.type ||
+        (typeof entity.displayName === 'string' ? entity.displayName.toLowerCase().replace(/[^a-z0-9_]+/gu, '_') : null)));
       if (!type) continue;
       entityCounts.set(type, (entityCounts.get(type) || 0) + 1);
       const previous = entities.get(type);

@@ -125,3 +125,17 @@ test('world model tracks several hundred nearby player-list entries within its b
   assert.equal(snapshot.visiblePlayers.length, 32);
   assert.equal(snapshot.visiblePlayers[0].name, 'Player0');
 });
+
+test('world model entity normalization never reads deprecated mobType accessor', () => {
+  const model = createWorldModel();
+  const entity = { name: 'zombie', type: 'mob', displayName: 'Zombie', distance: 4, potentialThreat: true };
+  Object.defineProperty(entity, 'mobType', {
+    configurable: true,
+    get() { throw new Error('deprecated mobType getter was accessed'); }
+  });
+  model.observe({
+    ready: true, health: 20, food: 20,
+    world: { dimension: 'overworld', position: { x: 0, y: 64, z: 0 }, entities: [entity] }
+  });
+  assert.equal(model.snapshot().current.entityCounts[0].type, 'zombie');
+});

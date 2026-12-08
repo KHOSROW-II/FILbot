@@ -27,7 +27,11 @@ function createResourceHost({ getBot, isSafe, allowWorldChanges = () => false })
     if (!position) return null;
     const entities = Object.values(bot.entities || {}).filter(e => e && e.position && e !== bot.entity && distance(position, e.position) <= 16)
       .sort((a, b) => distance(position, a.position) - distance(position, b.position)).slice(0, 24)
-      .map(e => ({ type: String(e.name || e.mobType || e.type || 'unknown').slice(0, 64), distance: Math.round(distance(position, e.position) * 10) / 10, potentialThreat: Boolean(e.type === 'mob' || e.mobType) }));
+      .map(e => ({
+        type: String(e.name || (typeof e.displayName === 'string' ? e.displayName.toLowerCase().replace(/[^a-z0-9_]+/gu, '_').slice(0, 64) : '') || e.type || 'unknown').slice(0, 64),
+        distance: Math.round(distance(position, e.position) * 10) / 10,
+        potentialThreat: e.type === 'mob'
+      }));
     let hazardNearby = false;
     const blockCounts = new Map();
     for (let x = -2; x <= 2; x++) for (let y = -1; y <= 2; y++) for (let z = -2; z <= 2; z++) {
