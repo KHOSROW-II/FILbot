@@ -102,7 +102,7 @@ test('missing server echo stays explicitly unconfirmed without affecting Minefla
   h.timers[0].fn();
   assert.equal(h.events.at(-1).event, 'CHAT_SERVER_ECHO_NOT_OBSERVED');
   assert.equal(h.events.at(-1).level, 'warn');
-  assert.match(h.logs.at(-1)[1], /delivery remains unconfirmed/u);
+  assert.match(h.logs.at(-1)[1], /delivery is unconfirmed/u);
   assert.deepEqual(h.chats, ['Maybe the server suppresses self echoes']);
   h.monitor.close();
 });
