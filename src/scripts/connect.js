@@ -3190,6 +3190,11 @@ function connect() {
     if (connectionBot !== bot) return;
     const messageText = message && typeof message.toString === 'function' ? message.toString() : String(message);
     chat(message);
+    // GameUP decorates public chat as system messages. Resolve it through the
+    // existing bounded roster/header parser before considering owner auth.
+    const preResolvedIncoming = position === 'system'
+      ? chatIdentityBinding.consumeIncoming({ message, position, senderUuid: sender, verified })
+      : null;
     if (position === 'chat' && verified !== false && [true, null, undefined].includes(verified)) {
       const identity = identityResolver.resolveUuid(sender, bot && bot.players);
       if (identity) {
@@ -3203,12 +3208,32 @@ function connect() {
             log('AUTH', 'Owner authenticated: ' + identity.username + '. Code status: Inactive.');
             sendChat(identity.username + ': Owner authentication successful.');
           } else {
-            const reason = ownerResult.status;
-            diagnostic('security', 'warn', 'OWNER_AUTH_ATTEMPT_REJECTED', { username: identity.username, reason });
-            log('WARN', 'Owner authentication rejected (' + reason + ').');
+            diagnostic('security', 'warn', 'OWNER_AUTH_ATTEMPT_REJECTED', { username: identity.username, reason: ownerResult.status });
+            log('WARN', 'Owner authentication rejected (' + ownerResult.status + ').');
           }
           return;
         }
+      }
+    }
+    if (preResolvedIncoming && preResolvedIncoming.event) {
+      const incoming = preResolvedIncoming.event;
+      const ownerResult = ownerAuth.authenticateMessage({
+        sender: incoming.sender, uuid: incoming.senderUuid,
+        formattedText: '@' + connectionBot.username + ' ' + incoming.body,
+        botUsername: connectionBot.username
+      });
+      if (ownerResult.status !== 'not_auth_message') {
+        if (ownerResult.status === 'authenticated') {
+          diagnostic('security', 'info', 'OWNER_AUTHENTICATED', { username: incoming.sender, codeStatus: 'Inactive',
+            identityResolution: incoming.identityResolution });
+          log('AUTH', 'Owner authenticated: ' + incoming.sender + '. Code status: Inactive.');
+          sendChat(incoming.sender + ': Owner authentication successful.');
+        } else {
+          diagnostic('security', 'warn', 'OWNER_AUTH_ATTEMPT_REJECTED', { username: incoming.sender,
+            reason: ownerResult.status, identityResolution: incoming.identityResolution });
+          log('WARN', 'Owner authentication rejected (' + ownerResult.status + ').');
+        }
+        return;
       }
     }
     handleAuthMessage(messageText);
@@ -3217,7 +3242,7 @@ function connect() {
 
     if (agentConfig.chatMode !== 'ai') return;
     traced(() => {
-      const { event, reason } = chatIdentityBinding.consumeIncoming({ message, position, senderUuid: sender, verified });
+      const { event, reason } = preResolvedIncoming || chatIdentityBinding.consumeIncoming({ message, position, senderUuid: sender, verified });
       if (event) kickAnalyzer.record('incoming_addressed_message');
       if (!event) {
         const addressed = typeof messageText === 'string' && /^[A-Za-z0-9_]{1,16}$/u.test(connectionBot.username || '') &&

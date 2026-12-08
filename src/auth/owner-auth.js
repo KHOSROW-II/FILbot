@@ -26,10 +26,10 @@ function extractMentionedOwnerAuthBody(formattedText, sender, botUsername) {
   // so do not require a duplicated sender header in the component text.
   const body = extractPlayerChatBody(formattedText, sender) ?? formattedText
     .replace(/§[0-9a-fk-orx]/giu, '')
-    .replace(/[\\r\\n\\t]+/gu, ' ')
-    .replace(/\\s+/gu, ' ')
+    .replace(/[\r\n\t]+/gu, ' ')
+    .replace(/\s+/gu, ' ')
     .trim();
-  if (!body || /[\\x00-\\x1f\\x7f]/u.test(body)) return null;
+  if (!body || /[\x00-\x1f\x7f]/u.test(body)) return null;
   const mention = new RegExp('^@' + botUsername + '(?=\\s|$)\\s*', 'iu');
   const match = mention.exec(body);
   return match ? body.slice(match[0].length).trim() : null;
