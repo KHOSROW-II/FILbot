@@ -3459,7 +3459,8 @@ const playerConversation = createPlayerConversation({
       ...(httpStatus ? { httpStatus } : {}),
       ...(error && typeof error.providerErrorCode === 'string' ? { providerErrorCode: error.providerErrorCode } : {}),
       ...(error && typeof error.providerErrorType === 'string' ? { providerErrorType: error.providerErrorType } : {}),
-      ...(error && typeof error.providerErrorParam === 'string' ? { providerErrorParam: error.providerErrorParam } : {})
+      ...(error && typeof error.providerErrorParam === 'string' ? { providerErrorParam: error.providerErrorParam } : {}),
+      ...(error && typeof error.providerRequestId === 'string' ? { providerRequestId: error.providerRequestId } : {})
     };
     diagnostic('ai', 'error', 'AI_CHAT_REQUEST_FAILED', metadata, { sessionId: connectionSessionId });
     log('WARN', `AI conversation request failed (${label}) at ${stage}; no reply was sent. Check ai/requests logs.`);
