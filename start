@@ -170,6 +170,12 @@ if [[ "$MODE" == "diagnose" ]]; then
   exec node tools/diagnose.js "$HOST" "$PORT"
 fi
 
+# Operator acknowledgement is mandatory before a live bot session.
+if ! node tools/check-data-policy.js "$ROOT/DATA_POLICY.txt"; then
+  echo "FILbot cannot start until DATA_POLICY.txt is accepted by the operator." >&2
+  exit 78
+fi
+
 [[ -n "$HOST" ]] || { echo "--host is required." >&2; usage >&2; exit 2; }
 # GNOME Terminal supports profile font changes through GSettings. Temporarily
 # reduce the active profile font by 10% for this TUI, then restore it on exit.

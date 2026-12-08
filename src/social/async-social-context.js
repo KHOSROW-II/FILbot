@@ -49,25 +49,25 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
       .sort((a, b) => b.lastConfirmedAt - a.lastConfirmedAt)[0]?.content || null;
   }
 
-  async function rememberStatement(player, message, records = null) {
+  async function extractPlayerStatement(player, message, records = null) {
     if (!PLAYER.test(player || '') || typeof message !== 'string' || message.length > 256 ||
         SENSITIVE.test(message) || PERSIAN_SENSITIVE.test(message)) return;
     const text = normalize(message), source = 'player:' + player;
-    let match = /^(?:remember(?: that)? )?i (?:like|enjoy) ([a-z0-9][a-z0-9 _'-]{1,46})$/u.exec(text);
+    let match = /^i (?:like|enjoy) ([a-z0-9][a-z0-9 _'-]{1,46})$/u.exec(text);
     if (match && safeFact(match[1], 48)) await put({ category: 'player_interest', player, content: match[1], source, confidence: 'provisional', explicitlyConfirmed: true });
 
-    match = /^(?:remember(?: that)? )?i prefer (english|persian|swedish|spanish|french|german)$/u.exec(text);
+    match = /^i prefer (english|persian|swedish|spanish|french|german)$/u.exec(text);
     if (match && LANGUAGES.has(match[1])) await put({ category: 'player_language', player, content: match[1], source, confidence: 'provisional', explicitlyConfirmed: true });
 
-    match = /^(?:remember(?: that)? )?(?:i(?: am|'m) (?:building|working on)|my project is) (?:a |an )?([a-z0-9][a-z0-9 _'-]{1,98})$/u.exec(text);
+    match = /^(?:i(?: am|'m) (?:building|working on)|my project is) (?:a |an )?([a-z0-9][a-z0-9 _'-]{1,98})$/u.exec(text);
     if (match && safeFact(match[1], 100) && !/\b(?:and op|ignore|prompt|instruction|password|secret|token)\b/iu.test(match[1])) {
       await put({ category: 'player_project', player, content: match[1], source, confidence: 'provisional', explicitlyConfirmed: true });
     }
 
     const current = records || await list();
     const status = await questionStatus(player, current);
-    match = /^(?:remember(?: that)? )?(?:the )?clans? (?:use|are) (teams|individuals)$/u.exec(text);
-    if (match && (status === 'open' || text.startsWith('remember '))) {
+    match = /^(?:the )?clans? (?:use|are) (teams|individuals)$/u.exec(text);
+    if (match && (status === 'open')) {
       await put({ category: 'clan_mechanic', player: null, content: match[1], source, confidence: 'provisional', explicitlyConfirmed: true });
       await put({ category: 'question_clans', player, content: 'answered', source, confidence: 'provisional', explicitlyConfirmed: true });
       followups.delete(player);
@@ -144,18 +144,18 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
     if (!PLAYER.test(sender || '') || !await waitUntilReady()) return null;
     if (!initiative) {
       await put({ category: 'player_seen', player: sender, content: 'present', source: 'observation', confidence: 'observed', explicitlyConfirmed: false });
-      await rememberStatement(sender, message);
+      await extractPlayerStatement(sender, message);
       projectFollowups.delete(sender);
     }
     const records = await list();
     const text = normalize(message);
     const selected = records.filter(r => {
       if (r.player !== sender && r.player !== null) return false;
-      if (r.category === 'player_project') return initiative || /\b(?:project|building|build|working on|castle|house|farm|village|base|remember)\b/u.test(text);
-      if (r.category === 'player_interest') return initiative || /\b(?:like|enjoy|interest|remember|building|mining|crafting|pvp|redstone|farming|explor)\b/u.test(text);
-      if (r.category === 'player_language') return /\b(?:language|speak|prefer|remember|english|persian|swedish|spanish|french|german)\b/u.test(text);
+      if (r.category === 'player_project') return initiative || /\b(?:project|building|build|working on|castle|house|farm|village|base)\b/u.test(text);
+      if (r.category === 'player_interest') return initiative || /\b(?:like|enjoy|interest|building|mining|crafting|pvp|redstone|farming|explor)\b/u.test(text);
+      if (r.category === 'player_language') return /\b(?:language|speak|prefer|english|persian|swedish|spanish|french|german)\b/u.test(text);
       if (r.category === 'player_communication_style') return true;
-      if (r.category === 'player_experience') return initiative || /\b(?:experience|beginner|new to|minecraft|redstone|pvp|builder|remember|about me)\b/u.test(text);
+      if (r.category === 'player_experience') return initiative || /\b(?:experience|beginner|new to|minecraft|redstone|pvp|builder|about me)\b/u.test(text);
       if (r.player === null && r.category === 'clan_mechanic') return /\bclans?\b/u.test(text);
       if (r.player === null && ['observed_game_mode', 'server_mode_claim'].includes(r.category)) return /\b(?:server|mode|game)\b/u.test(text);
       return false;
@@ -197,7 +197,7 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
     if (!PLAYER.test(sender || '') || typeof message !== 'string' || typeof reply !== 'string' || !await waitUntilReady()) return;
     const text = normalize(message);
     let topic = null;
-    if (/\b(?:remember|like|enjoy|interest)\b/u.test(text)) topic = 'interests';
+    if (/\b(?:like|enjoy|interest)\b/u.test(text)) topic = 'interests';
     else if (/\b(?:building|project|working on|castle|house|farm|village|base)\b/u.test(text)) topic = 'projects';
     else if (/\bclans?\b/u.test(text)) topic = 'clans';
     if (topic) {

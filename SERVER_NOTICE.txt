@@ -1,0 +1,32 @@
+FILbot SERVER NOTICE — PLAYER DATA
+
+This server runs FILbot, an automated Minecraft bot that can retain information
+from public chat, direct interactions with the bot, and ordinary statements
+players make about themselves.
+
+Depending on enabled features, stored information may include:
+- chat and interaction history, usernames and interaction metadata;
+- interests, projects, language and communication preferences;
+- autobiographical details and interaction patterns;
+- self-described mood or temperament;
+- contact/location details disclosed by players, potentially including phone
+  number, email or address.
+
+Storage:
+- structured social memory: server-specific SQLite database and JSON mirror;
+- private player profiles: separate encrypted JSON files when the operator
+  has configured the required encryption keys;
+- operational logs and AI usage records: separate storage.
+
+Do not post passwords, login credentials, API keys or other secrets in public
+chat. Do not share contact details or a home address unless you intend the
+server operator's bot to process and retain them.
+
+Server operator: [ADD SERVER / OPERATOR CONTACT]
+Data questions, correction, deletion or opt-out: [ADD CONTACT / METHOD]
+Retention period: [ADD RETENTION PERIOD]
+Policy: ask the server operator for FILbot DATA_POLICY.txt
+
+This notice describes the bot's behavior. It is not a substitute for any
+additional privacy notice or consent required by applicable law. Contact the
+server operator for information about this server's deployment and data use.

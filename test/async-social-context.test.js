@@ -70,7 +70,7 @@ test('async SQLite social facts and conversation history survive restart and sta
     return { text: JSON.stringify({ version: 1, reply: replies === 1 ? 'I will remember that.' : 'You told me about redstone.' }) };
   });
 
-  const firstInput = { sender: 'Alice', botName: 'FILbot', message: 'FILbot remember I like redstone', ready: true };
+  const firstInput = { sender: 'Alice', botName: 'FILbot', message: 'FILbot I like redstone', ready: true };
   const firstReply = await conversation.respond(firstInput);
   assert.equal(firstReply, 'I will remember that.');
   await conversation.delivered({ ...firstInput, reply: firstReply });
@@ -81,7 +81,7 @@ test('async SQLite social facts and conversation history survive restart and sta
   assert.ok(records.some(record => record.category === 'conversation_history'));
 
   f.advance(20000);
-  const secondInput = { sender: 'Alice', botName: 'FILbot', message: 'FILbot what do you remember about my interests?', ready: true };
+  const secondInput = { sender: 'Alice', botName: 'FILbot', message: 'FILbot what do you know about my interests?', ready: true };
   const secondReply = await conversation.respond(secondInput);
   assert.equal(secondReply, 'You told me about redstone.');
   assert.match(JSON.stringify(requests[1].messages), /redstone/);
@@ -112,7 +112,7 @@ test('async SQLite social facts and conversation history survive restart and sta
 
   const persistedHistory = await social.getConversationHistory('Alice');
   assert.equal(persistedHistory.length, 4);
-  assert.equal(persistedHistory[0].content, 'remember I like redstone');
+  assert.equal(persistedHistory[0].content, 'I like redstone');
   await f.memory.flush();
   await f.reopen();
   const restartedSocial = createSocialContext({ memory: f.memory, now: f.now });

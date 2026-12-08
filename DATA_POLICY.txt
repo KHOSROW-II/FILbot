@@ -1,0 +1,74 @@
+FILbot — DATA COLLECTION AND OPERATOR ACKNOWLEDGEMENT
+Version: 1
+
+OPERATOR ACCEPTANCE — REQUIRED
+Read this document. Replace the exact placeholder [REPLACE WITH TRUE] below
+with a standalone line containing only the uppercase word TRUE.
+FILbot refuses to start without that exact line.
+
+[REPLACE WITH TRUE]
+
+1. DATA THAT MAY BE PROCESSED
+Depending on enabled features, FILbot may persist Minecraft usernames and
+server-scoped identity references; public chat and interaction metadata;
+direct bot conversations and response history; interests, projects, language,
+communication preferences and game experience; autobiographical statements;
+self-described temperament and mood; interaction patterns and relationship
+familiarity; and contact/location details a player discloses, such as phone,
+email or address. Operational metadata may also be stored for recovery and
+diagnostics.
+
+Some interaction patterns may be inferred from repeated behavior. Such
+inferences can be incomplete or wrong and are not clinical or verified
+psychological assessments.
+
+2. STORAGE
+Structured social memory and conversation records use a server-scoped SQLite
+database and a JSON recovery mirror. Per-player private profiles use separate
+JSON-envelope files with the .json.enc extension. When the operator configures
+the required keys, these profile contents are encrypted at rest using
+AES-256-GCM. AI usage accounting and ordinary operational logs are separate.
+SQLite social-memory databases are not encrypted by this profile encryption
+feature.
+
+3. KEYS AND SECURITY
+The operator must configure all three FILBOT_PROFILE_* environment variables:
+one 64-bit hexadecimal key and two 128-bit hexadecimal key shares. FILbot
+derives an AES-256 key using HKDF-SHA-256. Missing or invalid keys disable
+private profile storage; FILbot must not silently write those profiles in
+plaintext. The operator is responsible for secure key generation, storage,
+backups, access control and recovery. Losing keys makes encrypted profiles
+unrecoverable. Never commit keys to source control.
+
+4. OPERATOR RESPONSIBILITIES
+The person or organization deploying FILbot is responsible for deciding
+whether its collection and use are lawful and appropriate; publishing
+SERVER_NOTICE.txt and any additional legally required notice; choosing
+retention, access and backup policies; securing the host, databases, logs,
+exports and keys; responding to data requests where required; and obtaining
+any additional consent or authorization required by applicable law, server
+rules, platform terms or the circumstances of use.
+
+Posting a notice and setting TRUE do not, by themselves, prove that every
+player has consented or satisfy every legal requirement.
+
+5. SOFTWARE AUTHOR
+FILbot is software tooling. The software author does not operate the server,
+choose the deployment purposes, or control the operator's collection,
+disclosure, retention, access, backups or legal compliance. The operator is
+responsible for deployment and use. Nothing here excludes or limits liability
+where such exclusion or limitation is prohibited by applicable law, and this
+file does not replace mandatory legal obligations or a jurisdiction-specific
+agreement.
+
+6. PLAYER NOTICE AND REQUESTS
+The operator must make SERVER_NOTICE.txt visible to players before collection.
+The operator should provide a practical contact method for questions,
+correction, deletion and opt-out requests where applicable. Players should not
+post passwords, authentication tokens or other secrets in chat.
+
+7. ACKNOWLEDGEMENT
+By replacing the placeholder with TRUE, the operator confirms they have read
+this policy and accept responsibility for configuring and operating their
+FILbot deployment as described above. This is the operator's acknowledgement,
+not a representation that every player has consented.

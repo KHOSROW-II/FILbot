@@ -42,11 +42,11 @@ test('profile key configuration requires all three fixed-length inputs', () => {
 test('per-player JSON profiles are encrypted, private, durable and keyed to server plus username', async t => {
   const f = await fixture(t);
   await f.store.recordPublicMessage({ player: 'Alice', message: 'hello @Bob', mentionedPlayers: ['Bob'] });
-  await f.store.recordPersonalData({ player: 'Alice', message: 'remember I have two dogs' });
-  await f.store.recordPersonalData({ player: 'Alice', message: 'remember I am introverted' });
+  await f.store.recordPersonalData({ player: 'Alice', message: 'I have two dogs' });
+  await f.store.recordPersonalData({ player: 'Alice', message: 'I am introverted' });
   await f.store.recordPersonalData({ player: 'Alice', message: 'I feel happy' });
-  await f.store.recordPersonalData({ player: 'Alice', message: 'remember my phone number is +1 202 555 0142' });
-  await f.store.recordPersonalData({ player: 'Alice', message: 'remember my address is 12 Private Street' });
+  await f.store.recordPersonalData({ player: 'Alice', message: 'my phone number is +1 202 555 0142' });
+  await f.store.recordPersonalData({ player: 'Alice', message: 'my address is 12 Private Street' });
   const profile = await f.store.get('Alice');
   assert.deepEqual(profile.personalMemories.map(item => item.text), ['have two dogs', 'am introverted']);
   assert.equal(profile.psychology.selfDescriptions[0].text, 'introverted');
@@ -60,13 +60,15 @@ test('per-player JSON profiles are encrypted, private, durable and keyed to serv
   assert.ok(autobiographical.personalMemories.some(item => item.text === 'تابستان شمال بودیم'));
   assert.equal(profile.socialBehavior.publicMessages, 1);
   assert.deepEqual(profile.socialBehavior.conversationPartners.map(item => item.username), ['Bob']);
-  await f.store.recordPersonalData({ player: 'Alice', message: 'یادم باشه شماره تلفنم 09120000000' });
-  await f.store.recordPersonalData({ player: 'Alice', message: 'یادم باشه آدرسم خیابان نمونه پلاک ۱۲' });
-  await f.store.recordPersonalData({ player: 'Alice', message: 'یادم باشه من درونگرا هستم' });
+  await f.store.recordPersonalData({ player: 'Alice', message: 'شماره تلفنم 09120000000' });
+  await f.store.recordPersonalData({ player: 'Alice', message: 'آدرسم خیابان نمونه پلاک ۱۲' });
+  await f.store.recordPersonalData({ player: 'Alice', message: 'من درونگرا هستم' });
   const persian = await f.store.get('Alice');
   assert.equal(persian.physical.phoneNumbers.at(-1), '09120000000');
   assert.equal(persian.physical.addresses.at(-1), 'خیابان نمونه پلاک ۱۲');
   assert.ok(persian.psychology.selfDescriptions.some(item => item.text === 'درونگرا'));
+  assert.equal((await f.store.recordPersonalData({ player: 'Alice', message: 'remember my phone number is 555-123-4567' })).accepted, false,
+    'the legacy remember-command syntax is not a storage trigger');
 
   const serverDirectory = path.join(f.directory, f.server);
   const files = await fs.readdir(serverDirectory);
@@ -108,7 +110,7 @@ test('missing keys disable encrypted profiles and tampered ciphertext cannot be 
   assert.equal(await missing.get('Alice'), null);
   await missing.close();
 
-  await f.store.recordPersonalData({ player: 'Alice', message: 'remember my phone number is +1 202 555 0142' });
+  await f.store.recordPersonalData({ player: 'Alice', message: 'my phone number is +1 202 555 0142' });
   const serverDirectory = path.join(f.directory, f.server);
   const file = (await fs.readdir(serverDirectory)).find(name => name.endsWith('.json.enc'));
   const filename = path.join(serverDirectory, file);

@@ -10,6 +10,10 @@ FILbot is a Mineflayer-based Minecraft bot with a Blessed terminal dashboard.
 - A Minecraft Java server where bot automation is permitted and a username accepted by that server.
 - An explicit `FILBOT_ALLOWED_SERVERS` allowlist entry for each server FILbot or its diagnostic tool may contact.
 
+## Data policy and player notice
+
+Before starting a live bot session, read `DATA_POLICY.txt` and replace `[REPLACE WITH TRUE]` with a standalone line containing exactly `TRUE`. The launcher refuses to connect without this operator acknowledgement. Before collecting player data, publish `SERVER_NOTICE.txt` at a visible place such as spawn and fill in the operator contact and retention details. The acknowledgement does not replace player consent or any legal notice required by applicable law. Keep encryption keys out of Git.
+
 ## Quick start
 
 Clone the repository, enter it, and run the installer:
