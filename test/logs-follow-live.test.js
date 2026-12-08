@@ -56,9 +56,15 @@ test('existing file starts at end, detects truncation, and ignores gzip', async 
 test('validates options and process exits on SIGTERM while directory is absent', async t => {
   assert.throws(() => parseArgs(['--level','invalid']), /Invalid level/); assert.throws(() => parseArgs(['--session','bad']), /Invalid session/);
   assert.throws(() => parseArgs(['--poll-interval','0']), /Invalid poll interval/); assert.throws(() => parseArgs(['--since','tomorrow']), /timestamp/i);
-  const root = await fixture(t), child = spawn(process.execPath, [path.resolve('tools/logs-follow.js'),'--root',path.join(root,'missing'),'--poll-interval','50'], {stdio:'ignore'});
+  const root = await fixture(t);
+  const modulePath = path.resolve('tools/logs-follow.js');
+  const script = `const cli=require(process.argv[1]);const running=cli.main(['--root',process.argv[2],'--poll-interval','50']);process.stdout.write('READY\\n');running.then(code=>{process.exitCode=code});`;
+  const child = spawn(process.execPath, ['-e', script, modulePath, path.join(root,'missing')], {stdio:['ignore','pipe','inherit']});
   t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
-  await new Promise(r => setTimeout(r,200)); child.kill('SIGTERM'); const [code,signal] = await once(child,'exit'); assert.equal(code,0); assert.equal(signal,null);
+  let output='';
+  for await (const chunk of child.stdout) { output+=chunk; if(output.includes('READY\n')) break; }
+  assert.match(output,/READY/);
+  const exited=once(child,'exit'); child.kill('SIGTERM'); const [code,signal] = await exited; assert.equal(code,0); assert.equal(signal,null);
 });
 
 test('bounded reads process a large appended stream without duplicate lines', async t => {

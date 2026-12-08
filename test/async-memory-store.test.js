@@ -95,9 +95,10 @@ test('existing lock including invalid or old metadata never permits another writ
 test('separate processes respect writer lock; after release a new process acquires it', async t => {
   const f = await fixture(t); const a = f.make(); await a.initialize();
   const modulePath = path.resolve('src/social/async-memory-store.js');
-  const script = `const {createAsyncMemoryStore}=require(process.argv[1]); const s=createAsyncMemoryStore({directory:process.argv[2],server:process.argv[3]}); s.initialize().then(()=>s.close().then(()=>process.exit(0))).catch(e=>{console.error(e.code);process.exit(2)});`;
-  async function child() { const proc = spawn(process.execPath, ['-e', script, modulePath, f.directory, server], { stdio: ['ignore', 'ignore', 'pipe'] }); let stderr = ''; proc.stderr.on('data', c => { stderr += c; }); const [code] = await once(proc, 'exit'); return { code, stderr }; }
-  assert.match((await child()).stderr, /MEMORY_LOCKED/); await a.close(); assert.equal((await child()).code, 0);
+  const script = `const {createAsyncMemoryStore}=require(process.argv[1]); const s=createAsyncMemoryStore({directory:process.argv[2],server:process.argv[3]}); s.initialize().then(()=>s.close().then(()=>{process.exitCode=3})).catch(e=>{process.exitCode=e.code==='MEMORY_LOCKED'?0:2});`;
+  async function child() { const proc = spawn(process.execPath, ['-e', script, modulePath, f.directory, server], { stdio: 'ignore' }); const [code, signal] = await once(proc, 'close'); return { code, signal }; }
+  assert.deepEqual(await child(), { code: 0, signal: null });
+  await a.close(); assert.deepEqual(await child(), { code: 3, signal: null });
 });
 test('ownership replacement prevents writes and prevents removal of another lock', async t => {
   const f = await fixture(t); const a = f.make(); await a.initialize();

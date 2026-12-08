@@ -31,10 +31,15 @@ test('same-process concurrent clients serialize lease and capacity', async t=>{
 });
 test('separate process interruption preserves reservations and leases', async t=>{
   const root=await fixture(t), modulePath=path.resolve('src/diagnostics/storage-coordinator.js');
-  const script=`const {createStorageCoordinator}=require(${JSON.stringify(modulePath)}); (async()=>{const c=createStorageCoordinator(process.argv[1],{capacity:100}); await c.ready;const r=await c.reserve(80,'archive');await c.start(r.id);await c.acquire('recovery','recovery');process.stdout.write('READY\\n');process.on('message',m=>{if(m==='kill')process.kill(process.pid,'SIGKILL')});})().catch(e=>{console.error(e);process.exit(2)});`;
-  const child=spawn(process.execPath,['-e',script,root],{stdio:['ignore','pipe','pipe','ipc']});
+  const script=`const {createStorageCoordinator}=require(${JSON.stringify(modulePath)}); (async()=>{const c=createStorageCoordinator(process.argv[1],{capacity:100}); await c.ready;const r=await c.reserve(80,'archive');await c.start(r.id);await c.acquire('recovery','recovery');process.send({ready:true});process.on('message',m=>{if(m==='kill')process.kill(process.pid,'SIGKILL')});})().catch(e=>{process.send({error:e.code||'unknown'});process.exitCode=2});`;
+  const child=spawn(process.execPath,['-e',script,root],{stdio:['ignore','ignore','pipe','ipc']});
   t.after(()=>{if(child.exitCode===null && child.signalCode===null)child.kill('SIGKILL');});
-  let ready=''; for await(const chunk of child.stdout) { ready+=chunk; if(ready.includes('READY\n')) break; } assert.match(ready,/READY/);
+  let stderr=''; child.stderr.on('data',chunk=>{stderr+=chunk});
+  const ready=await Promise.race([
+    once(child,'message').then(([message])=>message),
+    once(child,'close').then(([exitCode,signal])=>({exitCode,signal,stderr}))
+  ]);
+  assert.deepEqual(ready,{ready:true},JSON.stringify(ready));
   const exited=once(child,'exit'); child.send('kill'); await exited;
   const c=createStorageCoordinator(root,{capacity:100}); await c.ready; const result=await c.reconcile();
   if(process.platform==='linux') assert.equal(result.interrupted,1); else assert.equal(result.ambiguous,true);
@@ -57,8 +62,12 @@ test('unknown coordinator schema fails closed without replacing it', async t=>{
 test('admin recovery respects another coordinator admin lease', async t=>{
  const root=await fixture(t); await fs.mkdir(path.join(root,'.owners'),{mode:0o700});
  const owner=createStorageCoordinator(root); await owner.ready; await owner.acquire('admin_recovery','recovery');
- const child=spawn(process.execPath,[path.resolve('tools/logs-admin.js'),'recover','--root',root,'--apply'],{stdio:['ignore','pipe','pipe']}); let stderr=''; child.stderr.on('data',x=>{stderr+=x;}); const [status]=await once(child,'exit'); assert.equal(status,2); assert.match(stderr,/COORD_LEASE_BUSY/);
- await owner.releaseLease('admin_recovery'); await owner.close();
+  try {
+    const child=spawn(process.execPath,[path.resolve('tools/logs-admin.js'),'recover','--root',root,'--apply'],{stdio:['ignore','pipe','pipe']}); let stderr=''; child.stderr.on('data',x=>{stderr+=x;}); const [status]=await once(child,'close'); assert.equal(status,2); assert.match(stderr,/COORD_LEASE_BUSY/);
+  } finally {
+    await owner.releaseLease('admin_recovery');
+    await owner.close();
+  }
 });
 test('separate processes cannot concurrently over-reserve', async t=>{
  const root=await fixture(t), modulePath=path.resolve('src/diagnostics/storage-coordinator.js');
