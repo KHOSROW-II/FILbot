@@ -15,6 +15,9 @@ test('extracts code only from a server-formatted line matching the protocol send
   assert.equal(extractMentionedOwnerAuthBody('[Member] Khosrow? @OtherBot code: 123456', 'Khosrow', 'blyatBot'), null);
   assert.equal(extractMentionedOwnerAuthBody('[Member] Khosrow? @blyatBotty code: 123456', 'Khosrow', 'blyatBot'), null);
   assert.equal(extractMentionedOwnerAuthBody('[Member] Khosrow? code: 123456', 'Khosrow', 'blyatBot'), null);
+  // Mineflayer may stringify the chat component as body-only text.
+  assert.equal(extractMentionedOwnerAuthBody('@blyatBot code: 123456', 'Khosrow', 'blyatBot'), 'code: 123456');
+  assert.equal(extractMentionedOwnerAuthBody(' @blyatBot   code: 123456 ', 'Khosrow', 'blyatBot'), 'code: 123456');
 });
 
 test('one-time owner code authenticates one protocol identity for this process only', () => {

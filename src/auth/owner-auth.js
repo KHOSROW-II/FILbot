@@ -18,8 +18,18 @@ function extractPlayerChatBody(formattedText, sender) {
 }
 
 function extractMentionedOwnerAuthBody(formattedText, sender, botUsername) {
-  const body = extractPlayerChatBody(formattedText, sender);
-  if (!body || !PLAYER.test(botUsername || '')) return null;
+  if (!PLAYER.test(sender || '') || !PLAYER.test(botUsername || '') ||
+      typeof formattedText !== 'string' || formattedText.length > 2048) return null;
+  // Mineflayer's message.toString() commonly contains only the message body,
+  // while some servers expose a fully formatted "[rank] Name » body" string.
+  // The protocol sender is resolved independently from the player-chat packet,
+  // so do not require a duplicated sender header in the component text.
+  const body = extractPlayerChatBody(formattedText, sender) ?? formattedText
+    .replace(/§[0-9a-fk-orx]/giu, '')
+    .replace(/[\\r\\n\\t]+/gu, ' ')
+    .replace(/\\s+/gu, ' ')
+    .trim();
+  if (!body || /[\\x00-\\x1f\\x7f]/u.test(body)) return null;
   const mention = new RegExp('^@' + botUsername + '(?=\\s|$)\\s*', 'iu');
   const match = mention.exec(body);
   return match ? body.slice(match[0].length).trim() : null;
