@@ -44,6 +44,9 @@ test('AI player chat is explicit, model-backed, and independently configurable f
   assert.equal(aiChat.chatMode, 'ai');
   assert.equal(aiChat.model, 'local-chat');
   assert.equal(parseAgentConfig([], {}).chatMode, 'canned');
+  assert.equal(parseAgentConfig([], {}).chatInputCooldownMs, 5000);
+  assert.equal(parseAgentConfig([], {}).chatMaxRequestsPerMinute, 20);
+  assert.equal(parseAgentConfig([], {}).chatMaxConcurrentRequests, 4);
   assert.equal(parseAgentConfig(['--chat-mode', 'off'], {}).chatMode, 'off');
   assert.throws(() => parseAgentConfig(['--chat-mode', 'ai'], {}), /require/);
   assert.throws(() => parseAgentConfig(['--chat-mode', 'unrestricted'], {}), /Chat mode/);
@@ -334,4 +337,26 @@ test('parsed global CLI rate limits and exact-model caps govern the shared reque
     await assert.rejects(manager.generate('openai-compatible', input), { code: 'AI_QUEUE_TIMEOUT' });
     assert.equal(calls, 1);
   } finally { await manager.close(); }
+});
+
+test('incoming AI chat cooldown and global request limits are configurable and bounded', () => {
+  const values = parseAgentConfig([
+    '--chat-input-cooldown', '7000',
+    '--chat-max-requests-per-minute', '35',
+    '--chat-max-concurrent-requests', '6'
+  ], {});
+  assert.equal(values.chatInputCooldownMs, 7000);
+  assert.equal(values.chatMaxRequestsPerMinute, 35);
+  assert.equal(values.chatMaxConcurrentRequests, 6);
+  const fromEnvironment = parseAgentConfig([], {
+    FILBOT_CHAT_INPUT_COOLDOWN: '9000',
+    FILBOT_CHAT_MAX_REQUESTS_PER_MINUTE: '50',
+    FILBOT_CHAT_MAX_CONCURRENT_REQUESTS: '8'
+  });
+  assert.equal(fromEnvironment.chatInputCooldownMs, 9000);
+  assert.equal(fromEnvironment.chatMaxRequestsPerMinute, 50);
+  assert.equal(fromEnvironment.chatMaxConcurrentRequests, 8);
+  assert.throws(() => parseAgentConfig(['--chat-input-cooldown', '500'], {}), /input cooldown/);
+  assert.throws(() => parseAgentConfig(['--chat-max-requests-per-minute', '0'], {}), /requests per minute/);
+  assert.throws(() => parseAgentConfig(['--chat-max-concurrent-requests', '17'], {}), /concurrent requests/);
 });
