@@ -172,7 +172,7 @@ test('player conversations use the injected central request manager', async () =
     return { text: JSON.stringify({ version: 1, reply: 'Hello! I am FILbot.' }), usage: { promptTokens: 10, completionTokens: 5 } };
   } };
   const instance = createPlayerConversation({ registry, requestManager, getProvider: () => 'ollama', getModel: () => 'test-model',
-    getProfile: () => profile, cooldownMs: 10000, timeoutMs: 1000 });
+    getProfile: () => profile, timeoutMs: 1000 });
   assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot hello', ready: true }), 'Hello! I am FILbot.');
   assert.equal(invoked, 1);
   assert.equal(captured.provider, 'ollama');

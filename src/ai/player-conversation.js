@@ -138,8 +138,6 @@ function createPlayerConversation({
     if (bound) sessionConversationKeys.set(identityContext.sessionKey, playerKey);
     if (pendingPlayers.has(playerKey)) return skip('already_pending');
     const time = now();
-    // A single narrowly recognized answer gets a shorter turn-taking delay;
-    // unsolicited messages still use the configured full cooldown.
     // Global five-second spacing belongs to the outbound FIFO queue.
     // Keep only a per-player guard so other players can still receive replies
     // while their responses wait their turn in the shared send queue.

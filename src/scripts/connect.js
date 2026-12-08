@@ -3014,6 +3014,10 @@ function connect() {
     },
     onDrop(item, reason) {
       const metadata = item && item.metadata || {};
+      if (typeof metadata.onFailure === 'function') {
+        const error = Object.assign(new Error('Queued chat message discarded during ' + reason), { code: 'CHAT_QUEUE_DROPPED' });
+        try { metadata.onFailure(error); } catch (_) {}
+      }
       if (typeof metadata.onDrop === 'function') {
         try { metadata.onDrop(reason); } catch (_) {}
       }
