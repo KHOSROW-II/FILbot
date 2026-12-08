@@ -180,6 +180,32 @@ function createPlayerConversation({
         gameTools = [];
       }
     }
+    // Clear, imperative gameplay requests should not be delegated to the
+    // language model for interpretation or confirmation. The local tool
+    // availability check is the authorization boundary; the executor checks
+    // authorization again before changing movement state.
+    const normalizedActionText = playerMessage.toLowerCase().replace(/[.!?]+$/u, '').trim();
+    const explicitFollowRequest = /^(?:(?:please|hey) )?(?:(?:come|walk|run) and )?follow me(?: please)?$|^(?:come with me|come here and follow me)$/u.test(normalizedActionText);
+    const followToolAvailable = gameTools.some(tool => tool && tool.function && tool.function.name === 'follow_me');
+    if (!initiative && explicitFollowRequest && followToolAvailable && typeof executeGameTool === 'function') {
+      let actionResult;
+      try {
+        actionResult = await executeGameTool({
+          name: 'follow_me', arguments: {}, sender, identityContext, bound,
+          context: observed, signal
+        });
+      } catch (_) {
+        actionResult = { status: 'failed' };
+      }
+      if (signal && signal.aborted) return skip('cancelled');
+      const repliedAt = now();
+      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
+      if (actionResult && actionResult.status === 'started') return "Okay, I'm following you.";
+      if (actionResult && actionResult.status === 'player_not_visible') return "I can't see your position yet. Move into my visible range and ask me again.";
+      if (actionResult && actionResult.status === 'not_authorized') return "I don't have permission to control movement for this account.";
+      return "I couldn't start following you. Check that movement is available.";
+    }
+
     let history = [];
     if (persistentHistory) {
       try { history = await socialContext.getConversationHistory(sender); } catch (_) { history = []; }
