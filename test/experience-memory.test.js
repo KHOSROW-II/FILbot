@@ -46,6 +46,11 @@ test('experience memory persists, reloads, summarizes outcomes and stores discov
   assert.equal(memory.status().state, 'ready');
   assert.equal(memory.lessons({ dimension: 'overworld' })[0].successRate, 0.75);
   assert.equal(memory.lessons()[0].confidence, 'medium');
+  for (const outcome of ['failure', 'failure', 'success', 'failure']) {
+    await memory.record({ kind: 'goal', goal: 'craft_table', outcome, context: { dimension: 'overworld', gameMode: 'survival' } });
+  }
+  assert.equal(memory.goalLessons({ dimension: 'overworld', gameMode: 'survival' })[0].goal, 'craft_table');
+  assert.equal(memory.goalLessons({ dimension: 'overworld', gameMode: 'survival' })[0].successRate, 0.25);
   assert.equal(memory.recent({ kind: 'skill', limit: 2 }).length, 2);
   assert.equal(memory.knownRegions()[0].region.chunkX, -1);
   await memory.close();

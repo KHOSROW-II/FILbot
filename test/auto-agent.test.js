@@ -227,3 +227,31 @@ test('World Model discovery events are bounded and persist without player identi
   agent.shutdown();
   await memory.close();
 });
+
+test('offline auto planning adjusts goal priorities from persistent outcome history', async () => {
+  const w = world();
+  const experienceMemory = createExperienceMemory();
+  await experienceMemory.initialize();
+  for (let i = 0; i < 5; i++) {
+    await experienceMemory.record({
+      kind: 'goal', goal: 'craft_table', outcome: 'failure',
+      context: { gameMode: 'unknown', dimension: 'unknown' }
+    });
+    await experienceMemory.record({
+      kind: 'goal', goal: 'craft_sticks', outcome: 'success',
+      context: { gameMode: 'unknown', dimension: 'unknown' }
+    });
+  }
+  const agent = createAutoAgent({
+    host: w.host, config: config(), experienceMemory, registry: provider('{}')
+  });
+  const goals = agent.getGoals();
+  assert.equal(goals[0].id, 'craft_sticks');
+  assert.ok(goals.find(goal => goal.id === 'craft_table').priority <
+    goals.find(goal => goal.id === 'craft_sticks').priority);
+  await agent.tick();
+  assert.equal(agent.snapshot().currentGoal, 'craft_sticks');
+  assert.deepEqual(w.actions, ['oak_planks']);
+  agent.shutdown();
+  await experienceMemory.close();
+});

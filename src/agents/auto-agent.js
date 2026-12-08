@@ -91,8 +91,30 @@ function createAutoAgent({ host, config, registry, requestManager = null, worldM
   }
   function invalidate() { generation++; if (controller) controller.abort(); controller = null; approval = null; if (child) child.suspend(); }
   function candidates(state = host.observe()) {
-    const result = candidateGoals(state, { canCraft: item => host.canCraft(item), findLogs: host.findLogs, progressionFeasible: host.progressionFeasible, includeCompleted: config.goal === 'obtain_wooden_pickaxe', includeLogs: config.goal === 'collect_logs', failed });
-    return ['collect_logs', 'obtain_wooden_pickaxe'].includes(config.goal) ? result.filter(goal => goal.id === config.goal) : result;
+    let result = candidateGoals(state, { canCraft: item => host.canCraft(item), findLogs: host.findLogs, progressionFeasible: host.progressionFeasible, includeCompleted: config.goal === 'obtain_wooden_pickaxe', includeLogs: config.goal === 'collect_logs', failed });
+    if (['collect_logs', 'obtain_wooden_pickaxe'].includes(config.goal)) result = result.filter(goal => goal.id === config.goal);
+    if (experienceMemory && typeof experienceMemory.goalLessons === 'function') {
+      const currentWorld = worldModel && worldModel.snapshot().current;
+      const dimension = currentWorld && currentWorld.dimension || state.world && state.world.dimension || null;
+      const gameMode = currentWorld && currentWorld.gameMode || 'unknown';
+      const lessons = experienceMemory.goalLessons({ dimension, gameMode });
+      result = result.map(candidate => {
+        const lesson = lessons.find(entry => entry.goal === candidate.id && entry.confidence !== 'low');
+        const experienceAdjustment = lesson
+          ? Math.round((lesson.successRate - 0.5) * 20)
+          : 0;
+        return {
+          ...candidate,
+          priority: candidate.priority + experienceAdjustment,
+          experienceAdjustment,
+          ...(lesson ? { experience: {
+            attempts: lesson.attempts, successRate: lesson.successRate,
+            confidence: lesson.confidence, lastOutcome: lesson.lastOutcome
+          } } : {})
+        };
+      }).sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
+    }
+    return result;
   }
   function select(candidate, selectionSource) {
     current = candidate; source = selectionSource; reason = candidate.reason; status = 'selected';
@@ -134,6 +156,12 @@ function createAutoAgent({ host, config, registry, requestManager = null, worldM
             } : null,
             learnedSkillOutcomes: experienceMemory && typeof experienceMemory.lessons === 'function'
               ? experienceMemory.lessons({
+                dimension: worldModel && worldModel.snapshot().current && worldModel.snapshot().current.dimension || state.world && state.world.dimension,
+                gameMode: worldModel && worldModel.snapshot().current && worldModel.snapshot().current.gameMode || 'unknown'
+              }).slice(0, 8)
+              : [],
+            learnedGoalOutcomes: experienceMemory && typeof experienceMemory.goalLessons === 'function'
+              ? experienceMemory.goalLessons({
                 dimension: worldModel && worldModel.snapshot().current && worldModel.snapshot().current.dimension || state.world && state.world.dimension,
                 gameMode: worldModel && worldModel.snapshot().current && worldModel.snapshot().current.gameMode || 'unknown'
               }).slice(0, 8)
@@ -264,6 +292,8 @@ function createAutoAgent({ host, config, registry, requestManager = null, worldM
       status: experienceMemory && typeof experienceMemory.status === 'function' ? experienceMemory.status() : { state: 'disabled' },
       lessons: experienceMemory && typeof experienceMemory.lessons === 'function'
         ? experienceMemory.lessons({ dimension: host.observe().world && host.observe().world.dimension }).slice(0, 24) : [],
+      goalLessons: experienceMemory && typeof experienceMemory.goalLessons === 'function'
+        ? experienceMemory.goalLessons({ dimension: host.observe().world && host.observe().world.dimension }).slice(0, 24) : [],
       world: worldModel && typeof worldModel.snapshot === 'function' ? worldModel.snapshot() : null
     };
   }

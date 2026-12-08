@@ -202,6 +202,28 @@ function createExperienceMemory({
         confidence: item.attempts >= 10 ? 'high' : item.attempts >= 3 ? 'medium' : 'low' }));
   }
 
+  function goalLessons({ dimension = null, gameMode = null } = {}) {
+    const stats = new Map();
+    for (const record of records) {
+      if (record.kind !== 'goal' || !record.context) continue;
+      if (dimension && record.context.dimension !== dimension) continue;
+      if (gameMode && record.context.gameMode !== gameMode) continue;
+      const previous = stats.get(record.goal) || {
+        goal: record.goal, attempts: 0, successes: 0, failures: 0,
+        lastOutcome: null, lastAt: 0
+      };
+      previous.attempts++;
+      if (record.outcome === 'success') previous.successes++;
+      if (['failure', 'blocked', 'timeout'].includes(record.outcome)) previous.failures++;
+      previous.lastOutcome = record.outcome;
+      previous.lastAt = record.at;
+      stats.set(record.goal, previous);
+    }
+    return [...stats.values()].sort((a, b) => b.attempts - a.attempts || a.goal.localeCompare(b.goal))
+      .map(item => ({ ...item, successRate: item.attempts ? Number((item.successes / item.attempts).toFixed(3)) : null,
+        confidence: item.attempts >= 10 ? 'high' : item.attempts >= 3 ? 'medium' : 'low' }));
+  }
+
   function knownRegions() {
     const result = new Map();
     for (const record of records) {
@@ -230,7 +252,7 @@ function createExperienceMemory({
       records: records.length, fileBytes, persistent: Boolean(filePath), closed, error: fault };
   }
 
-  return { initialize, record, recent, lessons, knownRegions, flush, close, status };
+  return { initialize, record, recent, lessons, goalLessons, knownRegions, flush, close, status };
 }
 
 module.exports = { createExperienceMemory, normalizeRecord };
