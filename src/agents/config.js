@@ -8,6 +8,9 @@ const FIELDS = {
   '--profile': ['profile', 'FILBOT_PROFILE'],
   '--profile-dir': ['profileDir', 'FILBOT_PROFILE_DIR'],
   '--chat-cooldown': ['chatCooldownMs', 'FILBOT_CHAT_COOLDOWN'],
+  '--chat-input-cooldown': ['chatInputCooldownMs', 'FILBOT_CHAT_INPUT_COOLDOWN'],
+  '--chat-max-requests-per-minute': ['chatMaxRequestsPerMinute', 'FILBOT_CHAT_MAX_REQUESTS_PER_MINUTE'],
+  '--chat-max-concurrent-requests': ['chatMaxConcurrentRequests', 'FILBOT_CHAT_MAX_CONCURRENT_REQUESTS'],
   '--chat-mode': ['chatMode', 'FILBOT_CHAT_MODE'],
   '--social-identity-policy': ['socialIdentityPolicy', 'FILBOT_SOCIAL_IDENTITY_POLICY'],
   '--chat-control-users': ['chatControlUsers', 'FILBOT_CHAT_CONTROL_USERS'],
@@ -77,7 +80,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     const allowed = new Set([...Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'), 'aiBudgets', 'aiRateLimits']);
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
+  const settings = { allowWorldChanges: false, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
   Object.assign(settings, file);
   for (const [key, variable] of Object.values(FIELDS)) if (key !== 'configPath' && env[variable] !== undefined) settings[key] = env[variable];
   Object.assign(settings, Object.fromEntries(Object.entries(cli).filter(([key]) => key !== 'configPath')));
@@ -98,6 +101,12 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (typeof settings.profileDir !== 'string' || settings.profileDir.length > 1024) throw new Error('Invalid profile directory');
   settings.chatCooldownMs = Number(settings.chatCooldownMs);
   if (!Number.isInteger(settings.chatCooldownMs) || settings.chatCooldownMs < 10000 || settings.chatCooldownMs > 600000) throw new Error('Chat cooldown must be 10000–600000 ms');
+  settings.chatInputCooldownMs = Number(settings.chatInputCooldownMs);
+  settings.chatMaxRequestsPerMinute = Number(settings.chatMaxRequestsPerMinute);
+  settings.chatMaxConcurrentRequests = Number(settings.chatMaxConcurrentRequests);
+  if (!Number.isInteger(settings.chatInputCooldownMs) || settings.chatInputCooldownMs < 1000 || settings.chatInputCooldownMs > 60000) throw new Error('Chat input cooldown must be 1000–60000 ms');
+  if (!Number.isInteger(settings.chatMaxRequestsPerMinute) || settings.chatMaxRequestsPerMinute < 1 || settings.chatMaxRequestsPerMinute > 600) throw new Error('Chat maximum requests per minute must be 1–600');
+  if (!Number.isInteger(settings.chatMaxConcurrentRequests) || settings.chatMaxConcurrentRequests < 1 || settings.chatMaxConcurrentRequests > 16) throw new Error('Chat maximum concurrent requests must be 1–16');
   if (!['off', 'canned', 'ai'].includes(settings.chatMode)) throw new Error('Chat mode must be off, canned, or ai');
   if (!['disabled', 'session'].includes(settings.socialIdentityPolicy)) throw new Error('Social identity policy must be disabled or session');
   if (typeof settings.chatControlUsers === 'string') {

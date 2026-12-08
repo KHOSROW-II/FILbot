@@ -39,7 +39,15 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
   }
   if (!reply) {
     diagnostic('chat', 'info', 'CONVERSATION_SKIPPED', { reason: skipReason });
-    log('WARN', 'AI conversation produced no reply: ' + skipReason + '.');
+    const explanations = {
+      provider_error: 'AI provider request failed; inspect the AI diagnostics for HTTP status, provider code and request ID.',
+      input_cooldown: 'Addressed message ignored: this player is sending requests too quickly.',
+      global_rate_limit: 'Addressed message ignored: the global chat-to-AI request limit has been reached.',
+      capacity: 'Addressed message ignored: the AI chat worker is at its concurrency limit.',
+      invalid_provider_response: 'AI provider returned a response that did not satisfy the public-chat format.',
+      provider_unavailable: 'AI provider is not configured or available.'
+    };
+    log(skipReason === 'provider_error' ? 'ERROR' : 'WARN', explanations[skipReason] || ('AI conversation produced no reply: ' + skipReason + '.'));
     return { status: skipReason };
   }
   if (!isReady() || !isEnabled() || !binding.isCurrentMessage(event)) {

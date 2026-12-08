@@ -63,8 +63,15 @@ function compileCommunicationPrompt(profile) {
   const core = compilePersonaPrompt(profile, DEFAULT_SYSTEM_PROMPT);
   return {
     core,
-    personality: JSON.stringify({ humor: profile.speech.humor, length: profile.speech.responseLength, social: profile.speech.social,
-      promptVersion: profile.prompt.version, instructions: profile.prompt.text })
+    personality: JSON.stringify({
+      humor: profile.speech.humor, length: profile.speech.responseLength, social: profile.speech.social,
+      promptVersion: profile.prompt.version, instructions: profile.prompt.text,
+      identity: profile.identity.summary,
+      personality: { traits: profile.personality.traits, communicationStyle: profile.personality.communicationStyle },
+      behavior: profile.behavior,
+      speech: { language: profile.speech.language, tone: profile.speech.tone, humor: profile.speech.humor,
+        length: profile.speech.responseLength, social: profile.speech.social }
+    })
   };
 }
 

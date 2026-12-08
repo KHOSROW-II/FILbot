@@ -28,9 +28,12 @@ Options:
   --agent MODE      default, llm, hybrid, or assisted (default: default)
   --goal GOAL       auto (default), collect_logs, obtain_wooden_pickaxe, follow:PLAYER, craft:stick:N or craft:crafting_table:N (1–64)
   --allow-world-changes  Permit automated block breaking and placement (default: disabled)
-  --profile ID      default, boy, cool-girl, man, cool-boy, or a custom profile
+  --profile ID      default, boy, cool-girl, man, cool-boy, russian-man, or a custom profile
   --profile-dir DIR Load additional validated JSON profiles from DIR
   --chat-cooldown MS  Minimum reply interval (10000–600000; default 60000)
+  --chat-input-cooldown MS  Per-player incoming request cooldown (1000–60000; default 5000)
+  --chat-max-requests-per-minute N  Global AI-chat request cap (default 20)
+  --chat-max-concurrent-requests N  Maximum concurrent AI-chat requests (default 4)
   --chat-mode MODE   off, canned, or ai (default: canned; ai requires a model)
   --social-identity-policy POLICY  disabled (default) or session-only
   --chat-control-users LIST  Explicit trusted usernames allowed to use chat movement tools (comma-separated)
@@ -89,7 +92,7 @@ else
       --force-auth)
         (($# >= 2)) || { echo "Missing value for --force-auth (login|register)" >&2; exit 2; }
         FORCE_AUTH="$2"; shift 2 ;;
-      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-mode|--social-identity-policy|--chat-control-users|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--ai-model-limits|--ai-rate-limits|--ai-budget-mode|--ai-usage-dir|--decision-interval)
+      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-input-cooldown|--chat-max-requests-per-minute|--chat-max-concurrent-requests|--chat-mode|--social-identity-policy|--chat-control-users|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--ai-model-limits|--ai-rate-limits|--ai-budget-mode|--ai-usage-dir|--decision-interval)
         (($# >= 2)) && [[ "$2" != --* ]] || { echo "Missing value for $1" >&2; exit 2; }
         AGENT_ARGS+=("$1" "$2"); shift 2 ;;
       --allow-world-changes) AGENT_ARGS+=("$1"); shift ;;
