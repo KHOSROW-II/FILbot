@@ -884,9 +884,14 @@ function renderStatus() {
     radius: Number(process.env.FILBOT_STATUS_ENTITY_RADIUS) || undefined,
     limit: Number(process.env.FILBOT_STATUS_ENTITY_LIMIT) || undefined
   });
+  const logging = structuredLog ? structuredLog.status() : null;
+  const loggingState = !logging ? 'OFF'
+    : logging.failures.total > 0 || ['failed', 'inspection_required'].includes(logging.recovery.state) ? `DEGRADED (${logging.failures.total})`
+      : logging.storage.coordinator === 'ready' ? 'READY' : 'STARTING';
 
   const content = [
     `Connection : ${ready ? 'CONNECTED' : 'CONNECTING / OFFLINE'}`,
+    `Logging    : ${loggingState}`,
     `Target     : ${host}:${port}`,
     `Bot        : ${username} | MC ${version} | Ping ${ping}`,
     `Vitals     : HP ${health} | Food ${food} | ${dimension}`,

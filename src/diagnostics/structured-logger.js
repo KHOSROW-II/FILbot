@@ -167,7 +167,10 @@ function createStructuredLogger(options = {}) {
     failureCounts.set(key, count);
     // Keep fallback output bounded per failure class while retaining the last
     // 256 exact safe observations in status for operator inspection.
-    if (count === 1 || count === 10 || count % 100 === 0) {
+    if ((count === 1 || count === 10 || count % 100 === 0) && !process.stderr.isTTY) {
+      // Blessed owns the terminal when stderr is a TTY. Writing directly here
+      // corrupts its screen buffer; interactive callers surface logger health
+      // in the dashboard status panel instead.
       try { process.stderr.write(`[structured-log] ERROR subsystem=${subsystem} operation=${operation} target=${targetPath} error=${name} code=${code}${causeCode ? ` cause=${causeClass}:${causeCode}` : ''} phase=${phase} reservation=${reservationAcquired ? 'acquired' : 'none'} retry=${retryAttempted ? 'yes' : 'no'} occurrences=${count}\n`); } catch (_) {}
     }
     return item;

@@ -10,7 +10,7 @@ function loggingConfig(env = process.env) {
     if (!/^[0-9]+$/u.test(text) || !Number.isSafeInteger(Number(text)) || Number(text) < min || Number(text) > max) throw TypeError(`Invalid ${name}`);
     return Number(text);
   }
-  const root = env.FILBOT_LOG_ROOT || env.FILBOT_STRUCTURED_LOG_DIR || './logs';
+  const root = env.FILBOT_LOG_ROOT || env.FILBOT_STRUCTURED_LOG_DIR || './logs/structured';
   if (typeof root !== 'string' || root.length > 4096 || /[\x00-\x1f\x7f]/u.test(root)) throw TypeError('Invalid FILBOT_LOG_ROOT');
   const defaultLevel = env.FILBOT_LOG_LEVEL || 'INFO';
   const enabled = env.FILBOT_LOG_MOVEMENT_ENABLED ?? 'true';

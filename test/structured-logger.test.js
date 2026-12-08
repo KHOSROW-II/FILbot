@@ -7,6 +7,7 @@ const os = require('node:os');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const { createStructuredLogger } = require('../src/diagnostics/structured-logger');
+const { loggingConfig } = require('../src/diagnostics/logging-config');
 const { createStorageCoordinator } = require('../src/diagnostics/storage-coordinator');
 const { DatabaseSync } = require('node:sqlite');
 const { ProviderRegistry } = require('../src/ai/provider-registry');
@@ -25,6 +26,11 @@ async function events(logger, name) {
   const file = logger.status().subsystems[name].file;
   return (await fs.readFile(file, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
 }
+test('default logging root uses a dedicated structured subdirectory', () => {
+  const config = loggingConfig({});
+  assert.equal(config.directory, path.resolve('./logs/structured'));
+});
+
 test('separate JSONL files share correlation across asynchronous provider boundary without secrets', async t => {
   const { logger } = await fixture(t); const registry = new ProviderRegistry({ diagnostics: logger.ai });
   registry.register('ollama', { async generate() { await new Promise(resolve => setImmediate(resolve)); return { text: 'private response', usage: { promptTokens: 9, completionTokens: 2 } }; } });
