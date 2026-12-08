@@ -96,6 +96,7 @@ const { loggingConfig } = require('../diagnostics/logging-config');
 const { startPerformanceMonitor } = require('../diagnostics/performance-monitor');
 const { createOpenAICompatibleProvider } = require('../ai/providers/openai-compatible');
 const { createChatTransportMonitor } = require('../diagnostics/chat-transport-monitor');
+const { createKickAnalyzer } = require('../diagnostics/kick-analysis');
 const { createChatSendQueue } = require('../behavior/chat-send-queue');
 const { createOllamaProvider } = require('../ai/providers/ollama');
 const { FollowIntent } = require('../behavior/follow-intent');
@@ -270,6 +271,7 @@ let lastInboundPacketAt = 0;
 let lastKeepAlivePacketAt = 0;
 let lastEventLoopWarningAt = 0;
 const eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
+const kickAnalyzer = createKickAnalyzer();
 const authFile = path.resolve(process.cwd(), 'auth-data.json');
 const authKey = host + ':' + port + '|' + username;
 const serverKey = authEngine.normalizeServerKey(host, port);
@@ -353,11 +355,13 @@ function handleAuthMessage(rawMessage) {
   if (!autoAuth || !bot || shuttingDown) return;
   const evidence = authEngine.classifyMessage(cleanText(rawMessage), authProfile);
   if (evidence.type === 'unclassified' || evidence.type === 'none') return;
+  kickAnalyzer.record('authentication_event');
   if (evidence.type === 'login_required' || evidence.type === 'already_registered') authProfile.authentication.loginRequired = 'confirmed';
   else if (evidence.type === 'register_required') authProfile.authentication.registrationRequired = 'confirmed';
   authProfile.authentication.chatPrompts = 'observed';
   const result = authEngine.applyMessageEvidence(getAuthRecord(), authSession, evidence, { autoAuth: autoAuth && !forceAuthMode });
   if (result.action === 'pause') {
+    kickAnalyzer.record('antibot_challenge');
     aiPauseState.pauseManually(agent);
     authProfile.antibot.challengeObserved = true;
     authProfile.antibot.automationPaused = true;
@@ -2899,6 +2903,8 @@ function connect() {
   if (forceAuthMode) log('WARN', `Forced authentication mode: ${forceAuthMode.toUpperCase()} after 5 seconds from spawn.`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
   try {
+    kickAnalyzer.clear();
+    try { eventLoopDelay.reset(); } catch (_) {}
     bot = mineflayer.createBot(buildMineflayerOptions({
       host,
       port,
@@ -3005,6 +3011,7 @@ function connect() {
             code: 'CHAT_PROTOCOL_WRITE_MISSING'
           });
         }
+        kickAnalyzer.record(message.startsWith('/') ? 'outgoing_command' : 'outgoing_chat');
       } catch (error) { cancelEcho(); throw error; }
       diagnostic('chat', 'info', 'CHAT_SEND_SUBMITTED', {
         category: message.startsWith('/') ? 'operator' : 'public', messageLength: message.length,
@@ -3013,6 +3020,7 @@ function connect() {
       log('OUT', `Submitted through Mineflayer bot.chat() and wrote a chat protocol packet: ${message}`);
     },
     onEvent(event, details) {
+      if (event === 'rejected' || event === 'dropped') kickAnalyzer.record('outbox_failure');
       if (event === 'queued') diagnostic('chat', 'debug', 'CHAT_OUTBOX_ITEM_ADDED', {
         queueDepth: details.queueDepth, messageLength: details.messageLength
       }, { sessionId: connectionSessionId });
@@ -3024,6 +3032,7 @@ function connect() {
       }, { sessionId: connectionSessionId });
     },
     onFailure(item, error) {
+      kickAnalyzer.record('outbox_failure');
       const metadata = item && item.metadata || {};
       diagnostic('chat', 'error', 'CHAT_SEND_FAILED', { error, messageLength: item && item.message.length || 0 }, { sessionId: connectionSessionId });
       const code = error && typeof error.code === 'string' && /^[A-Z0-9_]{2,64}$/u.test(error.code)
@@ -3057,6 +3066,7 @@ function connect() {
       log('OUT', `Mineflayer wrote outgoing chat packet: ${packet.name}.`);
     },
     onEvent(event) {
+      if (event && (event.kind === 'movement' || event.kind === 'physics')) kickAnalyzer.record('movement_activity');
       if (!sessionLogger) return;
       const includeFollowState =
         event.kind === 'physics' ||
@@ -3170,6 +3180,7 @@ function connect() {
     if (agentConfig.chatMode !== 'ai') return;
     traced(() => {
       const { event, reason } = chatIdentityBinding.consumeIncoming({ message, position, senderUuid: sender, verified });
+      if (event) kickAnalyzer.record('incoming_addressed_message');
       if (!event) {
         const addressed = typeof messageText === 'string' && /^[A-Za-z0-9_]{1,16}$/u.test(connectionBot.username || '') &&
           new RegExp('(?:^|[^A-Za-z0-9_])@?' + connectionBot.username + '(?=$|[^A-Za-z0-9_])', 'iu').test(messageText);
@@ -3291,6 +3302,13 @@ function connect() {
     }
     const reasonText = flattenChatComponentText(reason);
     const detail = reasonText || rawDetail || String(reason || 'server kick');
+    let chatQueueDepth = null;
+    try { chatQueueDepth = chatSendQueue ? chatSendQueue.status().queued : 0; } catch (_) {}
+    const eventLoopP99Ms = Number.isFinite(eventLoopDelay.percentile(99)) ? eventLoopDelay.percentile(99) / 1e6 : null;
+    const pingMs = bot && bot.player && Number.isFinite(bot.player.ping) ? bot.player.ping : null;
+    const kickAnalysis = kickAnalyzer.analyze(reasonText, { eventLoopP99Ms, chatQueueDepth, pingMs });
+    diagnostic('connection', 'warn', 'KICK_BEHAVIOR_ANALYSIS', kickAnalysis, { sessionId: connectionSessionId });
+    if (!kickAnalysis.serverReasonProvided) log('WARN', kickAnalysis.summary);
     observeAuthLifecycle('kick', detail);
     if (movementLogger && movementLogger.active) {
       movementLogger.record('connection_kicked', {
@@ -3317,6 +3335,7 @@ function connect() {
 
   bot.on('error', error => {
     if (connectionBot !== bot) return;
+    kickAnalyzer.record('network_error');
     diagnostic('connection', 'error', 'CONNECTION_ERROR', { error }, { sessionId: connectionSessionId });
     playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
     if (error && /client timed out after \d+ milliseconds/i.test(String(error.message || error))) {
@@ -3514,11 +3533,15 @@ const playerConversation = createPlayerConversation({
   getModel: () => agentConfig.model,
   getProfile: () => activeProfile,
   timeoutMs: agentConfig.timeoutMs,
+  inputCooldownMs: agentConfig.chatInputCooldownMs,
+  maxInputRequestsPerMinute: agentConfig.chatMaxRequestsPerMinute,
+  maxConcurrentRequests: agentConfig.chatMaxConcurrentRequests,
   socialContext,
   validateIdentity: identity => agentConfig.socialIdentityPolicy === 'session' && identityResolver.isCurrent(identity),
   getGameTools: ({ sender, bound }) => chatGameTools.definitions({ sender, bound }),
   executeGameTool: input => chatGameTools.execute(input),
   onError: (error, details = {}) => {
+    if (details.stage === 'provider_request') kickAnalyzer.record('provider_failure');
     const code = error && typeof error.code === 'string' && /^[A-Z0-9_]{2,64}$/u.test(error.code)
       ? error.code
       : error && error.cause && typeof error.cause.code === 'string' && /^[A-Z0-9_]{2,64}$/u.test(error.cause.code)
@@ -3535,7 +3558,7 @@ const playerConversation = createPlayerConversation({
       ...(error && typeof error.providerRequestId === 'string' ? { providerRequestId: error.providerRequestId } : {})
     };
     diagnostic('ai', 'error', 'AI_CHAT_REQUEST_FAILED', metadata, { sessionId: connectionSessionId });
-    log('WARN', `AI conversation request failed (${label}) at ${stage}; no reply was sent. Check ai/requests logs.`);
+    log(stage === 'provider_request' ? 'ERROR' : 'WARN', `AI conversation request failed (${label}) at ${stage}; no reply was sent. Check ai/requests logs.`);
   }
 });
 const socialInitiative = createSocialInitiative({
