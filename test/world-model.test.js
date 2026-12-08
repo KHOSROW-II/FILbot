@@ -88,3 +88,22 @@ test('block counts reject unsafe names and clamp the number of entries', () => {
   values.push({ name: '../secret', count: 100 });
   assert.equal(boundedCounts(values, 10).length, 10);
 });
+
+test('partial player roster samples on large servers do not invent player leave events', () => {
+  let time = 1000;
+  const model = createWorldModel({ now: () => time, maxPlayers: 4 });
+  model.observe({
+    ready: true, health: 20, food: 20, onlinePlayerCount: 300,
+    players: [{ name: 'Alice', distance: 1 }, { name: 'Bob', distance: 2 }],
+    world: { dimension: 'overworld', position: { x: 0, y: 64, z: 0 } }
+  });
+  time += 1000;
+  model.observe({
+    ready: true, health: 20, food: 20, onlinePlayerCount: 300,
+    players: [{ name: 'Carol', distance: 1 }, { name: 'Dave', distance: 2 }],
+    world: { dimension: 'overworld', position: { x: 0, y: 64, z: 0 } }
+  });
+  assert.equal(model.snapshot().current.playerCount, 300);
+  assert.equal(model.snapshot().current.trackedPlayerCount, 2);
+  assert.equal(model.snapshot().recentEvents.some(event => event.type === 'player_leave'), false);
+});

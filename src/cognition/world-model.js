@@ -97,9 +97,14 @@ function createWorldModel({
         (b && Number.isFinite(b.distance) ? b.distance : Infinity)).slice(0, maxPlayers)
       : [];
     const timestamp = now();
-
-    const previousPresentPlayers = new Set([...players.values()].filter(player => player.present).map(player => player.name));
-    for (const [name, player] of players) players.set(name, { ...player, present: false, visible: false });
+    const rosterComplete = !Number.isSafeInteger(state.onlinePlayerCount) ||
+      state.onlinePlayerCount <= playerRows.length;
+    const previousPresentPlayers = rosterComplete
+      ? new Set([...players.values()].filter(player => player.present).map(player => player.name))
+      : new Set();
+    for (const [name, player] of players) {
+      players.set(name, { ...player, present: rosterComplete ? false : player.present, visible: false });
+    }
     const currentlyVisiblePlayers = new Set();
     const entityCounts = new Map();
     for (const entity of entityRows) {
@@ -120,10 +125,10 @@ function createWorldModel({
       if (!name) continue;
       currentlyVisiblePlayers.add(name);
       const previous = players.get(name);
-      if (!previousPresentPlayers.has(name)) recordEvent('player_join', { name });
+      if (rosterComplete && !previousPresentPlayers.has(name)) recordEvent('player_join', { name });
       touch(players, name, {
         name,
-        present: true,
+        present: rosterComplete ? true : Boolean(previous && previous.present),
         visible: Boolean(player.position && ['x', 'y', 'z'].every(key => finite(player.position[key]) !== null)),
         lastSeenAt: timestamp,
         distance: Number.isFinite(player.distance) ? Math.max(0, Math.min(10000, player.distance)) : null,
@@ -132,8 +137,10 @@ function createWorldModel({
         sightings: (previous ? previous.sightings : 0) + 1
       }, maxPlayers);
     }
-    for (const previousName of previousPresentPlayers) {
-      if (!currentlyVisiblePlayers.has(previousName)) recordEvent('player_leave', { name: previousName });
+    if (rosterComplete) {
+      for (const previousName of previousPresentPlayers) {
+        if (!currentlyVisiblePlayers.has(previousName)) recordEvent('player_leave', { name: previousName });
+      }
     }
 
     let regionChanged = false;

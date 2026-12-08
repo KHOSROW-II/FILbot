@@ -2586,12 +2586,12 @@ function stopGtuiBridge(reason) {
 
 async function shutdown() {
   if (shuttingDown) return;
+  shuttingDown = true;
   if (agent) agent.shutdown();
   await experienceMemory.close().catch(error => {
     diagnostic('ai', 'warn', 'AGENT_EXPERIENCE_MEMORY_CLOSE_FAILED', { code: error && error.code || 'EXPERIENCE_MEMORY_ERROR' });
   });
   playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
-  shuttingDown = true;
   if (semanticProfileExtractor) await semanticProfileExtractor.close();
   closeMovementLogger('dashboard_shutdown');
   if (reconnectController) reconnectController.cancel();
