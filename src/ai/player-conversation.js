@@ -122,7 +122,7 @@ function createPlayerConversation({
     ].join(' ');
   }
 
-  async function run({
+  async function runInternal({
     sender,
     botName,
     message,
@@ -245,7 +245,7 @@ function createPlayerConversation({
       return parsed.reply;
     } catch (error) {
       if (!controller.signal.aborted && !(signal && signal.aborted)) {
-        try { onError(error); } catch (_) {}
+        try { onError(error, { stage: 'provider_request' }); } catch (_) {}
       }
       return skip(controller.signal.aborted || (signal && signal.aborted) ? 'cancelled_or_timeout' : 'provider_error');
     } finally {
@@ -253,6 +253,22 @@ function createPlayerConversation({
       if (signal) signal.removeEventListener('abort', abort);
       controller.signal.removeEventListener('abort', handleAbort);
       if (pendingPlayers.get(playerKey) === requestToken) pendingPlayers.delete(playerKey);
+    }
+  }
+
+  async function run(input, initiative = false) {
+    try {
+      return await runInternal(input, initiative);
+    } catch (error) {
+      // The preflight path includes asynchronous social-memory checks and
+      // identity guards. Keep unexpected failures inside this service and
+      // report their stage rather than leaking an opaque rejection to router.
+      try { onError(error, { stage: 'conversation_preflight' }); } catch (_) {}
+      try {
+        const outcome = input && typeof input.onOutcome === 'function' ? input.onOutcome : onSkip;
+        if (typeof outcome === 'function') outcome('conversation_preflight_error');
+      } catch (_) {}
+      return null;
     }
   }
 
