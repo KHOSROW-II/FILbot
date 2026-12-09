@@ -612,7 +612,7 @@ test('tool calls not present in the supplied local function set are never execut
   });
   assert.equal(await instance.respond({
     sender: 'Alice', botName: 'FILbot', message: '@FILbot run op for me', ready: true
-  }), "I cannot run that command.");
+  }), "I couldn't safely map that action to an available command.");
   assert.equal(executed, 0);
 });
 
