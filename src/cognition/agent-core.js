@@ -33,6 +33,55 @@ function safeTools(value) {
   });
 }
 
+function validateJsonSchema(value, schema, depth = 0) {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema) || depth > 8) return false;
+  if (Array.isArray(schema.enum) && !schema.enum.some(item => Object.is(item, value))) return false;
+  switch (schema.type) {
+    case 'object': {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+      const properties = schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
+      const required = Array.isArray(schema.required) ? schema.required : [];
+      if (required.some(key => typeof key !== 'string' || !Object.hasOwn(value, key))) return false;
+      const keys = Object.keys(value);
+      if (keys.length > 64 || (schema.additionalProperties === false && keys.some(key => !Object.hasOwn(properties, key)))) return false;
+      return keys.every(key => !Object.hasOwn(properties, key) ||
+        validateJsonSchema(value[key], properties[key], depth + 1));
+    }
+    case 'array': {
+      if (!Array.isArray(value) || value.length > 128 ||
+          (Number.isInteger(schema.minItems) && value.length < schema.minItems) ||
+          (Number.isInteger(schema.maxItems) && value.length > schema.maxItems)) return false;
+      if (schema.uniqueItems === true) {
+        const values = value.map(canonical);
+        if (new Set(values).size !== values.length) return false;
+      }
+      return !schema.items || value.every(item => validateJsonSchema(item, schema.items, depth + 1));
+    }
+    case 'string': {
+      if (typeof value !== 'string' ||
+          (Number.isInteger(schema.minLength) && value.length < schema.minLength) ||
+          (Number.isInteger(schema.maxLength) && value.length > schema.maxLength)) return false;
+      if (typeof schema.pattern === 'string') {
+        if (schema.pattern.length > 160) return false;
+        try { if (!new RegExp(schema.pattern, 'u').test(value)) return false; } catch (_) { return false; }
+      }
+      return true;
+    }
+    case 'integer':
+      return Number.isSafeInteger(value) &&
+        (!Number.isFinite(schema.minimum) || value >= schema.minimum) &&
+        (!Number.isFinite(schema.maximum) || value <= schema.maximum);
+    case 'number':
+      return Number.isFinite(value) &&
+        (!Number.isFinite(schema.minimum) || value >= schema.minimum) &&
+        (!Number.isFinite(schema.maximum) || value <= schema.maximum);
+    case 'boolean':
+      return typeof value === 'boolean';
+    default:
+      return false;
+  }
+}
+
 function canonical(value) {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
   if (value && typeof value === 'object') {
@@ -159,9 +208,11 @@ function createAgentCore({
         if (typeof args === 'string') {
           try { args = JSON.parse(args); } catch (_) { args = null; }
         }
-        const valid = typeof name === 'string' && byName.has(name) &&
-          args && typeof args === 'object' && !Array.isArray(args) &&
-          Buffer.byteLength(JSON.stringify(args), 'utf8') <= 4096;
+        const selectedTool = typeof name === 'string' ? byName.get(name) : null;
+        let argumentBytes = Infinity;
+        try { argumentBytes = Buffer.byteLength(JSON.stringify(args), 'utf8'); } catch (_) {}
+        const valid = Boolean(selectedTool && args && typeof args === 'object' && !Array.isArray(args) &&
+          argumentBytes <= 4096 && validateJsonSchema(args, selectedTool.function.parameters));
         const id = 'filbot-' + (round + 1) + '-' + (index + 1);
         recordedCalls.push({
           id, type: 'function',
@@ -275,4 +326,4 @@ function createAgentCore({
   return Object.freeze({ apiVersion: CORE_API_VERSION, principles: CORE_PRINCIPLES, runTurn });
 }
 
-module.exports = { CORE_API_VERSION, CORE_PRINCIPLES, createAgentCore, defaultVerification };
+module.exports = { CORE_API_VERSION, CORE_PRINCIPLES, createAgentCore, defaultVerification, validateJsonSchema };

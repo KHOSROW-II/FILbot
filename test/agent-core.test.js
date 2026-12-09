@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { CORE_API_VERSION, createAgentCore } = require('../src/cognition/agent-core');
+const { CORE_API_VERSION, createAgentCore, validateJsonSchema } = require('../src/cognition/agent-core');
 
 function tool(name = 'inspect_world') {
   return { type: 'function', function: { name, description: 'test', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } } };
@@ -258,4 +258,74 @@ test('Agent Core text history contains compact action evidence without native to
   assert.equal(generation, 3);
   assert.equal(result.actionCount, 2);
   assert.match(result.text, /started following/);
+});
+
+
+test('JSON action argument validation enforces nested schema constraints locally', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      blocks: {
+        type: 'array', minItems: 1, maxItems: 64,
+        items: {
+          type: 'object',
+          properties: {
+            block: { type: 'string', minLength: 1, maxLength: 64 },
+            x: { type: 'integer', minimum: -8, maximum: 8 },
+            y: { type: 'integer', minimum: -1, maximum: 4 },
+            z: { type: 'integer', minimum: -8, maximum: 8 }
+          },
+          required: ['block', 'x', 'y', 'z'],
+          additionalProperties: false
+        }
+      }
+    },
+    required: ['blocks'],
+    additionalProperties: false
+  };
+  assert.equal(validateJsonSchema({ blocks: [{ block: 'stone', x: 0, y: 1, z: -2 }] }, schema), true);
+  assert.equal(validateJsonSchema({ blocks: [{ block: 'stone', x: 0, y: 5, z: -2 }] }, schema), false);
+  assert.equal(validateJsonSchema({ blocks: [{ block: 'stone', x: 0, y: 1, z: -2, command: '/op Alice' }] }, schema), false);
+  assert.equal(validateJsonSchema({ blocks: [] }, schema), false);
+  assert.equal(validateJsonSchema({ blocks: [{ block: 'stone', x: 0, z: 0 }] }, schema), false);
+  assert.equal(validateJsonSchema({ blocks: [{ block: 'stone', x: 0, y: 1, z: 0 }], extra: true }, schema), false);
+});
+
+test('Agent Core rejects invalid JSON action arguments before authorization or execution', async () => {
+  let executed = 0, authorized = 0, generation = 0;
+  const buildTool = {
+    type: 'function',
+    function: {
+      name: 'build_blocks',
+      parameters: {
+        type: 'object',
+        properties: { blocks: { type: 'array', maxItems: 1, items: {
+          type: 'object', properties: { x: { type: 'integer', minimum: -1, maximum: 1 } },
+          required: ['x'], additionalProperties: false
+        } } },
+        required: ['blocks'], additionalProperties: false
+      }
+    }
+  };
+  const core = createAgentCore({
+    getCapabilities: () => [buildTool],
+    authorize: async () => { authorized++; return true; },
+    execute: async () => { executed++; return { status: 'completed' }; }
+  });
+  const result = await core.runTurn({
+    messages: [{ role: 'system', content: 'core' }, { role: 'user', content: 'build' }],
+    decide: async ({ messages }) => {
+      generation++;
+      if (generation === 1) return { text: '', toolCalls: [{
+        name: 'build_blocks', arguments: { blocks: [{ x: 9 }] }
+      }] };
+      assert.match(messages.find(message => message.role === 'tool').content,
+        /tool_not_available_or_invalid_arguments/);
+      return { text: 'I rejected the invalid action arguments.' };
+    }
+  });
+  assert.equal(executed, 0);
+  assert.equal(authorized, 0);
+  assert.equal(generation, 2);
+  assert.match(result.text, /rejected the invalid action/);
 });

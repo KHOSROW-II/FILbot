@@ -92,25 +92,35 @@ function decodeAgentDecision(result, availableTools) {
   return { text: content, toolCalls: [] };
 }
 
+function compactJsonSchema(schema, depth = 0) {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema) || depth > 5) return {};
+  const output = {};
+  if (typeof schema.type === 'string') output.type = schema.type;
+  for (const key of ['minLength', 'maxLength', 'minimum', 'maximum', 'minItems', 'maxItems']) {
+    if (Number.isFinite(schema[key])) output[key] = schema[key];
+  }
+  if (schema.uniqueItems === true) output.uniqueItems = true;
+  if (typeof schema.pattern === 'string' && schema.pattern.length <= 100) output.pattern = schema.pattern;
+  if (Array.isArray(schema.enum)) output.enum = schema.enum.slice(0, 8);
+  if (Array.isArray(schema.required)) output.required = schema.required.slice(0, 16);
+  if (schema.additionalProperties === false) output.additionalProperties = false;
+  if (schema.items && typeof schema.items === 'object') output.items = compactJsonSchema(schema.items, depth + 1);
+  if (schema.properties && typeof schema.properties === 'object') {
+    output.properties = {};
+    for (const [key, value] of Object.entries(schema.properties).slice(0, 16)) {
+      output.properties[key] = compactJsonSchema(value, depth + 1);
+      if (typeof value.description === 'string') output.properties[key].description = value.description.slice(0, 100);
+    }
+  }
+  return output;
+}
 function compactToolCatalog(tools) {
   return (Array.isArray(tools) ? tools : []).slice(0, 8).map(tool => {
     const fn = tool && tool.function || {};
-    const schema = fn.parameters && typeof fn.parameters === 'object' ? fn.parameters : {};
-    const properties = {};
-    for (const [key, value] of Object.entries(schema.properties || {}).slice(0, 16)) {
-      if (!value || typeof value !== 'object') continue;
-      const item = { type: typeof value.type === 'string' ? value.type : 'any' };
-      if (typeof value.description === 'string') item.description = value.description.slice(0, 100);
-      if (Array.isArray(value.enum)) item.allowedValues = value.enum.slice(0, 8);
-      if (value.items && typeof value.items === 'object') item.items = {
-        type: typeof value.items.type === 'string' ? value.items.type : 'any'
-      };
-      properties[key] = item;
-    }
     return {
       name: typeof fn.name === 'string' ? fn.name : 'unknown',
       description: typeof fn.description === 'string' ? fn.description.slice(0, 180) : '',
-      arguments: { required: Array.isArray(schema.required) ? schema.required.slice(0, 16) : [], properties }
+      arguments: compactJsonSchema(fn.parameters)
     };
   });
 }
