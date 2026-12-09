@@ -8,6 +8,15 @@ function tool(name = 'inspect_world') {
   return { type: 'function', function: { name, description: 'test', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } } };
 }
 
+test('Agent Core accepts six decision rounds for capability routing plus bounded action follow-up', () => {
+  assert.doesNotThrow(() => createAgentCore({
+    getCapabilities: () => [],
+    execute: async () => ({ status: 'ok' }),
+    maxToolRounds: 6,
+    maxActions: 8
+  }));
+});
+
 test('Agent Core returns tool observations to the model before producing a final answer', async () => {
   const calls = [], remembered = [];
   let generation = 0;

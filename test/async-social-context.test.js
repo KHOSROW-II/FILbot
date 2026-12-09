@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { createAsyncMemoryStore } = require('../src/social/async-memory-store');
+const { createAsyncSocialContext } = require('../src/social/async-social-context');
 const { scopeForServer } = require('../src/social/memory-store');
 const { createSocialContext } = require('../src/social/social-context');
 const { createPlayerConversation } = require('../src/ai/player-conversation');
@@ -141,6 +142,44 @@ test('async SQLite social facts and conversation history survive restart and sta
   assert.equal(await restartedSocial.isOptedOut('Alice'), true);
   await f.memory.forgetPlayer('Alice');
   assert.equal((await f.memory.list({ player: 'Alice', includeExpired: true })).length, 0);
+});
+
+
+test('AI memory proposals persist only explicitly stated low-sensitivity facts with traceable evidence', async t => {
+  const f = await fixture(t);
+  const social = createAsyncSocialContext({ memory: f.memory, now: f.now, ready: Promise.resolve(true) });
+
+  assert.deepEqual(await social.proposeMemory({
+    sender: 'Alice', category: 'player_project', content: 'castle',
+    evidence: "I'm building a castle", message: "I'm building a castle"
+  }), { status: 'saved', category: 'player_project' });
+
+  assert.deepEqual(await social.proposeMemory({
+    sender: 'Alice', category: 'player_project', content: 'castle',
+    evidence: "I'm building a castle", message: "I'm building a castle"
+  }), { status: 'duplicate', category: 'player_project' });
+
+  assert.equal((await social.proposeMemory({
+    sender: 'Alice', category: 'player_project', content: 'secret base',
+    evidence: 'I built a secret base', message: "I'm building a castle"
+  })).reason, 'evidence_not_in_current_message');
+
+  assert.equal((await social.proposeMemory({
+    sender: 'Alice', category: 'player_project', content: 'office',
+    evidence: 'I prefer my office address', message: 'I prefer my office address'
+  })).reason, 'unsafe_or_invalid_fact');
+
+  assert.equal((await social.proposeMemory({
+    sender: 'Alice', category: 'player_interest', content: 'redstone',
+    evidence: 'I dislike redstone', message: 'I dislike redstone'
+  })).reason, 'explicit_statement_required');
+
+  const records = await f.memory.list({ player: 'Alice', category: 'player_project' });
+  assert.equal(records.length, 1);
+  assert.equal(records[0].content, 'castle');
+  assert.equal(records[0].confidence, 'provisional');
+  assert.equal(records[0].explicitlyConfirmed, false);
+  assert.equal(records[0].source, 'player:Alice');
 });
 
 test('async proactive greetings use prior player facts, respect social mode and opt-out', async t => {

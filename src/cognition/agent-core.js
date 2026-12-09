@@ -105,7 +105,7 @@ function createAgentCore({
       typeof authorize !== 'function' || typeof execute !== 'function' ||
       typeof verify !== 'function' || typeof remember !== 'function' ||
       typeof getAffect !== 'function' || typeof onAction !== 'function' ||
-      !Number.isInteger(maxToolRounds) || maxToolRounds < 1 || maxToolRounds > 5 ||
+      !Number.isInteger(maxToolRounds) || maxToolRounds < 1 || maxToolRounds > 6 ||
       !Number.isInteger(maxActions) || maxActions < 1 || maxActions > 12) {
     throw new TypeError('Invalid Agent Core configuration');
   }

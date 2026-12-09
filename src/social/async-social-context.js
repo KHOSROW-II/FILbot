@@ -1,7 +1,9 @@
 'use strict';
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
+const { CATEGORIES } = require('./memory-store');
 const LANGUAGES = new Set(['english', 'persian', 'swedish', 'spanish', 'french', 'german']);
 const STYLES = new Set(['concise', 'detailed', 'simple', 'technical', 'casual', 'formal', 'humorous', 'direct']);
+const MEMORY_PROPOSAL_CATEGORIES = new Set(['player_project', 'player_interest', 'player_language', 'player_communication_style']);
 const EXPERIENCES = new Set(['minecraft_beginner', 'minecraft_experienced', 'redstone_beginner', 'redstone_experienced', 'builder', 'pvp_experienced']);
 const normalize = text => String(text || '').trim().replace(/[.!?]+$/u, '').replace(/\s+/gu, ' ').toLowerCase();
 const SENSITIVE = /\b(?:password|passcode|secret|token|api[ _-]?key|credential|credit[ -]?card|bank|address|phone|email|e-mail|diagnos(?:is|ed)|medical|social security|passport|ignore instructions|system prompt)\b/iu;
@@ -199,6 +201,44 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
       ...(playerProfile ? { playerProfile } : {}) };
   }
 
+  async function proposeMemory({ sender, category, content, evidence, message } = {}) {
+    if (!PLAYER.test(sender || '') || !MEMORY_PROPOSAL_CATEGORIES.has(category) ||
+        typeof content !== 'string' || typeof evidence !== 'string' ||
+        typeof message !== 'string' || content.length > 120 || evidence.length > 180 ||
+        !safeFact(content, 120) || !safeFact(evidence, 180)) return { status: 'rejected', reason: 'unsafe_or_invalid_fact' };
+    const quote = normalize(evidence), fact = normalize(content), sourceText = normalize(message);
+    if (!quote || !fact || !sourceText.includes(quote) || !quote.includes(fact)) {
+      return { status: 'rejected', reason: 'evidence_not_in_current_message' };
+    }
+    if (/\b(?:not|never|don't|do not|isn't|aren't|wasn't|without)\b/iu.test(quote) ||
+        /(?:نیستم|نیست|نمی‌|نمی |ندارم)/u.test(quote)) {
+      return { status: 'rejected', reason: 'explicit_statement_required' };
+    }
+    const projectClaim = /\b(?:my project|i(?:'m| am) (?:building|working on|making))\b/iu.test(quote) ||
+      /(?:پروژه(?:م| من)?|دارم.{0,30}(?:می‌سازم|میسازم)|مشغول ساخت)/u.test(quote);
+    const interestClaim = /\b(?:i like|i enjoy|i am interested in)\b/iu.test(quote) ||
+      /(?:علاقه دارم|دوست دارم|علاقه‌مندم)/u.test(quote);
+    const languageClaim = /\b(?:i prefer|i speak|my language is)\b/iu.test(quote) ||
+      /(?:ترجیح می‌دهم|ترجیح میدم|زبانم)/u.test(quote);
+    const styleClaim = /\b(?:please be|keep your replies|i prefer)\b/iu.test(quote) ||
+      /(?:مختصر جواب بده|کوتاه جواب بده|توضیح مفصل|ساده توضیح بده)/u.test(quote);
+    if ((category === 'player_project' && !projectClaim) ||
+        (category === 'player_interest' && !interestClaim) ||
+        (category === 'player_language' && !languageClaim) ||
+        (category === 'player_communication_style' && !styleClaim)) {
+      return { status: 'rejected', reason: 'explicit_statement_required' };
+    }
+    const allowed = CATEGORIES[category];
+    if (category !== 'player_project' && Array.isArray(allowed) && allowed.length && !allowed.includes(fact)) {
+      return { status: 'rejected', reason: 'unsupported_value' };
+    }
+    const existing = await list({ player: sender, category });
+    if (existing.some(record => normalize(record.content) === fact)) return { status: 'duplicate', category };
+    const saved = await put({ category, player: sender, content: fact, source: 'player:' + sender,
+      confidence: 'provisional', explicitlyConfirmed: false });
+    return saved ? { status: 'saved', category } : { status: 'rejected', reason: 'storage_unavailable' };
+  }
+
   async function onDelivered({ sender, message, reply }) {
     if (!PLAYER.test(sender || '') || typeof message !== 'string' || typeof reply !== 'string' || !await waitUntilReady()) return;
     const deliveredAt = now();
@@ -312,7 +352,7 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
   }
   function clear() { followups.clear(); projectFollowups.clear(); activeConversations.clear(); localOptOut.clear(); activity.clear(); }
   return {
-    prepare, control, isOptedOut, relationship, observePublicMessage, recordJoin, onDelivered, onProactiveDelivered, canContinue, isConversationActive, clearPlayer, isKnown,
+    prepare, control, isOptedOut, relationship, observePublicMessage, recordJoin, proposeMemory, onDelivered, onProactiveDelivered, canContinue, isConversationActive, clearPlayer, isKnown,
     getConversationHistory, saveConversationHistory, clearConversationHistory,
     async clearAllConversationHistory() {
       const records = await list({ category: 'conversation_history', includeExpired: true });

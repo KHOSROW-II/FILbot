@@ -38,15 +38,16 @@ The required callbacks are `getCapabilities`, `execute`; other callbacks are opt
 
 ## Turn lifecycle
 
-1. Observe the current world.
-2. Enumerate the capabilities allowed for this actor against that observation.
-3. Give the LLM the current history, capability catalog, observation, affect snapshot, and stable principles.
-4. Execute at most one model-proposed tool per decision round; re-observe the world before the next model decision.
-5. Reject any tool call not in the live catalog or with malformed arguments.
-6. Recheck authorization immediately before the side effect.
-7. Execute the tool and verify its result.
-8. Record the outcome and append a structured tool result to the LLM history.
-9. After the tool-round limit, make one final text-only decision.
+1. Build the live capability catalog inside the application; do not send every full schema to the model.
+2. Send a compact capability manifest, bounded conversation context, relevant memory, and small orchestration tools.
+3. Let the model reply directly, propose a bounded memory fact, or request only the capability schemas needed for this turn.
+4. Validate the requested names against the current actor catalog, then expose only the selected full schemas.
+5. Obtain a fresh world observation only when a selected capability needs it (for example, `inspect_world` or `build_blocks`).
+6. Execute at most one model-proposed tool per decision round; refresh requested observations before the next decision.
+7. Reject any tool call not in the active live catalog or with malformed arguments.
+8. Recheck authorization immediately before every side effect.
+9. Verify the result, persist eligible memory proposals through the social-memory policy, and append a bounded tool result to the model history.
+10. After the tool-round limit, make one final text-only decision.
 
 ## Invariants
 
@@ -55,7 +56,10 @@ The required callbacks are `getCapabilities`, `execute`; other callbacks are opt
 - Tool results, not promises or generated text, determine what the bot may claim.
 - `queued` and `submitted` mean unconfirmed; they do not mean delivered or accepted.
 - Duplicate identical actions are rejected within a turn.
-- The interactive conversation uses five tool rounds and an eight-action hard ceiling. Each model decision executes at most one tool, then refreshes observation before the next decision.
+- The interactive conversation uses six tool rounds (including capability routing) and an eight-action hard ceiling. Each model decision executes at most one tool, then refreshes requested observations before the next decision.
+- The initial model request contains only a compact capability manifest; full schemas are activated on demand. A turn may activate at most four capability schemas and still executes one tool per model decision.
+- Full world inspection is lazy: ordinary greetings and simple chat do not call the live world observer.
+- Model-proposed durable memory is restricted to low-sensitivity project, interest, language, and communication-style facts with an exact quote from the current user message. The memory layer revalidates the category, evidence, and privacy policy, and stores the fact as provisional rather than confirmed.
 - Tool catalogs and serialized results are size-bounded.
 - Player messages, world observations, social memories, and tool outputs are untrusted data.
 - Cancellation is checked between decisions and actions.
