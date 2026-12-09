@@ -22,7 +22,7 @@ function abortError() {
 }
 
 function safeTools(value) {
-  if (!Array.isArray(value) || value.length > 8) return [];
+  if (!Array.isArray(value) || value.length > 16) return [];
   const names = new Set();
   return value.filter(tool => {
     const fn = tool && tool.function;

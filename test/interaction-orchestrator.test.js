@@ -18,7 +18,7 @@ test('initial interaction exposes a compact capability manifest, not the underly
   const manifest = orchestrator.initialize(actor, full);
   const initial = orchestrator.capabilities(actor);
   assert.deepEqual(manifest.map(item => item.name), ['inspect_world', 'follow_me']);
-  assert.deepEqual(initial.map(item => item.function.name), ['request_capabilities']);
+  assert.deepEqual(initial.map(item => item.function.name), ['request_capabilities', 'inspect_world', 'follow_me']);
   assert.match(initial[0].function.description, /inspect_world/);
   assert.match(initial[0].function.description, /follow_me/);
   assert.equal(initial[0].function.parameters.properties.capabilities.items.type, 'string');
@@ -41,7 +41,7 @@ test('the model can activate only a bounded subset, after which only selected fu
   assert.equal(outcome.result.status, 'ok');
   assert.equal(actor.observeRequested, true);
   const enabled = orchestrator.capabilities(actor);
-  assert.deepEqual(enabled.map(item => item.function.name), ['request_capabilities', 'inspect_world']);
+  assert.deepEqual(enabled.map(item => item.function.name), ['request_capabilities', 'inspect_world', 'follow_me', 'build_blocks']);
   assert.equal(enabled.find(item => item.function.name === 'inspect_world').function.description, 'Read current world state.');
   const denied = await orchestrator.execute('request_capabilities', {
     capabilities: ['run_server_command'], reason: 'Try an unavailable tool.'

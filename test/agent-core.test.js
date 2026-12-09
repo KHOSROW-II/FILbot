@@ -329,3 +329,27 @@ test('Agent Core rejects invalid JSON action arguments before authorization or e
   assert.equal(generation, 2);
   assert.match(result.text, /rejected the invalid action/);
 });
+
+
+test('Agent Core preserves the full bounded capability catalog for direct text planning', async () => {
+  const available = Array.from({ length: 12 }, (_, index) => tool('action_' + index));
+  let generation = 0, executed = 0;
+  const core = createAgentCore({
+    getCapabilities: () => available,
+    execute: async ({ name }) => { executed++; return { status: 'ok', action: name }; }
+  });
+  const result = await core.runTurn({
+    messages: [{ role: 'system', content: 'core' }, { role: 'user', content: 'run action 11' }],
+    toolHistoryMode: 'text',
+    decide: async ({ tools }) => {
+      generation++;
+      assert.equal(tools.length, 12);
+      if (generation === 1) return { text: '', toolCalls: [{ name: 'action_11', arguments: {} }] };
+      assert.ok(tools.some(item => item.function.name === 'action_11'));
+      return { text: 'Action eleven ran.' };
+    }
+  });
+  assert.equal(generation, 2);
+  assert.equal(executed, 1);
+  assert.equal(result.actionCount, 1);
+});

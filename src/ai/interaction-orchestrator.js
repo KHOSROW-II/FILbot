@@ -98,14 +98,15 @@ function createInteractionOrchestrator({ proposeMemory = null, maxCapabilities =
   }
   function capabilities(actor) {
     if (!actor || !Array.isArray(actor.availableCapabilities)) return [];
-    const selected = new Set(actor.activeCapabilityNames || []);
-    const active = actor.availableCapabilities.filter(tool => selected.has(tool.function.name));
     const output = [];
     const route = routeTool(actor);
     if (route) output.push(route);
     const memory = memoryTool(actor);
     if (memory) output.push(memory);
-    output.push(...active);
+    // The text planner can select a capability directly by name. Supplying
+    // all bounded local schemas here prevents a mismatch between the manifest
+    // the model sees and the names Agent Core is willing to execute.
+    output.push(...actor.availableCapabilities);
     return output;
   }
   function isInternalTool(name) { return name === ROUTE_TOOL || name === MEMORY_TOOL; }

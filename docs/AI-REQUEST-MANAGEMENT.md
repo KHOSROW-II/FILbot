@@ -225,3 +225,8 @@ Interactive chat no longer sends native provider function schemas. The model rec
 The application checks the selected name against the current Agent Core capability set, validates arguments, rechecks identity and authorization, executes at most one action, and feeds a compact action-result note into the next text-only decision. Capability activation and low-sensitivity memory proposals use the same JSON plan protocol. Provider-native `tool_calls` and `role:tool` messages are not used in this interactive path, avoiding provider-specific tool-call parsing and allowing safe history pruning between action rounds.
 
 This is not a permission shortcut: the model cannot create capabilities, and a JSON plan alone never grants authorization. A rejected or malformed plan is not executed. Action results remain bounded, explicitly marked as untrusted evidence, and are rechecked before a player-facing success claim.
+
+
+### Direct capability selection in text-planned turns
+
+The text planner's local allowlist must match the complete, bounded capability catalog shown in the prompt. Agent Core now exposes all capabilities returned by the per-player runtime catalog (up to 12 game tools, plus internal routing and memory tools) to its local validator. The model may select a game action directly on the first decision round; it does not have to call `request_capabilities` first. The routing tool remains available for compatibility, but is no longer a prerequisite. Agent Core accepts up to 16 definitions to cover this bounded catalog, validates every argument against the selected local JSON Schema, and the game-tool runtime independently rechecks authorization and execution constraints.

@@ -115,7 +115,7 @@ function compactJsonSchema(schema, depth = 0) {
   return output;
 }
 function compactToolCatalog(tools) {
-  return (Array.isArray(tools) ? tools : []).slice(0, 8).map(tool => {
+  return (Array.isArray(tools) ? tools : []).slice(0, 16).map(tool => {
     const fn = tool && tool.function || {};
     return {
       name: typeof fn.name === 'string' ? fn.name : 'unknown',

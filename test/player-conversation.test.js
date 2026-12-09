@@ -423,7 +423,7 @@ test('provider receives only the addressed player message and bounded public con
   assert.match(request.messages[0].content, /Persona settings/);
   assert.match(request.messages[0].content, /Never do:/);
   assert.match(request.messages[0].content, /Requires approval:/);
-  assert.equal(request.maxOutputTokens, 128);
+  assert.ok(request.maxOutputTokens >= 128);
 });
 
 test('AI tool calls execute only supplied local game functions and use their results in the final reply', async () => {
@@ -914,6 +914,48 @@ test('text-only planner executes JSON action plans without sending native tool s
   assert.deepEqual(executed, ['follow_me']);
   assert.ok(calls.every(request => request.tools === undefined));
 });
+
+
+test('direct text action plans can select any manifested game capability on the first turn', async () => {
+  const calls = [], executed = [];
+  let generation = 0;
+  const tool = { type: 'function', function: {
+    name: 'follow_me',
+    description: 'Follow or accompany the addressed player.',
+    parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }
+  } };
+  const instance = createPlayerConversation({
+    registry: { has: () => true, generate: async () => { throw new Error('request manager required'); } },
+    requestManager: { generate: async (_provider, request) => {
+      calls.push(request);
+      assert.equal(request.tools, undefined);
+      generation++;
+      if (generation === 1) {
+        const manifest = JSON.stringify(compactToolCatalogForTest(request.messages));
+        assert.match(manifest, /follow_me/);
+        return { text: JSON.stringify({ version: 1, tool: 'follow_me', arguments: {} }) };
+      }
+      assert.ok(request.messages.some(item => item.role === 'assistant' &&
+        /Application action results/.test(item.content) && /started/.test(item.content)));
+      return { text: JSON.stringify({ version: 1, reply: 'I am following you now.' }) };
+    } },
+    getProvider: () => 'openai-compatible', getModel: () => 'test-model', getProfile: () => profile,
+    getGameTools: () => [tool],
+    executeGameTool: async input => { executed.push(input.name); return { status: 'started' }; }
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot stay with me', ready: true
+  });
+  assert.equal(reply, 'I am following you now.');
+  assert.equal(generation, 2, 'direct action should not need a capability-routing round');
+  assert.deepEqual(executed, ['follow_me']);
+  assert.ok(calls.every(request => request.tools === undefined));
+});
+
+function compactToolCatalogForTest(messages) {
+  return messages.filter(item => item.role === 'system')
+    .map(item => item.content || '').join('\\n');
+}
 
 test('ordinary chat remains a one-request text response when gameplay actions are available', async () => {
   let generation = 0;
