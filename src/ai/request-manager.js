@@ -355,7 +355,10 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
     let estimate = tokenManager.estimateInput({ provider, model: input.model, messages, tools: input.tools });
     const fits = () => estimate.inputTokens <= limit.maxInput && estimate.inputTokens + input.maxOutputTokens + (limit.margin || 0) <= limit.context;
     while (!fits()) {
-      if (input.tools && input.tools.length || messages.some(item => item.role === 'tool')) throw failure('AI_CONTEXT_LIMIT', 'Tool history cannot be safely pruned.');
+      const hasToolExchange = messages.some(item => item && (
+        item.role === 'tool' || (item.role === 'assistant' && Array.isArray(item.tool_calls) && item.tool_calls.length > 0)
+      ));
+      if (hasToolExchange) throw failure('AI_CONTEXT_LIMIT', 'Tool history cannot be safely pruned.');
       const latest = messages.findLastIndex(item => item.role === 'user');
       const index = messages.findIndex((item, i) => item.role !== 'system' && i < latest);
       if (index < 0) throw failure('AI_CONTEXT_LIMIT', 'System and latest user input do not fit.');

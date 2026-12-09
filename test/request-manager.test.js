@@ -65,6 +65,51 @@ test('request manager preserves tool-call identifiers and result metadata for pr
   await manager.close();
 });
 
+
+test('context reduction may prune old chat turns while retaining current tool definitions', async () => {
+  let actual;
+  const { manager } = fixture(async (_provider, request) => { actual = request; return response(); }, {
+    modelLimits: { 'model-a': { context: 500, maxInput: 470, maxOutput: 30 } }
+  });
+  const tools = [{ type: 'function', function: {
+    name: 'inspect_world', description: 'Read the live world state.',
+    parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }
+  } }];
+  await manager.submit('ollama', {
+    model: 'model-a',
+    maxOutputTokens: 30,
+    tools,
+    messages: [
+      { role: 'system', content: 'safety' },
+      { role: 'user', content: 'old conversation '.repeat(40) },
+      { role: 'assistant', content: 'old answer '.repeat(30) },
+      { role: 'user', content: 'latest request' }
+    ]
+  }).promise;
+  assert.equal(actual.messages.at(-1).content, 'latest request');
+  assert.doesNotMatch(JSON.stringify(actual.messages), /old conversation|old answer/);
+  assert.deepEqual(actual.tools, tools);
+  await manager.close();
+});
+
+test('context reduction never prunes a tool-call exchange even when current tools are supplied', async () => {
+  const { manager } = fixture(async () => response(), {
+    modelLimits: { 'model-a': { context: 200, maxInput: 180, maxOutput: 30 } }
+  });
+  assert.throws(() => manager.submit('ollama', {
+    model: 'model-a', maxOutputTokens: 30,
+    tools: [{ type: 'function', function: { name: 'inspect_world', parameters: { type: 'object', properties: {} } } }],
+    messages: [
+      { role: 'system', content: 'safety' },
+      { role: 'user', content: 'first' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'filbot-1-1', type: 'function', function: { name: 'inspect_world', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'filbot-1-1', name: 'inspect_world', content: 'result '.repeat(80) },
+      { role: 'user', content: 'latest' }
+    ]
+  }), { code: 'AI_CONTEXT_LIMIT' });
+  await manager.close();
+});
+
 test('context reduction preserves system and latest user; missing or impossible limits reject', async () => {
   let actual; const { manager } = fixture(async (_, request) => { actual = request; return response(); }, { modelLimits: { 'model-a': { context: 200, maxInput: 180, maxOutput: 30 } } });
   const input = { model: 'model-a', maxOutputTokens: 30, messages: [{ role: 'system', content: 'safety' }, { role: 'user', content: 'old conversation '.repeat(10) }, { role: 'assistant', content: 'old answer' }, { role: 'user', content: 'latest' }] };

@@ -46,11 +46,23 @@ async function readProviderErrorMetadata(response) {
     const type = safeProviderToken(detail.type);
     const code = safeProviderToken(detail.code);
     const param = safeProviderToken(detail.param);
+    const failed = detail.failed_generation;
+    const failedText = typeof failed === 'string'
+      ? failed
+      : failed && typeof failed === 'object' && typeof failed.reason === 'string'
+        ? failed.reason : '';
     if (type) metadata.providerErrorType = type;
     if (code) metadata.providerErrorCode = code;
     if (param && ['model', 'messages', 'temperature', 'max_tokens', 'max_completion_tokens',
       'response_format', 'reasoning_effort', 'include_reasoning'].includes(param)) {
       metadata.providerErrorParam = param;
+    }
+    if (failedText) {
+      if (/not valid json|invalid json/iu.test(failedText)) metadata.providerToolFailureReason = 'invalid_arguments_json';
+      else if (/not in request\.tools|unknown tool|tool.*not found/iu.test(failedText)) metadata.providerToolFailureReason = 'unknown_tool';
+      else if (/did not call a tool|tool call is required/iu.test(failedText)) metadata.providerToolFailureReason = 'missing_tool_call';
+      else if (/schema|arguments.*valid|argument.*match|validation/iu.test(failedText)) metadata.providerToolFailureReason = 'arguments_schema_mismatch';
+      else metadata.providerToolFailureReason = 'tool_call_rejected';
     }
   } catch (_) {}
   return metadata;
@@ -83,8 +95,9 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
         stream: false,
         ...(isGroqGptOss ? { reasoning_effort: 'low', include_reasoning: false } : {}),
         ...(Array.isArray(request.tools) && request.tools.length
-          ? { tools: request.tools, tool_choice: 'auto' } : {}),
-        ...(request.structured === false ? {} : { response_format: { type: 'json_object' } })
+          ? { tools: request.tools, tool_choice: 'auto', ...(isGroqGptOss ? { parallel_tool_calls: false } : {}) } : {}),
+        ...(request.structured === false || (Array.isArray(request.tools) && request.tools.length)
+          ? {} : { response_format: { type: 'json_object' } })
       };
       const response = await fetchImpl(endpoint, {
         method: 'POST',

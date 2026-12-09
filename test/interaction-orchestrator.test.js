@@ -19,8 +19,10 @@ test('initial interaction exposes a compact capability manifest, not the underly
   const initial = orchestrator.capabilities(actor);
   assert.deepEqual(manifest.map(item => item.name), ['inspect_world', 'follow_me']);
   assert.deepEqual(initial.map(item => item.function.name), ['request_capabilities']);
-  assert.match(initial[0].function.description, /compact manifest/);
-  assert.deepEqual(initial[0].function.parameters.properties.capabilities.items.enum, ['inspect_world', 'follow_me']);
+  assert.match(initial[0].function.description, /inspect_world/);
+  assert.match(initial[0].function.description, /follow_me/);
+  assert.equal(initial[0].function.parameters.properties.capabilities.items.type, 'string');
+  assert.equal(Object.hasOwn(initial[0].function.parameters.properties.capabilities, 'maxItems'), false);
   assert.equal(actor.observeRequested, false);
 });
 

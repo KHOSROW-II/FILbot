@@ -63,15 +63,12 @@ function createInteractionOrchestrator({ proposeMemory = null, maxCapabilities =
       type: 'function',
       function: {
         name: ROUTE_TOOL,
-        description: (selected.size
-          ? 'Request additional capability schemas only when the current task needs them. Available remaining capability names: ' + names.join(', ')
-          : 'Request only the capability schemas needed for this user turn. Selection does not grant permission; the application checks authorization before execution. The full compact manifest is in the current user message.').slice(0, 1200),
+        description: ('Request only the capability schemas needed for this user turn. Selection does not grant permission; the application checks authorization before execution. Available capabilities: ' + names.join(', ')).slice(0, 1200),
         parameters: {
           type: 'object',
           properties: {
-            capabilities: { type: 'array', minItems: 1, maxItems: maxCapabilities, uniqueItems: true,
-              items: { type: 'string', enum: names } },
-            reason: { type: 'string', minLength: 1, maxLength: 160 }
+            capabilities: { type: 'array', items: { type: 'string' } },
+            reason: { type: 'string' }
           },
           required: ['capabilities', 'reason'],
           additionalProperties: false
@@ -85,13 +82,13 @@ function createInteractionOrchestrator({ proposeMemory = null, maxCapabilities =
       type: 'function',
       function: {
         name: MEMORY_TOOL,
-        description: 'Suggest one durable, low-sensitivity fact about the addressed player only when the current message states it explicitly. Evidence must be an exact quote from the current user message and contain the proposed value. Never infer personality, mood, health, identity, private data, or sensitive traits. The application validates every suggestion.',
+        description: 'Suggest one explicitly stated, low-sensitivity player fact. Categories: player_project, player_interest, player_language, player_communication_style. Include an exact quote from the current user message. Do not infer sensitive traits. The application validates the suggestion.',
         parameters: {
           type: 'object',
           properties: {
-            category: { type: 'string', enum: MEMORY_CATEGORIES },
-            content: { type: 'string', minLength: 2, maxLength: 120 },
-            evidence: { type: 'string', minLength: 4, maxLength: 180 }
+            category: { type: 'string' },
+            content: { type: 'string' },
+            evidence: { type: 'string' }
           },
           required: ['category', 'content', 'evidence'],
           additionalProperties: false

@@ -371,20 +371,41 @@ function createPlayerConversation({
     if (controller.signal.aborted) handleAbort();
     try {
       const generate = async (requestMessages, structured, tools = gameTools) => {
-        const invoke = (messagesToSend, useStructured) => {
+        const invoke = (messagesToSend, useStructured, temperature = 0.65, requestTools = tools) => {
           const requestInput = {
-            model, messages: messagesToSend, structured: useStructured, temperature: 0.65,
-            maxOutputTokens: Array.isArray(tools) && tools.some(tool => !interactionOrchestrator.isInternalTool(tool.function && tool.function.name))
+            model, messages: messagesToSend, structured: useStructured, temperature,
+            maxOutputTokens: Array.isArray(requestTools) && requestTools.some(tool => !interactionOrchestrator.isInternalTool(tool.function && tool.function.name))
               ? toolOutputTokens : CHAT_MAX_OUTPUT_TOKENS,
-            ...(Array.isArray(tools) && tools.length ? { tools } : {})
+            ...(Array.isArray(requestTools) && requestTools.length ? { tools: requestTools } : {})
           };
           const request = requestManager
             ? requestManager.generate(provider, requestInput, { category: 'interactive_chat', signal: controller.signal })
             : registry.generate(provider, { ...requestInput, signal: controller.signal });
           return Promise.race([request, aborted]);
         };
+        const isToolGenerationError = error => error && error.status === 400 &&
+          ['tool_use_failed', 'json_validate_failed'].includes(error.providerErrorCode);
+        const invokeWithToolRecovery = async (messagesToSend, useStructured) => {
+          try {
+            return await invoke(messagesToSend, useStructured);
+          } catch (error) {
+            if (controller.signal.aborted || !isToolGenerationError(error) || !Array.isArray(tools) || !tools.length) throw error;
+            try {
+              // Groq recommends a lower sampling temperature when a generated
+              // function call fails server-side schema validation.
+              return await invoke(messagesToSend, useStructured, 0.1, tools);
+            } catch (retryError) {
+              if (controller.signal.aborted || !isToolGenerationError(retryError)) throw retryError;
+              const safeMessages = [
+                ...messagesToSend,
+                { role: 'system', content: 'The provider rejected the attempted tool call. No tool was executed for that rejected call. Do not try another tool or claim that an unexecuted action succeeded. Give a normal answer or explain that the requested action could not be safely submitted.' }
+              ];
+              return await invoke(safeMessages, false, 0.1, []);
+            }
+          }
+        };
         try {
-          return await invoke(requestMessages, structured);
+          return await invokeWithToolRecovery(requestMessages, structured);
         } catch (error) {
           if (controller.signal.aborted) throw error;
           if (error && error.code === 'AI_CONTEXT_LIMIT' && requestManager) {
@@ -406,11 +427,11 @@ function createPlayerConversation({
             ];
             // Preserve the registered tools on context retries. Silently removing
             // them made an action request degrade into a text-only refusal.
-            return await invoke(compactMessages, structured);
+            return await invokeWithToolRecovery(compactMessages, structured);
           }
           if (error && error.status === 400 && error.providerErrorParam === 'response_format') {
             // Compatibility fallback changes only response formatting, never the tool catalog.
-            return await invoke(requestMessages, false);
+            return await invokeWithToolRecovery(requestMessages, false);
           }
           throw error;
         }

@@ -198,6 +198,9 @@ Implemented:
 - The queue and in-memory reporting history are bounded; the SQLite history is the durable record.
 - Token estimates do not guarantee provider billing accuracy or exact context sizing.
 
+- Context-limit recovery may compact prior complete chat turns while retaining the current request and any selected tool schemas. It never removes or splits an assistant tool-call message or its tool result. Tool schemas are not themselves a reason to block safe history pruning.
+- Tool-enabled OpenAI-compatible requests omit JSON response-format enforcement; the model still receives the reply contract in the prompt, while the tool-call channel carries function arguments. Groq GPT-OSS requests disable parallel tool calls. Groq `tool_use_failed` / `json_validate_failed` errors are retried once at low temperature; if rejected again, the bot makes a final no-tools response and is explicitly told not to claim that the rejected action ran.
+
 ## Verification status
 
 Automated tests use mocked providers and real temporary SQLite files. They cover reservations, settlements, usage hydration after restart, pre-dispatch cancellation, queue scheduling, retries and fault behavior. These tests do not establish live provider behavior, live Minecraft behavior or actual power-loss durability.

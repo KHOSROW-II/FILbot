@@ -146,6 +146,64 @@ test('OpenAI-compatible provider submits tools and returns bounded parsed tool c
   assert.equal(result.usage.promptTokens, 40);
 });
 
+
+test('Groq GPT-OSS disables parallel tool calls and separates tool calls from JSON response mode', async () => {
+  let captured;
+  const provider = createOpenAICompatibleProvider({
+    baseUrl: 'https://api.groq.com/openai/v1',
+    fetchImpl: async (_url, options) => {
+      captured = JSON.parse(options.body);
+      return new Response(JSON.stringify({
+        model: 'openai/gpt-oss-120b',
+        choices: [{ message: {
+          content: null,
+          tool_calls: [{ id: 'call_1', type: 'function', function: {
+            name: 'request_capabilities', arguments: '{"capabilities":["inspect_world"],"reason":"Need live facts"}'
+          } }]
+        } }]
+      }), { status: 200 });
+    }
+  });
+  const result = await provider.generate({
+    model: 'openai/gpt-oss-120b',
+    messages: [{ role: 'system', content: 'Use only tools when needed.' }, { role: 'user', content: 'Where are you?' }],
+    tools: [{ type: 'function', function: { name: 'request_capabilities',
+      description: 'Select a capability.', parameters: { type: 'object', properties: {
+        capabilities: { type: 'array', items: { type: 'string' } },
+        reason: { type: 'string' }
+      }, required: ['capabilities', 'reason'], additionalProperties: false } } }],
+    structured: true,
+    temperature: 0.65,
+    maxOutputTokens: 128
+  });
+  assert.equal(captured.parallel_tool_calls, false);
+  assert.equal(captured.tool_choice, 'auto');
+  assert.equal(Object.hasOwn(captured, 'response_format'), false);
+  assert.equal(result.toolCalls[0].name, 'request_capabilities');
+});
+
+test('Groq tool-use errors expose a safe failure class without retaining failed model output', async () => {
+  const provider = createOpenAICompatibleProvider({
+    baseUrl: 'https://api.groq.com/openai/v1',
+    fetchImpl: async () => new Response(JSON.stringify({ error: {
+      message: 'do not retain this raw provider message',
+      type: 'invalid_request_error',
+      code: 'tool_use_failed',
+      failed_generation: { reason: 'Tool call arguments are not valid JSON', attempted_arguments: '{"private":"prompt"}' }
+    } }), { status: 400, headers: { 'content-type': 'application/json' } })
+  });
+  await assert.rejects(provider.generate({
+    model: 'openai/gpt-oss-120b',
+    messages: [{ role: 'user', content: 'hi' }],
+    tools: [{ type: 'function', function: { name: 'hello_tool', parameters: { type: 'object', properties: {} } } }],
+    maxOutputTokens: 64
+  }), error => error.status === 400 &&
+    error.providerErrorCode === 'tool_use_failed' &&
+    error.providerToolFailureReason === 'invalid_arguments_json' &&
+    !JSON.stringify(error).includes('private') &&
+    !error.message.includes('raw provider message'));
+});
+
 test('OpenAI-compatible provider exposes only bounded Retry-After metadata', async () => {
   const provider = createOpenAICompatibleProvider({
     baseUrl: 'https://provider.example/v1',

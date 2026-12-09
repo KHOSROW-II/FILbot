@@ -92,6 +92,94 @@ test('model affect annotations update bounded session state without changing the
 });
 
 
+
+test('provider tool-use rejection retries once at low temperature and safely completes the requested action', async () => {
+  const calls = [], executed = [];
+  let generation = 0;
+  const instance = createPlayerConversation({
+    registry: {
+      has: () => true,
+      generate: async (_provider, request) => {
+        calls.push(request);
+        generation++;
+        if (generation === 1) {
+          throw Object.assign(new Error('provider rejected generated tool call'), {
+            code: 'AI_PROVIDER_HTTP_ERROR', status: 400, providerErrorCode: 'tool_use_failed'
+          });
+        }
+        if (generation === 2) {
+          assert.equal(request.temperature, 0.1);
+          assert.deepEqual(request.tools.map(tool => tool.function.name), ['request_capabilities']);
+          return { text: '', toolCalls: [{ name: 'request_capabilities', arguments: {
+            capabilities: ['follow_me'], reason: 'The player asked me to follow them.'
+          } }] };
+        }
+        if (generation === 3) {
+          assert.deepEqual(request.tools.map(tool => tool.function.name), ['follow_me']);
+          return { text: '', toolCalls: [{ name: 'follow_me', arguments: {} }] };
+        }
+        assert.ok(request.messages.some(message => message.role === 'tool' && /started/.test(message.content)));
+        return { text: JSON.stringify({ version: 1, reply: 'I started following you.' }) };
+      }
+    },
+    getProvider: () => 'openai-compatible',
+    getModel: () => 'test-model',
+    getProfile: () => profile,
+    timeoutMs: 1000,
+    getGameTools: () => [{ type: 'function', function: {
+      name: 'follow_me', description: 'Follow the sender.',
+      parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }
+    } }],
+    executeGameTool: async input => {
+      executed.push(input.name);
+      return { status: 'started' };
+    }
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot follow me', ready: true
+  });
+  assert.equal(reply, 'I started following you.');
+  assert.equal(generation, 4);
+  assert.deepEqual(executed, ['follow_me']);
+  assert.equal(calls[0].temperature, 0.65);
+  assert.equal(calls[1].temperature, 0.1);
+});
+
+test('repeated provider tool-use rejection falls back to a safe text answer without executing or claiming actions', async () => {
+  const calls = [];
+  let executed = 0;
+  const fail = () => Object.assign(new Error('provider rejected generated tool call'), {
+    code: 'AI_PROVIDER_HTTP_ERROR', status: 400, providerErrorCode: 'tool_use_failed'
+  });
+  const instance = createPlayerConversation({
+    registry: {
+      has: () => true,
+      generate: async (_provider, request) => {
+        calls.push(request);
+        if (calls.length <= 2) throw fail();
+        assert.equal(request.structured, false);
+        assert.equal(request.tools, undefined);
+        assert.match(request.messages.at(-1).content, /No tool was executed/);
+        return { text: JSON.stringify({ version: 1, reply: 'Hi! What can I help with?' }) };
+      }
+    },
+    getProvider: () => 'openai-compatible',
+    getModel: () => 'test-model',
+    getProfile: () => profile,
+    timeoutMs: 1000,
+    getGameTools: () => [{ type: 'function', function: {
+      name: 'inspect_world', description: 'Inspect the world.',
+      parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }
+    } }],
+    executeGameTool: async () => { executed++; return { status: 'ok' }; }
+  });
+  assert.equal(await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot hi', ready: true
+  }), 'Hi! What can I help with?');
+  assert.equal(calls.length, 3);
+  assert.equal(executed, 0);
+});
+
 test('simple chat uses only the compact manifest and does not inspect the world', async () => {
   let observations = 0;
   let captured;

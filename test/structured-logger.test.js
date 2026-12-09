@@ -59,7 +59,7 @@ test('safe provider diagnostics retain parameter metadata but redact error body 
   const error = Object.assign(new Error('secret prompt and bearer token'), {
     status: 400, providerErrorType: 'invalid_request_error',
     providerErrorCode: 'unsupported_value', providerErrorParam: 'reasoning_effort',
-    providerRequestId: 'req_abc123'
+    providerRequestId: 'req_abc123', providerToolFailureReason: 'invalid_arguments_json'
   });
   logger.provider.error('REQUEST_FAILED', { provider: 'openai-compatible', httpStatus: 400, error });
   await logger.close();
@@ -69,6 +69,7 @@ test('safe provider diagnostics retain parameter metadata but redact error body 
   assert.equal(entry.error.providerErrorCode, 'unsupported_value');
   assert.equal(entry.error.providerErrorParam, 'reasoning_effort');
   assert.equal(entry.error.providerRequestId, 'req_abc123');
+  assert.equal(entry.error.providerToolFailureReason, 'invalid_arguments_json');
   assert.equal(entry.error.message, '[redacted]');
   assert.doesNotMatch(JSON.stringify(entry), /secret prompt|bearer token/);
 });
