@@ -166,13 +166,13 @@ test('Agent Core executes one tool per decision and refreshes the world before t
         assert.equal(observation.revision, 1);
         return { text: '', toolCalls: [
           { name: 'inspect_world', arguments: {} },
-          { name: 'build_blocks', arguments: { blocks: [{ block: 'stone', x: 1, y: 1, z: 1 }] } }
+          { name: 'build_blocks', arguments: {} }
         ] };
       }
       if (generation === 2) {
         assert.equal(observation.revision, 2);
         assert.equal(messages.filter(message => message.role === 'tool').length, 1);
-        return { text: '', toolCalls: [{ name: 'build_blocks', arguments: { blocks: [{ block: 'stone', x: 1, y: 1, z: 1 }] } }] };
+        return { text: '', toolCalls: [{ name: 'build_blocks', arguments: {} }] };
       }
       assert.equal(observation.revision, 3);
       assert.equal(messages.filter(message => message.role === 'tool').length, 2);
