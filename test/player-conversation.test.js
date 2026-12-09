@@ -475,7 +475,8 @@ test('conversation history is local, per-player, bounded by the player cooldown 
     inputCooldownMs: 5000, maxInputRequestsPerMinute: 20, maxConcurrentRequests: 4,
     affect: {
       version: 1, kind: 'simulated_affective_state', mood: 'calm',
-      valence: 0, arousal: 0.18, curiosity: 0.5, frustration: 0, socialEnergy: 0.65
+      valence: 0, arousal: 0.18, curiosity: 0.5, frustration: 0, socialEnergy: 0.65,
+      recentRelationships: []
     }
   });
 });
