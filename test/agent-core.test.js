@@ -149,6 +149,33 @@ test('Agent Core rechecks authorization before every side effect', async () => {
 });
 
 
+test('Agent Core treats approval_required as a pending gate, not a failed execution', async () => {
+  let generations = 0, remembered = 0, failures = 0;
+  const core = createAgentCore({
+    getCapabilities: () => [tool('run_server_command')],
+    execute: async () => ({ status: 'approval_required', approval_token: 'ABC123' }),
+    remember: item => {
+      remembered++;
+      if (item.verification.state === 'failed_or_blocked') failures++;
+    }
+  });
+  const result = await core.runTurn({
+    messages: [{ role: 'user', content: 'stop server' }],
+    decide: async ({ round, messages, tools }) => {
+      generations++;
+      if (round === 0) return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: 'stop' } }] };
+      assert.equal(tools.length, 0, 'the same turn must not retry an approval-gated action');
+      assert.match(messages.find(message => message.role === 'tool').content, /approval_required/);
+      return { text: 'Mention me and send confirm ABC123 to approve this command.' };
+    }
+  });
+  assert.equal(result.text, 'Mention me and send confirm ABC123 to approve this command.');
+  assert.equal(generations, 2);
+  assert.equal(remembered, 1);
+  assert.equal(failures, 0);
+  assert.equal(result.awaitingApproval, true);
+});
+
 test('Agent Core executes one tool per decision and refreshes the world before the next action', async () => {
   let revision = 0, generation = 0;
   const executed = [];

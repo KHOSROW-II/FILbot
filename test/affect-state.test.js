@@ -25,6 +25,19 @@ test('no response lowers social energy without treating silence as hostility', (
   assert.equal(state.relationship.noResponseStreak, 1);
 });
 
+test('recent relationships record ignored players and reset after positive response', () => {
+  const affect = createAffectState({ now: () => 100000 });
+  affect.noteNoResponse('Bob');
+  affect.noteNoResponse('Bob');
+  let state = affect.snapshot();
+  assert.equal(state.recentRelationships.at(-1).player, 'bob');
+  assert.equal(state.recentRelationships.at(-1).noResponseStreak, 2);
+  affect.update('social_success', { player: 'Bob' });
+  state = affect.snapshot();
+  assert.equal(state.recentRelationships.at(-1).noResponseStreak, 0);
+  assert.equal(state.recentRelationships.at(-1).interactions, 1);
+});
+
 test('affect naturally decays toward baseline over time', () => {
   let time = 100000;
   const affect = createAffectState({ now: () => time, halfLifeMs: 60000 });

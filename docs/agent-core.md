@@ -3,7 +3,7 @@
 **API version:** 1  
 **Runtime:** Node.js, CommonJS
 
-The Agent Core is the policy and action boundary between an LLM decision and Minecraft side effects. The model proposes actions; the application owns capability discovery, authorization, execution, verification, and memory writes.
+The Agent Core is the policy and action boundary between an LLM decision and Minecraft side effects. The model proposes actions; the application owns capability discovery, authorization, execution, verification, and memory writes. High-impact server commands are protected by a one-time owner token, bound to the exact pending command and current chat message.
 
 ## Public API
 
@@ -67,6 +67,10 @@ The required callbacks are `getCapabilities`, `execute`; other callbacks are opt
 ## Social outreach
 
 The social tool is only supplied to authorized senders. It excludes the bot and requester, checks the stored opt-out preference, applies a 15-second global and five-minute per-target cooldown, and sends one short public opener. A general friend-making request may explicitly opt into one follow-up: after 20 seconds of silence, the bot asks the model for a first-contact message to one different eligible player. Named-recipient and one-off requests do not continue. The initiating player's presence and authorization are rechecked before the follow-up is sent. The model request never blocks waiting for a reply.
+
+## Command execution
+
+Ordinary commands are queued through the paced chat outbox. High-impact commands return `approval_required`; the owner must then send the exact `confirm TOKEN` message and the model calls the same tool with only the token. The runtime verifies sender, token, pending command, and expiry before sending. WorldEdit double-slash commands preserve their `//` prefix and are included in the high-impact gate.
 
 ## Creative building
 

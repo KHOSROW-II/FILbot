@@ -2826,6 +2826,7 @@ function networkTimeoutDiagnostics() {
 
 function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   closeChatSendQueue(reason);
+  if (chatGameTools) chatGameTools.clearCommandApprovals();
   if (chatTransportMonitor) chatTransportMonitor.close();
   chatTransportMonitor = null;
   playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
@@ -3632,6 +3633,7 @@ const chatGameTools = createGameTools({
     }
   },
   isSocialOptedOut: player => socialContext.isOptedOut(player),
+  getSocialPreference: player => playerConversation.affect(player).relationship,
   noteAffect: (event, details = {}) => {
     try { playerConversation.updateAffect(event, { player: details.player }); } catch (_) {}
   },

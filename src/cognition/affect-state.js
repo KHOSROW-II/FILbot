@@ -28,7 +28,7 @@ function createAffectState({ now = Date.now, halfLifeMs = 6 * 60 * 60 * 1000, ma
     for (const [name, value] of people) {
       value.trust *= factor;
       value.noResponseStreak = Math.max(0, value.noResponseStreak - (1 - factor) * 0.25);
-      if (Math.abs(value.trust) < 0.005 && value.noResponseStreak < 0.01) people.delete(name);
+      if (Math.abs(value.trust) < 0.005 && value.noResponseStreak < 0.01 && value.interactions === 0) people.delete(name);
     }
   }
 
@@ -97,7 +97,12 @@ function createAffectState({ now = Date.now, halfLifeMs = 6 * 60 * 60 * 1000, ma
     }
     if (player && ['social_success', 'player_kind', 'player_hostile'].includes(event)) {
       const value = person(player);
-      if (value) { value.interactions = Math.min(10000, value.interactions + 1); value.lastInteractionAt = now(); }
+      if (value) {
+        value.interactions = Math.min(10000, value.interactions + 1);
+        value.lastInteractionAt = now();
+        if (event === 'social_success' || event === 'player_kind') value.noResponseStreak = 0;
+        if (event === 'social_success') value.trust = clamp(value.trust + 0.03, -1, 1);
+      }
     }
     return true;
   }
@@ -112,6 +117,12 @@ function createAffectState({ now = Date.now, halfLifeMs = 6 * 60 * 60 * 1000, ma
         : state.valence > 0.35 ? 'content'
           : state.socialEnergy < 0.25 ? 'reserved'
             : state.arousal > 0.72 ? 'alert' : 'calm';
+    const recentRelationships = [...people.entries()].slice(-8).map(([name, value]) => ({
+      player: name,
+      trust: Number(value.trust.toFixed(3)),
+      interactions: value.interactions,
+      noResponseStreak: Math.ceil(value.noResponseStreak)
+    }));
     const result = {
       version: 1,
       kind: 'simulated_affective_state',
@@ -120,7 +131,8 @@ function createAffectState({ now = Date.now, halfLifeMs = 6 * 60 * 60 * 1000, ma
       arousal: Number(state.arousal.toFixed(3)),
       curiosity: Number(state.curiosity.toFixed(3)),
       frustration: Number(state.frustration.toFixed(3)),
-      socialEnergy: Number(state.socialEnergy.toFixed(3))
+      socialEnergy: Number(state.socialEnergy.toFixed(3)),
+      recentRelationships
     };
     if (PLAYER.test(player || '')) {
       const value = people.get(player.toLowerCase());

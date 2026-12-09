@@ -133,6 +133,74 @@ test('an explicit slash command is planned by the model, executed through the to
   assert.deepEqual(executed[0].arguments, { command: '/spawn' });
 });
 
+test('high-impact command confirmation is a separate owner message and runtime receives the exact stripped text', async () => {
+  let time = 100000, generations = 0;
+  const executed = [];
+  const commandTool = {
+    type: 'function',
+    function: {
+      name: 'run_server_command',
+      description: 'Run commands as the bot account.',
+      parameters: {
+        type: 'object',
+        properties: {
+          command: { type: 'string' },
+          approval_token: { type: 'string' }
+        },
+        required: [],
+        additionalProperties: false
+      }
+    }
+  };
+  const { instance } = makeConversation({
+    now: () => time,
+    getGameTools: () => [commandTool],
+    executeGameTool: async input => {
+      executed.push(input);
+      if (input.arguments.command) return {
+        status: 'approval_required', command: input.arguments.command,
+        approval_token: 'ABC123', expiresInMs: 60000
+      };
+      assert.deepEqual(input.arguments, { approval_token: 'ABC123' });
+      return { status: 'queued', delivery: 'unconfirmed', confirmed: true, command: '/stop' };
+    },
+    generate: async (_provider, request) => {
+      generations++;
+      assert.equal((request.tools || []).some(tool => tool.function.name === 'run_server_command'), generations !== 2);
+      if (generations === 1) return {
+        text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: '/stop' } }]
+      };
+      if (generations === 2) {
+        assert.equal(request.tools.length, 0, 'approval pauses all further tools until a new owner message');
+        assert.ok(request.messages.some(message => message.role === 'tool' && /approval_required/.test(message.content)));
+        return { text: JSON.stringify({ version: 1, reply: 'This command needs approval. Send @FILbot confirm ABC123.' }) };
+      }
+      if (generations === 3) {
+        assert.match(request.messages.at(-1).content, /confirm ABC123/);
+        return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { approval_token: 'ABC123' } }] };
+      }
+      assert.ok(request.messages.some(message => message.role === 'tool' && /confirmed/.test(message.content)));
+      return { text: JSON.stringify({ version: 1, reply: 'The command was queued after your confirmation.' }) };
+    }
+  });
+
+  const firstReply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot please run /stop', ready: true
+  });
+  assert.equal(firstReply, 'This command needs approval. Send @FILbot confirm ABC123.');
+  time += 6000;
+  const secondReply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot confirm ABC123', ready: true
+  });
+  assert.equal(secondReply, 'The command was queued after your confirmation.');
+  assert.equal(generations, 4);
+  assert.equal(executed.length, 2);
+  assert.deepEqual(executed[0].arguments, { command: '/stop' });
+  assert.equal(executed[0].message, 'please run /stop');
+  assert.deepEqual(executed[1].arguments, { approval_token: 'ABC123' });
+  assert.equal(executed[1].message, 'confirm ABC123');
+});
+
 test('natural-language gameplay requests receive the command tool and may resolve to a server command', async () => {
   let executed = null;
   const commandTool = {

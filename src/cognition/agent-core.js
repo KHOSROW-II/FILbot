@@ -11,6 +11,7 @@ const CORE_PRINCIPLES = Object.freeze([
   'Adapt the plan after partial success, failure, missing resources, or changed world state.',
   'Do not claim success when a result is merely queued or submitted without confirmation.',
   'Social outreach is one message at a time, respects opt-outs and cooldowns, and never waits indefinitely for a reply.',
+  'High-impact server commands require a runtime-enforced one-time confirmation bound to the exact owner message and pending command.',
   'Personality and simulated affect influence style and priorities; they do not override safety or reality.'
 ]);
 
@@ -45,6 +46,7 @@ function defaultVerification(result) {
   if (['ok', 'started', 'stopped', 'looked_at', 'completed', 'placed'].includes(status)) {
     return { state: 'verified', status };
   }
+  if (status === 'approval_required') return { state: 'approval_required', status };
   if (['queued', 'submitted'].includes(status)) {
     return { state: 'unconfirmed', status, detail: 'The application queued or submitted the action, but the external outcome is not confirmed.' };
   }
@@ -138,6 +140,7 @@ function createAgentCore({
       const byName = new Map(capabilities.map(tool => [tool.function.name, tool]));
       const recordedCalls = [];
       const pendingResults = [];
+      let approvalPending = false;
       for (let index = 0; index < calls.length; index++) {
         const call = calls[index] || {};
         const name = call.name;
@@ -174,6 +177,7 @@ function createAgentCore({
               if (!allowed) result = { status: 'not_authorized' };
               else if (signal && signal.aborted) throw abortError();
               else result = await execute({ name, arguments: args, actor, signal, tool: byName.get(name), observation });
+              if (result && result.status === 'approval_required') approvalPending = true;
             } catch (error) {
               if (error && error.code === 'AGENT_CANCELLED') throw error;
               result = { status: 'failed', reason: 'execution_error' };
@@ -194,6 +198,23 @@ function createAgentCore({
       for (const item of pendingResults) {
         history.push({ role: 'tool', tool_call_id: item.id, name: item.name,
           content: serializeResult(item.result, item.verification) });
+      }
+
+      if (approvalPending) {
+        let approvalObservation = null, approvalAffect = null;
+        try { approvalObservation = await observe({ actor, approvalPending: true }); } catch (_) {}
+        try { approvalAffect = await getAffect({ actor, approvalPending: true, observation: approvalObservation }); } catch (_) {}
+        const finalDecision = await decide({
+          messages: history, tools: [], actor, round: round + 1,
+          signal, observation: approvalObservation, affect: approvalAffect,
+          principles: CORE_PRINCIPLES
+        });
+        if (signal && signal.aborted) throw abortError();
+        return {
+          text: finalDecision && typeof finalDecision.text === 'string' ? finalDecision.text : '',
+          messages: history, outcomes, rounds: round + 2, actionCount,
+          limitReached: false, awaitingApproval: true
+        };
       }
     }
 
