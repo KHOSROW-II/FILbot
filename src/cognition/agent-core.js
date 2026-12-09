@@ -73,11 +73,11 @@ function serializeTextResult(result, verification) {
   const value = { result: boundedValue(result), verification: boundedValue(verification) };
   let encoded;
   try { encoded = JSON.stringify(value); } catch (_) { encoded = ''; }
-  if (encoded && Buffer.byteLength(encoded, 'utf8') <= 600) return encoded;
+  if (encoded && Buffer.byteLength(encoded, 'utf8') <= 600) return value;
   const status = result && typeof result.status === 'string' ? result.status.slice(0, 48) : 'result_compacted';
   const reason = result && typeof result.reason === 'string' ? result.reason.slice(0, 120) : undefined;
   const state = verification && typeof verification.state === 'string' ? verification.state.slice(0, 48) : 'unknown';
-  return JSON.stringify({ result: { status, ...(reason ? { reason } : {}) }, verification: { state } });
+  return { result: { status, ...(reason ? { reason } : {}) }, verification: { state } };
 }
 
 function serializeResult(result, verification) {
