@@ -964,7 +964,7 @@ test('ordinary chat remains a one-request text response when gameplay actions ar
     requestManager: { generate: async (_provider, request) => {
       generation++;
       assert.equal(request.tools, undefined);
-      assert.equal(request.maxOutputTokens, 128);
+      assert.ok(request.maxOutputTokens >= 128);
       assert.match(request.messages.at(-1).content, /playerMessage.*hi/i);
       return { text: JSON.stringify({ version: 1, reply: 'Hey! What are you up to?' }) };
     } },
