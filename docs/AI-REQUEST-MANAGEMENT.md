@@ -198,8 +198,8 @@ Implemented:
 - The queue and in-memory reporting history are bounded; the SQLite history is the durable record.
 - Token estimates do not guarantee provider billing accuracy or exact context sizing.
 
-- Context-limit recovery may compact prior complete chat turns while retaining the current request and any selected tool schemas. It never removes or splits an assistant tool-call message or its tool result. Tool schemas are not themselves a reason to block safe history pruning.
-- Tool-enabled OpenAI-compatible requests omit JSON response-format enforcement; the model still receives the reply contract in the prompt, while the tool-call channel carries function arguments. Groq GPT-OSS requests disable parallel tool calls. Groq `tool_use_failed` / `json_validate_failed` errors are retried once at low temperature; if rejected again, the bot makes a final no-tools response and is explicitly told not to claim that the rejected action ran.
+- Context-limit recovery may compact prior complete chat turns while retaining the current request. The interactive path stores completed action results as bounded text notes rather than provider tool-call transcripts, so prior chat turns remain eligible for safe pruning.
+- Interactive chat uses a text-only JSON planner and sends no native provider function schemas. The reply/action envelope is parsed and checked against the application capability catalog; authorization and execution remain application-side. Provider-format errors may trigger one no-action text fallback; tool-call generation errors are no longer part of the normal interactive path.
 
 ## Verification status
 
@@ -213,3 +213,15 @@ Player-linked social memory remains policy-limited. The new model-proposal path 
 ## Live server context connection
 
 The bounded server observer now supplies a small sanitized context to player conversations: game mode, dimension, a bounded online-player count, and up to eight recent event types (`join`, `leave`, `game_mode_changed`, `dimension_changed`). Event snapshots contain no usernames or timestamps and are cleared on connection end, kick and reconnect. Ordinary player chat receives only this bounded observer summary and no raw player list, coordinates, inventory, server address or unrelated chat text. A full local world snapshot (which may include location, inventory, nearby players and blocks) is fetched only after the model explicitly activates the authorized `inspect_world` capability; it is not attached to greetings by default. The observer remains in-memory, while eligible social facts and conversation history use the separate server-scoped memory store.
+
+
+## Text-planned action orchestration
+
+Interactive chat no longer sends native provider function schemas. The model receives a compact capability catalog and returns one of two JSON envelopes:
+
+- A normal reply: `{"version":1,"reply":"..."}`
+- An action plan: `{"version":1,"tool":"exact_tool_name","arguments":{...}}`
+
+The application checks the selected name against the current Agent Core capability set, validates arguments, rechecks identity and authorization, executes at most one action, and feeds a compact action-result note into the next text-only decision. Capability activation and low-sensitivity memory proposals use the same JSON plan protocol. Provider-native `tool_calls` and `role:tool` messages are not used in this interactive path, avoiding provider-specific tool-call parsing and allowing safe history pruning between action rounds.
+
+This is not a permission shortcut: the model cannot create capabilities, and a JSON plan alone never grants authorization. A rejected or malformed plan is not executed. Action results remain bounded, explicitly marked as untrusted evidence, and are rechecked before a player-facing success claim.

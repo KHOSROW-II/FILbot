@@ -93,91 +93,68 @@ test('model affect annotations update bounded session state without changing the
 
 
 
-test('provider tool-use rejection retries once at low temperature and safely completes the requested action', async () => {
-  const calls = [], executed = [];
-  let generation = 0;
+test('provider tool-use rejection retries as a fail-closed text response without executing actions', async () => {
+  const calls = [];
+  let executed = 0;
   const instance = createPlayerConversation({
     registry: {
       has: () => true,
       generate: async (_provider, request) => {
         calls.push(request);
-        generation++;
-        if (generation === 1) {
+        if (calls.length === 1) {
           throw Object.assign(new Error('provider rejected generated tool call'), {
             code: 'AI_PROVIDER_HTTP_ERROR', status: 400, providerErrorCode: 'tool_use_failed'
           });
         }
-        if (generation === 2) {
-          assert.equal(request.temperature, 0.1);
-          assert.deepEqual(request.tools.map(tool => tool.function.name), ['request_capabilities']);
-          return { text: '', toolCalls: [{ name: 'request_capabilities', arguments: {
-            capabilities: ['follow_me'], reason: 'The player asked me to follow them.'
-          } }] };
-        }
-        if (generation === 3) {
-          assert.deepEqual(request.tools.map(tool => tool.function.name), ['follow_me']);
-          return { text: '', toolCalls: [{ name: 'follow_me', arguments: {} }] };
-        }
-        assert.ok(request.messages.some(message => message.role === 'tool' && /started/.test(message.content)));
-        return { text: JSON.stringify({ version: 1, reply: 'I started following you.' }) };
+        assert.equal(request.structured, false);
+        assert.equal(request.temperature, 0.1);
+        assert.equal(request.tools, undefined);
+        assert.ok(request.messages.some(message => /No application action has been executed/.test(message.content)));
+        return { text: JSON.stringify({ version: 1, reply: 'I can chat, but that action could not be safely submitted.' }) };
       }
     },
-    getProvider: () => 'openai-compatible',
-    getModel: () => 'test-model',
-    getProfile: () => profile,
+    getProvider: () => 'openai-compatible', getModel: () => 'test-model', getProfile: () => profile,
     timeoutMs: 1000,
     getGameTools: () => [{ type: 'function', function: {
       name: 'follow_me', description: 'Follow the sender.',
       parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }
     } }],
-    executeGameTool: async input => {
-      executed.push(input.name);
-      return { status: 'started' };
-    }
+    executeGameTool: async () => { executed++; return { status: 'started' }; }
   });
   const reply = await instance.respond({
     sender: 'Alice', botName: 'FILbot', message: '@FILbot follow me', ready: true
   });
-  assert.equal(reply, 'I started following you.');
-  assert.equal(generation, 4);
-  assert.deepEqual(executed, ['follow_me']);
-  assert.equal(calls[0].temperature, 0.65);
-  assert.equal(calls[1].temperature, 0.1);
+  assert.equal(reply, 'I can chat, but that action could not be safely submitted.');
+  assert.equal(calls.length, 2);
+  assert.equal(executed, 0);
 });
 
-test('repeated provider tool-use rejection falls back to a safe text answer without executing or claiming actions', async () => {
-  const calls = [];
-  let executed = 0;
-  const fail = () => Object.assign(new Error('provider rejected generated tool call'), {
-    code: 'AI_PROVIDER_HTTP_ERROR', status: 400, providerErrorCode: 'tool_use_failed'
-  });
+test('a failed text-only fallback never executes a tool or reports a false success', async () => {
+  let calls = 0, executed = 0, errors = 0;
   const instance = createPlayerConversation({
     registry: {
       has: () => true,
-      generate: async (_provider, request) => {
-        calls.push(request);
-        if (calls.length <= 2) throw fail();
-        assert.equal(request.structured, false);
-        assert.equal(request.tools, undefined);
-        assert.match(request.messages.at(-1).content, /No tool was executed/);
-        return { text: JSON.stringify({ version: 1, reply: 'Hi! What can I help with?' }) };
+      generate: async () => {
+        calls++;
+        throw Object.assign(new Error('provider rejected the request'), {
+          code: 'AI_PROVIDER_HTTP_ERROR', status: 400, providerErrorCode: 'tool_use_failed'
+        });
       }
     },
-    getProvider: () => 'openai-compatible',
-    getModel: () => 'test-model',
-    getProfile: () => profile,
-    timeoutMs: 1000,
+    getProvider: () => 'openai-compatible', getModel: () => 'test-model', getProfile: () => profile,
+    timeoutMs: 1000, onError: () => { errors++; },
     getGameTools: () => [{ type: 'function', function: {
-      name: 'inspect_world', description: 'Inspect the world.',
+      name: 'follow_me', description: 'Follow the sender.',
       parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }
     } }],
-    executeGameTool: async () => { executed++; return { status: 'ok' }; }
+    executeGameTool: async () => { executed++; return { status: 'started' }; }
   });
   assert.equal(await instance.respond({
-    sender: 'Alice', botName: 'FILbot', message: '@FILbot hi', ready: true
-  }), 'Hi! What can I help with?');
-  assert.equal(calls.length, 3);
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot follow me', ready: true
+  }), null);
+  assert.equal(calls, 2);
   assert.equal(executed, 0);
+  assert.equal(errors, 1);
 });
 
 test('simple chat uses only the compact manifest and does not inspect the world', async () => {
@@ -200,7 +177,7 @@ test('simple chat uses only the compact manifest and does not inspect the world'
   assert.equal(await instance.respond({
     sender: 'Alice', botName: 'FILbot', message: '@FILbot hi', ready: true
   }), 'Hi! What is up?');
-  assert.deepEqual(captured.tools.map(tool => tool.function.name), ['request_capabilities']);
+  assert.equal(captured.tools, undefined);
   const userContext = JSON.parse(captured.messages.at(-1).content);
   assert.deepEqual(userContext.availableCapabilities.map(item => item.name), ['inspect_world', 'follow_me', 'build_blocks']);
   assert.equal(observations, 0);
@@ -219,12 +196,12 @@ test('the model can propose a direct player fact for policy-checked storage duri
     registry: { has: () => true, generate: async (_provider, request) => {
       generation++;
       if (generation === 1) {
-        assert.deepEqual(request.tools.map(tool => tool.function.name), ['propose_memory']);
+        assert.equal(request.tools, undefined);
         return { text: '', toolCalls: [{ name: 'propose_memory', arguments: {
           category: 'player_project', content: 'castle', evidence: "I'm building a castle"
         } }] };
       }
-      assert.ok(request.messages.some(message => message.role === 'tool' && /memory_proposal_saved/.test(message.content)));
+      assert.ok(request.messages.some(message => message.role === 'assistant' && /Application action results/.test(message.content) && /memory_proposal_saved/.test(message.content)));
       return { text: JSON.stringify({ version: 1, reply: 'That sounds like a fun project.' }) };
     } },
     getProvider: () => 'ollama', getModel: () => 'test-model', getProfile: () => profile,
@@ -250,18 +227,17 @@ test('an explicit slash command is planned by the model, executed through the to
       generate: async (_provider, request) => {
         providerCalls++;
         if (providerCalls === 1) {
-          assert.ok(request.tools.some(tool => tool.function.name === 'request_capabilities'));
-          assert.doesNotMatch(JSON.stringify(request.tools), /"command"/);
+          assert.equal(request.tools, undefined);
           assert.match(request.messages.at(-1).content, /please run/);
           return { text: '', toolCalls: [{ name: 'request_capabilities', arguments: {
             capabilities: ['run_server_command'], reason: 'The player asked me to run a command.'
           } }] };
         }
         if (providerCalls === 2) {
-          assert.ok(request.tools.some(tool => tool.function.name === 'run_server_command'));
+          assert.equal(request.tools, undefined);
           return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: '/spawn' } }] };
         }
-        assert.ok(request.messages.some(message => message.role === 'tool' && /submitted/.test(message.content)));
+        assert.ok(request.messages.some(message => message.role === 'assistant' && /Application action results/.test(message.content) && /submitted/.test(message.content)));
         return { text: JSON.stringify({ version: 1, reply: 'I submitted /spawn as my bot account. The server response is not yet confirmed.' }) };
       }
     },
@@ -327,13 +303,13 @@ test('high-impact command confirmation is a separate owner message and runtime r
         capabilities: ['run_server_command'], reason: 'The owner asked for a server command.'
       } }] };
       if (generations === 2) {
-        assert.ok(request.tools.some(tool => tool.function.name === 'run_server_command'));
+        assert.equal(request.tools, undefined);
         return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: '/stop' } }] };
       }
       if (generations === 3) {
         assert.match(request.messages[0].content, /@FILbot confirm TOKEN/);
-        assert.equal(request.tools.length, 0, 'approval pauses all further tools until a new owner message');
-        assert.ok(request.messages.some(message => message.role === 'tool' && /approval_required/.test(message.content)));
+        assert.equal(request.tools, undefined, 'the provider is never sent native tools');
+        assert.ok(request.messages.some(message => message.role === 'assistant' && /Application action results/.test(message.content) && /approval_required/.test(message.content)));
         return { text: JSON.stringify({ version: 1, reply: 'This command needs approval. Send @FILbot confirm ABC123.' }) };
       }
       if (generations === 4) return { text: '', toolCalls: [{ name: 'request_capabilities', arguments: {
@@ -343,7 +319,7 @@ test('high-impact command confirmation is a separate owner message and runtime r
         assert.match(request.messages.at(-1).content, /confirm ABC123/);
         return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { approval_token: 'ABC123' } }] };
       }
-      assert.ok(request.messages.some(message => message.role === 'tool' && /confirmed/.test(message.content)));
+      assert.ok(request.messages.some(message => message.role === 'assistant' && /Application action results/.test(message.content) && /confirmed/.test(message.content)));
       return { text: JSON.stringify({ version: 1, reply: 'The command was queued after your confirmation.' }) };
     }
   });
@@ -377,7 +353,7 @@ test('natural-language gameplay requests receive the command tool and may resolv
   const requestManager = { generate: async (_provider, request) => {
     generated++;
     if (generated === 1) {
-      assert.ok(request.tools.some(tool => tool.function.name === 'request_capabilities'));
+      assert.equal(request.tools, undefined);
       const manifest = JSON.parse(request.messages.at(-1).content).availableCapabilities;
       assert.ok(manifest.some(item => item.name === 'run_server_command'));
       return { text: '', toolCalls: [{ name: 'request_capabilities', arguments: {
@@ -385,10 +361,10 @@ test('natural-language gameplay requests receive the command tool and may resolv
       } }] };
     }
     if (generated === 2) {
-      assert.ok(request.tools.some(tool => tool.function.name === 'run_server_command'));
+      assert.equal(request.tools, undefined);
       return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: '/give Alice diamond 64' } }] };
     }
-    assert.ok(request.messages.some(message => message.role === 'tool' && /submitted/.test(message.content)));
+    assert.ok(request.messages.some(message => message.role === 'assistant' && /Application action results/.test(message.content) && /submitted/.test(message.content)));
     return { text: JSON.stringify({ version: 1, reply: 'The command was submitted; server acceptance is not confirmed.' }) };
   } };
   const instance = createPlayerConversation({
@@ -463,7 +439,7 @@ test('AI tool calls execute only supplied local game functions and use their res
         capabilities: ['follow_me'], reason: 'The player asked me to follow them.'
       } }] };
       if (generation === 2) return { text: '', toolCalls: [{ name: 'follow_me', arguments: {} }] };
-      assert.ok(request.messages.some(message => message.role === 'tool' && /started/.test(message.content)));
+      assert.ok(request.messages.some(message => message.role === 'assistant' && /Application action results/.test(message.content)));
       return { text: JSON.stringify({ version: 1, reply: 'I checked the action result: following has started.' }) };
     }
   };
@@ -491,8 +467,8 @@ test('AI tool calls execute only supplied local game functions and use their res
   });
   assert.equal(reply, "I checked the action result: following has started.");
   assert.equal(calls.length, 3);
-  assert.equal(calls[0].request.tools[0].function.name, 'request_capabilities');
-  assert.equal(calls[1].request.tools[0].function.name, 'follow_me');
+  assert.equal(calls[0].request.tools, undefined);
+  assert.equal(calls[1].request.tools, undefined);
   assert.equal(executed.length, 1);
   assert.equal(executed[0].name, 'follow_me');
 });
@@ -506,12 +482,12 @@ test('the model can map an indirect natural-language request to a supplied safe 
   const requestManager = { generate: async (_provider, request) => {
     generated++;
     assert.match(request.messages[0].content, /intent|interpret/i);
-    assert.match(request.tools.find(tool => tool.function.name === 'follow_me').function.description, /keep up with me/);
+    assert.match(request.messages.map(message => message.content || '').join('\\n'), /keep up with me/);
     if (generated === 1) return { text: '', toolCalls: [{ name: 'request_capabilities', arguments: {
       capabilities: ['follow_me'], reason: 'The player asked me to accompany them.'
     } }] };
     if (generated === 2) return { text: '', toolCalls: [{ name: 'follow_me', arguments: {} }] };
-    assert.ok(request.messages.some(message => message.role === 'tool'));
+    assert.ok(request.messages.some(message => message.role === 'assistant' && /Application action results/.test(message.content)));
     return { text: JSON.stringify({ version: 1, reply: 'I moved closer and will keep up.' }) };
   } };
   const instance = createPlayerConversation({
@@ -539,10 +515,10 @@ test('an explicit follow request is decided by the model, executed, and reflecte
       if (providerCalls === 1) return { text: '', toolCalls: [{ name: 'request_capabilities', arguments: {
         capabilities: ['follow_me'], reason: 'The player directly asked me to follow.'
       } }] };
-      assert.ok(request.tools.some(tool => tool.function.name === 'follow_me'));
+      assert.equal(request.tools, undefined);
       assert.equal(request.maxOutputTokens, 512);
       if (providerCalls === 2) return { text: '', toolCalls: [{ name: 'follow_me', arguments: {} }] };
-      assert.ok(request.messages.some(message => message.role === 'tool'));
+      assert.ok(request.messages.some(message => message.role === 'assistant' && /Application action results/.test(message.content)));
       return { text: JSON.stringify({ version: 1, reply: 'I have started following you.' }) };
     }
   };
@@ -593,7 +569,7 @@ test('interactive action rounds receive refreshed live game observations', async
         return { text: '', toolCalls: [{ name: 'inspect_world', arguments: {} }] };
       }
       assert.match(snapshot.content, /"health":18/);
-      assert.ok(request.messages.some(message => message.role === 'tool'));
+      assert.ok(request.messages.some(message => message.role === 'assistant' && /Application action results/.test(message.content)));
       return { text: JSON.stringify({ version: 1, reply: 'Your health is now 18.' }) };
     }
   };
@@ -887,7 +863,7 @@ test('stop-following is routed through tools and the model reflects the result',
         capabilities: ['stop_following_me'], reason: 'The player asked me to stop following them.'
       } }] };
       if (providerCalls === 2) return { text: '', toolCalls: [{ name: 'stop_following_me', arguments: {} }] };
-      assert.ok(request.messages.some(message => message.role === 'tool'));
+      assert.ok(request.messages.some(message => message.role === 'assistant' && /Application action results/.test(message.content)));
       return { text: JSON.stringify({ version: 1, reply: 'I stopped following you.' }) };
     }
   };
@@ -900,6 +876,68 @@ test('stop-following is routed through tools and the model reflects the result',
   assert.equal(reply, 'I stopped following you.');
   assert.equal(providerCalls, 3);
   assert.equal(executed, 1);
+});
+
+
+test('text-only planner executes JSON action plans without sending native tool schemas', async () => {
+  const calls = [], executed = [];
+  let generation = 0;
+  const tool = { type: 'function', function: {
+    name: 'follow_me', description: 'Follow or accompany the sender.',
+    parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }
+  } };
+  const instance = createPlayerConversation({
+    registry: { has: () => true, generate: async () => { throw new Error('request manager required'); } },
+    requestManager: { generate: async (_provider, request) => {
+      calls.push(request);
+      assert.equal(request.tools, undefined, 'native function schemas must never reach this provider');
+      generation++;
+      if (generation === 1) return { text: JSON.stringify({ version: 1, tool: 'request_capabilities',
+        arguments: { capabilities: ['follow_me'], reason: 'The player asked me to accompany them.' } }) };
+      if (generation === 2) {
+        assert.match(request.messages.map(item => item.content || '').join('\\n'), /follow_me/);
+        return { text: JSON.stringify({ version: 1, tool: 'follow_me', arguments: {} }) };
+      }
+      assert.ok(request.messages.some(item => item.role === 'assistant' &&
+        /Application action results/.test(item.content) && /started/.test(item.content)));
+      return { text: JSON.stringify({ version: 1, reply: 'I have started following you.' }) };
+    } },
+    getProvider: () => 'openai-compatible', getModel: () => 'test-model', getProfile: () => profile,
+    getGameTools: () => [tool],
+    executeGameTool: async input => { executed.push(input.name); return { status: 'started' }; }
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot stay close and follow me', ready: true
+  });
+  assert.equal(reply, 'I have started following you.');
+  assert.equal(generation, 3);
+  assert.deepEqual(executed, ['follow_me']);
+  assert.ok(calls.every(request => request.tools === undefined));
+});
+
+test('ordinary chat remains a one-request text response when gameplay actions are available', async () => {
+  let generation = 0;
+  const instance = createPlayerConversation({
+    registry: { has: () => true, generate: async () => { throw new Error('request manager required'); } },
+    requestManager: { generate: async (_provider, request) => {
+      generation++;
+      assert.equal(request.tools, undefined);
+      assert.equal(request.maxOutputTokens, 128);
+      assert.match(request.messages.at(-1).content, /playerMessage.*hi/i);
+      return { text: JSON.stringify({ version: 1, reply: 'Hey! What are you up to?' }) };
+    } },
+    getProvider: () => 'openai-compatible', getModel: () => 'test-model', getProfile: () => profile,
+    getGameTools: () => [{ type: 'function', function: {
+      name: 'follow_me', description: 'Follow the sender.',
+      parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }
+    } }],
+    executeGameTool: async () => { throw new Error('chat must not execute a game tool'); }
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot hi', ready: true
+  });
+  assert.equal(reply, 'Hey! What are you up to?');
+  assert.equal(generation, 1);
 });
 
 test('global inbound provider request cap is shared by players and expires after one minute', async () => {

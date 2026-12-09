@@ -219,3 +219,43 @@ test('Agent Core executes one tool per decision and refreshes the world before t
   assert.equal(result.text, 'Build result received.');
   assert.equal(result.actionCount, 2);
 });
+
+
+test('Agent Core text history contains compact action evidence without native tool protocol messages', async () => {
+  let generation = 0;
+  const core = createAgentCore({
+    getCapabilities: () => [tool('inspect_world'), tool('follow_me')],
+    execute: async ({ name }) => ({ status: name === 'inspect_world' ? 'ok' : 'started',
+      detail: 'x'.repeat(5000) }),
+    maxToolRounds: 3
+  });
+  const result = await core.runTurn({
+    messages: [{ role: 'system', content: 'core' }, { role: 'user', content: 'inspect and follow me' }],
+    actor: { sender: 'Alice' },
+    toolHistoryMode: 'text',
+    decide: async input => {
+      generation++;
+      if (generation === 1) return { text: '', toolCalls: [{ name: 'inspect_world', arguments: {} }] };
+      if (generation === 2) {
+        assert.equal(input.messages.some(message => message.role === 'tool'), false);
+        assert.equal(input.messages.some(message => Array.isArray(message.tool_calls)), false);
+        const summary = input.messages.find(message => message.role === 'assistant' &&
+          message.content.startsWith('Application action results'));
+        assert.ok(summary);
+        assert.match(summary.content, /inspect_world/);
+        assert.ok(summary.content.length < 1000, 'large action output must be compacted');
+        return { text: '', toolCalls: [{ name: 'follow_me', arguments: {} }] };
+      }
+      assert.equal(input.messages.some(message => message.role === 'tool'), false);
+      assert.equal(input.messages.some(message => Array.isArray(message.tool_calls)), false);
+      const summary = input.messages.find(message => message.role === 'assistant' &&
+        message.content.startsWith('Application action results'));
+      assert.match(summary.content, /inspect_world/);
+      assert.match(summary.content, /follow_me/);
+      return { text: 'I checked the world and started following.' };
+    }
+  });
+  assert.equal(generation, 3);
+  assert.equal(result.actionCount, 2);
+  assert.match(result.text, /started following/);
+});
