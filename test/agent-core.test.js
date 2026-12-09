@@ -147,3 +147,39 @@ test('Agent Core rechecks authorization before every side effect', async () => {
   assert.equal(executed, 0);
   assert.equal(result.actionCount, 1);
 });
+
+
+test('Agent Core executes one tool per decision and refreshes the world before the next action', async () => {
+  let revision = 0, generation = 0;
+  const executed = [];
+  const core = createAgentCore({
+    getCapabilities: () => [tool('inspect_world'), tool('build_blocks')],
+    observe: () => ({ revision: ++revision }),
+    execute: async ({ name }) => { executed.push(name); return { status: name === 'build_blocks' ? 'completed' : 'ok' }; },
+    maxToolRounds: 3
+  });
+  const result = await core.runTurn({
+    messages: [{ role: 'user', content: 'inspect then build' }],
+    decide: async ({ messages, observation }) => {
+      generation++;
+      if (generation === 1) {
+        assert.equal(observation.revision, 1);
+        return { text: '', toolCalls: [
+          { name: 'inspect_world', arguments: {} },
+          { name: 'build_blocks', arguments: { blocks: [{ block: 'stone', x: 1, y: 1, z: 1 }] } }
+        ] };
+      }
+      if (generation === 2) {
+        assert.equal(observation.revision, 2);
+        assert.equal(messages.filter(message => message.role === 'tool').length, 1);
+        return { text: '', toolCalls: [{ name: 'build_blocks', arguments: { blocks: [{ block: 'stone', x: 1, y: 1, z: 1 }] } }] };
+      }
+      assert.equal(observation.revision, 3);
+      assert.equal(messages.filter(message => message.role === 'tool').length, 2);
+      return { text: 'Build result received.' };
+    }
+  });
+  assert.deepEqual(executed, ['inspect_world', 'build_blocks']);
+  assert.equal(result.text, 'Build result received.');
+  assert.equal(result.actionCount, 2);
+});

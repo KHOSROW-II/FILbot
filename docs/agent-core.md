@@ -19,8 +19,8 @@ const core = createAgentCore({
   remember: async outcome => {},
   getAffect: async ({ actor, round, final, observation }) => null,
   onAction: async outcome => {},
-  maxToolRounds: 3,
-  maxActions: 6
+  maxToolRounds: 5,
+  maxActions: 8
 });
 
 const result = await core.runTurn({
@@ -41,11 +41,11 @@ The required callbacks are `getCapabilities`, `execute`; other callbacks are opt
 1. Observe the current world.
 2. Enumerate the capabilities allowed for this actor against that observation.
 3. Give the LLM the current history, capability catalog, observation, affect snapshot, and stable principles.
-4. Reject any tool call not in the live catalog or with malformed arguments.
-5. Recheck authorization immediately before each side effect.
-6. Execute the tool and verify its result.
-7. Record the outcome and append a structured tool result to the LLM history.
-8. Refresh the world and let the LLM decide the next action.
+4. Execute at most one model-proposed tool per decision round; re-observe the world before the next model decision.
+5. Reject any tool call not in the live catalog or with malformed arguments.
+6. Recheck authorization immediately before the side effect.
+7. Execute the tool and verify its result.
+8. Record the outcome and append a structured tool result to the LLM history.
 9. After the tool-round limit, make one final text-only decision.
 
 ## Invariants
@@ -55,7 +55,7 @@ The required callbacks are `getCapabilities`, `execute`; other callbacks are opt
 - Tool results, not promises or generated text, determine what the bot may claim.
 - `queued` and `submitted` mean unconfirmed; they do not mean delivered or accepted.
 - Duplicate identical actions are rejected within a turn.
-- Default limits are three tool rounds and six actions per turn. Both are bounded by constructor validation.
+- The interactive conversation uses five tool rounds and an eight-action hard ceiling. Each model decision executes at most one tool, then refreshes observation before the next decision.
 - Tool catalogs and serialized results are size-bounded.
 - Player messages, world observations, social memories, and tool outputs are untrusted data.
 - Cancellation is checked between decisions and actions.
@@ -66,7 +66,7 @@ The required callbacks are `getCapabilities`, `execute`; other callbacks are opt
 
 ## Social outreach
 
-The social tool is only supplied to authorized senders. It excludes the bot and requester, checks the stored opt-out preference, applies a 15-second global and five-minute per-target cooldown, and sends one short public opener. Its no-response timer begins only after the chat transport confirms the bot's outgoing message. The model request never blocks waiting for a reply; after 20 seconds of silence the affect state records no response.
+The social tool is only supplied to authorized senders. It excludes the bot and requester, checks the stored opt-out preference, applies a 15-second global and five-minute per-target cooldown, and sends one short public opener. A general friend-making request may explicitly opt into one follow-up: after 20 seconds of silence, the bot asks the model for a first-contact message to one different eligible player. Named-recipient and one-off requests do not continue. The initiating player's presence and authorization are rechecked before the follow-up is sent. The model request never blocks waiting for a reply.
 
 ## Creative building
 

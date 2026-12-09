@@ -662,3 +662,22 @@ test('global inbound provider request cap is shared by players and expires after
   assert.equal(requests.length, 3);
 });
 
+
+
+test('initiateContact produces a truthful first-contact opener without inventing familiarity', async () => {
+  let captured;
+  const { instance } = makeConversation({
+    generate: async (_provider, request) => {
+      captured = request;
+      return { text: JSON.stringify({ version: 1, reply: 'Hey, want to explore together?' }) };
+    }
+  });
+  const reply = await instance.initiateContact({
+    sender: 'Bob', botName: 'FILbot', ready: true, context: { onlinePlayers: 4 }
+  });
+  assert.equal(reply, 'Hey, want to explore together?');
+  const prompt = captured.messages.at(-1).content;
+  assert.match(prompt, /first social contact/);
+  assert.match(prompt, /do not imply you have met before/);
+  assert.match(captured.messages[0].content, /explicitly authorized, low-pressure first-contact message/);
+});

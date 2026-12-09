@@ -321,3 +321,52 @@ test('Creative build tool places and verifies a bounded block without replacing 
     arguments: { blocks: [{ block: 'oak_stairs', x: 2, y: 1, z: 0 }] } });
   assert.equal(unsafeInteractive.status, 'unsupported_block');
 });
+
+
+test('auto social outreach excludes the requester and opted-out players and triggers one silence follow-up', async () => {
+  const bot = makeBot();
+  bot.players.Bob = { username: 'Bob', entity: null };
+  bot.players.Carol = { username: 'Carol', entity: null };
+  const sent = [], timers = [], fallback = [];
+  const tools = createGameTools({
+    getBot: () => bot, isReady: () => true, canSocialize: () => true,
+    sendPublicMessage: (message, callbacks) => { sent.push(message); callbacks.onConfirmed(); return true; },
+    isSocialOptedOut: async name => name === 'Carol',
+    onSocialNoResponse: details => fallback.push(details),
+    setTimer: callback => { timers.push(callback); return callback; },
+    clearTimer: () => {},
+    now: () => 400000
+  });
+  const result = await tools.execute({
+    name: 'start_social_conversation', sender: 'Alice',
+    arguments: { target: 'auto', message: 'Hi, want to explore?', continueOnSilence: true }
+  });
+  assert.equal(result.status, 'queued');
+  assert.equal(result.target, 'Bob');
+  assert.deepEqual(sent, ['@Bob Hi, want to explore?']);
+  assert.equal(timers.length, 1);
+  timers[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(fallback, [{ target: 'Bob', initiator: 'Alice' }]);
+  tools.close();
+
+  const noFollowupTimers = [], noFollowup = [];
+  const oneShot = createGameTools({
+    getBot: () => bot, isReady: () => true, canSocialize: () => true,
+    sendPublicMessage: (_message, callbacks) => { callbacks.onConfirmed(); return true; },
+    onSocialNoResponse: details => noFollowup.push(details),
+    isSocialOptedOut: async () => false,
+    setTimer: callback => { noFollowupTimers.push(callback); return callback; },
+    clearTimer: () => {},
+    now: () => 500000
+  });
+  const sentOnce = await oneShot.execute({
+    name: 'start_social_conversation', sender: 'Alice',
+    arguments: { target: 'Bob', message: 'Hello.' }
+  });
+  assert.equal(sentOnce.status, 'queued');
+  noFollowupTimers[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(noFollowup, []);
+  oneShot.close();
+});

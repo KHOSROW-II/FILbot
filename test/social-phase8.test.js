@@ -160,3 +160,47 @@ test('player text cannot delete another player or execute a gameplay skill', asy
   assert.match(calls[1].messages[0].content, /untrusted input/);
   assert.match(calls[1].messages[0].content, /Do not output commands/);
 });
+
+
+test('explicit general friend-making may contact one different player after silence', async t => {
+  const f = setup(t), store = f.store(), social = createSocialContext({ memory: store, now: f.now });
+  const sent = [];
+  const initiative = createSocialInitiative({
+    memory: store, social, now: f.now,
+    getMode: () => 'off',
+    isAvailable: () => true,
+    getCandidates: () => ['Owner', 'FirstTarget', 'SecondTarget', 'ThirdTarget'],
+    generate: async () => 'ordinary return greeting',
+    generateOutreach: async player => 'Hello ' + player + ', want to explore?',
+    send: async (player, reply, onConfirmed) => {
+      sent.push({ player, reply });
+      if (onConfirmed) onConfirmed();
+      return true;
+    }
+  });
+  assert.equal(await initiative.continueAfterSilence({ target: 'FirstTarget', initiator: 'Owner' }), true);
+  assert.equal(sent.length, 1);
+  assert.ok(['SecondTarget', 'ThirdTarget'].includes(sent[0].player));
+  assert.match(sent[0].reply, /^Hello (SecondTarget|ThirdTarget),/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(store.list({ player: sent[0].player, category: 'proactive_contact' }).length, 1);
+  assert.equal(await initiative.continueAfterSilence({ target: 'FirstTarget', initiator: 'Owner' }), false);
+  assert.equal(sent.length, 1);
+});
+
+test('silence continuation rechecks the initiating player authorization before generating or sending', async t => {
+  const f = setup(t), store = f.store(), social = createSocialContext({ memory: store, now: f.now });
+  let generated = 0, sent = 0;
+  const initiative = createSocialInitiative({
+    memory: store, social, now: f.now,
+    getMode: () => 'off',
+    isAvailable: () => true,
+    isInitiatorAuthorized: () => false,
+    getCandidates: () => ['Owner', 'FirstTarget', 'SecondTarget'],
+    generateOutreach: async () => { generated++; return 'Hello.'; },
+    send: async () => { sent++; return true; }
+  });
+  assert.equal(await initiative.continueAfterSilence({ target: 'FirstTarget', initiator: 'Owner' }), false);
+  assert.equal(generated, 0);
+  assert.equal(sent, 0);
+});
