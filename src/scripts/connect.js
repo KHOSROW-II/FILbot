@@ -3577,6 +3577,11 @@ const privacyGuard = createPrivacyGuard();
 // Server-world observations stay in bounded session memory; player facts and
 // conversation history use the separate async, server-scoped memory database.
 const serverObserver = createServerObserver();
+function getCurrentOnlinePlayer(username) {
+  if (typeof username !== 'string' || !bot || !bot.players) return null;
+  return Object.values(bot.players).find(player => player && typeof player.username === 'string' &&
+    player.username.toLowerCase() === username.toLowerCase()) || null;
+}
 function getLiveConversationContext() {
   const rawMode = bot && bot.game ? bot.game.gameMode : null;
   const names = ['survival', 'creative', 'adventure', 'spectator'];
@@ -3594,23 +3599,23 @@ const chatGameTools = createGameTools({
     // player object; system-chat messages intentionally have no session-bound
     // identityContext, and the identity resolver may not have a matching entry
     // for every server-decorated chat event.
-    const player = typeof sender === 'string' && bot && bot.players ? bot.players[sender] : null;
-    const ownerAuthorized = Boolean(player && ownerAuth.isOwner({ sender, uuid: player.uuid }));
+    const player = getCurrentOnlinePlayer(sender);
+    const ownerAuthorized = Boolean(player && ownerAuth.isOwner({ sender: player.username, uuid: player.uuid }));
     return ownerAuthorized ||
       (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase()));
   },
   canRunCommands: ({ sender }) => {
-    const player = typeof sender === 'string' && bot && bot.players ? bot.players[sender] : null;
-    return Boolean(player && ownerAuth.isOwner({ sender, uuid: player.uuid }));
+    const player = getCurrentOnlinePlayer(sender);
+    return Boolean(player && ownerAuth.isOwner({ sender: player.username, uuid: player.uuid }));
   },
   canSocialize: ({ sender }) => {
-    const player = typeof sender === 'string' && bot && bot.players ? bot.players[sender] : null;
-    const owner = Boolean(player && ownerAuth.isOwner({ sender, uuid: player.uuid }));
+    const player = getCurrentOnlinePlayer(sender);
+    const owner = Boolean(player && ownerAuth.isOwner({ sender: player.username, uuid: player.uuid }));
     return owner || (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase()));
   },
   canBuild: ({ sender }) => {
-    const player = typeof sender === 'string' && bot && bot.players ? bot.players[sender] : null;
-    return Boolean(player && ownerAuth.isOwner({ sender, uuid: player.uuid }));
+    const player = getCurrentOnlinePlayer(sender);
+    return Boolean(player && ownerAuth.isOwner({ sender: player.username, uuid: player.uuid }));
   },
   sendPublicMessage: (message, callbacks = {}) => sendChat(message, callbacks.onConfirmed, callbacks.onFailure),
   sendServerCommand: command => sendChat(command),
@@ -3629,6 +3634,11 @@ const chatGameTools = createGameTools({
   isSocialOptedOut: player => socialContext.isOptedOut(player),
   noteAffect: (event, details = {}) => {
     try { playerConversation.updateAffect(event, { player: details.player }); } catch (_) {}
+  },
+  onSocialNoResponse: details => {
+    if (socialInitiative && typeof socialInitiative.continueAfterSilence === 'function') {
+      void socialInitiative.continueAfterSilence(details);
+    }
   },
   getFollowTarget: () => followUsername,
   followPlayer,
@@ -3698,18 +3708,31 @@ const socialInitiative = createSocialInitiative({
   memory: socialMemory,
   social: socialContext,
   getMode: () => agentConfig.socialMode,
-  isAvailable: player => Boolean(ready && !shuttingDown && bot && bot.players && bot.players[player] &&
+  isAvailable: player => Boolean(ready && !shuttingDown && getCurrentOnlinePlayer(player) &&
     agentConfig.chatMode === 'ai' && aiGenerationAvailable()),
   generate: player => playerConversation.initiate({
     sender: player, botName: bot && bot.username, ready: Boolean(ready && !shuttingDown),
     context: getLiveConversationContext()
   }),
+  isInitiatorAuthorized: username => {
+    const player = getCurrentOnlinePlayer(username);
+    return Boolean(player && (ownerAuth.isOwner({ sender: player.username, uuid: player.uuid }) ||
+      agentConfig.chatControlUsers.includes(player.username.toLowerCase())));
+  },
+  generateOutreach: player => playerConversation.initiateContact({
+    sender: player, botName: bot && bot.username, ready: Boolean(ready && !shuttingDown),
+    context: getLiveConversationContext()
+  }),
+  getCandidates: () => Object.values(bot && bot.players || {})
+    .map(player => player && player.username)
+    .filter(name => /^[A-Za-z0-9_]{1,16}$/u.test(name || '') &&
+      name.toLowerCase() !== String(bot && bot.username || '').toLowerCase()),
   send: (player, reply, onConfirmed) => {
     if (!ready || shuttingDown || !bot || !bot.players || !bot.players[player] || agentConfig.chatMode !== 'ai') return false;
     const queued = sendChat(`${player}: ${reply}`, onConfirmed);
     if (queued) {
-      diagnostic('social', 'info', 'PROACTIVE_GREETING_QUEUED', {});
-      log('CHAT', 'Returning-player greeting queued locally; server delivery is not confirmed.');
+      diagnostic('social', 'info', 'PROACTIVE_SOCIAL_MESSAGE_QUEUED', {});
+      log('CHAT', 'Proactive social message queued locally; server delivery is not confirmed.');
     }
     return queued;
   },

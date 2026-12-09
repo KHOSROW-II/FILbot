@@ -127,7 +127,9 @@ function createAgentCore({
       const decision = await decide({ messages: history, tools: capabilities, actor,
         round, signal, observation, affect, principles: CORE_PRINCIPLES });
       if (signal && signal.aborted) throw abortError();
-      const calls = Array.isArray(decision && decision.toolCalls) ? decision.toolCalls : [];
+      // Execute one action per decision. The next round re-observes the world
+      // before the model plans another side effect, avoiding stale tool batches.
+      const calls = Array.isArray(decision && decision.toolCalls) ? decision.toolCalls.slice(0, 1) : [];
       if (!calls.length) {
         return { text: decision && typeof decision.text === 'string' ? decision.text : '',
           messages: history, outcomes, rounds: round + 1, actionCount, limitReached: false };

@@ -31,12 +31,13 @@ const SOCIAL_TOOL = Object.freeze({
   type: 'function',
   function: {
     name: 'start_social_conversation',
-    description: 'Send one short, natural, public message to another online player when the authorized operator explicitly asks you to socialize, meet someone, or make a friend. First inspect the online player roster, choose someone other than the requester or yourself, and send a respectful opener. This queues one message only; it does not wait for a reply. Never spam, pressure, or contact a player who opted out.',
+    description: 'Send one short, natural, public first-contact message to another online player when the authorized operator asks to socialize or make friends. Choose a player other than the requester and bot, or set target="auto" for an eligible online player. Set continueOnSilence=true only for a general meet-people request; after 20 seconds without a response the runtime may make at most one further attempt with a different eligible player. Leave it false for a named target or one-off message. Opt-outs and cooldowns are enforced.',
     parameters: {
       type: 'object',
       properties: {
-        target: { type: 'string', minLength: 1, maxLength: 16 },
-        message: { type: 'string', minLength: 1, maxLength: 160 }
+        target: { type: 'string', minLength: 1, maxLength: 16, description: 'Online player name, or auto to choose an eligible player other than the requester and bot.' },
+        message: { type: 'string', minLength: 1, maxLength: 160 },
+        continueOnSilence: { type: 'boolean', description: 'True only for a general friend-making request, not a named target or one-off message.' }
       },
       required: ['target', 'message'],
       additionalProperties: false
@@ -232,6 +233,7 @@ function createGameTools({
   withBuildLock = async operation => operation(),
   isSocialOptedOut = async () => false,
   noteAffect = () => {},
+  onSocialNoResponse = () => {},
   now = Date.now,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
@@ -242,7 +244,7 @@ function createGameTools({
       typeof followPlayer !== 'function' || typeof stopMovement !== 'function' ||
       typeof canSocialize !== 'function' || typeof canBuild !== 'function' ||
       typeof sendPublicMessage !== 'function' || (sendServerCommand !== null && typeof sendServerCommand !== 'function') || typeof withBuildLock !== 'function' || typeof isSocialOptedOut !== 'function' ||
-      typeof noteAffect !== 'function' || typeof now !== 'function' ||
+      typeof noteAffect !== 'function' || typeof onSocialNoResponse !== 'function' || typeof now !== 'function' ||
       typeof setTimer !== 'function' || typeof clearTimer !== 'function' ||
       !Number.isInteger(socialReplyTimeoutMs) || socialReplyTimeoutMs < 1000 || socialReplyTimeoutMs > 120000) {
     throw new TypeError('Invalid game tool runtime');
@@ -276,7 +278,7 @@ function createGameTools({
     return true;
   }
 
-  function armSocialNoResponse(target) {
+  function armSocialNoResponse(target, initiator, continueOnSilence = false) {
     const key = target.toLowerCase();
     const previous = socialPending.get(key);
     if (previous) clearTimer(previous.timer);
@@ -285,8 +287,12 @@ function createGameTools({
       if (!current || current.timer !== timer || closed) return;
       socialPending.delete(key);
       try { noteAffect('social_no_response', { player: target }); } catch (_) {}
+      if (current.continueOnSilence) {
+        try { Promise.resolve(onSocialNoResponse({ target: current.target, initiator: current.initiator })).catch(() => {}); }
+        catch (_) {}
+      }
     }, socialReplyTimeoutMs);
-    socialPending.set(key, { timer, at: now(), target });
+    socialPending.set(key, { timer, at: now(), target, initiator, continueOnSilence });
   }
 
   async function buildBlocks(bot, blocks, signal = null) {
@@ -392,15 +398,33 @@ function createGameTools({
 
     if (name === 'start_social_conversation') {
       if (!canSocialize({ sender, bound })) return { status: 'not_authorized' };
-      if (Object.keys(args).sort().join(',') !== 'message,target' ||
+      const argumentKeys = Object.keys(args).sort().join(',');
+      if (!['message,target', 'continueOnSilence,message,target'].includes(argumentKeys) ||
           typeof args.target !== 'string' || !PLAYER_NAME.test(args.target) ||
+          (Object.hasOwn(args, 'continueOnSilence') && typeof args.continueOnSilence !== 'boolean') ||
           typeof args.message !== 'string' || !args.message.trim() || args.message.length > 160 ||
           /[\r\n\x00-\x1f\x7f]/u.test(args.message) || args.message.trim().startsWith('/')) return { status: 'invalid_arguments' };
-      const targetRow = Object.values(bot.players || {}).find(row => row && row.username &&
-        row.username.toLowerCase() === args.target.toLowerCase());
-      if (!targetRow || !PLAYER_NAME.test(targetRow.username) ||
-          targetRow.username.toLowerCase() === sender.toLowerCase() ||
-          targetRow.username.toLowerCase() === String(bot.username || '').toLowerCase()) return { status: 'target_unavailable' };
+      const requestedTarget = args.target.toLowerCase();
+      const roster = Object.values(bot.players || {}).filter(row => row && PLAYER_NAME.test(row.username || '') &&
+        row.username.toLowerCase() !== sender.toLowerCase() &&
+        row.username.toLowerCase() !== String(bot.username || '').toLowerCase());
+      let targetRow = null;
+      if (requestedTarget === 'auto' || requestedTarget === sender.toLowerCase()) {
+        const eligible = [];
+        for (const row of roster) {
+          let optedOut = false;
+          try { optedOut = await isSocialOptedOut(row.username); } catch (_) { return { status: 'privacy_check_unavailable' }; }
+          if (optedOut) continue;
+          const last = socialCooldowns.get(row.username.toLowerCase()) || 0;
+          const currentTime = now();
+          if (last && (!Number.isFinite(currentTime) || currentTime < last || currentTime - last < 300000)) continue;
+          eligible.push(row);
+        }
+        if (eligible.length) targetRow = eligible[Math.floor(Math.random() * eligible.length)];
+      } else {
+        targetRow = roster.find(row => row.username.toLowerCase() === requestedTarget) || null;
+      }
+      if (!targetRow) return { status: 'target_unavailable' };
       let optedOut = false;
       try { optedOut = await isSocialOptedOut(targetRow.username); } catch (_) { return { status: 'privacy_check_unavailable' }; }
       if (optedOut) return { status: 'target_opted_out' };
@@ -414,7 +438,7 @@ function createGameTools({
         queued = Boolean(sendPublicMessage('@' + targetName + ' ' + args.message.trim(), {
           onConfirmed: () => {
             if (closed) return;
-            armSocialNoResponse(targetName);
+            armSocialNoResponse(targetName, sender, args.continueOnSilence === true);
             try { noteAffect('social_outreach', { player: targetName }); } catch (_) {}
           },
           onFailure: () => {
@@ -488,12 +512,14 @@ function createGameTools({
     }
 
     if (!canControl({ sender, bound })) return { status: 'not_authorized' };
-    const player = bot.players && bot.players[sender];
+    const player = Object.values(bot.players || {}).find(row => row && row.username && row.username.toLowerCase() === sender.toLowerCase());
+    const targetName = player && player.username;
     const entity = player && player.entity;
     if (name === 'follow_me') {
-      if (!entity || !entity.position) return { status: 'player_not_visible' };
-      try { followPlayer(sender); } catch (_) { return { status: 'failed' }; }
-      return getFollowTarget() === sender ? { status: 'started', target: sender } : { status: 'failed' };
+      if (!entity || !entity.position || !targetName) return { status: 'player_not_visible' };
+      try { followPlayer(targetName); } catch (_) { return { status: 'failed' }; }
+      return String(getFollowTarget() || '').toLowerCase() === targetName.toLowerCase()
+        ? { status: 'started', target: targetName } : { status: 'failed' };
     }
     if (name === 'stop_following_me') {
       const current = getFollowTarget();
@@ -507,7 +533,7 @@ function createGameTools({
       try {
         const height = Number.isFinite(entity.height) ? Math.max(1, Math.min(3, entity.height)) : 1.62;
         await bot.lookAt(entity.position.offset(0, height * 0.8, 0), true);
-        return { status: 'looked_at', target: sender };
+        return { status: 'looked_at', target: targetName };
       } catch (_) { return { status: 'failed' }; }
     }
     return { status: 'unknown_tool' };
