@@ -473,6 +473,7 @@ function createPlayerConversation({
     },
     getAffect: ({ actor }) => affectState.snapshot(actor.sender),
     onAction: () => {},
+    shouldStopAfterAction: ({ name }) => name === 'run_server_command',
     maxToolRounds: 6,
     maxActions: 8
   });
