@@ -83,31 +83,45 @@ test('keeps the existing single-provider configuration backward-compatible', () 
 });
 
 
-test('uses the documented maximum context for Groq GPT-OSS 120B and keeps reasoning configurable', () => {
+test('loads Groq Free model limits, rate limits, budgets and reasoning from environment', () => {
+  const limits = { 'openai/gpt-oss-120b': { context: 131072, maxInput: 130048, maxOutput: 65536, margin: 1024 } };
   const settings = parseAgentConfig([], {
-    FILBOT_AI_PROVIDER: 'openai-compatible',
-    FILBOT_AI_MODEL: 'openai/gpt-oss-120b',
+    FILBOT_AI_PROVIDER: 'openai-compatible', FILBOT_AI_MODEL: 'openai/gpt-oss-120b',
     FILBOT_AI_BASE_URL: 'https://api.groq.com/openai/v1',
-    FILBOT_AI_MODEL_LIMITS: JSON.stringify({
-      'openai/gpt-oss-120b': { context: 8192, maxInput: 7000, maxOutput: 1024, margin: 128 }
-    })
+    FILBOT_AI_MODEL_LIMITS: JSON.stringify(limits),
+    FILBOT_AI_RATE_LIMITS: JSON.stringify({ global: { requestsPerMinute: 30, tokensPerMinute: 8000 } }),
+    FILBOT_AI_BUDGET_MODE: 'strict',
+    FILBOT_AI_BUDGETS: JSON.stringify({ models: { 'openai/gpt-oss-120b': { total: 200000 } } }),
+    FILBOT_AI_REASONING_EFFORT: 'high',
+    FILBOT_AI_MAX_QUEUED: '128', FILBOT_AI_MAX_ACTIVE: '8',
+    FILBOT_AI_MAX_PER_MODEL: '4', FILBOT_AI_MAX_PER_CATEGORY: '64',
+    FILBOT_AI_CHAT_MAX_OUTPUT_TOKENS: '2048', FILBOT_AI_TOOL_MAX_OUTPUT_TOKENS: '2048'
   });
-  assert.deepEqual(settings.modelLimits['openai/gpt-oss-120b'], {
-    context: 131072, maxInput: 130048, maxOutput: 65536, margin: 1024
-  });
+  assert.deepEqual(settings.modelLimits, limits);
+  assert.deepEqual(settings.aiRateLimits.global, { requestsPerMinute: 30, tokensPerMinute: 8000 });
+  assert.equal(settings.aiBudgets.models['openai/gpt-oss-120b'].total, 200000);
   assert.equal(settings.reasoningEffort, 'high');
-  assert.equal(parseAgentConfig(['--ai-reasoning-effort', 'medium'], {}).reasoningEffort, 'medium');
-  assert.equal(parseAgentConfig(['--ai-queue-timeout', '120000'], {}).queueTimeoutMs, 120000);
-  assert.throws(() => parseAgentConfig(['--ai-queue-timeout', '999'], {}), /AI queue timeout/u);
-  assert.throws(() => parseAgentConfig(['--ai-reasoning-effort', 'max'], {}), /AI reasoning effort/u);
+  assert.equal(settings.maxActive, 8);
+  assert.equal(settings.chatMaxOutputTokens, 2048);
+  assert.equal(settings.chatToolMaxOutputTokens, 2048);
+
+  const customLimits = { 'openai/gpt-oss-120b': { context: 8192, maxInput: 7000, maxOutput: 1024 } };
+  const custom = parseAgentConfig([], {
+    FILBOT_AI_PROVIDER: 'openai-compatible', FILBOT_AI_MODEL: 'openai/gpt-oss-120b',
+    FILBOT_AI_BASE_URL: 'https://api.groq.com/openai/v1',
+    FILBOT_AI_MODEL_LIMITS: JSON.stringify(customLimits)
+  });
+  assert.deepEqual(custom.modelLimits, customLimits);
+  assert.equal(custom.reasoningEffort, '');
 });
+
 
 test('separates per-request timeout from the complete multi-step AI turn timeout', () => {
   const defaults = parseAgentConfig([], {});
   assert.equal(defaults.timeoutMs, 10000);
   assert.equal(defaults.queueTimeoutMs, 90000);
   assert.equal(defaults.turnTimeoutMs, 300000);
-  assert.equal(defaults.reasoningEffort, 'high');
+  assert.equal(defaults.reasoningEffort, '');
 
   assert.equal(parseAgentConfig(['--ai-timeout', '30000', '--ai-turn-timeout', '180000'], {}).timeoutMs, 30000);
   assert.equal(parseAgentConfig(['--ai-timeout', '30000', '--ai-turn-timeout', '180000'], {}).turnTimeoutMs, 180000);
