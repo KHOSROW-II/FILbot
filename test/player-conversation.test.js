@@ -418,13 +418,13 @@ test('natural-language gameplay requests receive the command tool and may resolv
     generated++;
     if (generated === 1) {
       assert.equal(request.tools, undefined);
+      assert.match(request.messages[0].content, /never use server_command_suggestions or tab completion as a prerequisite/i);
       const manifest = JSON.parse(request.messages.at(-1).content).availableCapabilities;
       assert.ok(manifest.some(item => item.name === 'run_server_command'));
       return { text: '', toolCalls: [{ name: 'request_capabilities', arguments: {
         capabilities: ['run_server_command'], reason: 'The player requested a server action.'
       } }] };
     }
-    if (generated === 1) assert.match(request.messages[0].content, /never use server_command_suggestions or tab completion as a prerequisite/i);
     if (generated === 2) {
       assert.equal(request.tools, undefined);
       return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: '/tpa Alice' } }] };
