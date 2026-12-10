@@ -29,6 +29,23 @@ const LOCATE_PLAYER_TOOL = Object.freeze({
     }
   }
 });
+const NAVIGATE_TOOL = Object.freeze({
+  type: 'function',
+  function: {
+    name: 'navigate_to',
+    description: 'Navigate to a requested block coordinate using the local Mineflayer A* pathfinder. Coordinates must be within 64 blocks of the bot. This uses locally observed chunks and normal player movement; it does not issue server commands, teleport, break blocks, or place blocks.',
+    parameters: {
+      type: 'object',
+      properties: {
+        x: { type: 'integer', minimum: -30000000, maximum: 30000000 },
+        y: { type: 'integer', minimum: -64, maximum: 320 },
+        z: { type: 'integer', minimum: -30000000, maximum: 30000000 }
+      },
+      required: ['x', 'y', 'z'],
+      additionalProperties: false
+    }
+  }
+});
 const FIND_BLOCKS_TOOL = Object.freeze({
   type: 'function',
   function: {
@@ -398,6 +415,7 @@ function createGameTools({
   stopMovement = () => {},
   canSocialize = () => false,
   canBuild = () => false,
+  navigateTo = async () => ({ status: 'unavailable' }),
   sendPublicMessage = () => false,
   sendServerCommand = null,
   withBuildLock = async operation => operation(),
@@ -413,7 +431,7 @@ function createGameTools({
   if (typeof getBot !== 'function' || typeof isReady !== 'function' ||
       typeof canControl !== 'function' || typeof canRunCommands !== 'function' || typeof getFollowTarget !== 'function' ||
       typeof followPlayer !== 'function' || typeof stopMovement !== 'function' ||
-      typeof canSocialize !== 'function' || typeof canBuild !== 'function' ||
+      typeof canSocialize !== 'function' || typeof canBuild !== 'function' || typeof navigateTo !== 'function' ||
       typeof sendPublicMessage !== 'function' || (sendServerCommand !== null && typeof sendServerCommand !== 'function') || typeof withBuildLock !== 'function' || typeof isSocialOptedOut !== 'function' || typeof getSocialPreference !== 'function' ||
       typeof noteAffect !== 'function' || typeof onSocialNoResponse !== 'function' || typeof now !== 'function' ||
       typeof setTimer !== 'function' || typeof clearTimer !== 'function' ||
@@ -438,6 +456,10 @@ function createGameTools({
       if (/stop following|unfollow|دنبالم نیا|دیگه دنبالم نیا/iu.test(text)) return [CONTROL_TOOLS[1]];
       if (/look at me|face me|نگام کن|به من نگاه/iu.test(text)) return [CONTROL_TOOLS[2]];
       return [CONTROL_TOOLS[0]];
+    }
+    if (/(?:\b(?:go to|walk to|navigate to|move to)\s+(?:coordinates?|\d)|مختصات|برو به\s+\d)/iu.test(text)) {
+      const bot = getBot();
+      if (bot && bot.pathfinder && typeof bot.pathfinder.goto === 'function') return [NAVIGATE_TOOL];
     }
     if (/(?:\b(?:build|place|make a|construct)\b|بساز|ساختن|قرار بده)/iu.test(text)) {
       const bot = getBot();
@@ -578,6 +600,24 @@ function createGameTools({
     const bot = getBot();
     if (!isReady() || !bot || !bot.entity) return { status: 'unavailable', reason: 'bot_not_ready' };
     if (signal && signal.aborted) return { status: 'cancelled' };
+
+    if (name === 'navigate_to') {
+      if (Object.keys(args).sort().join(',') !== 'x,y,z' ||
+          !Number.isInteger(args.x) || args.x < -30000000 || args.x > 30000000 ||
+          !Number.isInteger(args.y) || args.y < -64 || args.y > 320 ||
+          !Number.isInteger(args.z) || args.z < -30000000 || args.z > 30000000) {
+        return { status: 'invalid_arguments' };
+      }
+      const origin = bot.entity.position;
+      const targetDistance = Math.hypot(args.x - origin.x, args.y - origin.y, args.z - origin.z);
+      if (!Number.isFinite(targetDistance) || targetDistance > 64) return { status: 'out_of_range', maxDistance: 64 };
+      if (signal && signal.aborted) return { status: 'cancelled' };
+      try {
+        return await navigateTo({ x: args.x, y: args.y, z: args.z, sender, signal });
+      } catch (_) {
+        return { status: 'navigation_failed' };
+      }
+    }
 
     if (name === 'start_social_conversation') {
       // Public social feature: per-target opt-outs and cooldowns are the safety boundary.
@@ -785,4 +825,4 @@ function createGameTools({
   return { definitions, execute, inspectWorld: () => inspectWorld(getBot()), notePublicMessage, close };
 }
 
-module.exports = { createGameTools, inspectWorld, listOnlinePlayers, playerRankDetails, observePlayerChatPrefix, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, BUILD_TOOL, LOCATE_PLAYER_TOOL, FIND_BLOCKS_TOOL };
+module.exports = { createGameTools, inspectWorld, listOnlinePlayers, playerRankDetails, observePlayerChatPrefix, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, BUILD_TOOL, LOCATE_PLAYER_TOOL, FIND_BLOCKS_TOOL, NAVIGATE_TOOL };
