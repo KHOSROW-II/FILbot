@@ -1300,6 +1300,32 @@ test('a TPA request to the current player uses the whitelisted public tool witho
   assert.equal(requests.length, 0);
 });
 
+test('highest-ranked greeting reports incomplete rank coverage without sending a message', async () => {
+  const executed = [];
+  const { instance, requests } = makeConversation({
+    getGameTools: () => [{
+      type: 'function',
+      function: { name: 'greet_highest_ranked_player', description: 'Greet top rank.', parameters: {
+        type: 'object', properties: {}, required: [], additionalProperties: false
+      } }
+    }],
+    executeGameTool: async input => {
+      executed.push(input);
+      return { status: 'rank_coverage_incomplete', knownRankCount: 45, unknownRankCount: 1 };
+    },
+    generate: async () => { throw new Error('incomplete rank coverage must not be delegated to model guessing'); }
+  });
+  const reply = await instance.respond({
+    sender: 'WahramV', botName: 'FILbot',
+    message: '@FILbot say hi to highest ranked player in server', ready: true
+  });
+  assert.match(reply, /identify ranks for 45 online player\(s\), but 1 rank\(s\) are unknown/i);
+  assert.match(reply, /did not guess who is highest or send a greeting/i);
+  assert.equal(executed.length, 1);
+  assert.equal(executed[0].name, 'greet_highest_ranked_player');
+  assert.equal(requests.length, 0);
+});
+
 test('highest-ranked greeting uses the dedicated rank-aware message tool without model planning', async () => {
   const executed = [];
   const { instance, requests } = makeConversation({
