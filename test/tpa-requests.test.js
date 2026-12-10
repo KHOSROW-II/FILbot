@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const {
   DEFAULT_INCOMING_TPA_ACCEPT_COOLDOWN_MS,
   parseIncomingTpaRequest,
+  parseTpaAcceptFeedback,
   shouldAcceptIncomingTpa
 } = require('../src/behavior/tpa-requests');
 
@@ -28,6 +29,20 @@ test('ignores outgoing requests, unrelated chat and requests without an accept i
   assert.equal(parseIncomingTpaRequest('Type /tpaccept to run the command.'), null);
   assert.equal(parseIncomingTpaRequest('A teleport request was sent. No command is provided.'), null);
   assert.equal(parseIncomingTpaRequest('Use /tpaccept after the teleport request is accepted by staff.'), null);
+});
+
+test('recognizes explicit no-pending-TPA feedback from server in English, Persian and Finglish', () => {
+  assert.deepEqual(parseTpaAcceptFeedback('There is no pending teleport request.'), {
+    status: 'no_pending_teleport_request'
+  });
+  assert.deepEqual(parseTpaAcceptFeedback('هیچ درخواست تلپورتی وجود ندارد'), {
+    status: 'no_pending_teleport_request'
+  });
+  assert.deepEqual(parseTpaAcceptFeedback('Hich darkhast teleport vojod nadarad'), {
+    status: 'no_pending_teleport_request'
+  });
+  assert.equal(parseTpaAcceptFeedback('WahramV has requested to teleport to you.'), null);
+  assert.equal(parseTpaAcceptFeedback('Teleport request accepted.'), null);
 });
 
 test('incoming TPA acceptance is throttled to avoid repeated command spam', () => {
