@@ -168,18 +168,38 @@ function playerRankDetails(bot, player) {
     }
   }
   const teamParts = [teamPrefix, teamSuffix].filter(Boolean);
-  const rank = teamParts.length ? teamParts.join(' ') : displayPrefix || displaySuffix || 'unknown';
+  const observedChatPrefix = bot && bot._filbotChatRankPrefixes instanceof Map
+    ? bot._filbotChatRankPrefixes.get(String(username || '').toLowerCase()) || null : null;
+  const rank = teamParts.length ? teamParts.join(' ') : displayPrefix || displaySuffix || observedChatPrefix || 'unknown';
   const rankSource = teamPrefix && teamSuffix ? 'scoreboard_team_prefix_suffix'
     : teamPrefix ? 'scoreboard_team_prefix'
       : teamSuffix ? 'scoreboard_team_suffix'
         : displayPrefix || displaySuffix
           ? (scoreboardDisplayName ? 'scoreboard_list_display_name' : 'tab_list_display_name')
-          : 'unknown';
+          : observedChatPrefix ? 'chat_message_prefix' : 'unknown';
   return {
     rank, rankSource, displayName,
     team: componentText(team && (team.team || team.name), 64),
     teamPrefix, teamSuffix
   };
+}
+
+function observePlayerChatPrefix(bot, username, formattedMessage) {
+  if (!bot || !PLAYER_NAME.test(username || '') || typeof formattedMessage !== 'string') return null;
+  const rendered = componentText(formattedMessage, 320);
+  if (!rendered) return null;
+  const escaped = username.replace(/[.*+?^\${}()|[\]\\]/gu, '\\function listOnlinePlayers(bot) {');
+  const match = new RegExp('^\\s*(.{1,64}?)\\s*' + escaped + '\\s*(?::|»|›|\\|)\\s*', 'iu').exec(rendered);
+  if (!match) return null;
+  const prefix = match[1].replace(/[§\\s|»›:]+$/gu, '').trim();
+  if (!prefix || prefix.length > 48 || /[\r\n\x00-\x1f\x7f]/u.test(prefix)) return null;
+  if (!bot._filbotChatRankPrefixes || !(bot._filbotChatRankPrefixes instanceof Map)) {
+    Object.defineProperty(bot, '_filbotChatRankPrefixes', { configurable: true, enumerable: false, writable: true, value: new Map() });
+  }
+  const cache = bot._filbotChatRankPrefixes;
+  cache.set(username.toLowerCase(), prefix);
+  while (cache.size > 256) cache.delete(cache.keys().next().value);
+  return prefix;
 }
 
 function listOnlinePlayers(bot) {
@@ -392,27 +412,27 @@ function createGameTools({
   let closed = false;
 
   function definitions({ sender, bound = false, message = '' } = {}) {
-    // Expose only the single capability relevant to this turn. Tool schemas are
-    // not broadcast on every ordinary chat message; the runtime still keeps all
-    // executors registered and can invoke them when a matching request arrives.
+    // Only the capability relevant to this turn is exposed to the model.
+    // All ordinary player tools are public; only raw command execution is Owner-gated.
     const text = typeof message === 'string' ? message.normalize('NFKC').toLowerCase() : '';
     const isOwner = canRunCommands({ sender, bound });
-    if ((/^\\s*\\/[a-z][a-z0-9:_-]*/u.test(text) || /^(?:run|execute)\\s+(?:the\\s+)?(?:server\\s+)?command\\s*:/iu.test(text)) && isOwner) return [COMMAND_TOOL];
-    if (/(?:\\b(?:friend|friends|social|talk to|meet people|make friends)\\b|دوست|آشنا شو|با پلیر|با بازیکن)/iu.test(text)) return [SOCIAL_TOOL];
-    if (/(?:\\b(?:follow|come with|accompany|stop following|unfollow|look at me|face me)\\b|دنبالم|همراهم|دنبالم نیا|نگام کن|به من نگاه)/iu.test(text)) {
+    if ((/^\s*\/[a-z][a-z0-9:_-]*/u.test(text) || /^(?:run|execute)\s+(?:the\s+)?(?:server\s+)?command\s*:/iu.test(text)) && isOwner) return [COMMAND_TOOL];
+    if (/(?:\b(?:list|show|search)\s+(?:server\s+)?commands?\b|(?:server\s+)?command\s+(?:list|suggestions)|لیست\s+کامند|دستورهای\s+سرور)/iu.test(text) && isOwner) return [READ_TOOLS[1]];
+    if (/(?:\b(?:friend|friends|social|talk to|meet people|make friends)\b|دوست|آشنا شو|با پلیر|با بازیکن)/iu.test(text)) return [SOCIAL_TOOL];
+    if (/(?:\b(?:follow|come with|accompany|stop following|unfollow|look at me|face me)\b|دنبالم|همراهم|دنبالم نیا|نگام کن|به من نگاه)/iu.test(text)) {
       if (/stop following|unfollow|دنبالم نیا|دیگه دنبالم نیا/iu.test(text)) return [CONTROL_TOOLS[1]];
       if (/look at me|face me|نگام کن|به من نگاه/iu.test(text)) return [CONTROL_TOOLS[2]];
       return [CONTROL_TOOLS[0]];
     }
-    if (/(?:\\b(?:build|place|make a|construct)\\b|بساز|ساختن|قرار بده)/iu.test(text)) {
+    if (/(?:\b(?:build|place|make a|construct)\b|بساز|ساختن|قرار بده)/iu.test(text)) {
       const bot = getBot();
       if (gameMode(bot) === 'creative' && bot && bot.creative &&
           typeof bot.creative.setInventorySlot === 'function' && typeof bot.placeBlock === 'function') return [BUILD_TOOL];
     }
-    if (/(?:\\b(?:where is|where's|locate|find)\\s+[a-z0-9_]{1,16}\\b|کجاست|موقعیت\\s+\\S+)/iu.test(text)) return [LOCATE_PLAYER_TOOL];
-    if (/(?:\\b(?:find|locate|search for)\\s+(?:nearby\\s+)?(?:blocks?|ores?|logs?|chests?)\\b|بلوک پیدا کن|سنگ معدن پیدا کن|چوب پیدا کن)/iu.test(text)) return [FIND_BLOCKS_TOOL];
-    if (/(?:\\b(?:who|players|online|roster|rank|ranks|list players)\\b|پلیر|بازیکن|رنک|رتبه|آنلاین|لیست افراد)/iu.test(text)) return [READ_TOOLS[2]];
-    if (/(?:\\b(?:where|location|position|inventory|health|food|status|look around|nearby|what do you see)\\b|کجایی|موقعیت|مختصات|اینونتوری|موجودی|سلامتی|اطراف|وضعیت)/iu.test(text)) return [READ_TOOLS[0]];
+    if (/(?:\b(?:where is|where's|locate|find)\s+[a-z0-9_]{1,16}\b|کجاست|موقعیت\s+\S+)/iu.test(text)) return [LOCATE_PLAYER_TOOL];
+    if (/(?:\b(?:find|locate|search for)\s+(?:nearby\s+)?(?:blocks?|ores?|logs?|chests?)\b|بلوک پیدا کن|سنگ معدن پیدا کن|چوب پیدا کن)/iu.test(text)) return [FIND_BLOCKS_TOOL];
+    if (/(?:\b(?:who|players|online|roster|rank|ranks|list players)\b|پلیر|بازیکن|رنک|رتبه|آنلاین|لیست افراد)/iu.test(text)) return [READ_TOOLS[2]];
+    if (/(?:\b(?:where|location|position|inventory|health|food|status|look around|nearby|what do you see)\b|کجایی|موقعیت|مختصات|اینونتوری|موجودی|سلامتی|اطراف|وضعیت)/iu.test(text)) return [READ_TOOLS[0]];
     return [];
   }
 
@@ -750,4 +770,4 @@ function createGameTools({
   return { definitions, execute, inspectWorld: () => inspectWorld(getBot()), notePublicMessage, close };
 }
 
-module.exports = { createGameTools, inspectWorld, listOnlinePlayers, playerRankDetails, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, BUILD_TOOL, LOCATE_PLAYER_TOOL, FIND_BLOCKS_TOOL };
+module.exports = { createGameTools, inspectWorld, listOnlinePlayers, playerRankDetails, observePlayerChatPrefix, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, BUILD_TOOL, LOCATE_PLAYER_TOOL, FIND_BLOCKS_TOOL };
