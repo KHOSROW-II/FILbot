@@ -20,18 +20,33 @@ function normalizeUsage(usage) {
 function estimateInput({ provider, model, messages, tools, tokenizer } = {}) {
   if (!PROVIDER.test(provider || '') || typeof model !== 'string' || !MODEL.test(model) || !Array.isArray(messages) || messages.length < 1 || messages.length > 128) throw fail('AI_INVALID_REQUEST', 'Invalid token estimation request.');
   let bytes = 0;
+  let estimatedTokens = 0;
+  const estimateTextTokens = text => {
+    let ascii = 0, nonAscii = 0;
+    for (const character of text) {
+      if (character.codePointAt(0) <= 0x7f) ascii++;
+      else nonAscii++;
+    }
+    // Approximate common GPT tokenization more closely than treating each UTF-8
+    // byte as a token. The provider-reported usage replaces this estimate after
+    // completion; this is intentionally a reservation estimate, not a tokenizer.
+    return Math.ceil(ascii / 2.7) + Math.ceil(nonAscii * 1.35);
+  };
   for (const message of messages) {
     if (!message || !['system', 'user', 'assistant', 'tool'].includes(message.role) || typeof message.content !== 'string' || message.content.length > MAX_PROMPT_BYTES) throw fail('AI_INVALID_REQUEST', 'Invalid token estimation message.');
     bytes += Buffer.byteLength(message.content, 'utf8') + Buffer.byteLength(message.role, 'utf8') + 16;
+    estimatedTokens += estimateTextTokens(message.content) + estimateTextTokens(message.role) + 6;
     if (message.role === 'assistant' && message.tool_calls !== undefined) {
       if (!Array.isArray(message.tool_calls) || message.tool_calls.length < 1 || message.tool_calls.length > 8) throw fail('AI_INVALID_REQUEST', 'Invalid assistant tool calls.');
       let encoded;
       try { encoded = JSON.stringify(message.tool_calls); } catch (_) { throw fail('AI_INVALID_REQUEST', 'Invalid assistant tool calls.'); }
       bytes += Buffer.byteLength(encoded, 'utf8') + 16;
+      estimatedTokens += estimateTextTokens(encoded) + 6;
     }
     if (message.role === 'tool') {
       if (typeof message.tool_call_id !== 'string' || typeof message.name !== 'string') throw fail('AI_INVALID_REQUEST', 'Invalid tool-result metadata.');
       bytes += Buffer.byteLength(message.tool_call_id, 'utf8') + Buffer.byteLength(message.name, 'utf8') + 16;
+      estimatedTokens += estimateTextTokens(message.tool_call_id) + estimateTextTokens(message.name) + 6;
     }
     if (bytes > MAX_PROMPT_BYTES) throw fail('AI_INPUT_TOO_LARGE', 'Input exceeds the estimation bound.');
   }
@@ -40,6 +55,7 @@ function estimateInput({ provider, model, messages, tools, tokenizer } = {}) {
     let serialized;
     try { serialized = JSON.stringify(tools); } catch (_) { throw fail('AI_INVALID_REQUEST', 'Invalid tools.'); }
     bytes += Buffer.byteLength(serialized, 'utf8') + 32;
+    estimatedTokens += estimateTextTokens(serialized) + 12;
     if (bytes > MAX_PROMPT_BYTES) throw fail('AI_INPUT_TOO_LARGE', 'Input exceeds the estimation bound.');
   }
   if (tokenizer !== undefined) {
@@ -48,9 +64,9 @@ function estimateInput({ provider, model, messages, tools, tokenizer } = {}) {
     if (count(exact) === null) throw fail('AI_INVALID_REQUEST', 'Tokenizer returned an invalid count.');
     return { inputTokens: exact, usageSource: 'tokenizer_exact' };
   }
-  // Deliberately conservative byte-based estimate. It is not a provider tokenizer
-  // and is not guaranteed to be an upper bound for provider-side transformations.
-  return { inputTokens: bytes + 32, usageSource: 'estimated' };
+  // Deliberately conservative character-class estimate. It is not a provider
+  // tokenizer or a guaranteed upper bound for provider-side transformations.
+  return { inputTokens: estimatedTokens + 8, usageSource: 'estimated' };
 }
 function limits(value) {
   if (value === undefined) return { ...DEFAULT_LIMITS };
