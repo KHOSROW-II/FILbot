@@ -2,6 +2,44 @@
 
 const PLAYER_NAME = /^[A-Za-z0-9_]{1,16}$/u;
 const { flattenChatComponentText } = require('../behavior/chat-component-text');
+const DEFAULT_RANK_PRIORITIES = Object.freeze({
+  OWNER: 1200, FOUNDER: 1200, ROOT: 1150, COOWNER: 1100,
+  ADMIN: 1000, ADMINISTRATOR: 1000, HEADADMIN: 1050, MANAGER: 950,
+  SUPREME: 900, SUPREMEPLUS: 925, SRMOD: 850, MODERATOR: 800, MOD: 800,
+  HELPER: 700, SUPPORT: 650, STAFF: 650,
+  MVP: 500, VIP: 450, PREMIUM: 400, ELITE: 400,
+  MEMBER: 100, PLAYER: 50, DEFAULT: 0, GUEST: 0
+});
+
+function normalizeRankKey(value) {
+  return String(value || '').replace(/§[0-9a-fk-orx]/giu, '').replace(/[\[\]{}]/gu, '')
+    .normalize('NFKC').toUpperCase().replace(/[^A-Z0-9+]/gu, '');
+}
+
+function parseRankPriorityOverrides(value) {
+  const output = {};
+  if (typeof value !== 'string' || !value.trim()) return output;
+  for (const entry of value.split(',')) {
+    const match = /^\s*([A-Za-z0-9+ _-]{1,48})\s*=\s*(-?\d{1,6})\s*$/u.exec(entry);
+    if (!match) continue;
+    const key = normalizeRankKey(match[1]);
+    const priority = Number(match[2]);
+    if (key && Number.isSafeInteger(priority)) output[key] = priority;
+  }
+  return output;
+}
+
+function rankPriorityFor(rank, overrides = null) {
+  const key = normalizeRankKey(rank);
+  if (!key) return { value: null, source: 'unknown' };
+  const custom = overrides && Object.hasOwn(overrides, key) ? overrides[key] : undefined;
+  if (Number.isSafeInteger(custom)) return { value: custom, source: 'configured' };
+  if (Object.hasOwn(DEFAULT_RANK_PRIORITIES, key)) {
+    return { value: DEFAULT_RANK_PRIORITIES[key], source: 'built_in_heuristic' };
+  }
+  return { value: null, source: 'unknown' };
+}
+
 const TOOL = (name, description) => ({
   type: 'function',
   function: {
@@ -96,6 +134,24 @@ const SOCIAL_TOOL = Object.freeze({
     }
   }
 });
+const REQUEST_TPA_TOOL = TOOL('request_tpa', 'Send a standard /tpa request from the bot account to the player who asked. This is a narrow, supported player action available to every online player; it does not grant arbitrary command execution.');
+const GREET_HIGHEST_RANKED_TOOL = TOOL('greet_highest_ranked_player', 'Find the highest-ranked online player using the visible rank prefix and the configured rank priority order, then send one short greeting. If rank coverage or ordering is insufficient, report that instead of guessing.');
+const SEND_PLAYER_MESSAGE_TOOL = Object.freeze({
+  type: 'function',
+  function: {
+    name: 'send_player_message',
+    description: 'Send one short, user-requested public message to a specific online player using the server mention format. Available to all players. Does not send commands, impersonate the target, or continue unsolicited conversations.',
+    parameters: {
+      type: 'object',
+      properties: {
+        target: { type: 'string', minLength: 1, maxLength: 16 },
+        message: { type: 'string', minLength: 1, maxLength: 140 }
+      },
+      required: ['target', 'message'],
+      additionalProperties: false
+    }
+  }
+});
 const BUILD_TOOL = Object.freeze({
   type: 'function',
   function: {
@@ -156,7 +212,7 @@ function playerTeam(bot, username) {
     team.members.some(member => typeof member === 'string' && member.toLowerCase() === username.toLowerCase())) || null;
 }
 
-function playerRankDetails(bot, player) {
+function playerRankDetails(bot, player, rankPriorities = null) {
   const username = player && player.username;
   const team = PLAYER_NAME.test(username || '') ? playerTeam(bot, username) : null;
   const teamPrefix = componentText(team && team.prefix, 64);
@@ -195,8 +251,9 @@ function playerRankDetails(bot, player) {
         : displayPrefix || displaySuffix
           ? (scoreboardDisplayName ? 'scoreboard_list_display_name' : 'tab_list_display_name')
           : observedChatPrefix ? 'chat_message_prefix' : 'unknown';
+  const rankOrder = rankPriorityFor(rank, rankPriorities);
   return {
-    rank, rankSource, displayName,
+    rank, rankSource, rankPriority: rankOrder.value, rankPrioritySource: rankOrder.source, displayName,
     team: componentText(team && (team.team || team.name), 64),
     teamPrefix, teamSuffix
   };
@@ -249,14 +306,14 @@ function inspectInventory(bot) {
   };
 }
 
-function listOnlinePlayers(bot) {
+function listOnlinePlayers(bot, rankPriorities = null) {
   if (!bot || !bot.players || typeof bot.players !== 'object') return { status: 'unavailable', reason: 'player_roster_unavailable' };
   const players = Object.values(bot.players)
     .filter(player => player && PLAYER_NAME.test(player.username || '') &&
       player.username.toLowerCase() !== String(bot.username || '').toLowerCase())
     .sort((a, b) => a.username.localeCompare(b.username))
     .map(player => {
-      const rank = playerRankDetails(bot, player);
+      const rank = playerRankDetails(bot, player, rankPriorities);
       const gamemode = Number.isInteger(player.gamemode)
         ? (['survival', 'creative', 'adventure', 'spectator'][player.gamemode] || 'unknown')
         : 'unknown';
@@ -306,7 +363,7 @@ function blockSummary(block) {
   if (!block) return null;
   return { name: safeName(block.name), position: position(block.position), diggable: block.diggable === true };
 }
-function inspectWorld(bot) {
+function inspectWorld(bot, rankPriorities = null) {
   if (!bot || !bot.entity || !bot.entity.position) return { status: 'unavailable', reason: 'not_spawned' };
   const self = bot.entity.position;
   const selfPosition = position(self);
@@ -325,7 +382,7 @@ function inspectWorld(bot) {
       const playerPosition = player.entity && player.entity.position;
       players.push({
         name: player.username,
-        ...playerRankDetails(bot, player),
+        ...playerRankDetails(bot, player, rankPriorities),
         visible: Boolean(playerPosition),
         distance: playerPosition ? distance(self, playerPosition) : null,
         position: playerPosition ? position(playerPosition) : null
@@ -431,6 +488,7 @@ function createGameTools({
   canSocialize = () => false,
   canBuild = () => false,
   navigateTo = async () => ({ status: 'unavailable' }),
+  rankPriorities = null,
   sendPublicMessage = () => false,
   sendServerCommand = null,
   withBuildLock = async operation => operation(),
@@ -455,18 +513,31 @@ function createGameTools({
   }
 
   const socialCooldowns = new Map();
+  const playerMessageCooldowns = new Map();
+  const tpaCooldowns = new Map();
   const socialPending = new Map();
   let socialGlobalAt = 0;
   let closed = false;
 
   function definitions({ sender, bound = false, message = '' } = {}) {
-    // Only the capability relevant to this turn is exposed to the model.
-    // All ordinary player tools are public; only raw command execution is Owner-gated.
+    // The catalog remains request-scoped. It is not broadcast into chat; these
+    // patterns only expose local tools relevant to the current natural-language intent.
     const text = typeof message === 'string' ? message.normalize('NFKC').toLowerCase() : '';
     const isOwner = canRunCommands({ sender, bound });
+    const directTpa = /(?:\b(?:send|make|request|issue)\b.{0,55}\b(?:tpa|teleport\s+request)\b.{0,55}\b(?:to me|to myself|for me|to you)\b|\b(?:tpa|teleport)\s+request\b.{0,55}\b(?:to me|for me)\b|درخواست\s*(?:تی\s*پی|تلپورت).{0,45}(?:به\s*من|برام)|(?:تی\s*پی|tpa)\s*(?:بده|بفرست).{0,35}(?:من|خودم))/iu.test(text) ||
+      (typeof sender === 'string' && new RegExp('(?:^|[\\s"\\'])/{1,2}tpa\\s+@?' + sender.replace(/[.*+?^${}()|[\\]\\\\]/gu, '\\$&') + '(?=$|[\\s"\\'])', 'iu').test(text));
+    if (directTpa) return [REQUEST_TPA_TOOL];
+
+    if (/(?:\b(?:say\s+(?:hi|hello)|greet|send\s+(?:a\s+)?greeting)\b.{0,90}\b(?:highest|top|most\s+senior|highest[- ]ranked)\b|\b(?:highest|top|most\s+senior|highest[- ]ranked)\b.{0,90}\b(?:say\s+(?:hi|hello)|greet)\b|به\s*(?:بالاترین|ارشدترین)\s*رنک.{0,50}(?:سلام|سلام\s*کن))/iu.test(text)) {
+      return [GREET_HIGHEST_RANKED_TOOL];
+    }
+
     if ((/^\s*\/[a-z][a-z0-9:_-]*/u.test(text) || /^(?:run|execute)\s+(?:the\s+)?(?:server\s+)?command\s*:/iu.test(text)) && isOwner) return [COMMAND_TOOL];
     if (/(?:\b(?:list|show|search)\s+(?:server\s+)?commands?\b|(?:server\s+)?command\s+(?:list|suggestions)|لیست\s+کامند|دستورهای\s+سرور)/iu.test(text)) return [READ_TOOLS[1]];
     if (/(?:\b(?:friend|friends|social|talk to|meet people|make friends)\b|دوست|آشنا شو|با پلیر|با بازیکن)/iu.test(text)) return [SOCIAL_TOOL];
+    if (/(?:\b(?:send|message|tell|text)\b.{0,45}\b(?:to|player)\s+@?[a-z0-9_]{1,16}\b|\b(?:say|tell)\s+(?:hi|hello)\s+to\s+@?[a-z0-9_]{1,16}\b|به\s+@?[a-z0-9_]{1,16}\s+(?:پیام|سلام)\b)/iu.test(text)) {
+      return [SEND_PLAYER_MESSAGE_TOOL];
+    }
     if (/(?:\b(?:follow|come with|accompany|stop following|unfollow|look at me|face me)\b|دنبالم|همراهم|دنبالم نیا|نگام کن|به من نگاه)/iu.test(text)) {
       if (/stop following|unfollow|دنبالم نیا|دیگه دنبالم نیا/iu.test(text)) return [CONTROL_TOOLS[1]];
       if (/look at me|face me|نگام کن|به من نگاه/iu.test(text)) return [CONTROL_TOOLS[2]];
@@ -484,7 +555,7 @@ function createGameTools({
     if (/(?:\b(?:where is|where's|locate)\s+[a-z0-9_]{1,16}\b|\bfind\s+(?!nearby\b|blocks?\b|ores?\b|logs?\b|chests?\b)[a-z0-9_]{1,16}\b|کجاست|موقعیت\s+\S+)/iu.test(text)) return [LOCATE_PLAYER_TOOL];
     if (/(?:\b(?:find|locate|search for)\s+(?:nearby\s+)?(?:blocks?|ores?|logs?|chests?)\b|بلوک پیدا کن|سنگ معدن پیدا کن|چوب پیدا کن)/iu.test(text)) return [FIND_BLOCKS_TOOL];
     if (/(?:\b(?:inventory|items|what are you carrying|what do you have|gear|equipment)\b|اینونتوری|موجودی|وسایل|چی داری)/iu.test(text)) return [READ_TOOLS[3]];
-    if (/(?:\b(?:players|online|roster|rank|ranks|list players|who is online|who's online)\b|پلیر|بازیکن|رنک|رتبه|آنلاین|لیست افراد)/iu.test(text)) return [READ_TOOLS[2]];
+    if (/(?:\b(?:players|online|roster|rank|ranks|ranked|highest rank|top rank|list players|who is online|who's online)\b|پلیر|بازیکن|رنک|رتبه|آنلاین|لیست افراد)/iu.test(text)) return [READ_TOOLS[2]];
     if (/(?:\b(?:where|location|position|coordinates|inventory|health|food|status|look around|nearby|what do you see)\b|کجایی|موقعیت|مختصات|اینونتوری|موجودی|سلامتی|اطراف|وضعیت)/iu.test(text)) return [READ_TOOLS[0]];
     return [];
   }
@@ -514,6 +585,57 @@ function createGameTools({
       }
     }, socialReplyTimeoutMs);
     socialPending.set(key, { timer, at: now(), target, initiator, continueOnSilence });
+  }
+
+  async function queuePlayerMessage({ target, message, sender, signal = null } = {}) {
+    if (signal && signal.aborted) return { status: 'cancelled' };
+    if (typeof target !== 'string' || !PLAYER_NAME.test(target) ||
+        typeof message !== 'string' || !message.trim() || message.length > 140 ||
+        /[\\r\\n\\x00-\\x1f\\x7f]/u.test(message) || message.trim().startsWith('/')) {
+      return { status: 'invalid_arguments' };
+    }
+    const bot = getBot();
+    const row = Object.values(bot && bot.players || {}).find(player =>
+      player && PLAYER_NAME.test(player.username || '') &&
+      player.username.toLowerCase() === target.toLowerCase());
+    if (!row) return { status: 'player_offline' };
+    if (row.username.toLowerCase() === String(bot.username || '').toLowerCase()) return { status: 'invalid_target' };
+    let optedOut = false;
+    try { optedOut = await isSocialOptedOut(row.username); }
+    catch (_) { return { status: 'privacy_check_unavailable' }; }
+    if (optedOut) return { status: 'target_opted_out' };
+    const time = now(), key = row.username.toLowerCase(), previous = playerMessageCooldowns.get(key) || 0;
+    if (!Number.isFinite(time) || (previous && (time < previous || time - previous < 15000))) {
+      return { status: 'cooldown', retryAfterMs: 15000 };
+    }
+    if (signal && signal.aborted) return { status: 'cancelled' };
+    let queued = false;
+    try {
+      queued = Boolean(sendPublicMessage('@' + row.username + ' ' + message.trim(), {
+        onFailure: () => playerMessageCooldowns.delete(key)
+      }));
+    } catch (_) {}
+    if (!queued) return { status: 'send_failed' };
+    playerMessageCooldowns.delete(key);
+    playerMessageCooldowns.set(key, time);
+    while (playerMessageCooldowns.size > 64) playerMessageCooldowns.delete(playerMessageCooldowns.keys().next().value);
+    return { status: 'queued', target: row.username, message: message.trim(), delivery: 'unconfirmed' };
+  }
+
+  function highestRankedPlayer(bot) {
+    const roster = listOnlinePlayers(bot, rankPriorities);
+    if (roster.status !== 'ok' || !roster.players.length) return { status: 'roster_unavailable' };
+    const known = roster.players.filter(player => Number.isSafeInteger(player.rankPriority));
+    if (!known.length) return { status: 'rank_order_unavailable', unknownRankCount: roster.players.length };
+    known.sort((a, b) => b.rankPriority - a.rankPriority ||
+      (a.distance === null ? Infinity : a.distance) - (b.distance === null ? Infinity : b.distance) ||
+      a.name.localeCompare(b.name));
+    return {
+      status: 'ok',
+      player: known[0],
+      unknownRankCount: roster.players.length - known.length,
+      rankOrderSource: known[0].rankPrioritySource
+    };
   }
 
   async function buildBlocks(bot, blocks, signal = null) {
@@ -633,6 +755,57 @@ function createGameTools({
       } catch (_) {
         return { status: 'navigation_failed' };
       }
+    }
+
+    if (name === 'request_tpa') {
+      if (Object.keys(args).length !== 0) return { status: 'invalid_arguments' };
+      const requester = Object.values(bot.players || {}).find(row =>
+        row && PLAYER_NAME.test(row.username || '') && row.username.toLowerCase() === sender.toLowerCase());
+      if (!requester) return { status: 'requester_not_online' };
+      const time = now(), key = requester.username.toLowerCase(), previous = tpaCooldowns.get(key) || 0;
+      if (!Number.isFinite(time) || (previous && (time < previous || time - previous < 30000))) {
+        return { status: 'cooldown', retryAfterMs: 30000 };
+      }
+      if (signal && signal.aborted) return { status: 'cancelled' };
+      const command = '/tpa ' + requester.username;
+      let queued = false;
+      try {
+        queued = typeof sendServerCommand === 'function'
+          ? Boolean(sendServerCommand(command))
+          : typeof bot.chat === 'function' ? (bot.chat(command), true) : false;
+      } catch (_) {}
+      if (!queued) return { status: 'send_failed' };
+      tpaCooldowns.delete(key);
+      tpaCooldowns.set(key, time);
+      while (tpaCooldowns.size > 64) tpaCooldowns.delete(tpaCooldowns.keys().next().value);
+      return { status: 'queued', target: requester.username, command, delivery: 'unconfirmed' };
+    }
+
+    if (name === 'send_player_message') {
+      if (Object.keys(args).sort().join(',') !== 'message,target' ||
+          typeof args.target !== 'string' || !PLAYER_NAME.test(args.target)) return { status: 'invalid_arguments' };
+      return queuePlayerMessage({ target: args.target, message: args.message, sender, signal });
+    }
+
+    if (name === 'greet_highest_ranked_player') {
+      if (Object.keys(args).length !== 0) return { status: 'invalid_arguments' };
+      const selected = highestRankedPlayer(bot);
+      if (selected.status !== 'ok') return selected;
+      const player = selected.player;
+      const result = await queuePlayerMessage({
+        target: player.name,
+        message: 'Hi!',
+        sender,
+        signal
+      });
+      return {
+        ...result,
+        rank: player.rank,
+        rankSource: player.rankSource,
+        rankPriority: player.rankPriority,
+        rankPrioritySource: selected.rankOrderSource,
+        unknownRankCount: selected.unknownRankCount
+      };
     }
 
     if (name === 'start_social_conversation') {
@@ -787,7 +960,7 @@ function createGameTools({
     }
     if (Object.keys(args).length !== 0) return { status: 'invalid_arguments' };
     if (name === 'inspect_world') return inspectWorld(bot);
-    if (name === 'list_players') return listOnlinePlayers(bot);
+    if (name === 'list_players') return listOnlinePlayers(bot, rankPriorities);
     if (name === 'inspect_inventory') return inspectInventory(bot);
     if (name === 'server_command_suggestions') {
       if (typeof bot.tabComplete !== 'function') return { status: 'unavailable', reason: 'tab_completion_unavailable' };
@@ -839,7 +1012,7 @@ function createGameTools({
     socialPending.clear();
   }
 
-  return { definitions, execute, inspectWorld: () => inspectWorld(getBot()), notePublicMessage, close };
+  return { definitions, execute, inspectWorld: () => inspectWorld(getBot(), rankPriorities), notePublicMessage, close };
 }
 
-module.exports = { createGameTools, inspectWorld, inspectInventory, listOnlinePlayers, playerRankDetails, observePlayerChatPrefix, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, BUILD_TOOL, LOCATE_PLAYER_TOOL, FIND_BLOCKS_TOOL, NAVIGATE_TOOL };
+module.exports = { createGameTools, inspectWorld, inspectInventory, listOnlinePlayers, playerRankDetails, observePlayerChatPrefix, parseRankPriorityOverrides, rankPriorityFor, DEFAULT_RANK_PRIORITIES, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, REQUEST_TPA_TOOL, GREET_HIGHEST_RANKED_TOOL, SEND_PLAYER_MESSAGE_TOOL, BUILD_TOOL, LOCATE_PLAYER_TOOL, FIND_BLOCKS_TOOL, NAVIGATE_TOOL };
