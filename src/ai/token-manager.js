@@ -8,7 +8,7 @@ const MAX_PROMPT_BYTES = 256 * 1024;
 const MAX_RESERVATIONS = 64;
 const MAX_USED_IDS = 4096;
 const MAX_BUCKETS = 512;
-const DEFAULT_LIMITS = Object.freeze({ input: null, output: null, total: null });
+const DEFAULT_LIMITS = Object.freeze({ input: null, output: null, total: null, requests: null });
 function fail(code, message) { const error = new Error(message); error.code = code; return error; }
 function count(value) { return Number.isSafeInteger(value) && value >= 0 ? value : null; }
 function normalizeUsage(usage) {
@@ -125,13 +125,16 @@ function createTokenManager({ budgetMode = 'warn', budgets = {}, now = Date.now,
     }
   }
   function evaluate(meta, requestDay, input, output) {
-    const amounts = { input, output, total: input + output }, ks = keys(meta, requestDay), rs = rules(meta);
+    const amounts = { input, output, total: input + output, requests: 1 }, ks = keys(meta, requestDay), rs = rules(meta);
     const warnings = [], exceeded = [];
     ks.forEach((key, i) => {
       for (const field of Object.keys(amounts)) {
         const maximum = rs[i][field];
         if (maximum === null) continue;
-        const projected = get(key)[field] + amounts[field];
+        const aggregate = get(key);
+        const projected = field === 'requests'
+          ? aggregate.completedRequests + aggregate.pendingRequests + amounts.requests
+          : aggregate[field] + amounts[field];
         if (projected >= maximum * warningThreshold) warnings.push({ scope: key.split('|')[1], field, exceeded: projected > maximum, projected, maximum });
         if (projected > maximum) exceeded.push({ scope: key.split('|')[1], field, projected, maximum });
       }
@@ -185,7 +188,11 @@ function createTokenManager({ budgetMode = 'warn', budgets = {}, now = Date.now,
     if (aggregates.size + ks.filter(k => !aggregates.has(k)).length > MAX_BUCKETS) throw fail('AI_ACCOUNTING_FULL', 'Token aggregate capacity reached.');
     for (const key of ks) {
       const value = get(key);
-      if (!Number.isSafeInteger(value.input + inputTokens) || !Number.isSafeInteger(value.output + outputTokens) || !Number.isSafeInteger(value.total + inputTokens + outputTokens)) throw fail('AI_ACCOUNTING_FULL', 'Token aggregate would overflow.');
+      if (!Number.isSafeInteger(value.input + inputTokens) || !Number.isSafeInteger(value.output + outputTokens) ||
+          !Number.isSafeInteger(value.total + inputTokens + outputTokens) ||
+          !Number.isSafeInteger(value.completedRequests + value.pendingRequests + 1)) {
+        throw fail('AI_ACCOUNTING_FULL', 'Token aggregate would overflow.');
+      }
     }
     const evaluation = evaluate(meta, requestDay, inputTokens, outputTokens);
     const warnings = budgetMode === 'off' ? [] : evaluation.warnings;
