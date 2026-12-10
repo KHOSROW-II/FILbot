@@ -427,8 +427,7 @@ test('a natural-language server request is planned by the model and executed thr
           assert.equal(request.tools, undefined);
           return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: '/spawn' } }] };
         }
-        assert.ok(request.messages.some(message => message.role === 'assistant' && /Application action results/.test(message.content) && /submitted/.test(message.content)));
-        return { text: JSON.stringify({ version: 1, reply: 'I submitted /spawn as my bot account. The server response is not yet confirmed.' }) };
+        throw new Error('the command result must finish the turn without another model call');
       }
     },
     getProvider: () => 'ollama',
@@ -449,8 +448,8 @@ test('a natural-language server request is planned by the model and executed thr
   const reply = await instance.respond({
     sender: 'Alice', botName: 'FILbot', message: '@FILbot please send me to spawn', ready: true
   });
-  assert.equal(reply, 'I submitted /spawn as my bot account. The server response is not yet confirmed.');
-  assert.equal(providerCalls, 3);
+  assert.equal(reply, 'I submitted /spawn as the bot player. The server has not confirmed whether it accepted or completed the command yet.');
+  assert.equal(providerCalls, 2);
   assert.equal(executed.length, 1);
   assert.equal(executed[0].name, 'run_server_command');
   assert.deepEqual(executed[0].arguments, { command: '/spawn' });
