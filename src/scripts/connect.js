@@ -3766,7 +3766,7 @@ const chatGameTools = createGameTools({
     try { playerConversation.updateAffect(event, { player: details.player }); } catch (_) {}
   },
   onSocialNoResponse: details => {
-    if (agentConfig.ownerOnly) return;
+    // The continuation independently verifies the authenticated Owner; owner-only mode must not disable an Owner-requested follow-up.
     if (socialInitiative && typeof socialInitiative.continueAfterSilence === 'function') {
       void socialInitiative.continueAfterSilence(details);
     }
@@ -3860,7 +3860,7 @@ const socialInitiative = createSocialInitiative({
       name.toLowerCase() !== String(bot && bot.username || '').toLowerCase()),
   send: (player, reply, onConfirmed) => {
     if (!ready || shuttingDown || !bot || !bot.players || !bot.players[player] || agentConfig.chatMode !== 'ai') return false;
-    const queued = sendChat(`${player}: ${reply}`, onConfirmed);
+    const queued = sendChat(`@${player} ${reply}`, onConfirmed);
     if (queued) {
       diagnostic('social', 'info', 'PROACTIVE_SOCIAL_MESSAGE_QUEUED', {});
       log('CHAT', 'Proactive social message queued locally; server delivery is not confirmed.');
