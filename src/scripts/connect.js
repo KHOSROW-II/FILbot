@@ -3468,6 +3468,11 @@ function connect() {
       });
       return;
     }
+    // Correlate a short, explicit server rejection window with an Owner's
+    // just-submitted /tpaccept. Player-authored chat is never treated as server feedback.
+    if (!incomingIdentity && (position === 'system' || position === 'chat')) {
+      consumeTpaAcceptFeedback(messageText);
+    }
     // Server-originated authentication/cooldown messages continue to pass
     // because they are not classified as player-originated chat above.
     handleAuthMessage(messageText);
@@ -3885,7 +3890,7 @@ const chatGameTools = createGameTools({
   canBuild: () => true,
   navigateTo: navigateToCoordinate,
   sendPublicMessage: (message, callbacks = {}) => sendChat(message, callbacks.onConfirmed, callbacks.onFailure, callbacks.onSubmitted),
-  sendServerCommand: command => sendChat(command),
+  sendServerCommand: (command, metadata) => sendServerCommand(command, metadata),
   withBuildLock: async operation => {
     const currentAgent = agent;
     if (currentAgent && currentAgent.inventoryBusy()) return { status: 'inventory_busy' };
