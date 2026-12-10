@@ -62,6 +62,8 @@ const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnost
 const { createReconnectController } = require('../behavior/reconnect-controller');
 const { createOperatingSchedule } = require('../behavior/operating-schedule');
 const { createOfflineChatLogger } = require('../diagnostics/offline-chat-logger');
+const { createAmbientMotion } = require('../behavior/ambient-motion');
+const { createWebDashboard } = require('../web/dashboard');
 const { parseAgentConfig } = require('../agents/config');
 const { createFollowAgent } = require('../agents/follow-agent');
 const { createAiPauseState } = require('../agents/ai-pause-state');
@@ -170,6 +172,38 @@ try {
   console.error('Invalid agent configuration: ' + error.message);
   process.exit(2);
 }
+function readBooleanEnv(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const value = String(raw).trim().toLowerCase();
+  if (!['1', '0', 'true', 'false', 'yes', 'no'].includes(value)) throw new Error(name + ' must be true or false');
+  return ['1', 'true', 'yes'].includes(value);
+}
+function readBoundedNumberEnv(name, fallback, min, max) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < min || value > max) throw new Error(name + ' must be between ' + min + ' and ' + max);
+  return value;
+}
+let ambientMotionEnabled, webDashboardEnabled, webDashboardHost, webDashboardPort, ambientMotionOptions;
+try {
+  ambientMotionEnabled = readBooleanEnv('FILBOT_AMBIENT_MOTION_ENABLED', true);
+  webDashboardEnabled = readBooleanEnv('FILBOT_WEB_DASHBOARD_ENABLED', true);
+  webDashboardHost = String(process.env.FILBOT_WEB_DASHBOARD_HOST || '127.0.0.1').trim();
+  webDashboardPort = readBoundedNumberEnv('FILBOT_WEB_DASHBOARD_PORT', 8765, 1, 65535);
+  ambientMotionOptions = {
+    intervalMs: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_INTERVAL_MS', 20000, 5000, 3600000),
+    distance: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_DISTANCE', 5, 1, 16),
+    spinDurationMs: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_SPIN_MS', 7000, 2000, 30000),
+    pitchAmplitude: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_PITCH', 0.022, 0, 0.08),
+    yawJitter: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_YAW_JITTER', 0.0025, 0, 0.01),
+    pitchJitter: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_PITCH_JITTER', 0.0015, 0, 0.01)
+  };
+} catch (error) {
+  console.error('Invalid web/ambient configuration: ' + error.message);
+  process.exit(2);
+}
 let profiles, activeProfile;
 try {
   profiles = createProfileRegistry({ customDir: agentConfig.profileDir || null });
@@ -268,6 +302,10 @@ let followLookSmoothingCleanup = null;
 let sessionLogger = null;
 let movementLogger = null;
 let gtuiBridge = null;
+let ambientMotion = null;
+let ambientMotionRequested = ambientMotionEnabled;
+let webDashboard = null;
+const processStartedAt = Date.now();
 let chatTransportMonitor = null;
 let chatSendQueue = null;
 let reconnectController = null;
@@ -870,6 +908,43 @@ function log(level, message) {
 
 diagnostic('security', 'info', 'OWNER_AUTH_CODE_GENERATED', { code: ownerAuth.snapshot().code, status: 'Active' });
 log('AUTH', ownerAuth.display());
+if (webDashboardEnabled) {
+  webDashboard = createWebDashboard({
+    root: process.cwd(), ownerAuth, host: webDashboardHost, port: webDashboardPort,
+    getStatus: () => {
+      const p = bot && bot.entity && bot.entity.position;
+      const players = bot && bot.players ? Object.values(bot.players).filter(player => player.username.toLowerCase() !== username.toLowerCase()).length : 0;
+      const uptimeSeconds = Math.max(0, Math.floor((Date.now() - processStartedAt) / 1000));
+      const uptime = [Math.floor(uptimeSeconds / 3600), Math.floor((uptimeSeconds % 3600) / 60), uptimeSeconds % 60]
+        .map(value => String(value).padStart(2, '0')).join(':');
+      return {
+        connected: Boolean(ready && bot && bot._client && bot._client.state === 'play'),
+        server: host + ':' + port, username, players,
+        health: bot && Number.isFinite(bot.health) ? bot.health : null,
+        food: bot && Number.isFinite(bot.food) ? bot.food : null,
+        dimension: bot && bot.game ? bot.game.dimension : null,
+        position: p && [p.x, p.y, p.z].every(Number.isFinite) ? [p.x, p.y, p.z].map(value => value.toFixed(2)).join(', ') : null,
+        uptime
+      };
+    },
+    getAmbientMotion: () => ambientMotion ? ambientMotion.status() : { enabled: ambientMotionRequested, state: 'waiting_for_spawn' },
+    onAmbientToggle: enabled => {
+      ambientMotionRequested = enabled;
+      return ambientMotion ? ambientMotion.setEnabled(enabled) : enabled;
+    },
+    onAmbientStop: () => { if (ambientMotion) ambientMotion.stop('web_panel_stop'); }
+  });
+  webDashboard.start().then(address => {
+    const shownHost = address.address === '::' ? '[::]' : address.address;
+    log('WEB', 'Control panel listening at http://' + shownHost + ':' + address.port + ' (Owner code required; 5 failed attempts = 15-minute lockout).');
+    if (address.address !== '127.0.0.1' && address.address !== '::1' && address.address !== '::ffff:127.0.0.1') {
+      log('WARN', 'Web panel is bound beyond loopback. Use a firewall and HTTPS reverse proxy before remote exposure.');
+    }
+  }).catch(error => {
+    log('ERROR', 'Web control panel failed to start: ' + error.message);
+    webDashboard = null;
+  });
+}
 if (agentConfig.ownerOnly) {
   log('INFO', 'Owner-only chat is enabled. Only the one-time authenticated Owner can trigger chat responses and chat-initiated actions; other player messages are ignored.');
 }
@@ -2766,6 +2841,10 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   if (operatingSchedule) operatingSchedule.close();
+  if (webDashboard) await webDashboard.close().catch(() => {});
+  webDashboard = null;
+  if (ambientMotion) ambientMotion.close();
+  ambientMotion = null;
   if (offlineChatLogger) await offlineChatLogger.close().catch(() => {});
   if (chatGameTools) chatGameTools.close();
   if (agent) agent.shutdown();
@@ -3344,11 +3423,24 @@ function connect() {
   });
 
   bot.on('spawn', () => {
+    if (ambientMotion) ambientMotion.close();
+    ambientMotion = null;
     worldModel.recordEvent('respawn');
     diagnostic('connection', 'info', 'PLAYER_SPAWNED', {}, { sessionId: connectionSessionId });
     const sonarVerifying = Boolean(sonarCompatibility && sonarCompatibility.isActive());
     ready = !sonarVerifying;
     if (!sonarVerifying) initializePathfinding();
+    if (!sonarVerifying) {
+      ambientMotion = createAmbientMotion(bot, {
+        ...ambientMotionOptions,
+        enabled: ambientMotionRequested,
+        isBusy: () => Boolean(!ready || shuttingDown || followUsername || movement ||
+          (gtuiBridge && gtuiBridge.controlTimers && gtuiBridge.controlTimers.size > 0) ||
+          (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving()),
+        onState: event => diagnostic('movement', 'info', 'AMBIENT_MOTION_STATE', event, { sessionId: connectionSessionId })
+      });
+      log('INFO', 'Vanilla ambient motion controller ready (' + (ambientMotionRequested ? 'enabled' : 'disabled') + '): 5 blocks forward + 5 back and a smooth 360-degree head turn every ' + (ambientMotionOptions.intervalMs / 1000) + ' seconds.');
+    }
     authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'spawn', dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
     observePlayerPopulation(true);
     persistAuthState();
@@ -3690,6 +3782,8 @@ function connect() {
 
   bot.on('end', reason => {
     if (connectionBot !== bot) return;
+    if (ambientMotion) ambientMotion.close();
+    ambientMotion = null;
     closeChatSendQueue('connection_end');
     if (chatTransportMonitor) chatTransportMonitor.close();
     chatTransportMonitor = null;
