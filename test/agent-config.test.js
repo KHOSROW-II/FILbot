@@ -105,7 +105,9 @@ test('uses the documented maximum context for Groq GPT-OSS 120B and keeps reason
 test('separates per-request timeout from the complete multi-step AI turn timeout', () => {
   const defaults = parseAgentConfig([], {});
   assert.equal(defaults.timeoutMs, 10000);
-  assert.equal(defaults.turnTimeoutMs, 120000);
+  assert.equal(defaults.queueTimeoutMs, 90000);
+  assert.equal(defaults.turnTimeoutMs, 300000);
+  assert.equal(defaults.reasoningEffort, 'high');
 
   assert.equal(parseAgentConfig(['--ai-timeout', '30000', '--ai-turn-timeout', '180000'], {}).timeoutMs, 30000);
   assert.equal(parseAgentConfig(['--ai-timeout', '30000', '--ai-turn-timeout', '180000'], {}).turnTimeoutMs, 180000);
@@ -117,7 +119,7 @@ test('separates per-request timeout from the complete multi-step AI turn timeout
     () => '{"turnTimeoutMs":210000}').turnTimeoutMs, 210000);
 
   assert.throws(() => parseAgentConfig([], { FILBOT_AI_TURN_TIMEOUT: '999' }), /AI turn timeout/u);
-  assert.throws(() => parseAgentConfig([], { FILBOT_AI_TURN_TIMEOUT: '300001' }), /AI turn timeout/u);
+  assert.throws(() => parseAgentConfig([], { FILBOT_AI_TURN_TIMEOUT: '600001' }), /AI turn timeout/u);
   assert.throws(() => parseAgentConfig(['--ai-turn-timeout', '12000000'], {}), /AI turn timeout/u);
 });
 
