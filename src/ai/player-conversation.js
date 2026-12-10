@@ -47,9 +47,12 @@ function extractExplicitServerCommand(message) {
     if (!match) return null;
     const prefix = text.slice(0, match.index).trim();
     const englishAction = /^(?:(?:i\s+approve|okay|ok|yes|please|kindly|now|just|hey|can\s+you|could\s+you|would\s+you|i\s+want\s+you\s+to|you\s+can)\s*[,;:]?\s*)*(?:run|execute|send|issue|try|use|perform)(?:\s+(?:(?:the|this|server)\s+)?command)?\s*$/iu.test(prefix);
+    const englishTpaAccept = /^(?:(?:please|kindly|hey|can\s+you|could\s+you|would\s+you)\s*[,;:]?\s*)*(?:accept|approve)\s+(?:(?:my|the|this)\s+)?(?:tpa|teleport(?:ation)?)\s+requests?(?:\s+(?:with|using|via))?$/iu.test(prefix);
     const persianAction = /(?:اجرا\s+کن(?:ید)?|بزن(?:ید)?|ارسال\s+کن(?:ید)?|امتحان\s+کن(?:ید)?)/u.test(text);
-    if (!englishAction && !persianAction) return null;
+    if (!englishAction && !englishTpaAccept && !persianAction) return null;
     command = match[1];
+    // Remove only a matching closing quote from a command embedded in quoted prose.
+    if (/["'`]$/u.test(prefix) && /["'`]$/u.test(command)) command = command.slice(0, -1).trim();
   }
 
   command = command
@@ -59,6 +62,26 @@ function extractExplicitServerCommand(message) {
   if (command.length > 256 || !/^\/{1,2}[A-Za-z0-9_][^\r\n;]*$/u.test(command) ||
       command.startsWith('///') || /[\u0000-\u001f\u007f]/u.test(command)) return null;
   return command;
+}
+
+function publicCommandOutcomeReply(outcome) {
+  const result = outcome && outcome.result && typeof outcome.result === 'object' ? outcome.result : {};
+  const rawCommand = outcome && outcome.arguments && typeof outcome.arguments.command === 'string'
+    ? outcome.arguments.command.trim() : 'the requested command';
+  const command = rawCommand.length <= 96 ? rawCommand : rawCommand.slice(0, 93) + '...';
+  if (result.status === 'queued' || result.status === 'submitted') {
+    return 'I submitted ' + command + ' as the bot player. The server has not confirmed whether it accepted or completed the command yet.';
+  }
+  if (result.status === 'not_authorized') {
+    return 'I could not submit ' + command + ' because this sender is not authenticated as the Owner in this session. This is an application authorization check, not a Minecraft permission error.';
+  }
+  if (result.status === 'send_failed') {
+    return 'I could not send ' + command + ' because the outgoing chat queue rejected it.';
+  }
+  if (result.status === 'invalid_arguments') {
+    return 'I did not send ' + command + ' because it failed local command validation.';
+  }
+  return 'I could not confirm submission of ' + command + '. The command handler did not report a successful send.';
 }
 
 function isTpaRequestToSender(message, sender) {
@@ -994,30 +1017,36 @@ function createPlayerConversation({
       });
 
       if (controller.signal.aborted || (signal && signal.aborted) || (bound && !validateIdentity(identityContext))) return skip('cancelled_or_stale');
-      if (turn.limitReached) return skip('tool_round_limit');
-      const parsed = parsePlayerConversationReply(turn.text, { allowPlainText: true });
-      if (!parsed) return skip('invalid_provider_response');
+      const commandOutcome = Array.isArray(turn.outcomes)
+        ? turn.outcomes.findLast(item => item && item.tool === 'run_server_command')
+        : null;
+      if (turn.limitReached && !commandOutcome) return skip('tool_round_limit');
+      // Command execution is an application-side fact. Never let a model's
+      // final prose contradict the authoritative tool result or invent denial.
+      const parsed = commandOutcome ? null : parsePlayerConversationReply(turn.text, { allowPlainText: true });
+      if (!commandOutcome && !parsed) return skip('invalid_provider_response');
+      const finalReply = commandOutcome ? publicCommandOutcomeReply(commandOutcome) : parsed.reply;
 
       const repliedAt = now();
       if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
-      if (parsed.affect) {
+      if (parsed && parsed.affect) {
         if (parsed.affect.interaction === 'positive') affectState.noteInteraction(sender, true);
         else if (parsed.affect.interaction === 'negative') affectState.noteInteraction(sender, false);
         if (parsed.affect.curiosity) affectState.update('curiosity');
       }
-      if (initiative) return parsed.reply;
+      if (initiative) return finalReply;
       const updated = [
         ...history,
         { role: 'user', content: playerMessage },
-        { role: 'assistant', content: parsed.reply }
+        { role: 'assistant', content: finalReply }
       ].slice(-MAX_HISTORY_MESSAGES);
       if (persistentHistory) {
-        pendingHistory.set(playerKey, (mayContainSensitive(playerMessage) || mayContainSensitive(parsed.reply)) ? [] : updated);
+        pendingHistory.set(playerKey, (mayContainSensitive(playerMessage) || mayContainSensitive(finalReply)) ? [] : updated);
       } else if (bound) {
-        if (mayContainSensitive(playerMessage) || mayContainSensitive(parsed.reply)) conversations.delete(playerKey);
+        if (mayContainSensitive(playerMessage) || mayContainSensitive(finalReply)) conversations.delete(playerKey);
         else rememberPlayer(conversations, playerKey, updated);
       }
-      return parsed.reply;
+      return finalReply;
     } catch (error) {
       if (!controller.signal.aborted && !(signal && signal.aborted)) {
         try { onError(error, { stage: 'provider_request' }); } catch (_) {}
