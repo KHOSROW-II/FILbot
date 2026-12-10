@@ -85,6 +85,15 @@ test('chat tool manifests expose only the one capability relevant to the sender 
   assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'please accept my tpa request with "/tpaccept"' }).map(tool => tool.function.name), ['run_server_command']);
   assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'لطفاً دستور /gamemode creative رو اجرا کن' }).map(tool => tool.function.name), ['run_server_command']);
   assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'این دستور رو اجرا کن' }).map(tool => tool.function.name), ['run_server_command']);
+  assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'set my gamemode to creative' }).map(tool => tool.function.name), ['run_server_command']);
+  assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'change my mode to creative' }).map(tool => tool.function.name), ['run_server_command']);
+  assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'send me to spawn' }).map(tool => tool.function.name), ['run_server_command']);
+  assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'teleport me to spawn' }).map(tool => tool.function.name), ['run_server_command']);
+  assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'منو کریتیو کن' }).map(tool => tool.function.name), ['run_server_command']);
+  assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'stop following me' }).map(tool => tool.function.name), ['stop_following_me']);
+  assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'make me laugh' }), []);
+  assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'what does /spawn do?' }), []);
+  assert.deepEqual(tools.definitions({ sender: 'Bob', message: 'set my gamemode to creative' }), []);
   assert.deepEqual(tools.definitions({ sender: 'Bob', message: '/spawn' }), []);
 });
 
@@ -452,14 +461,16 @@ test('Creative build tool runs under a shared inventory lock', async () => {
   };
   const placed = new Map(), key = p => [p.x, p.y, p.z].join(',');
   bot.blockAt = point => {
-    const name = placed.get(key(point)) || (point.x === 11 && point.y === 64 && point.z === -3 ? 'stone' : 'air');
+    const name = placed.get(key(point)) || (point.x === 11 && point.y === 64 && point.z === -3 ? 'stone' : point.y < 64 ? 'stone' : 'air');
     return { name, boundingBox: name === 'air' ? 'empty' : 'block', position: point };
   };
   bot.equip = async () => {};
   bot.placeBlock = async (support, face) => placed.set(key(support.position.plus(face)), 'oak_planks');
   let locked = 0;
+  const navigationTargets = [];
   const tools = createGameTools({
     getBot: () => bot, isReady: () => true, canBuild: () => true,
+    navigateTo: async target => { navigationTargets.push(target); return { status: 'reached' }; },
     withBuildLock: async operation => { locked++; return operation(); },
     getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
   });
@@ -467,6 +478,40 @@ test('Creative build tool runs under a shared inventory lock', async () => {
     arguments: { blocks: [{ block: 'oak_planks', x: 1, y: 1, z: 0 }] } });
   assert.equal(result.status, 'completed');
   assert.equal(locked, 1);
+});
+
+test('Creative build tool does not place blocks when the approach path is unreachable', async () => {
+  const bot = makeBot();
+  bot.game.gameMode = 1;
+  bot.version = '1.20.4';
+  bot.creative = { setInventorySlot: async () => {} };
+  bot.registry = {
+    blocksByName: { oak_planks: { name: 'oak_planks', boundingBox: 'block' } },
+    itemsByName: { oak_planks: { id: 5 } }
+  };
+  bot.blockAt = point => {
+    const name = point.x === 18 && point.y === 64 && point.z === -3 ? 'stone' :
+      point.y < 64 ? 'stone' : 'air';
+    return { name, boundingBox: name === 'air' ? 'empty' : 'block', position: point };
+  };
+  let placementCalls = 0;
+  bot.equip = async () => {};
+  bot.placeBlock = async () => { placementCalls++; };
+  const navigationTargets = [];
+  const tools = createGameTools({
+    getBot: () => bot, isReady: () => true, canBuild: ({ sender }) => sender === 'Alice',
+    navigateTo: async target => { navigationTargets.push(target); return { status: 'no_path' }; },
+    getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
+  });
+  const result = await tools.execute({
+    name: 'build_blocks', sender: 'Alice',
+    arguments: { blocks: [{ block: 'oak_planks', x: 8, y: 1, z: 0 }] }
+  });
+  assert.equal(result.status, 'navigation_failed');
+  assert.equal(result.navigationStatus, 'no_path');
+  assert.equal(navigationTargets.length, 1);
+  assert.equal(placementCalls, 0);
+  tools.close();
 });
 
 test('Creative build tool places and verifies a bounded block without replacing existing blocks', async () => {
@@ -482,7 +527,7 @@ test('Creative build tool places and verifies a bounded block without replacing 
   const placed = new Map();
   const key = position => [position.x, position.y, position.z].join(',');
   bot.blockAt = point => {
-    const name = placed.get(key(point)) || (point.x === 11 && point.y === 64 && point.z === -3 ? 'stone' : 'air');
+    const name = placed.get(key(point)) || (point.x === 18 && point.y === 64 && point.z === -3 ? 'stone' : point.y < 64 ? 'stone' : 'air');
     return { name, boundingBox: name === 'air' ? 'empty' : 'block', position: point };
   };
   bot.equip = async () => {};
@@ -490,17 +535,20 @@ test('Creative build tool places and verifies a bounded block without replacing 
     const target = support.position.plus(face);
     placed.set(key(target), 'oak_planks');
   };
+  const navigationTargets = [];
   const tools = createGameTools({
     getBot: () => bot, isReady: () => true, canBuild: ({ sender }) => sender === 'Alice',
+    navigateTo: async target => { navigationTargets.push(target); bot.entity.position = makeVector(target.x + 0.5, target.y, target.z + 0.5); return { status: 'reached' }; },
     getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
   });
   assert.ok(tools.definitions({ sender: 'Alice' }).some(tool => tool.function.name === 'build_blocks'));
   assert.ok(!tools.definitions({ sender: 'Bob' }).some(tool => tool.function.name === 'build_blocks'));
   const result = await tools.execute({ name: 'build_blocks', sender: 'Alice',
-    arguments: { blocks: [{ block: 'oak_planks', x: 1, y: 1, z: 0 }] } });
+    arguments: { blocks: [{ block: 'oak_planks', x: 8, y: 1, z: 0 }] } });
   assert.equal(result.status, 'completed');
   assert.equal(result.count, 1);
-  assert.equal(placed.get('11,65,-3'), 'oak_planks');
+  assert.equal(placed.get('18,65,-3'), 'oak_planks');
+  assert.ok(navigationTargets.length > 0, 'placement must be preceded by an approach navigation request');
   const blocked = await tools.execute({ name: 'build_blocks', sender: 'Alice',
     arguments: { blocks: [{ block: 'tnt', x: 2, y: 1, z: 0 }] } });
   assert.equal(blocked.status, 'unsupported_block');

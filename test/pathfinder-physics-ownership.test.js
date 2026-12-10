@@ -33,6 +33,28 @@ function makeBot() {
   return bot;
 }
 
+test('goto rejects an unreachable goal instead of resolving an empty noPath result', async () => {
+  const bot = makeBot();
+  pathfinder(bot);
+  const goal = new GoalNear(30, 64, 30, 0);
+  const pending = bot.pathfinder.goto(goal);
+  // A* uses an empty best path when no route can be found. This must not be
+  // interpreted as already being at the destination.
+  bot.emit('path_update', { status: 'noPath', path: [] });
+  await assert.rejects(pending, { name: 'NoPath' });
+});
+
+test('stop while idle does not abort the next pathfinder goal', async () => {
+  const bot = makeBot();
+  pathfinder(bot);
+  bot.pathfinder.stop();
+  const goal = new GoalNear(10, 64, 10, 1);
+  const pending = bot.pathfinder.goto(goal);
+  bot.emit('physicsTick');
+  await pending;
+  assert.equal(bot.pathfinder.goal, null);
+});
+
 test('static GoalNear completion clears Pathfinder controls without changing physics position or velocity', () => {
   const bot = makeBot();
   pathfinder(bot);

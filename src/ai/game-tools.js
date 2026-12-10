@@ -535,11 +535,26 @@ function createGameTools({
       return [GREET_HIGHEST_RANKED_TOOL];
     }
 
-    const commandIntent = /(?:^|[\s:"'])\/{1,2}[a-z][a-z0-9:_-]*/iu.test(text) ||
+    const commandDiscussion = /^(?:(?:what does|what is|explain|describe|how does|how do i use|tell me about)\s+)?\/{1,2}[a-z][a-z0-9:_-]*(?:\s+do)?[?!. ]*$/iu.test(text) ||
+      /^(?:این\s+)?(?:دستور|کامند)\s+.{1,48}(?:چیست|چیه|چیکار\s+می‌کند|چه\s+کاری\s+می‌کند)[؟?!. ]*$/u.test(text);
+    const commandIntent = !commandDiscussion && (
+      /(?:^|[\s:"'])\/{1,2}[a-z][a-z0-9:_-]*/iu.test(text) ||
       /\b(?:run|execute|send|issue|try|use|perform)\b.{0,70}\b(?:server\s+)?commands?\b|\b(?:commands?|slash\s+commands?)\b.{0,70}\b(?:run|execute|send|issue|try|use)\b/iu.test(text) ||
       /\b(?:accept|approve)\s+(?:(?:my|the|this)\s+)?(?:tpa|teleport(?:ation)?)\s+requests?\b/iu.test(text) ||
-      /(?:دستور|کامند).{0,80}(?:اجرا|بزن|ارسال|امتحان|استفاده)|(?:اجرا|بزن|ارسال|امتحان|استفاده).{0,80}(?:دستور|کامند)/u.test(text);
-    if (commandIntent && isOwner) return [COMMAND_TOOL];
+      /(?:دستور|کامند).{0,80}(?:اجرا|بزن|ارسال|امتحان|استفاده)|(?:اجرا|بزن|ارسال|امتحان|استفاده).{0,80}(?:دستور|کامند)/u.test(text)
+    );
+    // Owners often describe the desired server-side change without saying "command".
+    // Expose the command tool for these action verbs so the model can translate intent
+    // into a command; never expose it to non-owners.
+    const naturalServerAction = !commandDiscussion && (
+      /\b(?:teleport|tp|summon|spawn|warp|home|fly|gamemode|game\s*mode|weather|time|difficulty|effect|enchant|kick|ban|mute|unmute|whitelist|op|deop|restart|heal|feed)\b/iu.test(text) ||
+      /\b(?:set|change|switch|toggle|enable|disable|clear|grant)\b.{0,48}\b(?:gamemode|game\s*mode|mode|difficulty|weather|time|spawn|home|fly|effect|enchant|permission|operator|op|inventory|creative|survival|adventure|spectator)\b/iu.test(text) ||
+      /\bgive\s+(?:me|[a-z0-9_]{1,16})\s+(?:\d+\s+)?(?:diamond(?:s)?|iron(?:_ingot| ingot)?|gold(?:_ingot| ingot)?|emerald(?:s)?|netherite|stone|cobblestone|oak_planks|bread|food|blocks?|items?|tools?)\b/iu.test(text) ||
+      /\bmake\s+(?:me\s+)?(?:creative|survival|adventure|spectator|op|operator|night|day)\b/iu.test(text) ||
+      /\b(?:stop\s+(?:the\s+)?server|send\s+me\s+(?:to|into)\s+(?:spawn|home|warp))\b/iu.test(text) ||
+      /(?:تغییر\s*(?:بده|کن)|عوض\s*کن|تلپورت\s*کن|اسپاون\s*کن|فعال\s*کن|غیرفعال\s*کن|روشن\s*کن|خاموش\s*کن|قرار\s*بده|تنظیم\s*کن|ریست\s*کن|بن\s*کن|کیک\s*کن|اپ\s*کن|اوپی\s*کن|کریتیو\s*کن|سروایول\s*کن|ببر.{0,32}(?:اسپاون|اسپان|خانه|مختصات))/u.test(text)
+    );
+    if ((commandIntent || naturalServerAction) && isOwner) return [COMMAND_TOOL];
     if (/(?:\b(?:list|show|search)\s+(?:server\s+)?commands?\b|(?:server\s+)?command\s+(?:list|suggestions)|لیست\s+کامند|دستورهای\s+سرور)/iu.test(text)) return [READ_TOOLS[1]];
     if (/(?:\b(?:friend|friends|social|talk to|meet people|make friends)\b|دوست|آشنا شو|با پلیر|با بازیکن)/iu.test(text)) return [SOCIAL_TOOL];
     if (/(?:\b(?:send|message|tell|text)\b.{0,45}\b(?:to|player)\s+@?[a-z0-9_]{1,16}\b|\b(?:say|tell)\s+(?:hi|hello)\s+to\s+@?[a-z0-9_]{1,16}\b|به\s+@?[a-z0-9_]{1,16}\s+(?:پیام|سلام)\b)/iu.test(text)) {
@@ -653,7 +668,7 @@ function createGameTools({
     };
   }
 
-  async function buildBlocks(bot, blocks, signal = null) {
+  async function buildBlocks(bot, blocks, sender, signal = null) {
     if (gameMode(bot) !== 'creative') return { status: 'not_creative' };
     if (!bot.creative || typeof bot.creative.setInventorySlot !== 'function' ||
         typeof bot.equip !== 'function' || typeof bot.placeBlock !== 'function' ||
@@ -662,9 +677,7 @@ function createGameTools({
     if (!Array.isArray(blocks) || blocks.length < 1 || blocks.length > 64) return { status: 'invalid_blueprint' };
 
     const seen = new Set(), normalized = [];
-    // Whitelist full-cube decorative/building materials. Collision shape alone
-    // is not enough: stairs, doors, containers and redstone blocks can still
-    // report a solid bounding box in Minecraft registries.
+    // Collision shape alone is not enough: reject interactive and non-full-cube blocks.
     const safeBlock = /^(?:stone|cobblestone|mossy_cobblestone|stone_bricks|mossy_stone_bricks|cracked_stone_bricks|bricks|smooth_stone|deepslate_bricks|blackstone|polished_blackstone_bricks|quartz_block|smooth_quartz|glass|terracotta|white_terracotta|orange_terracotta|yellow_terracotta|red_terracotta|brown_terracotta|oak_planks|spruce_planks|birch_planks|jungle_planks|acacia_planks|dark_oak_planks|mangrove_planks|cherry_planks|bamboo_planks|crimson_planks|warped_planks|(?:white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|cyan|purple|blue|brown|green|red|black)_concrete|(?:white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|cyan|purple|blue|brown|green|red|black)_wool|(?:white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|cyan|purple|blue|brown|green|red|black)_stained_glass)$/u;
     for (const entry of blocks) {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
@@ -692,6 +705,113 @@ function createGameTools({
       { x: -1, y: 0, z: 0 }, { x: 1, y: 0, z: 0 },
       { x: 0, y: 0, z: -1 }, { x: 0, y: 0, z: 1 }
     ];
+    const horizontal = [{ x: -1, z: 0 }, { x: 1, z: 0 }, { x: 0, z: -1 }, { x: 0, z: 1 }];
+    const airNames = new Set(['air', 'cave_air', 'void_air']);
+    const normalizedName = block => String(block && block.name || '').replace(/^minecraft:/u, '');
+    const isAir = block => Boolean(block && (airNames.has(normalizedName(block)) || block.boundingBox === 'empty'));
+
+    function cellOccupiedByOtherPlayer(point) {
+      for (const row of Object.values(bot.players || {})) {
+        const entity = row && row.entity;
+        if (!entity || entity === bot.entity || !entity.position) continue;
+        const p = entity.position;
+        if (p.x + 0.3 > point.x && p.x - 0.3 < point.x + 1 &&
+            p.y + 1.8 > point.y && p.y < point.y + 2 &&
+            p.z + 0.3 > point.z && p.z - 0.3 < point.z + 1) return true;
+      }
+      return false;
+    }
+
+    function targetHasPlayerInside(target) {
+      const entities = Object.values(bot.players || {}).map(row => row && row.entity).filter(Boolean);
+      if (bot.entity) entities.push(bot.entity);
+      return entities.some(entity => {
+        const p = entity && entity.position;
+        return p && p.x >= target.x - 0.35 && p.x <= target.x + 1.35 &&
+          p.y >= target.y - 0.1 && p.y <= target.y + 1.9 &&
+          p.z >= target.z - 0.35 && p.z <= target.z + 1.35;
+      });
+    }
+
+    function distanceToTargetFromEye(point) {
+      const p = bot.entity && bot.entity.position;
+      if (!p) return Infinity;
+      const eyeHeight = Number.isFinite(bot.entity.height) ? bot.entity.height * 0.9 : 1.62;
+      return Math.hypot(p.x - (point.x + 0.5), p.y + eyeHeight - (point.y + 0.5), p.z - (point.z + 0.5));
+    }
+
+    function findApproach(target, support, face) {
+      const candidates = [];
+      const add = (x, y, z) => {
+        if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z)) return;
+        const key = x + ',' + y + ',' + z;
+        if (!candidates.some(candidate => candidate.key === key)) candidates.push({ key, point: new Vec3(x, y, z) });
+      };
+      if (face.y === 0) add(support.position.x - face.x, support.position.y, support.position.z - face.z);
+      for (const offset of horizontal) {
+        add(support.position.x + offset.x, support.position.y, support.position.z + offset.z);
+        add(support.position.x + offset.x, support.position.y + 1, support.position.z + offset.z);
+      }
+      const origin = bot.entity.position;
+      const viable = [];
+      for (const candidate of candidates) {
+        const point = candidate.point;
+        if (point.x === target.x && point.y === target.y && point.z === target.z) continue;
+        const feet = bot.blockAt(point);
+        const head = bot.blockAt(point.offset(0, 1, 0));
+        const floor = bot.blockAt(point.offset(0, -1, 0));
+        if (!isAir(feet) || !isAir(head) || !floor || floor.boundingBox !== 'block') continue;
+        if (cellOccupiedByOtherPlayer(point)) continue;
+        const eyeHeight = Number.isFinite(bot.entity.height) ? bot.entity.height * 0.9 : 1.62;
+        const reach = Math.hypot(
+          point.x + 0.5 - (target.x + 0.5),
+          point.y + eyeHeight - (target.y + 0.5),
+          point.z + 0.5 - (target.z + 0.5)
+        );
+        if (reach > 4.5) continue;
+        viable.push({
+          point,
+          distance: Math.hypot(origin.x - (point.x + 0.5), origin.y - point.y, origin.z - (point.z + 0.5))
+        });
+      }
+      viable.sort((a, b) => a.distance - b.distance);
+      return viable[0] || null;
+    }
+
+    async function waitForBlockUpdate(target, expectedName, timeoutMs = 2500) {
+      const matches = () => {
+        try {
+          const block = bot.blockAt(target);
+          return Boolean(block && normalizedName(block) === expectedName);
+        } catch (_) { return false; }
+      };
+      if (matches()) return true;
+      if (signal && signal.aborted) return false;
+      return new Promise(resolve => {
+        let settled = false, pollTimer = null, timeoutTimer = null;
+        const finish = result => {
+          if (settled) return;
+          settled = true;
+          if (pollTimer) clearInterval(pollTimer);
+          if (timeoutTimer) clearTimeout(timeoutTimer);
+          if (typeof bot.removeListener === 'function') bot.removeListener('blockUpdate', onUpdate);
+          if (signal) signal.removeEventListener('abort', onAbort);
+          resolve(Boolean(result));
+        };
+        const onUpdate = (_oldBlock, newBlock) => {
+          const p = newBlock && newBlock.position;
+          if (p && p.x === target.x && p.y === target.y && p.z === target.z && matches()) finish(true);
+        };
+        const onAbort = () => finish(false);
+        if (typeof bot.on === 'function') bot.on('blockUpdate', onUpdate);
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
+        pollTimer = setInterval(() => { if (matches()) finish(true); }, 50);
+        timeoutTimer = setTimeout(() => finish(matches()), timeoutMs);
+        if (pollTimer && typeof pollTimer.unref === 'function') pollTimer.unref();
+        if (timeoutTimer && typeof timeoutTimer.unref === 'function') timeoutTimer.unref();
+      });
+    }
+
     normalized.sort((a, b) => a.y - b.y || a.x - b.x || a.z - b.z);
     const placed = [], skipped = [];
     const Item = require('prismarine-item')(bot.version);
@@ -699,51 +819,98 @@ function createGameTools({
     for (const entry of normalized) {
       if (signal && signal.aborted) return { status: placed.length ? 'partial_cancelled' : 'cancelled', placed, skipped };
       const target = base.offset(entry.x, entry.y, entry.z);
-      const current = bot.blockAt(target);
+      let current = bot.blockAt(target);
       if (!current || typeof current.name !== 'string') return { status: placed.length ? 'partial' : 'world_unavailable', placed, skipped };
-      if (current.name.replace(/^minecraft:/u, '') === entry.block) { skipped.push(entry); continue; }
-      if (!['air', 'cave_air', 'void_air'].includes(current.name.replace(/^minecraft:/u, ''))) {
+      if (normalizedName(current) === entry.block) { skipped.push(entry); continue; }
+      if (!airNames.has(normalizedName(current))) {
         return { status: placed.length ? 'partial' : 'target_occupied', placed, skipped, blockedAt: entry };
       }
+      if (targetHasPlayerInside(target)) {
+        return { status: placed.length ? 'partial' : 'player_in_way', placed, skipped, blockedAt: entry };
+      }
 
-      const protectedEntities = Object.values(bot.players || {}).map(row => row && row.entity).filter(entity => entity && entity.position);
-      if (bot.entity && bot.entity.position) protectedEntities.push(bot.entity);
-      const occupied = protectedEntities.some(entity => {
-        const point = entity.position;
-        return point.x >= target.x - 0.35 && point.x <= target.x + 1.35 &&
-          point.y >= target.y - 0.1 && point.y <= target.y + 1.9 &&
-          point.z >= target.z - 0.35 && point.z <= target.z + 1.35;
-      });
-      if (occupied) return { status: placed.length ? 'partial' : 'player_in_way', placed, skipped, blockedAt: entry };
-
-      let support = null, face = null;
+      const supportedFaces = [];
       for (const direction of directions) {
         const reference = bot.blockAt(target.offset(-direction.x, -direction.y, -direction.z));
         if (reference && reference.boundingBox === 'block' && reference.position) {
-          support = reference;
-          face = new Vec3(direction.x, direction.y, direction.z);
-          break;
+          supportedFaces.push({ support: reference, face: new Vec3(direction.x, direction.y, direction.z) });
         }
       }
-      if (!support) return { status: placed.length ? 'partial' : 'no_support', placed, skipped, blockedAt: entry };
+      if (!supportedFaces.length) return { status: placed.length ? 'partial' : 'no_support', placed, skipped, blockedAt: entry };
+
+      const approaches = supportedFaces.map(value => ({
+        ...value,
+        approach: findApproach(target, value.support, value.face)
+      })).filter(value => value.approach);
+      approaches.sort((a, b) => a.approach.distance - b.approach.distance);
+      if (!approaches.length) {
+        return { status: placed.length ? 'partial' : 'no_safe_approach', placed, skipped, blockedAt: entry };
+      }
+
+      const chosen = approaches[0];
+      const currentPosition = bot.entity.position;
+      const currentEyeHeight = Number.isFinite(bot.entity.height) ? bot.entity.height * 0.9 : 1.62;
+      const currentReach = Math.hypot(
+        currentPosition.x - (target.x + 0.5),
+        currentPosition.y + currentEyeHeight - (target.y + 0.5),
+        currentPosition.z - (target.z + 0.5)
+      );
+      if (currentReach > 4.5 || chosen.approach.distance > 1.25) {
+        if (signal && signal.aborted) return { status: placed.length ? 'partial_cancelled' : 'cancelled', placed, skipped };
+        let navigation;
+        try {
+          navigation = await navigateTo({
+            x: chosen.approach.point.x,
+            y: chosen.approach.point.y,
+            z: chosen.approach.point.z,
+            sender,
+            signal
+          });
+        } catch (_) {
+          navigation = { status: 'navigation_failed' };
+        }
+        if (!navigation || navigation.status !== 'reached') {
+          return {
+            status: placed.length ? 'partial' : 'navigation_failed',
+            placed, skipped, blockedAt: entry,
+            navigationStatus: navigation && navigation.status || 'unavailable'
+          };
+        }
+      }
+
+      if (signal && signal.aborted) return { status: placed.length ? 'partial_cancelled' : 'cancelled', placed, skipped };
+      current = bot.blockAt(target);
+      if (!current || !airNames.has(normalizedName(current))) {
+        return { status: placed.length ? 'partial' : 'target_occupied', placed, skipped, blockedAt: entry };
+      }
+      if (targetHasPlayerInside(target)) {
+        return { status: placed.length ? 'partial' : 'player_in_way', placed, skipped, blockedAt: entry };
+      }
+      if (distanceToTargetFromEye(target) > 4.5) {
+        return { status: placed.length ? 'partial' : 'out_of_reach', placed, skipped, blockedAt: entry };
+      }
+      const liveSupport = bot.blockAt(chosen.support.position);
+      if (!liveSupport || liveSupport.boundingBox !== 'block') {
+        return { status: placed.length ? 'partial' : 'no_support', placed, skipped, blockedAt: entry };
+      }
 
       try {
         const item = new Item(bot.registry.itemsByName[entry.block].id, 64, 0);
         await bot.creative.setInventorySlot(36, item);
         await bot.equip(item, 'hand');
-        await bot.placeBlock(support, face);
+        await bot.placeBlock(liveSupport, chosen.face);
       } catch (_) {
         return { status: placed.length ? 'partial' : 'placement_failed', placed, skipped, blockedAt: entry };
       }
-      const updated = bot.blockAt(target);
-      if (!updated || updated.name.replace(/^minecraft:/u, '') !== entry.block) {
-        return { status: placed.length ? 'partial' : 'verification_failed', placed, skipped, blockedAt: entry };
+      const verified = await waitForBlockUpdate(target, entry.block);
+      if (!verified) {
+        return { status: signal && signal.aborted ? 'partial_cancelled' : (placed.length ? 'partial' : 'verification_failed'),
+          placed, skipped, blockedAt: entry };
       }
       placed.push(entry);
     }
     return { status: 'completed', placed, skipped, count: placed.length, verified: true };
   }
-
   async function execute({ name, arguments: args = {}, sender, bound = false, signal = null, message = '' } = {}) {
     if (typeof name !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/u.test(name) ||
         !args || typeof args !== 'object' || Array.isArray(args) ||
@@ -896,7 +1063,7 @@ function createGameTools({
       if (Object.keys(args).length !== 1 || !Array.isArray(args.blocks)) return { status: 'invalid_arguments' };
       if (signal && signal.aborted) return { status: 'cancelled' };
       try {
-        return await withBuildLock(() => buildBlocks(bot, args.blocks, signal));
+        return await withBuildLock(() => buildBlocks(bot, args.blocks, sender, signal));
       } catch (_) {
         return { status: 'build_lock_failed' };
       }

@@ -54,6 +54,10 @@ const replacements = [
           // A dynamic goal stays active, but its current path may be complete.
           // Clear only pathfinder-owned controls until the goal moves again.
           fullStop()`
+  },
+  {
+    before: `  bot.pathfinder.stop = () => {\n    stopPathing = true\n  }`,
+    after: `  bot.pathfinder.stop = () => {\n    // Do not leave a stop request latched when no route is active.\n    if (!stateGoal && path.length === 0) return\n    stopPathing = true\n  }`
   }
 ];
 
@@ -80,3 +84,37 @@ if (!originalsPresent || replacements.some(({ after }) => countOccurrences(file,
 const patchedFile = replacements.reduce((content, { before, after }) => content.replace(before, after), file);
 fs.writeFileSync(entryPath, patchedFile, 'utf8');
 console.log('Applied the FILbot movement-ownership patch to mineflayer-pathfinder@2.4.5');
+
+// The upstream 2.4.5 goto wrapper incorrectly treats an empty path as success
+// before checking status. A failed A* search also returns an empty best path.
+const gotoPath = path.join(packageRoot, 'lib', 'goto.js');
+const gotoFile = fs.readFileSync(gotoPath, 'utf8');
+const gotoBefore = `    function noPathListener (results) {
+      if (results.path.length === 0) {
+        cleanup()
+      } else if (results.status === 'noPath') {
+        cleanup(error('NoPath', 'No path to the goal!'))
+      } else if (results.status === 'timeout') {
+        cleanup(error('Timeout', 'Took to long to decide path to goal!'))
+      }
+    }`;
+const gotoAfter = `    function noPathListener (results) {
+      // An empty best path can mean A* failed or is still slicing. Only a
+      // successful empty path means the bot is already at the goal.
+      if (results.status === 'noPath') {
+        cleanup(error('NoPath', 'No path to the goal!'))
+      } else if (results.status === 'timeout') {
+        cleanup(error('Timeout', 'Took to long to decide path to goal!'))
+      } else if (results.status === 'success' && results.path.length === 0) {
+        cleanup()
+      }
+    }`;
+if (gotoFile.includes(gotoAfter)) {
+  console.log('mineflayer-pathfinder@2.4.5 unreachable-goal patch is already applied');
+} else if (countOccurrences(gotoFile, gotoBefore) === 1) {
+  fs.writeFileSync(gotoPath, gotoFile.replace(gotoBefore, gotoAfter), 'utf8');
+  console.log('Applied the FILbot unreachable-goal patch to mineflayer-pathfinder@2.4.5');
+} else {
+  throw new Error('mineflayer-pathfinder@2.4.5 lib/goto.js does not match expected source; refusing a partial patch');
+}
+
