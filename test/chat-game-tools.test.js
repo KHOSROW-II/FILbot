@@ -163,6 +163,26 @@ test('run_server_command queues one command through the application outbox and r
     { status: 'invalid_arguments' });
 });
 
+test('run_server_command returns a correlated server rejection instead of reducing it to queued', async () => {
+  let received;
+  const tools = createGameTools({
+    getBot: () => makeBot(), isReady: () => true,
+    canRunCommands: ({ sender }) => sender === 'Alice',
+    sendServerCommand: async (command, metadata) => {
+      received = { command, metadata };
+      return { status: 'server_rejected', reason: 'no_pending_teleport_request' };
+    },
+    getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
+  });
+  const result = await tools.execute({
+    name: 'run_server_command', sender: 'Alice',
+    arguments: { command: '/tpaccept' }
+  });
+  assert.deepEqual(result, { status: 'server_rejected', reason: 'no_pending_teleport_request' });
+  assert.deepEqual(received, { command: '/tpaccept', metadata: { sender: 'Alice', command: '/tpaccept' } });
+  tools.close();
+});
+
 test('list_players returns server-provided tab display names and rank prefixes without inventing missing ranks', async () => {
   const bot = makeBot();
   bot.players.Alice.displayName = { toString: () => '§6[VIP] Alice' };
