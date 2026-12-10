@@ -15,6 +15,9 @@ const FIELDS = {
   '--schedule-online-time': ['scheduleOnlineTime', 'FILBOT_SCHEDULE_ONLINE_TIME'],
   '--schedule-offline-time': ['scheduleOfflineTime', 'FILBOT_SCHEDULE_OFFLINE_TIME'],
   '--schedule-timezone': ['scheduleTimeZone', 'FILBOT_SCHEDULE_TIMEZONE'],
+  '--schedule-online-time': ['scheduleOnlineTime', 'FILBOT_SCHEDULE_ONLINE_TIME'],
+  '--schedule-offline-time': ['scheduleOfflineTime', 'FILBOT_SCHEDULE_OFFLINE_TIME'],
+  '--schedule-timezone': ['scheduleTimeZone', 'FILBOT_SCHEDULE_TIMEZONE'],
   '--chat-mode': ['chatMode', 'FILBOT_CHAT_MODE'],
   '--social-identity-policy': ['socialIdentityPolicy', 'FILBOT_SOCIAL_IDENTITY_POLICY'],
   '--chat-control-users': ['chatControlUsers', 'FILBOT_CHAT_CONTROL_USERS'],
@@ -100,7 +103,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     const allowed = new Set([...Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'), 'mirrorCreativeFlight', 'ownerOnly', 'directToolSelection', 'aiBudgets', 'aiRateLimits']);
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, directToolSelection: true, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', timeoutMs: 10000, queueTimeoutMs: 90000, turnTimeoutMs: 300000, reasoningEffort: '', maxQueued: 128, maxActive: 8, maxPerModel: 4, maxPerCategory: 64, chatMaxOutputTokens: 2048, chatToolMaxOutputTokens: 2048, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
+  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, directToolSelection: true, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 10000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatSendIntervalMs: 1500, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', endpoints: [], scheduleEnabled: false, scheduleOnlineTime: '12:00', scheduleOfflineTime: '00:00', scheduleTimeZone: 'system', offlineChatLoggingEnabled: true, timeoutMs: 10000, queueTimeoutMs: 90000, turnTimeoutMs: 300000, reasoningEffort: '', maxQueued: 128, maxActive: 8, maxPerModel: 4, maxPerCategory: 64, chatMaxOutputTokens: 2048, chatToolMaxOutputTokens: 2048, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
   Object.assign(settings, file);
   if (env.FILBOT_MIRROR_CREATIVE_FLIGHT !== undefined) {
     const value = String(env.FILBOT_MIRROR_CREATIVE_FLIGHT).trim().toLowerCase();
@@ -125,14 +128,6 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (typeof settings.scheduleEnabled !== 'boolean' || typeof settings.offlineChatLoggingEnabled !== 'boolean') {
     throw new Error('Schedule and offline chat logging flags must be booleans');
   }
-  if (typeof settings.scheduleOnlineTime !== 'string' || !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/u.test(settings.scheduleOnlineTime) ||
-      typeof settings.scheduleOfflineTime !== 'string' || !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/u.test(settings.scheduleOfflineTime) ||
-      settings.scheduleOnlineTime === settings.scheduleOfflineTime) throw new Error('Schedule times must be different HH:MM values');
-  if (typeof settings.scheduleTimeZone !== 'string' || settings.scheduleTimeZone.length > 128) throw new Error('Invalid schedule time zone');
-  if (settings.scheduleTimeZone !== 'system') {
-    try { new Intl.DateTimeFormat('en', { timeZone: settings.scheduleTimeZone }).format(new Date()); }
-    catch (_) { throw new Error('Invalid schedule time zone'); }
-  }
   if (env.FILBOT_AI_DIRECT_TOOL_SELECTION !== undefined) {
     const value = String(env.FILBOT_AI_DIRECT_TOOL_SELECTION).trim().toLowerCase();
     if (!['1', '0', 'true', 'false', 'yes', 'no'].includes(value)) throw new Error('FILBOT_AI_DIRECT_TOOL_SELECTION must be true or false');
@@ -141,6 +136,14 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (typeof settings.directToolSelection !== 'boolean') throw new Error('directToolSelection must be a boolean');
   for (const [key, variable] of Object.values(FIELDS)) if (key !== 'configPath' && env[variable] !== undefined) settings[key] = env[variable];
   Object.assign(settings, Object.fromEntries(Object.entries(cli).filter(([key]) => key !== 'configPath')));
+  if (typeof settings.scheduleOnlineTime !== 'string' || !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/u.test(settings.scheduleOnlineTime) ||
+      typeof settings.scheduleOfflineTime !== 'string' || !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/u.test(settings.scheduleOfflineTime) ||
+      settings.scheduleOnlineTime === settings.scheduleOfflineTime) throw new Error('Schedule times must be different HH:MM values');
+  if (typeof settings.scheduleTimeZone !== 'string' || settings.scheduleTimeZone.length > 128) throw new Error('Invalid schedule time zone');
+  if (settings.scheduleTimeZone !== 'system') {
+    try { new Intl.DateTimeFormat('en', { timeZone: settings.scheduleTimeZone }).format(new Date()); }
+    catch (_) { throw new Error('Invalid schedule time zone'); }
+  }
   for (const key of ['modelLimits', 'endpoints']) {
     if (typeof settings[key] === 'string') { try { settings[key] = JSON.parse(settings[key]); } catch (_) { throw new Error('Invalid AI model limits JSON'); } }
   }
