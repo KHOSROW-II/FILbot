@@ -1147,6 +1147,7 @@ module.exports = {
   decodeAgentDecision,
   compactToolCatalog,
   isPromptExtractionRequest,
+  isPersianOutputRequest,
   buildCompactSystemPrompt,
   createPlayerConversation
 };
