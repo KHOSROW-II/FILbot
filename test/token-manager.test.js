@@ -13,6 +13,8 @@ test('normalizes provider counts without mistaking invalid or partial usage for 
 test('estimates bounded messages, overhead, tool definitions and supports an injected tokenizer', () => {
   const request = { provider: 'ollama', model: 'model-a', messages: [{ role: 'system', content: 'system' }, { role: 'user', content: 'سلام' }] };
   const basic = estimateInput(request); assert.equal(basic.usageSource, 'estimated');
+  const large = estimateInput({ provider: 'ollama', model: 'model-a', messages: [{ role: 'system', content: 's'.repeat(3000) }] });
+  assert.ok(large.inputTokens < 1500, 'UTF-8 bytes must not be treated as one token each');
   assert.ok(estimateInput({ ...request, tools: [{ name: 'test' }] }).inputTokens > basic.inputTokens);
   assert.deepEqual(estimateInput({ ...request, tokenizer: () => 42 }), { inputTokens: 42, usageSource: 'tokenizer_exact' });
   assert.throws(() => estimateInput({ ...request, tokenizer: () => -1 }), { code: 'AI_INVALID_REQUEST' });
