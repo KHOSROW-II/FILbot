@@ -73,7 +73,7 @@ const { createWorldModel } = require('../cognition/world-model');
 const { createExperienceMemory } = require('../cognition/experience-memory');
 const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
 const { createPlayerConversation } = require('../ai/player-conversation');
-const { createGameTools } = require('../ai/game-tools');
+const { createGameTools, parseRankPriorityOverrides } = require('../ai/game-tools');
 const { scopeForServer } = require('../social/memory-store');
 const { createAsyncMemoryStore } = require('../social/async-memory-store');
 const { runMemoryCommand } = require('../social/memory-commands');
@@ -3791,6 +3791,7 @@ function getLiveConversationContext() {
     dimension: serverContext.dimension, recentServerEvents: serverContext.recentEvents };
 }
 const chatGameTools = createGameTools({
+  rankPriorities: parseRankPriorityOverrides(process.env.FILBOT_RANK_PRIORITY),
   getBot: () => bot,
   isReady: () => Boolean(ready && !shuttingDown && bot && bot.entity && !authSession.antibotPaused),
   canControl: () => true,
