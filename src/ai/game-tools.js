@@ -112,7 +112,10 @@ function playerRankDetails(bot, player) {
   const username = player && player.username;
   const team = PLAYER_NAME.test(username || '') ? playerTeam(bot, username) : null;
   const teamPrefix = componentText(team && team.prefix, 64);
-  let displayName = componentText(player && player.displayName, 96);
+  const listScoreboard = bot && bot.scoreboard && bot.scoreboard.list;
+  const scoreboardItem = listScoreboard && listScoreboard.itemsMap && listScoreboard.itemsMap[username];
+  const scoreboardDisplayName = componentText(scoreboardItem && scoreboardItem.displayName, 96);
+  let displayName = scoreboardDisplayName || componentText(player && player.displayName, 96);
   if (!displayName && team && typeof team.displayName === 'function') {
     try { displayName = componentText(team.displayName(username), 96); } catch (_) {}
   }
@@ -127,7 +130,7 @@ function playerRankDetails(bot, player) {
   }
   const rank = teamPrefix || displayPrefix || 'unknown';
   const rankSource = teamPrefix ? 'scoreboard_team_prefix'
-    : displayPrefix ? 'tab_list_display_name' : 'unknown';
+    : displayPrefix ? (scoreboardDisplayName ? 'scoreboard_list_display_name' : 'tab_list_display_name') : 'unknown';
   return { rank, rankSource, displayName, team: componentText(team && (team.team || team.name), 64) };
 }
 
