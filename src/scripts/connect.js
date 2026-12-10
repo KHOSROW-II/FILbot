@@ -3461,9 +3461,10 @@ function connect() {
         return;
       }
     }
+    const offlineLoggingAtMessageStart = offlineChatLoggingActive;
     if ((position === 'chat' || position === 'system') && incomingIdentity && incomingIdentity.username &&
         incomingIdentity.username.toLowerCase() !== String(connectionBot.username || '').toLowerCase() &&
-        offlineChatLoggingActive && offlineChatLogger) {
+        offlineLoggingAtMessageStart && offlineChatLogger) {
       void offlineChatLogger.record({ player: incomingIdentity.username, message: messageText,
         position, verified: Boolean(verified) }).then(result => {
         if (result.status === 'storage_failed') diagnostic('usage', 'warn', 'OFFLINE_CHAT_LOG_WRITE_FAILED', {});
@@ -3535,6 +3536,13 @@ function connect() {
       void routeAiChat({ event, binding: chatIdentityBinding, conversation: playerConversation, privacyGuard,
         botName: connectionBot.username, identityPolicy: agentConfig.socialIdentityPolicy, isReady: chatReady,
         isEnabled: () => agentConfig.chatMode === 'ai', getContext: context, send: sendChat, log, diagnostic })
+        .then(result => {
+          if (!offlineLoggingAtMessageStart && result && result.status === 'daily_quota_exhausted' &&
+              incomingIdentity && incomingIdentity.username && offlineChatLogger && offlineChatLoggingActive) {
+            void offlineChatLogger.record({ player: incomingIdentity.username, message: messageText,
+              position, verified: Boolean(verified) }).catch(() => diagnostic('usage', 'warn', 'OFFLINE_CHAT_LOG_WRITE_FAILED', {}));
+          }
+        })
         .catch(() => log('WARN', 'AI chat routing failed; no reply was sent.'));
     }, { sessionId: connectionSessionId });
   });
