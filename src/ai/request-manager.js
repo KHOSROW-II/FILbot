@@ -297,13 +297,14 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
     job.providerMs = Math.max(0, performance.now() - job.startedMono);
     updateBreaker(job, error);
     let accountingError = null, accounting = null;
+    let cachedPromptTokens = null, actualTokens = null;
     try {
       accounting = await finalizeReservation(job, Boolean(job.providerInvoked), result, error);
-      const cachedPromptTokens = result && result.usage && Number.isSafeInteger(result.usage.cachedPromptTokens)
+      cachedPromptTokens = result && result.usage && Number.isSafeInteger(result.usage.cachedPromptTokens)
         ? Math.min(accounting && Number.isSafeInteger(accounting.inputTokens) ? accounting.inputTokens : 0, result.usage.cachedPromptTokens) : 0;
       const billableInputTokens = accounting && Number.isSafeInteger(accounting.inputTokens)
         ? Math.max(0, accounting.inputTokens - cachedPromptTokens) : null;
-      const actualTokens = accounting && accounting.usageSource === 'provider_reported' &&
+      actualTokens = accounting && accounting.usageSource === 'provider_reported' &&
         Number.isSafeInteger(billableInputTokens) && Number.isSafeInteger(accounting.outputTokens)
         ? billableInputTokens + accounting.outputTokens : null;
       if (actualTokens !== null && job.lastRateEvent) {
