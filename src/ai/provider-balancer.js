@@ -41,6 +41,11 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
     }
   }
 
+  const dailyResetTimer = setInterval(() => {
+    try { resetDailyExhaustionIfNeeded(); } catch (_) {}
+  }, 30000);
+  if (dailyResetTimer && typeof dailyResetTimer.unref === 'function') dailyResetTimer.unref();
+
   function emit(level, event, context) {
     try { if (diagnostics && typeof diagnostics[level] === 'function') diagnostics[level](event, context); } catch (_) {}
   }
@@ -197,7 +202,7 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
     cancel: (...args) => requestManager.cancel(...args),
     cancelByCategory: (...args) => requestManager.cancelByCategory(...args),
     cancelAll: (...args) => requestManager.cancelAll(...args),
-    close: (...args) => requestManager.close(...args)
+    close: (...args) => { clearInterval(dailyResetTimer); return requestManager.close(...args); }
   };
 }
 
