@@ -184,6 +184,21 @@ test('list_players returns server-provided tab display names and rank prefixes w
   tools.close();
 });
 
+test('list_players uses scoreboard list display names when no team prefix exists', async () => {
+  const bot = makeBot();
+  bot.players.ScoreUser = { username: 'ScoreUser', entity: null, displayName: { toString: () => 'ScoreUser' } };
+  bot.scoreboard = {
+    list: { itemsMap: {
+      ScoreUser: { displayName: { toString: () => '§b[MOD] ScoreUser' } }
+    } }
+  };
+  const result = require('../src/ai/game-tools').listOnlinePlayers(bot);
+  const player = result.players.find(row => row.name === 'ScoreUser');
+  assert.equal(player.rank, '[MOD]');
+  assert.equal(player.rankSource, 'scoreboard_list_display_name');
+  assert.equal(player.displayName, '[MOD] ScoreUser');
+});
+
 test('command suggestion failure never blocks an explicitly requested server command', async () => {
   const bot = makeBot();
   let suggestionCalls = 0;
