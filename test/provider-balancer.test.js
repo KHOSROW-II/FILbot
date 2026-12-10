@@ -202,11 +202,12 @@ test('quarantines an endpoint with an explicit daily quota error until the UTC r
     { id: 'api-two', providerType: 'openai-compatible', model: 'model-a' }
   ];
   let timestamp = Date.UTC(2026, 0, 1, 23, 59);
-  let firstCalls = 0, secondCalls = 0;
+  let firstCalls = 0, secondCalls = 0, quotaAvailable = false;
   const manager = fakeRequestManager({ behavior: async provider => {
     if (provider === 'api-one') {
       firstCalls++;
-      throw Object.assign(new Error('quota exceeded'), { code: 'AI_PROVIDER_HTTP_ERROR', status: 429, providerErrorCode: 'insufficient_quota' });
+      if (!quotaAvailable) throw Object.assign(new Error('quota exceeded'), { code: 'AI_PROVIDER_HTTP_ERROR', status: 429, providerErrorCode: 'insufficient_quota' });
+      return { provider, model: 'model-a', text: 'primary recovered', usage: null };
     }
     secondCalls++;
     return { provider, model: 'model-a', text: 'fallback', usage: null };
@@ -218,8 +219,11 @@ test('quarantines an endpoint with an explicit daily quota error until the UTC r
   assert.equal(firstCalls, 1, 'daily exhausted endpoint is not retried on every message');
   assert.equal(secondCalls, 2);
   timestamp += 2 * 60 * 1000;
-  assert.equal((await balancer.generate('ignored', request)).provider, 'api-two');
+  quotaAvailable = true;
+  assert.equal((await balancer.generate('ignored', request)).provider, 'api-one');
   const resetStatus = balancer.status().loadBalancer.endpoints.find(endpoint => endpoint.id === 'api-one');
   assert.equal(resetStatus.dailyQuotaExhausted, false, 'endpoint becomes eligible after the UTC day changes');
   assert.equal(resetStatus.available, true);
+  assert.equal(firstCalls, 2);
+  assert.equal(secondCalls, 2);
 });
