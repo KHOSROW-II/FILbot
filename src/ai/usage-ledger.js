@@ -12,7 +12,7 @@ const { validateReservation, validateSettlement, validateRateAdmission } = requi
 function fail(code, message) { const e = new Error(message); e.code = code; return e; }
 function createUsageLedger({ directory, queueLimit = 64, queueBytes = 128 * 1024, initializationTimeoutMs = 30000, workerFactory = file => new Worker(file) } = {}) {
   if (typeof directory !== 'string' || !directory || /[\x00-\x1f\x7f]/u.test(directory) || !Number.isInteger(queueLimit) || queueLimit < 1 || queueLimit > 64 || !Number.isInteger(queueBytes) || queueBytes < 1024 || queueBytes > 128 * 1024 || !Number.isInteger(initializationTimeoutMs) || initializationTimeoutMs < 100 || initializationTimeoutMs > 120000 || typeof workerFactory !== 'function') throw TypeError('Invalid usage ledger configuration');
-  const dir = path.resolve(directory), filename = path.join(dir, 'ai-usage.sqlite'), lockname = path.join(dir, '.ai-usage.lock'), token = crypto.randomBytes(24).toString('hex');
+  const dir = path.resolve(directory), filename = path.join(dir, 'ai-usage.sqlite'), lockname = path.join(dir, '.ai-usage.lock'), recoveryName = path.join(dir, '.ai-usage.lock.recovery'), token = crypto.randomBytes(24).toString('hex');
   let state = 'new', fault = null, lock = null, worker = null, workerEnded = false, rpc = null, sequence = 0, bytes = 0, running = false, initPromise = null, closePromise = null, closing = false;
   const queue = [];
   async function syncDir() { const h = await fsp.open(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW); try { await h.sync(); } finally { await h.close(); } }
@@ -37,6 +37,117 @@ function createUsageLedger({ directory, queueLimit = 64, queueBytes = 128 * 1024
     finally { if (h) await h.close(); }
   }
   async function release() { if (!lock) return; await ownsLock(); await fsp.unlink(lockname); lock = null; await syncDir(); }
+
+  function processIsAlive(pid) {
+    try { process.kill(pid, 0); return true; }
+    catch (error) { return error && error.code !== 'ESRCH'; }
+  }
+  async function readLockSnapshot() {
+    let h;
+    try {
+      h = await fsp.open(lockname, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      const stat = await h.stat();
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 4096 || (stat.mode & 0o077)) {
+        throw fail('AI_LEDGER_LOCKED', 'Existing ledger lock is unsafe; manual inspection is required');
+      }
+      const raw = await h.readFile('utf8');
+      let data;
+      try { data = JSON.parse(raw); } catch (_) {
+        throw fail('AI_LEDGER_LOCKED', 'Existing ledger lock is invalid; manual inspection is required');
+      }
+      return { stat, raw, data };
+    } catch (error) {
+      if (error && error.code && error.code.startsWith('AI_LEDGER_')) throw error;
+      if (error && error.code === 'ENOENT') throw error;
+      throw fail('AI_LEDGER_LOCKED', 'Existing ledger lock cannot be inspected safely');
+    } finally { if (h) await h.close(); }
+  }
+  async function createOwnedLock() {
+    let h = await fsp.open(lockname, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+    try {
+      lock = await h.stat();
+      await h.writeFile(JSON.stringify({ pid: process.pid, hostname: os.hostname(), token }));
+      await h.sync();
+    } finally { await h.close(); }
+    await syncDir();
+    await ownsLock();
+  }
+  async function releaseRecoveryGuard(expected, recoveryToken) {
+    let h;
+    try {
+      h = await fsp.open(recoveryName, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      const stat = await h.stat();
+      const data = JSON.parse(await h.readFile('utf8'));
+      if (!stat.isFile() || stat.nlink !== 1 || stat.dev !== expected.dev || stat.ino !== expected.ino ||
+          data.token !== recoveryToken || data.pid !== process.pid || data.hostname !== os.hostname()) {
+        throw fail('AI_LEDGER_LOCKED', 'Stale-lock recovery guard ownership is uncertain');
+      }
+    } catch (error) {
+      if (error && error.code && error.code.startsWith('AI_LEDGER_')) throw error;
+      throw fail('AI_LEDGER_LOCKED', 'Stale-lock recovery guard cannot be released safely');
+    } finally { if (h) await h.close(); }
+    await fsp.unlink(recoveryName);
+    await syncDir();
+  }
+  async function acquireLock() {
+    try { await createOwnedLock(); return; }
+    catch (error) { if (!error || error.code !== 'EEXIST') throw error; }
+
+    // Only one process may inspect and reclaim a stale lock at a time. The
+    // main lock is still acquired with O_EXCL after recovery, so a live owner
+    // can never be displaced by a competing startup.
+    const recoveryToken = crypto.randomBytes(24).toString('hex');
+    let recoveryHandle, recoveryStat;
+    try {
+      recoveryHandle = await fsp.open(recoveryName,
+        fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+    } catch (error) {
+      if (error && error.code === 'EEXIST') throw fail('AI_LEDGER_LOCKED', 'Another process is inspecting or recovering the usage-ledger lock');
+      throw error;
+    }
+    try {
+      recoveryStat = await recoveryHandle.stat();
+      await recoveryHandle.writeFile(JSON.stringify({ pid: process.pid, hostname: os.hostname(), token: recoveryToken }));
+      await recoveryHandle.sync();
+    } finally { await recoveryHandle.close(); }
+    await syncDir();
+
+    try {
+      let snapshot;
+      try { snapshot = await readLockSnapshot(); }
+      catch (error) {
+        if (error && error.code === 'ENOENT') {
+          await createOwnedLock();
+          return;
+        }
+        throw error;
+      }
+      const owner = snapshot.data;
+      if (!owner || owner.hostname !== os.hostname() || !Number.isSafeInteger(owner.pid) || owner.pid <= 1 ||
+          typeof owner.token !== 'string' || !/^[a-f0-9]{48}$/u.test(owner.token) || processIsAlive(owner.pid)) {
+        throw fail('AI_LEDGER_LOCKED', 'Usage-ledger lock belongs to a live, foreign or unverifiable process; manual inspection is required');
+      }
+
+      // Re-read and compare the inode and bytes before unlinking. If another
+      // operator or process changed the lock, recovery stops without deleting it.
+      const current = await readLockSnapshot();
+      if (current.stat.dev !== snapshot.stat.dev || current.stat.ino !== snapshot.stat.ino || current.raw !== snapshot.raw) {
+        throw fail('AI_LEDGER_LOCKED', 'Usage-ledger lock changed during stale-owner verification');
+      }
+      await fsp.unlink(lockname);
+      await syncDir();
+      try { await createOwnedLock(); }
+      catch (error) {
+        if (error && error.code === 'EEXIST') {
+          throw fail('AI_LEDGER_LOCKED', 'Another process acquired the usage ledger during stale-lock recovery');
+        }
+        throw error;
+      }
+    } finally {
+      if (recoveryStat) await releaseRecoveryGuard(recoveryStat, recoveryToken);
+    }
+  }
+
   function startWorker() {
     worker = workerFactory(path.join(__dirname, 'usage-ledger-worker.js'));
     function stopped() {
@@ -81,11 +192,8 @@ function createUsageLedger({ directory, queueLimit = 64, queueBytes = 128 * 1024
     state = 'initializing';
     initPromise = (async () => {
       try {
-        await safeDir(); let h;
-        try { h = await fsp.open(lockname, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600); }
-        catch (e) { if (e.code === 'EEXIST') throw fail('AI_LEDGER_LOCKED', 'A ledger lock exists; manual inspection is required'); throw e; }
-        try { lock = await h.stat(); await h.writeFile(JSON.stringify({ pid: process.pid, hostname: os.hostname(), token })); await h.sync(); } finally { await h.close(); }
-        await syncDir(); await ownsLock();
+        await safeDir();
+        await acquireLock();
         let stat, create = false;
         try { stat = await fsp.lstat(filename); } catch (e) { if (e.code !== 'ENOENT') throw e; }
         for (const suffix of ['-journal', '-wal', '-shm']) {
