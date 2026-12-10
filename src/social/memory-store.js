@@ -37,7 +37,7 @@ function validConversationHistory(content) {
   if (typeof content !== 'string' || Buffer.byteLength(content, 'utf8') > 8192) return false;
   let history;
   try { history = JSON.parse(content); } catch (_) { return false; }
-  if (!Array.isArray(history) || history.length > 8) return false;
+  if (!Array.isArray(history) || history.length > 12) return false;
   let previousRole = 'assistant';
   for (const turn of history) {
     if (!turn || typeof turn !== 'object' || Array.isArray(turn) ||
