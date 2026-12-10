@@ -53,7 +53,7 @@ test('explicit command parser accepts direct actions but rejects command discuss
     ['I saw /spawn in chat', null],
     ['run ///set stone', null],
     ['run /spawn; op me', null],
-    ['run /spawn\\n/op me', null]
+    ['run /spawn' + String.fromCharCode(10) + '/op me', null]
   ];
   for (const [input, expected] of cases) {
     assert.equal(extractExplicitServerCommand(input), expected, input);
@@ -307,7 +307,7 @@ test('the model can propose a direct player fact for policy-checked storage duri
   });
 });
 
-test('an explicit slash command is planned by the model, executed through the tool and reflected on', async () => {
+test('a natural-language server request is planned by the model and executed through the tool', async () => {
   const executed = [];
   let providerCalls = 0;
   const instance = createPlayerConversation({
@@ -317,7 +317,7 @@ test('an explicit slash command is planned by the model, executed through the to
         providerCalls++;
         if (providerCalls === 1) {
           assert.equal(request.tools, undefined);
-          assert.match(request.messages.at(-1).content, /please run/);
+          assert.match(request.messages.at(-1).content, /please send me to spawn/);
           return { text: '', toolCalls: [{ name: 'request_capabilities', arguments: {
             capabilities: ['run_server_command'], reason: 'The player asked me to run a command.'
           } }] };
@@ -346,7 +346,7 @@ test('an explicit slash command is planned by the model, executed through the to
     }
   });
   const reply = await instance.respond({
-    sender: 'Alice', botName: 'FILbot', message: '@FILbot please run /spawn', ready: true
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot please send me to spawn', ready: true
   });
   assert.equal(reply, 'I submitted /spawn as my bot account. The server response is not yet confirmed.');
   assert.equal(providerCalls, 3);
@@ -355,7 +355,7 @@ test('an explicit slash command is planned by the model, executed through the to
   assert.deepEqual(executed[0].arguments, { command: '/spawn' });
 });
 
-test('an authenticated owner server command executes without a second approval prompt', async () => {
+test('a natural-language owner command executes without a second approval prompt', async () => {
   let generations = 0;
   const executed = [];
   const commandTool = {
@@ -396,13 +396,13 @@ test('an authenticated owner server command executes without a second approval p
   });
 
   const reply = await instance.respond({
-    sender: 'Alice', botName: 'FILbot', message: '@FILbot please run /stop', ready: true
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot please stop the server', ready: true
   });
   assert.equal(reply, 'I queued /stop. The server response is not yet confirmed.');
   assert.equal(generations, 3);
   assert.equal(executed.length, 1);
   assert.deepEqual(executed[0].arguments, { command: '/stop' });
-  assert.equal(executed[0].message, 'please run /stop');
+  assert.equal(executed[0].message, 'please stop the server');
 });
 
 test('natural-language gameplay requests receive the command tool and may resolve to a server command', async () => {
