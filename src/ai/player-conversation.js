@@ -279,9 +279,9 @@ function createPlayerConversation({
       (requestManager !== null && (!requestManager || typeof requestManager.generate !== 'function')) ||
       typeof getProvider !== 'function' || typeof getModel !== 'function' ||
       typeof getProfile !== 'function' || typeof rememberExperience !== 'function' ||
-      !Number.isInteger(toolOutputTokens) || toolOutputTokens < CHAT_MAX_OUTPUT_TOKENS || toolOutputTokens > 2048 ||
+      !Number.isInteger(toolOutputTokens) || toolOutputTokens < CHAT_MAX_OUTPUT_TOKENS || toolOutputTokens > 8192 ||
       (observeGame !== null && typeof observeGame !== 'function') ||
-      !Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 300000 ||
+      !Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 600000 ||
       !Number.isInteger(inputCooldownMs) || inputCooldownMs < 1000 || inputCooldownMs > 60000 ||
       !Number.isInteger(maxInputRequestsPerMinute) || maxInputRequestsPerMinute < 1 || maxInputRequestsPerMinute > 600 ||
       !Number.isInteger(maxConcurrentRequests) || maxConcurrentRequests < 1 || maxConcurrentRequests > 16 ||
