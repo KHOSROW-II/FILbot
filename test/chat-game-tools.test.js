@@ -474,6 +474,7 @@ test('Creative build tool places and verifies a bounded block without replacing 
     getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
   });
   assert.ok(tools.definitions({ sender: 'Alice' }).some(tool => tool.function.name === 'build_blocks'));
+  assert.ok(!tools.definitions({ sender: 'Bob' }).some(tool => tool.function.name === 'build_blocks'));
   const result = await tools.execute({ name: 'build_blocks', sender: 'Alice',
     arguments: { blocks: [{ block: 'oak_planks', x: 1, y: 1, z: 0 }] } });
   assert.equal(result.status, 'completed');
