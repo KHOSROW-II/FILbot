@@ -6,6 +6,7 @@ const { routeAiChat } = require('../src/social/ai-chat-router');
 
 test('AI reply is queued with the addressed player username before the reply text', async () => {
   const sent = [];
+  const logs = [];
   const event = {
     source: 'system_chat_roster_resolved',
     sender: 'WahramV',
@@ -26,12 +27,15 @@ test('AI reply is queued with the addressed player username before the reply tex
     isReady: () => true,
     isEnabled: () => true,
     getContext: () => ({}),
-    send: (message, onConfirmed) => { sent.push({ message, onConfirmed }); return true; }
+    send: (message, onConfirmed) => { sent.push({ message, onConfirmed }); return true; },
+    log: (_level, message) => logs.push(message)
   });
 
   assert.equal(result.status, 'queued');
   assert.equal(sent.length, 1);
   assert.equal(sent[0].message, 'WahramV: Hello, how can I help?');
+  assert.ok(logs.some(message => /Owner authentication is checked separately/.test(message)));
+  assert.ok(!logs.some(message => /roster match, not authenticated/.test(message)));
 });
 
 test('unexpected conversation errors retain a diagnostic code instead of becoming opaque', async () => {
