@@ -324,13 +324,17 @@ function configureSafeFollowMovements(movements, allowSprint = false) {
   }
 
   movements.canDig = false;
-  movements.canOpenDoors = false;
+  // Opening ordinary doors is a vanilla interaction and avoids treating every
+  // doorway as an impassable wall. Iron doors still remain unavailable.
+  movements.canOpenDoors = true;
   movements.allow1by1towers = false;
   // Keep all following under the normal A* waypoint controller. Pathfinder's
   // allowFreeMotion shortcut bypasses waypoint steering and its regular goal
   // change checks while a straight line exists, making server corrections harder
   // to recover from deterministically.
-  movements.allowParkour = false;
+  // Permit bounded vanilla jumps across small gaps; block breaking, towers,
+  // scaffolding and free-motion shortcuts remain disabled.
+  movements.allowParkour = true;
   movements.allowFreeMotion = false;
   movements.allowSprinting = Boolean(allowSprint);
   movements.scafoldingBlocks = [];
