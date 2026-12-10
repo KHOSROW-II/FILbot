@@ -535,8 +535,9 @@ function createGameTools({
       return [GREET_HIGHEST_RANKED_TOOL];
     }
 
-    const commandIntent = /(?:^|[\s:])\/{1,2}[a-z][a-z0-9:_-]*/iu.test(text) ||
+    const commandIntent = /(?:^|[\s:"'])\/{1,2}[a-z][a-z0-9:_-]*/iu.test(text) ||
       /\b(?:run|execute|send|issue|try|use|perform)\b.{0,70}\b(?:server\s+)?commands?\b|\b(?:commands?|slash\s+commands?)\b.{0,70}\b(?:run|execute|send|issue|try|use)\b/iu.test(text) ||
+      /\b(?:accept|approve)\s+(?:(?:my|the|this)\s+)?(?:tpa|teleport(?:ation)?)\s+requests?\b/iu.test(text) ||
       /(?:دستور|کامند).{0,80}(?:اجرا|بزن|ارسال|امتحان|استفاده)|(?:اجرا|بزن|ارسال|امتحان|استفاده).{0,80}(?:دستور|کامند)/u.test(text);
     if (commandIntent && isOwner) return [COMMAND_TOOL];
     if (/(?:\b(?:list|show|search)\s+(?:server\s+)?commands?\b|(?:server\s+)?command\s+(?:list|suggestions)|لیست\s+کامند|دستورهای\s+سرور)/iu.test(text)) return [READ_TOOLS[1]];
