@@ -1729,6 +1729,8 @@ async function navigateToCoordinate({ x, y, z, signal = null } = {}) {
   const goal = new GoalNear(x, y, z, 1.25);
   let timeoutId = null;
   let abortHandler = null;
+  let pathResetHandler = null;
+  let stuckResets = 0;
   let timedOut = false;
   const abortPromise = new Promise((_, reject) => {
     abortHandler = () => {
@@ -1736,6 +1738,18 @@ async function navigateToCoordinate({ x, y, z, signal = null } = {}) {
       reject(new Error('navigation cancelled'));
     };
     if (signal) signal.addEventListener('abort', abortHandler, { once: true });
+  });
+  const stuckPromise = new Promise((_, reject) => {
+    pathResetHandler = reason => {
+      const resetReason = typeof reason === 'string' ? reason : reason && reason.reason;
+      if (resetReason !== 'stuck') return;
+      stuckResets += 1;
+      if (stuckResets >= 3) {
+        try { if (bot.pathfinder.goal === goal) bot.pathfinder.setGoal(null); } catch (_) {}
+        reject(new Error('navigation stuck after repeated pathfinder recovery attempts'));
+      }
+    };
+    if (typeof bot.pathfinder.on === 'function') bot.pathfinder.on('path_reset', pathResetHandler);
   });
   movement = 'navigating to ' + x + ' ' + y + ' ' + z;
   renderStatus();
@@ -1749,15 +1763,20 @@ async function navigateToCoordinate({ x, y, z, signal = null } = {}) {
           reject(new Error('navigation timeout'));
         }, 60000);
       }),
-      abortPromise
+      abortPromise,
+      stuckPromise
     ]);
     return { status: 'reached', target: { x, y, z } };
   } catch (error) {
     if (signal && signal.aborted) return { status: 'cancelled' };
-    return { status: timedOut ? 'timeout' : 'no_path', reason: String(error && error.message || error).slice(0, 120) };
+    const reason = String(error && error.message || error).slice(0, 120);
+    return { status: timedOut ? 'timeout' : /stuck/iu.test(reason) ? 'stuck' : 'no_path', reason };
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
     if (signal && abortHandler) signal.removeEventListener('abort', abortHandler);
+    if (bot && bot.pathfinder && pathResetHandler && typeof bot.pathfinder.removeListener === 'function') {
+      bot.pathfinder.removeListener('path_reset', pathResetHandler);
+    }
     try { if (bot && bot.pathfinder && bot.pathfinder.goal === goal) bot.pathfinder.setGoal(null); } catch (_) {}
     if (movement === 'navigating to ' + x + ' ' + y + ' ' + z) movement = null;
     if (currentAgent && !wasPaused && !shuttingDown && agent === currentAgent) currentAgent.resume();
