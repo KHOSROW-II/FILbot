@@ -489,7 +489,6 @@ test('Creative build tool does not place blocks when the approach path is unreac
     blocksByName: { oak_planks: { name: 'oak_planks', boundingBox: 'block' } },
     itemsByName: { oak_planks: { id: 5 } }
   };
-  const key = position => [position.x, position.y, position.z].join(',');
   bot.blockAt = point => {
     const name = point.x === 18 && point.y === 64 && point.z === -3 ? 'stone' :
       point.y < 64 ? 'stone' : 'air';
