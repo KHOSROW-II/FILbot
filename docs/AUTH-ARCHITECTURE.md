@@ -226,3 +226,15 @@ The Owner identity and one-time code are process-scoped. Restarting FILbot or
 regenerating the code requires Owner authentication again. Server/system status
 messages that cannot be bound to a player are still retained for normal
 authentication and connection diagnostics.
+
+## Owner-authorized server commands
+
+A successful one-time Owner pairing is the authorization gate for `run_server_command`.
+The runtime checks the current online player's username and UUID against the authenticated
+Owner before exposing or executing that tool. Once that check passes, the Owner's explicit
+command request is executed directly; no second per-command confirmation token is required,
+including for high-impact or double-slash WorldEdit commands. Minecraft server permissions
+remain authoritative, and a queued command is not proof that the server accepted or executed it.
+
+The chat identity source (for example, a sender UUID resolved from the current player roster)
+is separate from Owner authentication. A roster match alone never grants command permission.
