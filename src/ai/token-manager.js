@@ -70,9 +70,9 @@ function estimateInput({ provider, model, messages, tools, tokenizer } = {}) {
 }
 function limits(value) {
   if (value === undefined) return { ...DEFAULT_LIMITS };
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(k => !Object.hasOwn(DEFAULT_LIMITS, k))) throw TypeError('Invalid token budget');
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(k => !Object.hasOwn(DEFAULT_LIMITS, k))) throw TypeError('Invalid AI usage budget');
   const result = { ...DEFAULT_LIMITS, ...value };
-  if (Object.values(result).some(v => v !== null && count(v) === null)) throw TypeError('Invalid token budget');
+  if (Object.values(result).some(v => v !== null && count(v) === null)) throw TypeError('Invalid AI usage budget');
   return result;
 }
 function createTokenManager({ budgetMode = 'warn', budgets = {}, now = Date.now, warningThreshold = 0.8, ledger = null } = {}) {
@@ -80,13 +80,13 @@ function createTokenManager({ budgetMode = 'warn', budgets = {}, now = Date.now,
       (ledger !== null && (!ledger || typeof ledger.reserve !== 'function' || typeof ledger.settle !== 'function' || typeof ledger.summary !== 'function'))) throw TypeError('Invalid token manager configuration');
   function group(value, validator) {
     if (value === undefined) return {};
-    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 128 || Object.keys(value).some(k => !validator(k))) throw TypeError('Invalid token budget scope');
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 128 || Object.keys(value).some(k => !validator(k))) throw TypeError('Invalid AI usage budget scope');
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, limits(v)]));
   }
   const configured = { global: limits(budgets.global), providers: group(budgets.providers, x => PROVIDER.test(x)), models: group(budgets.models, x => MODEL.test(x)), categories: group(budgets.categories, x => CATEGORIES.has(x)) };
   const allBudgetScopes = [configured.global, ...Object.values(configured.providers), ...Object.values(configured.models), ...Object.values(configured.categories)];
   const hasConfiguredBudget = allBudgetScopes.some(scope => Object.values(scope).some(value => count(value) !== null));
-  if (budgetMode === 'strict' && !hasConfiguredBudget) throw TypeError('Strict token budget mode requires at least one explicit numeric budget cap');
+  if (budgetMode === 'strict' && !hasConfiguredBudget) throw TypeError('Strict AI usage budget mode requires at least one explicit numeric budget cap');
   const reservations = new Map(), aggregates = new Map(), usedIds = new Set();
   let warningCount = 0, state = ledger ? 'uninitialized' : 'ready', fault = null, initPromise = null, activeDay = null;
   function day(value = now()) {
@@ -108,7 +108,7 @@ function createTokenManager({ budgetMode = 'warn', budgets = {}, now = Date.now,
   function rules(meta) { return [configured.global, Object.hasOwn(configured.providers, meta.provider) ? configured.providers[meta.provider] : DEFAULT_LIMITS, Object.hasOwn(configured.models, meta.model) ? configured.models[meta.model] : DEFAULT_LIMITS, Object.hasOwn(configured.categories, meta.category) ? configured.categories[meta.category] : DEFAULT_LIMITS]; }
   function get(key) { return aggregates.get(key) || { input: 0, output: 0, total: 0, actualInput: 0, actualOutput: 0, unknownRequests: 0, completedRequests: 0, pendingRequests: 0 }; }
   function add(meta, requestDay, delta, known = null) {
-    // Daily token budgets only retain the active UTC day. Late settlement of
+    // Daily usage budgets only retain the active UTC day. Late settlement of
     // a previous-day request still removes its reservation but does not
     // recreate obsolete aggregate buckets.
     if (activeDay !== null && requestDay !== activeDay) return;
@@ -198,7 +198,7 @@ function createTokenManager({ budgetMode = 'warn', budgets = {}, now = Date.now,
     const warnings = budgetMode === 'off' ? [] : evaluation.warnings;
     const exceeded = evaluation.exceeded;
     warningCount += warnings.length;
-    if (budgetMode === 'strict' && exceeded.length) throw fail('AI_BUDGET_EXCEEDED', 'Configured token budget would be exceeded.');
+    if (budgetMode === 'strict' && exceeded.length) throw fail('AI_BUDGET_EXCEEDED', 'Configured daily AI usage budget would be exceeded.');
     add(meta, requestDay, { input: inputTokens, output: outputTokens });
     for (const key of ks) { const value = { ...get(key), pendingRequests: get(key).pendingRequests + 1 }; aggregates.set(key, value); }
     const entry = { meta, day: requestDay, input: inputTokens, output: outputTokens };
