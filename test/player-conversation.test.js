@@ -149,6 +149,36 @@ test('explicit slash commands execute directly without provider or tab-completio
   assert.equal(requests.length, 0);
 });
 
+test('TPA accept reports the server no-request rejection instead of an invented permission denial', async () => {
+  const calls = [];
+  const commandTool = {
+    type: 'function',
+    function: {
+      name: 'run_server_command',
+      description: 'Execute a command as the bot player.',
+      parameters: { type: 'object', properties: { command: { type: 'string' } },
+        required: ['command'], additionalProperties: false }
+    }
+  };
+  const { instance, requests } = makeConversation({
+    getProvider: () => '',
+    getGameTools: () => [commandTool],
+    executeGameTool: async input => {
+      calls.push(input);
+      return { status: 'server_rejected', reason: 'no_pending_teleport_request' };
+    },
+    generate: async () => { throw new Error('quoted TPA command should bypass model'); }
+  });
+  const reply = await instance.respond({
+    sender: 'WahramV', botName: 'blyatBot',
+    message: '@blyatBot please accept my tpa request with "/tpaccept"',
+    ready: true
+  });
+  assert.equal(reply, 'I sent /tpaccept, but the server says there is no pending teleport request to accept.');
+  assert.deepEqual(calls.map(call => call.arguments), [{ command: '/tpaccept' }]);
+  assert.equal(requests.length, 0);
+});
+
 test('explicit commands fail closed when the owner-only command tool is not available', async () => {
   let executed = false;
   const { instance, requests } = makeConversation({
