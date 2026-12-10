@@ -25,6 +25,18 @@ test('provider smoke test submits a bounded maintenance inference through the sh
   assert.equal(captured.request.messages.at(-1).content, 'Reply with exactly: FILBOT_OK');
 });
 
+test('provider smoke test reports the endpoint actually selected by the load balancer', async () => {
+  const requestManager = {
+    hasModel: () => true,
+    async generate() {
+      return { provider: 'openai-compatible-secondary', model: 'secondary-model', text: 'FILBOT_OK' };
+    }
+  };
+  const result = await runProviderSmokeTest({ requestManager, provider: 'openai-compatible-primary', model: 'primary-model' });
+  assert.equal(result.provider, 'openai-compatible-secondary');
+  assert.equal(result.model, 'secondary-model');
+});
+
 test('provider smoke test refuses missing model limits before calling the manager', async () => {
   let invoked = false;
   const requestManager = { hasModel: () => false, async generate() { invoked = true; } };

@@ -32,7 +32,7 @@ async function runProviderSmokeTest({ requestManager, provider, model, maxOutput
   }
   return {
     success: true,
-    provider,
+    provider: typeof result.provider === 'string' ? result.provider : provider,
     model: typeof result.model === 'string' ? result.model : model,
     inputTokens: result.usage && Number.isSafeInteger(result.usage.promptTokens) ? result.usage.promptTokens : null,
     outputTokens: result.usage && Number.isSafeInteger(result.usage.completionTokens) ? result.usage.completionTokens : null
