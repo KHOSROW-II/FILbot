@@ -1,6 +1,7 @@
 'use strict';
 
 const PLAYER_NAME = /^[A-Za-z0-9_]{1,16}$/u;
+const { flattenChatComponentText } = require('../behavior/chat-component-text');
 const TOOL = (name, description) => ({
   type: 'function',
   function: {
@@ -12,7 +13,8 @@ const TOOL = (name, description) => ({
 
 const READ_TOOLS = Object.freeze([
   TOOL('inspect_world', 'Read the live Minecraft world snapshot: bot location and state, health, hunger, inventory, nearby players/entities, nearby blocks, and the block in view. Use for questions or paraphrases such as "where are you?", "what are you carrying?", "check your inventory", "what is around us?", "who is nearby?", "give me your status", or "look around". Read-only; never changes the world.'),
-  TOOL('server_command_suggestions', 'Use only when the owner explicitly asks to list or search available server commands. Suggestions are optional and informational; never use tab completion to validate a requested command or as a prerequisite to execution. An empty or unavailable result does not mean a command cannot be run.')
+  TOOL('server_command_suggestions', 'Use only when the owner explicitly asks to list or search available server commands. Suggestions are optional and informational; never use tab completion to validate a requested command or as a prerequisite to execution. An empty or unavailable result does not mean a command cannot be run.'),
+  TOOL('list_players', 'List every online player with the tab-list display name and rank prefix when the server exposes it through player displayName or scoreboard team prefix. Include rankSource and report unknown when the server does not publish rank metadata. This is read-only and does not infer permissions or private data.')
 ]);
 const COMMAND_TOOL = Object.freeze({
   type: 'function',
@@ -80,6 +82,81 @@ const CONTROL_TOOLS = Object.freeze([
   TOOL('look_at_me', 'Turn the bot toward this sender. Match requests such as "look at me", "face me", "turn toward me", "look this way", or "pay attention to me". Do not select another player.')
 ]);
 
+function componentText(value, maxLength = 96) {
+  if (value === null || value === undefined) return null;
+  let text = null;
+  try {
+    if (typeof value === 'string') text = value;
+    else if (typeof value.toString === 'function') {
+      const rendered = value.toString();
+      if (typeof rendered === 'string' && rendered !== '[object Object]') text = rendered;
+    }
+  } catch (_) {}
+  if (!text) {
+    try { text = flattenChatComponentText(value); } catch (_) {}
+  }
+  if (typeof text !== 'string') return null;
+  text = text.replace(/§[0-9a-fk-orx]/giu, '').replace(/[\x00-\x1f\x7f]/gu, '').replace(/\s+/gu, ' ').trim();
+  return text ? text.slice(0, maxLength) : null;
+}
+
+function playerTeam(bot, username) {
+  const direct = bot && bot.teamMap && bot.teamMap[username];
+  if (direct) return direct;
+  const teams = Object.values(bot && bot.teams || {});
+  return teams.find(team => Array.isArray(team && team.members) &&
+    team.members.some(member => typeof member === 'string' && member.toLowerCase() === username.toLowerCase())) || null;
+}
+
+function playerRankDetails(bot, player) {
+  const username = player && player.username;
+  const team = PLAYER_NAME.test(username || '') ? playerTeam(bot, username) : null;
+  const teamPrefix = componentText(team && team.prefix, 64);
+  const teamSuffix = componentText(team && team.suffix, 64);
+  let displayName = componentText(player && player.displayName, 96);
+  if (!displayName && team && typeof team.displayName === 'function') {
+    try { displayName = componentText(team.displayName(username), 96); } catch (_) {}
+  }
+  let displayPrefix = null;
+  if (displayName) {
+    const nameIndex = displayName.toLowerCase().indexOf(String(username || '').toLowerCase());
+    if (nameIndex > 0) displayPrefix = displayName.slice(0, nameIndex).trim().slice(0, 64) || null;
+    else {
+      const bracket = /^\[[^\]]{1,40}\]/u.exec(displayName);
+      if (bracket) displayPrefix = bracket[0];
+    }
+  }
+  const rank = teamPrefix || displayPrefix || 'unknown';
+  const rankSource = teamPrefix ? 'scoreboard_team_prefix'
+    : displayPrefix ? 'tab_list_display_name' : 'unknown';
+  return { rank, rankSource, displayName, team: componentText(team && (team.team || team.name), 64), teamSuffix };
+}
+
+function listOnlinePlayers(bot) {
+  if (!bot || !bot.players || typeof bot.players !== 'object') return { status: 'unavailable', reason: 'player_roster_unavailable' };
+  const players = Object.values(bot.players)
+    .filter(player => player && PLAYER_NAME.test(player.username || '') &&
+      player.username.toLowerCase() !== String(bot.username || '').toLowerCase())
+    .sort((a, b) => a.username.localeCompare(b.username))
+    .map(player => {
+      const rank = playerRankDetails(bot, player);
+      const gamemode = Number.isInteger(player.gamemode)
+        ? (['survival', 'creative', 'adventure', 'spectator'][player.gamemode] || 'unknown')
+        : 'unknown';
+      return {
+        name: player.username,
+        rank: rank.rank,
+        rankSource: rank.rankSource,
+        displayName: rank.displayName,
+        team: rank.team,
+        visible: Boolean(player.entity && player.entity.position),
+        gamemode,
+        ping: Number.isFinite(player.ping) && player.ping >= 0 ? Math.round(player.ping) : null
+      };
+    });
+  return { status: 'ok', onlineCount: players.length, players, ranksMayBeUnknown: players.some(player => player.rank === 'unknown') };
+}
+
 function round(value, places = 2) {
   if (!Number.isFinite(value)) return null;
   const scale = 10 ** places;
@@ -126,6 +203,7 @@ function inspectWorld(bot) {
       const playerPosition = player.entity && player.entity.position;
       players.push({
         name: player.username,
+        ...playerRankDetails(bot, player),
         visible: Boolean(playerPosition),
         distance: playerPosition ? distance(self, playerPosition) : null,
         position: playerPosition ? position(playerPosition) : null
@@ -505,6 +583,7 @@ function createGameTools({
     }
     if (Object.keys(args).length !== 0) return { status: 'invalid_arguments' };
     if (name === 'inspect_world') return inspectWorld(bot);
+    if (name === 'list_players') return listOnlinePlayers(bot);
     if (name === 'server_command_suggestions') {
       if (typeof bot.tabComplete !== 'function') return { status: 'unavailable', reason: 'tab_completion_unavailable' };
       try {
@@ -558,4 +637,4 @@ function createGameTools({
   return { definitions, execute, inspectWorld: () => inspectWorld(getBot()), notePublicMessage, close };
 }
 
-module.exports = { createGameTools, inspectWorld, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, BUILD_TOOL };
+module.exports = { createGameTools, inspectWorld, listOnlinePlayers, playerRankDetails, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, BUILD_TOOL };
