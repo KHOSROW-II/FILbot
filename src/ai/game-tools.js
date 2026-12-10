@@ -483,7 +483,7 @@ function createGameTools({
       }
       const rawCommand = args.command.trim();
       const slashPrefix = rawCommand.startsWith('//') ? '//' : '/';
-      const command = rawCommand.replace(/^\\/{1,2}/u, '');
+      const command = rawCommand.replace(/^\/{1,2}/u, '');
       if (!command || command.length > 256 || command.trimStart().startsWith('/') || command.includes(';')) {
         return { status: 'invalid_arguments' };
       }
