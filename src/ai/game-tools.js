@@ -172,6 +172,9 @@ function listOnlinePlayers(bot) {
         teamPrefix: rank.teamPrefix,
         teamSuffix: rank.teamSuffix,
         visible: Boolean(player.entity && player.entity.position),
+        position: player.entity && player.entity.position ? position(player.entity.position) : null,
+        distance: player.entity && player.entity.position && bot.entity && bot.entity.position
+          ? distance(bot.entity.position, player.entity.position) : null,
         gamemode,
         ping: Number.isFinite(player.ping) && player.ping >= 0 ? Math.round(player.ping) : null
       };
