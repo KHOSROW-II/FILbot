@@ -274,7 +274,8 @@ function createPlayerConversation({
   toolOutputTokens = CHAT_MAX_TOOL_OUTPUT_TOKENS,
   inputCooldownMs = DEFAULT_INPUT_COOLDOWN_MS,
   maxInputRequestsPerMinute = DEFAULT_MAX_INPUT_REQUESTS_PER_MINUTE,
-  maxConcurrentRequests = DEFAULT_MAX_CONCURRENT_REQUESTS
+  maxConcurrentRequests = DEFAULT_MAX_CONCURRENT_REQUESTS,
+  directToolSelection = false
 } = {}) {
   if ((!requestManager && (!registry || typeof registry.generate !== 'function')) ||
       (requestManager !== null && (!requestManager || typeof requestManager.generate !== 'function')) ||
@@ -287,7 +288,8 @@ function createPlayerConversation({
       !Number.isInteger(inputCooldownMs) || inputCooldownMs < 1000 || inputCooldownMs > 60000 ||
       !Number.isInteger(maxInputRequestsPerMinute) || maxInputRequestsPerMinute < 1 || maxInputRequestsPerMinute > 600 ||
       !Number.isInteger(maxConcurrentRequests) || maxConcurrentRequests < 1 || maxConcurrentRequests > 16 ||
-      typeof now !== 'function' || typeof onError !== 'function' || typeof onSkip !== 'function' || typeof validateIdentity !== 'function') {
+      typeof now !== 'function' || typeof onError !== 'function' || typeof onSkip !== 'function' || typeof validateIdentity !== 'function' ||
+      typeof directToolSelection !== 'boolean') {
     throw new TypeError('Invalid player conversation configuration');
   }
 
@@ -308,7 +310,15 @@ function createPlayerConversation({
     return Number.isFinite(value) ? value : Date.now();
   } });
   const agentCore = createAgentCore({
-    getCapabilities: ({ actor }) => interactionOrchestrator.capabilities(actor),
+    getCapabilities: ({ actor }) => {
+      const available = interactionOrchestrator.capabilities(actor);
+      // All bounded gameplay schemas are already supplied in the initial
+      // manifest. Asking the model to call request_capabilities first adds
+      // a redundant inference round without increasing its permissions.
+      return directToolSelection
+        ? available.filter(tool => tool.function.name !== interactionOrchestrator.routeToolName)
+        : available;
+    },
     observe: async ({ actor, round }) => {
       actor.lastObservationFresh = false;
       if (!actor.observeRequested || typeof observeGame !== 'function') return actor.observation;
