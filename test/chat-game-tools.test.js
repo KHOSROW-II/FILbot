@@ -178,7 +178,8 @@ test('list_players returns server-provided tab display names and rank prefixes w
   assert.deepEqual(result.players.find(player => player.name === 'Alice'), {
     name: 'Alice', rank: '[VIP]', rankSource: 'scoreboard_team_prefix',
     displayName: '[VIP] Alice', team: 'vip', teamPrefix: '[VIP]', teamSuffix: null,
-    visible: true, gamemode: 'unknown', ping: null
+    visible: true, position: { x: 12, y: 64, z: -2 }, distance: 1.82,
+    gamemode: 'unknown', ping: null
   });
   const remote = result.players.find(player => player.name === 'Remote');
   assert.equal(remote.rank, 'unknown');
