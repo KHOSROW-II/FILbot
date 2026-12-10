@@ -455,7 +455,7 @@ function createGameTools({
     if (/(?:\b(?:where is|where's|locate)\s+[a-z0-9_]{1,16}\b|\bfind\s+(?!nearby\b|blocks?\b|ores?\b|logs?\b|chests?\b)[a-z0-9_]{1,16}\b|کجاست|موقعیت\s+\S+)/iu.test(text)) return [LOCATE_PLAYER_TOOL];
     if (/(?:\b(?:find|locate|search for)\s+(?:nearby\s+)?(?:blocks?|ores?|logs?|chests?)\b|بلوک پیدا کن|سنگ معدن پیدا کن|چوب پیدا کن)/iu.test(text)) return [FIND_BLOCKS_TOOL];
     if (/(?:\b(?:players|online|roster|rank|ranks|list players|who is online|who's online)\b|پلیر|بازیکن|رنک|رتبه|آنلاین|لیست افراد)/iu.test(text)) return [READ_TOOLS[2]];
-    if (/(?:\b(?:where|location|position|inventory|health|food|status|look around|nearby|what do you see)\b|کجایی|موقعیت|مختصات|اینونتوری|موجودی|سلامتی|اطراف|وضعیت)/iu.test(text)) return [READ_TOOLS[0]];
+    if (/(?:\b(?:where|location|position|coordinates|inventory|health|food|status|look around|nearby|what do you see)\b|کجایی|موقعیت|مختصات|اینونتوری|موجودی|سلامتی|اطراف|وضعیت)/iu.test(text)) return [READ_TOOLS[0]];
     return [];
   }
 
