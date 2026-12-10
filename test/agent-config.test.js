@@ -1,0 +1,63 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { parseAgentConfig } = require('../src/agents/config');
+
+const modelLimits = JSON.stringify({
+  'model-a': { context: 8192, maxInput: 7000, maxOutput: 1024, margin: 128 },
+  'model-b': { context: 4096, maxInput: 3000, maxOutput: 512, margin: 128 }
+});
+
+test('parses a second independently configured provider endpoint', () => {
+  const env = {
+    FILBOT_AI_PROVIDER: 'openai-compatible',
+    FILBOT_AI_MODEL: 'model-a',
+    FILBOT_AI_BASE_URL: 'https://primary.example/v1',
+    FILBOT_AI_API_KEY_ENV: 'PRIMARY_KEY',
+    PRIMARY_KEY: 'primary-secret',
+    FILBOT_AI_SECONDARY_PROVIDER: 'openai-compatible',
+    FILBOT_AI_SECONDARY_MODEL: 'model-b',
+    FILBOT_AI_SECONDARY_BASE_URL: 'https://secondary.example/v1',
+    FILBOT_AI_SECONDARY_API_KEY_ENV: 'SECONDARY_KEY',
+    SECONDARY_KEY: 'secondary-secret',
+    FILBOT_AI_MODEL_LIMITS: modelLimits
+  };
+  const settings = parseAgentConfig([], env);
+  assert.equal(settings.secondaryProvider, 'openai-compatible');
+  assert.equal(settings.secondaryModel, 'model-b');
+  assert.equal(settings.secondaryBaseUrl, 'https://secondary.example/v1');
+  assert.equal(settings.secondaryApiKeyEnv, 'SECONDARY_KEY');
+  assert.equal(settings.modelLimits['model-b'].maxOutput, 512);
+});
+
+test('requires a complete secondary endpoint and its exact model limits', () => {
+  assert.throws(() => parseAgentConfig([], {
+    FILBOT_AI_SECONDARY_PROVIDER: 'openai-compatible'
+  }), /secondary AI model/u);
+  assert.throws(() => parseAgentConfig([], {
+    FILBOT_AI_SECONDARY_PROVIDER: 'openai-compatible',
+    FILBOT_AI_SECONDARY_MODEL: 'model-b',
+    FILBOT_AI_SECONDARY_BASE_URL: 'https://secondary.example/v1'
+  }), /explicit context.*secondary model/u);
+});
+
+test('requires the named secondary credential and protects remote credentials with HTTPS', () => {
+  const base = {
+    FILBOT_AI_SECONDARY_PROVIDER: 'openai-compatible',
+    FILBOT_AI_SECONDARY_MODEL: 'model-b',
+    FILBOT_AI_SECONDARY_BASE_URL: 'https://secondary.example/v1',
+    FILBOT_AI_SECONDARY_API_KEY_ENV: 'SECONDARY_KEY',
+    FILBOT_AI_MODEL_LIMITS: modelLimits
+  };
+  assert.throws(() => parseAgentConfig([], base), /secondary API key environment variable is empty/u);
+  assert.throws(() => parseAgentConfig([], { ...base, SECONDARY_KEY: 'secret', FILBOT_AI_SECONDARY_BASE_URL: 'http://secondary.example/v1' }),
+    /Remote secondary API keys require HTTPS/u);
+});
+
+test('keeps the existing single-provider configuration backward-compatible', () => {
+  const settings = parseAgentConfig([], {});
+  assert.equal(settings.secondaryProvider, '');
+  assert.equal(settings.secondaryModel, '');
+  assert.equal(settings.secondaryBaseUrl, '');
+});

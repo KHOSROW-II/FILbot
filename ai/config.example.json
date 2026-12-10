@@ -33,5 +33,9 @@
     }
   },
   "aiUsageDir": "./data/ai-usage",
-  "memoryShutdownTimeoutMs": 10000
+  "memoryShutdownTimeoutMs": 10000,
+  "secondaryProvider": "",
+  "secondaryModel": "",
+  "secondaryBaseUrl": "",
+  "secondaryApiKeyEnv": ""
 }

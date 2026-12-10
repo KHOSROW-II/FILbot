@@ -88,6 +88,7 @@ const { routeAiChat } = require('../social/ai-chat-router');
 const { WOODS, WOOD_INPUTS } = require('../skills/inventory-crafting');
 const { ProviderRegistry } = require('../ai/provider-registry');
 const { createRequestManager } = require('../ai/request-manager');
+const { createProviderBalancer } = require('../ai/provider-balancer');
 const { createTokenManager } = require('../ai/token-manager');
 const { createUsageLedger } = require('../ai/usage-ledger');
 const { runProviderSmokeTest } = require('../ai/provider-smoke-test');
@@ -2488,7 +2489,7 @@ async function executeCommand(raw) {
         return log('AI', `Conversation history cleared (${cleared} persistent player histories).`);
       }
       if (!['off', 'canned', 'ai'].includes(chatMode)) return log('WARN', 'Usage: ai chat [status|off|canned|ai|clear]');
-      if (chatMode === 'ai' && (!agentConfig.model || !agentConfig.baseUrl || !agentRegistry.has(agentConfig.provider))) return log('WARN', 'AI chat requires a configured model and available AI provider.');
+      if (chatMode === 'ai' && (!agentConfig.model || !agentConfig.baseUrl || !activeProviderEndpoints.length)) return log('WARN', 'AI chat requires a configured model and available AI provider.');
       if (chatMode === 'ai' && !aiRequestManager.hasModel(agentConfig.model)) return log('WARN', 'Configure an explicit context/maxInput/maxOutput entry for this model in modelLimits before enabling AI chat.');
       if (chatMode === 'ai' && !aiGenerationAvailable()) return log('WARN', 'AI is not accepting requests (paused or usage accounting unavailable); run ai resume after checking the ledger.');
       playerConversation.clear(); if (socialContext) socialContext.clear();
@@ -2496,7 +2497,7 @@ async function executeCommand(raw) {
       return log('AI', 'Player chat mode set to ' + chatMode);
     }
     if (sub === 'status' || sub === 'providers' || (sub === 'provider' && !value)) {
-      return log('AI', `provider=${agentConfig.provider}; endpointConfigured=${Boolean(agentConfig.baseUrl)}; model=${agentConfig.model || 'none'}; mode=${agent ? agent.snapshot().mode : 'none'}; chatMode=${agentConfig.chatMode}; managerReady=${aiManagementAvailable()}; requestsPaused=${aiRequestManager.status().paused}`);
+      return log('AI', `provider=${agentConfig.provider}; endpointConfigured=${Boolean(agentConfig.baseUrl)}; secondary=${agentConfig.secondaryProvider || 'disabled'}; model=${agentConfig.model || 'none'}; mode=${agent ? agent.snapshot().mode : 'none'}; chatMode=${agentConfig.chatMode}; managerReady=${aiManagementAvailable()}; requestsPaused=${aiRequestManager.status().paused}`);
     }
     if (sub === 'provider' && value === 'ollama') {
       agentConfig.provider = 'ollama';
@@ -2507,20 +2508,20 @@ async function executeCommand(raw) {
     }
     if (sub === 'reload') { reloadAgentProvider(); return log('AI', 'Provider settings reloaded; in-flight advice cancelled.'); }
     if (sub === 'models') {
-      if (agentConfig.provider !== 'ollama' || !agentRegistry.has('ollama')) return log('WARN', 'Installed-model discovery is available for Ollama only.');
+      if (agentConfig.provider !== 'ollama' || !agentRegistry.has(primaryProviderId())) return log('WARN', 'Installed-model discovery is available for the primary Ollama endpoint only.');
       try {
-        const models = await agentRegistry.get('ollama').listModels();
+        const models = await agentRegistry.get(primaryProviderId()).listModels();
         return log('AI', models.length ? `Installed models: ${models.slice(0, 30).join(', ')}` : 'Ollama is available, but no models are installed.');
       } catch (_) { return log('WARN', 'Ollama model discovery failed. Check the local endpoint with ai status.'); }
     }
     if (sub === 'test') {
       if (!aiManagementAvailable()) return log('WARN', 'Durable AI usage accounting is unavailable; inference test is disabled.');
       if (aiRequestManager.status().paused) return log('WARN', 'AI requests are paused; run ai resume before the inference test.');
-      if (!agentRegistry.has(agentConfig.provider) || !agentConfig.model) return log('WARN', 'Configure an available provider and exact model before running ai test.');
+      if (!activeProviderEndpoints.length || !agentConfig.model) return log('WARN', 'Configure at least one available AI endpoint and exact model before running ai test.');
       const modelLimit = agentConfig.modelLimits[agentConfig.model];
       if (!modelLimit || !aiRequestManager.hasModel(agentConfig.model)) return log('WARN', 'Configure explicit context/maxInput/maxOutput limits for the exact model before running ai test.');
       try {
-        const result = await runProviderSmokeTest({ requestManager: aiRequestManager, provider: agentConfig.provider,
+        const result = await runProviderSmokeTest({ requestManager: aiRequestManager, provider: primaryProviderId(),
           model: agentConfig.model, maxOutputTokens: Math.min(128, modelLimit.maxOutput) });
         return log('AI', `Inference succeeded via ${result.provider}/${result.model}; usage input=${result.inputTokens ?? 'unknown'}, output=${result.outputTokens ?? 'unknown'} tokens.`);
       } catch (error) {
@@ -3464,17 +3465,35 @@ reconnectController = createReconnectController({
 });
 
 let agentRegistry = new ProviderRegistry({ diagnostics: structuredLog && structuredLog.provider });
+let activeProviderEndpoints = [];
+let aiRequestManagerCore = null;
 let aiRequestManager = null;
+function primaryProviderId() {
+  return agentConfig.secondaryProvider ? agentConfig.provider + '-primary' : agentConfig.provider;
+}
+function secondaryProviderId() {
+  return agentConfig.secondaryProvider ? agentConfig.secondaryProvider + '-secondary' : null;
+}
 function reloadAgentProvider() {
   if (agent) agent.suspend();
   if (aiRequestManager) aiRequestManager.cancelAll();
   const registry = new ProviderRegistry({ diagnostics: structuredLog && structuredLog.provider });
-  if (agentConfig.baseUrl && (!agentConfig.apiKeyEnv || process.env[agentConfig.apiKeyEnv])) {
-    const options = { baseUrl: agentConfig.baseUrl, timeoutMs: agentConfig.timeoutMs,
-      apiKey: agentConfig.apiKeyEnv ? process.env[agentConfig.apiKeyEnv] : '' };
-    registry.register(agentConfig.provider, agentConfig.provider === 'ollama'
+  const endpoints = [];
+  const registerEndpoint = (id, providerType, model, baseUrl, apiKeyEnv) => {
+    if (!baseUrl || (apiKeyEnv && !process.env[apiKeyEnv])) return;
+    const options = { baseUrl, timeoutMs: agentConfig.timeoutMs,
+      apiKey: apiKeyEnv ? process.env[apiKeyEnv] : '' };
+    registry.register(id, providerType === 'ollama'
       ? createOllamaProvider(options) : createOpenAICompatibleProvider(options));
+    const limits = agentConfig.modelLimits[model];
+    endpoints.push({ id, providerType, model, maxOutputTokens: limits ? limits.maxOutput : null });
+  };
+  registerEndpoint(primaryProviderId(), agentConfig.provider, agentConfig.model, agentConfig.baseUrl, agentConfig.apiKeyEnv);
+  if (agentConfig.secondaryProvider) {
+    registerEndpoint(secondaryProviderId(), agentConfig.secondaryProvider, agentConfig.secondaryModel,
+      agentConfig.secondaryBaseUrl, agentConfig.secondaryApiKeyEnv);
   }
+  activeProviderEndpoints = endpoints;
   // Retain the registry object used by the running agent.
   agentRegistry.providers = registry.providers;
 }
@@ -3482,7 +3501,7 @@ reloadAgentProvider();
 const aiUsageDirectory = agentConfig.aiUsageDir || path.resolve(process.cwd(), 'data', 'ai-usage');
 const aiUsageLedger = createUsageLedger({ directory: aiUsageDirectory });
 const aiTokenManager = createTokenManager({ budgetMode: agentConfig.aiBudgetMode, budgets: agentConfig.aiBudgets, ledger: aiUsageLedger });
-aiRequestManager = createRequestManager({
+aiRequestManagerCore = createRequestManager({
   invoke: (provider, request) => agentRegistry.generate(provider, request),
   tokenManager: aiTokenManager,
   diagnostics: structuredLog && structuredLog.ai,
@@ -3497,6 +3516,11 @@ aiRequestManager = createRequestManager({
   maxAttempts: 2,
   circuitBreakerThreshold: 3,
   circuitBreakerCooldownMs: 30000
+});
+aiRequestManager = createProviderBalancer({
+  requestManager: aiRequestManagerCore,
+  getEndpoints: () => activeProviderEndpoints,
+  diagnostics: structuredLog && structuredLog.ai
 });
 aiRequestManager.pause();
 let aiManagementReady = false;

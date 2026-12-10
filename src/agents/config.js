@@ -21,6 +21,10 @@ const FIELDS = {
   '--ai-model': ['model', 'FILBOT_AI_MODEL'],
   '--ai-base-url': ['baseUrl', 'FILBOT_AI_BASE_URL'],
   '--ai-api-key-env': ['apiKeyEnv', 'FILBOT_AI_API_KEY_ENV'],
+  '--ai-secondary-provider': ['secondaryProvider', 'FILBOT_AI_SECONDARY_PROVIDER'],
+  '--ai-secondary-model': ['secondaryModel', 'FILBOT_AI_SECONDARY_MODEL'],
+  '--ai-secondary-base-url': ['secondaryBaseUrl', 'FILBOT_AI_SECONDARY_BASE_URL'],
+  '--ai-secondary-api-key-env': ['secondaryApiKeyEnv', 'FILBOT_AI_SECONDARY_API_KEY_ENV'],
   '--ai-timeout': ['timeoutMs', 'FILBOT_AI_TIMEOUT'],
   '--ai-model-limits': ['modelLimits', 'FILBOT_AI_MODEL_LIMITS'],
   '--ai-rate-limits': ['aiRateLimits', 'FILBOT_AI_RATE_LIMITS'],
@@ -81,7 +85,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     const allowed = new Set([...Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'), 'mirrorCreativeFlight', 'aiBudgets', 'aiRateLimits']);
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
+  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
   Object.assign(settings, file);
   if (env.FILBOT_MIRROR_CREATIVE_FLIGHT !== undefined) {
     const value = String(env.FILBOT_MIRROR_CREATIVE_FLIGHT).trim().toLowerCase();
@@ -131,6 +135,16 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   settings.target = follow ? follow[1] : null;
   settings.craftGoal = craft ? { item: craft[1], count: Number(craft[2]) } : null;
   if (!['ollama', 'openai-compatible'].includes(settings.provider)) throw new Error('Provider must be ollama or openai-compatible');
+  if (typeof settings.secondaryProvider !== 'string' || typeof settings.secondaryModel !== 'string' ||
+      typeof settings.secondaryBaseUrl !== 'string' || typeof settings.secondaryApiKeyEnv !== 'string') throw new Error('Invalid secondary AI endpoint configuration');
+  const secondaryFieldsSet = Boolean(settings.secondaryProvider || settings.secondaryModel || settings.secondaryBaseUrl || settings.secondaryApiKeyEnv);
+  if (secondaryFieldsSet) {
+    if (!['ollama', 'openai-compatible'].includes(settings.secondaryProvider)) throw new Error('Secondary provider must be ollama or openai-compatible');
+    if (!settings.secondaryModel || settings.secondaryModel.length > 128 || /[\x00-\x1f\x7f]/u.test(settings.secondaryModel)) throw new Error('A valid secondary AI model is required');
+    if (!settings.secondaryBaseUrl && settings.secondaryProvider === 'ollama') settings.secondaryBaseUrl = 'http://127.0.0.1:11434';
+    if (!settings.secondaryBaseUrl || settings.secondaryBaseUrl.length > 2048) throw new Error('A secondary AI base URL is required');
+    if (settings.secondaryApiKeyEnv && !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(settings.secondaryApiKeyEnv)) throw new Error('Invalid secondary API key environment variable name');
+  }
   if (!settings.baseUrl && settings.provider === 'ollama') settings.baseUrl = 'http://127.0.0.1:11434';
   if (typeof settings.model !== 'string' || settings.model.length > 128 || /[\x00-\x1f\x7f]/.test(settings.model)) throw new Error('Invalid model');
   if (typeof settings.baseUrl !== 'string' || settings.baseUrl.length > 2048) throw new Error('Invalid AI base URL');
@@ -143,6 +157,8 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
         !Number.isSafeInteger(limit.context) || limit.context < 1 || limit.context > 10000000 || !Number.isSafeInteger(limit.maxInput) || limit.maxInput < 1 || limit.maxInput > limit.context ||
         !Number.isSafeInteger(limit.maxOutput) || limit.maxOutput < 1 || limit.maxOutput > limit.context || (limit.margin !== undefined && (!Number.isSafeInteger(limit.margin) || limit.margin < 0 || limit.margin > limit.context))) throw new Error('Invalid context limit for AI model ' + model);
   }
+  if (secondaryFieldsSet && !Object.hasOwn(settings.modelLimits, settings.secondaryModel)) throw new Error('AI generation requires explicit context, maxInput and maxOutput limits for the exact secondary model in modelLimits');
+  if (secondaryFieldsSet && settings.secondaryApiKeyEnv && !env[settings.secondaryApiKeyEnv]) throw new Error('Configured secondary API key environment variable is empty');
   validateTokenBudgets(settings.aiBudgets);
   validateRateLimits(settings.aiRateLimits);
   if (settings.aiBudgetMode === 'strict') {
@@ -164,6 +180,13 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('AI base URL must be HTTP(S) without credentials, query or fragment');
     if (settings.apiKeyEnv && url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error('Remote API keys require HTTPS');
     settings.baseUrl = url.toString().replace(/\/+$/, '');
+  }
+  if (settings.secondaryBaseUrl) {
+    let url;
+    try { url = new URL(settings.secondaryBaseUrl); } catch (_) { throw new Error('Invalid secondary AI base URL'); }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('Secondary AI base URL must be HTTP(S) without credentials, query or fragment');
+    if (settings.secondaryApiKeyEnv && url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error('Remote secondary API keys require HTTPS');
+    settings.secondaryBaseUrl = url.toString().replace(/\/+$/, '');
   }
   return settings;
 }

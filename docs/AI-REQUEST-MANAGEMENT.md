@@ -151,6 +151,16 @@ Rate limits may also be supplied as JSON with `--ai-rate-limits` or `FILBOT_AI_R
 
 Or set `FILBOT_AI_RATE_LIMITS='{"global":{"requestsPerMinute":20,"tokensPerMinute":100000}}'`. Global limits apply across providers; optional provider-specific limits remain supported for compatibility. An omitted rate limit is not a provider quota. **These windows are currently process-local and reset at restart; this configuration does not yet provide durable enforcement.**
 
+### Two-endpoint load balancing
+
+The optional second endpoint is configured independently with `FILBOT_AI_SECONDARY_PROVIDER`, `FILBOT_AI_SECONDARY_MODEL`, `FILBOT_AI_SECONDARY_BASE_URL` and `FILBOT_AI_SECONDARY_API_KEY_ENV`. Both exact model IDs must have explicit entries in `FILBOT_AI_MODEL_LIMITS`. The second credential is read from its named environment variable; do not put a key in the URL or config file.
+
+When a second endpoint is configured, all production generation consumers use one shared balancer. It chooses the endpoint with the fewest active plus queued requests, with a rotating tie-breaker. Both endpoints serve the same request types, prompts, conversation history and social-memory store; model selection is not split by task. The balancer clamps output-token requests to each endpoint's configured `maxOutput` and lets the request manager enforce that model's input/context limits.
+
+When a second endpoint is enabled, provider IDs in the request ledger become `<provider>-primary` and `<provider>-secondary`. Provider-scoped token budgets and rate limits must use those IDs; global limits continue to apply to the combined pool. The dashboard's `ai requests` output includes a `loadBalancer` section with per-endpoint active/queued counts, model and availability without exposing URLs or credentials.
+
+A 429, 502 or 503 response may fail over the same generation request to the other endpoint. Context-limit, provider-scoped local rate-limit and provider-scoped token-budget rejections can also be routed to the other endpoint when the rejection happens before provider dispatch. Ambiguous timeouts and connection failures are not replayed for the same prompt, because the first endpoint may already have processed and billed it; instead that endpoint enters a short cooldown so subsequent requests prefer the other endpoint. The request manager still owns each provider's separate circuit breaker and token reservation/settlement.
+
 ### Budget modes
 
 - `off`: accounting and persistent usage records still operate, but token-budget warnings/enforcement are disabled.
@@ -190,7 +200,7 @@ Implemented:
 - Rate limiting currently covers per-minute request and estimated-token windows only. Hourly/daily provider request-rate windows are not implemented.
 - Rate-limit windows and circuit-breaker state are in-memory, local to one FILbot process, and reset on process restart. The bounded sliding event window fails closed at capacity rather than discarding still-live events. Daily token budgets are reconstructed from the persistent ledger in UTC.
 - No model pricing catalogue or monetary cost calculation is implemented. Do not infer spend from token counts without current provider pricing and an independently verified price configuration.
-- No automatic provider/model fallback exists.
+- The optional two-endpoint balancer provides least-active routing, rotating tie-breaks, provider-specific circuit-breaker avoidance and bounded failover for explicit overload/unavailable responses. It deliberately does not replay ambiguous timeouts or connection failures.
 - Automatic retries are intentionally narrow: only 429 with Retry-After. A timeout/network failure after dispatch is treated as potentially billed and is not retried automatically.
 - The ledger retains request rows without automatic retention/pruning. It accepts at most 1,000,000 rows; after that, new reservations fail closed so the next restart can still validate the database within its bounded scan. Disk growth must be monitored and the operator must archive/replace the ledger before it reaches this limit; this is not automatic cleanup.
 - The ledger uses a cooperative lock and does not automatically clear stale locks. After a crash, inspect that the owning process is gone before manually removing the lock. A reserved row left by a crash is retained as potentially billed usage for the UTC day recorded on that row; older-day rows remain visible in history but do not consume the current day's budget. Startup initialization has a 30-second default deadline; if the worker does not settle, it is terminated before the lock can be released. A timeout during initial schema creation may leave an incomplete database, so the next start fails closed and requires operator inspection rather than replacing the file.
