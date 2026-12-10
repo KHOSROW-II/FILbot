@@ -132,7 +132,7 @@ The local web control panel starts with the bot process by default:
 - Sign in with the six-digit Owner code printed in the terminal for that run.
 - Five failed codes lock that client out for 15 minutes; sessions expire after eight hours.
 - The panel shows connection/player/vitals/position telemetry, can enable or stop ambient movement, lists approved runtime data files for download, and creates a compressed backup archive.
-- Backups include `logs/structured`, `data/offline-logs`, `data/ai-usage`, and `data/agent-memory`. They deliberately exclude `.env`, API keys, and plaintext `auth-data.json`.
+- Backups include `logs/structured`, `data/offline-logs`, `data/ai-usage`, `data/agent-memory`, encrypted `data/player-profiles`, and `social-memory` data when present. They deliberately exclude `.env`, API keys, and plaintext `auth-data.json`.
 
 Ambient motion uses ordinary Mineflayer control states and server-side Minecraft physics. When enabled, it waits 20 seconds between cycles, walks five blocks forward and five blocks back, then turns the head through 360 degrees with very small yaw jitter and a subtle vertical pitch oscillation. It pauses while following a player or while another movement task is active.
 
