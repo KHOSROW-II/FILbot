@@ -21,7 +21,7 @@ Example for the same host and port used by the bot:
 
 ```bash
 node tools/decrypt-player-profiles.js \\
-  --host mc.gameup.ir \\
+  --host mc.example.com \\
   --port 25565 \\
   --player Alice
 ```
@@ -37,7 +37,7 @@ By default, the JSON document is written to standard output. To create a
 restricted export file that will not overwrite an existing path:
 
 ```bash
-node tools/decrypt-player-profiles.js --host mc.gameup.ir --port 25565 \\
+node tools/decrypt-player-profiles.js --host mc.example.com --port 25565 \\
   --players-file ./players.txt --output ./private-profiles.json
 ```
 
