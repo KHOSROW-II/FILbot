@@ -157,6 +157,40 @@ test('a failed text-only fallback never executes a tool or reports a false succe
   assert.equal(errors, 1);
 });
 
+test('bound owner exact follow command executes locally without a provider request', async () => {
+  const { createIdentityResolver } = require('../src/social/identity');
+  const { scopeForServer } = require('../src/social/memory-store');
+  let time = 100000;
+  const resolver = createIdentityResolver({ server: scopeForServer('example.test', 25565), now: () => time });
+  const player = { username: 'Alice', uuid: '12345678-1234-4234-8234-123456789abc' };
+  const identity = resolver.issue(resolver.observeJoin(player), 'verified');
+  let executed = 0, providerCalls = 0;
+  const instance = createPlayerConversation({
+    registry: { has: () => true, generate: async () => { providerCalls++; throw new Error('must not call provider'); } },
+    getProvider: () => 'openai-compatible', getModel: () => 'test-model', getProfile: () => profile,
+    validateIdentity: resolver.isCurrent,
+    getGameTools: () => [{ type: 'function', function: {
+      name: 'follow_me', description: 'Follow the sender.',
+      parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }
+    } }],
+    executeGameTool: async input => {
+      executed++;
+      assert.equal(input.name, 'follow_me');
+      assert.equal(input.sender, 'Alice');
+      assert.equal(input.bound, true);
+      return { status: 'started', target: 'Alice' };
+    },
+    now: () => time
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', identityContext: identity, botName: 'FILbot',
+    message: '@FILbot follow me', ready: true
+  });
+  assert.equal(reply, "Okay, I'm following you.");
+  assert.equal(executed, 1);
+  assert.equal(providerCalls, 0);
+});
+
 test('simple chat uses only the compact manifest and does not inspect the world', async () => {
   let observations = 0;
   let captured;
