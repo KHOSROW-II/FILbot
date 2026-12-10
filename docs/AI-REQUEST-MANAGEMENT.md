@@ -154,6 +154,10 @@ Rate limits may also be supplied as JSON with `--ai-rate-limits` or `FILBOT_AI_R
 
 Or set `FILBOT_AI_RATE_LIMITS='{"global":{"requestsPerMinute":20,"tokensPerMinute":100000}}'`. Global limits apply across providers; optional provider-specific limits remain supported for compatibility. An omitted rate limit is not a provider quota. **These windows are currently process-local and reset at restart; this configuration does not yet provide durable enforcement.**
 
+### Separate request and conversation deadlines
+
+`--ai-timeout` (or `FILBOT_AI_TIMEOUT`) bounds each individual generation request, including its queue wait. `--ai-turn-timeout` (or `FILBOT_AI_TURN_TIMEOUT`) bounds the complete interactive conversation across multiple model decisions and tool executions. Its default is 120000 ms and its valid range is 1000–300000 ms. This separation preserves model-led multi-step behavior without allowing one slow provider request to occupy the request manager indefinitely. It does not make a slow model inference faster; inspect `ai requests` for `queueWaitMs` and `providerMs` to distinguish queue delay from provider latency.
+
 ### Two-endpoint load balancing
 
 The optional second endpoint is configured independently with `FILBOT_AI_SECONDARY_PROVIDER`, `FILBOT_AI_SECONDARY_MODEL`, `FILBOT_AI_SECONDARY_BASE_URL` and `FILBOT_AI_SECONDARY_API_KEY_ENV`. Both exact model IDs must have explicit entries in `FILBOT_AI_MODEL_LIMITS`. The second credential is read from its named environment variable; do not put a key in the URL or config file.
@@ -185,7 +189,7 @@ Implemented:
 - Per-minute request and estimated-token rate windows, configurable globally and per provider.
 - Provider circuit breaker with closed/open/half-open states.
 - Retry only for HTTP 429 responses carrying a valid `Retry-After` delay; maximum attempts are bounded.
-- Queue, execution and overall timeouts are aligned to the configured `--ai-timeout`; caller cancellation is also propagated. The same timeout is used for the manager's queue, execution and overall deadline, so total queue wait plus provider time cannot exceed the configured request timeout. Active slots and reservations remain until an abort-ignoring provider promise actually settles.
+- Each queued generation request has its own queue, execution and overall deadline controlled by `--ai-timeout`; that deadline bounds queue wait plus one provider invocation. Interactive player conversations have a separate multi-step wall-clock budget controlled by `--ai-turn-timeout` (default 120 seconds, maximum 300 seconds), so a valid tool plan → execution → verification → final-answer sequence is not cancelled merely because its combined duration exceeds one request's timeout. The per-request timeout is not increased by the larger turn budget. Caller cancellation is propagated, and active slots/reservations remain until an abort-ignoring provider promise actually settles.
 - Model context admission using explicit `context`, `maxInput`, `maxOutput` and optional safety margin.
 - Old conversation turns are pruned as complete turns to fit, while system messages and the latest user message are preserved. Tool history is rejected rather than silently altered.
 - Persistent SQLite request reservations and settlements in a separate operational database. Prompt/response text, chat content, credentials and player identifiers are not written to the ledger.
