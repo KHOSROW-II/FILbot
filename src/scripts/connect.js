@@ -3780,7 +3780,7 @@ const playerConversation = createPlayerConversation({
   getProvider: () => agentConfig.provider,
   getModel: () => agentConfig.model,
   getProfile: () => activeProfile,
-  timeoutMs: agentConfig.timeoutMs,
+  timeoutMs: agentConfig.turnTimeoutMs,
   inputCooldownMs: agentConfig.chatInputCooldownMs,
   maxInputRequestsPerMinute: agentConfig.chatMaxRequestsPerMinute,
   maxConcurrentRequests: agentConfig.chatMaxConcurrentRequests,
