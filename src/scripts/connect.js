@@ -3801,7 +3801,7 @@ const chatGameTools = createGameTools({
     try { playerConversation.updateAffect(event, { player: details.player }); } catch (_) {}
   },
   onSocialNoResponse: details => {
-    // The continuation independently verifies the authenticated Owner; owner-only mode must not disable an Owner-requested follow-up.
+    // The continuation verifies that the initiating player is still online; public social tools are available to everyone.
     if (socialInitiative && typeof socialInitiative.continueAfterSilence === 'function') {
       void socialInitiative.continueAfterSilence(details);
     }
@@ -3880,11 +3880,8 @@ const socialInitiative = createSocialInitiative({
     sender: player, botName: bot && bot.username, ready: Boolean(ready && !shuttingDown),
     context: getLiveConversationContext()
   }),
-  isInitiatorAuthorized: username => {
-    const player = getCurrentOnlinePlayer(username);
-    return Boolean(player && (isAuthenticatedOwnerOnline(player.username) ||
-      agentConfig.chatControlUsers.includes(player.username.toLowerCase())));
-  },
+  // Any online player may initiate ordinary social tools; Owner auth is only for raw server commands.
+  isInitiatorAuthorized: username => Boolean(getCurrentOnlinePlayer(username)),
   generateOutreach: player => playerConversation.initiateContact({
     sender: player, botName: bot && bot.username, ready: Boolean(ready && !shuttingDown),
     context: getLiveConversationContext()
