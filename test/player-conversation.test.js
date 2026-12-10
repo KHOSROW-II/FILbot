@@ -775,6 +775,66 @@ test('interactive chat retries once with compact context after AI_CONTEXT_LIMIT'
   assert.ok(calls[1].request.messages[0].content.length < calls[0].request.messages[0].content.length);
 });
 
+test('chat progressively removes optional context after repeated AI_CONTEXT_LIMIT while retaining the current request', async () => {
+  const calls = [];
+  const registry = {
+    has: () => true,
+    generate: async () => { throw new Error('central request manager must be used'); }
+  };
+  const requestManager = {
+    generate: async (provider, request, options) => {
+      calls.push({ provider, request, options });
+      if (calls.length <= 2) {
+        const error = new Error('context limit');
+        error.code = 'AI_CONTEXT_LIMIT';
+        throw error;
+      }
+      return { text: JSON.stringify({ version: 1, reply: 'Hi! I am here.' }) };
+    }
+  };
+  const socialContext = {
+    getConversationHistory: async () => [],
+    saveConversationHistory: async () => {},
+    prepare: async () => ({
+      facts: [{ category: 'player_interest', content: 'oversized-private-context-'.repeat(20) }]
+    })
+  };
+  const instance = createPlayerConversation({
+    registry,
+    requestManager,
+    socialContext,
+    getProvider: () => 'openai-compatible',
+    getModel: () => 'test-model',
+    getProfile: () => profile,
+    timeoutMs: 1000,
+    getGameTools: () => [{
+      type: 'function',
+      function: {
+        name: 'follow_me',
+        description: 'Follow the requesting player.',
+        parameters: { type: 'object', properties: {}, required: [], additionalProperties: false }
+      }
+    }]
+  });
+
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot hi', ready: true
+  });
+  assert.equal(reply, 'Hi! I am here.');
+  assert.equal(calls.length, 3);
+
+  const compact = calls[1].request.messages;
+  assert.ok(compact.some(item => item.role === 'system' && item.content.startsWith('Compact action catalog')));
+  const compactUser = compact.find(item => item.role === 'user');
+  assert.match(compactUser.content, /"playerMessage":"hi"/);
+  assert.doesNotMatch(compactUser.content, /oversized-private-context|social|botAffect/);
+
+  const chatOnly = calls[2].request.messages;
+  assert.equal(chatOnly.length, 2);
+  assert.match(chatOnly[1].content, /"playerMessage":"hi"/);
+  assert.doesNotMatch(chatOnly[1].content, /availableCapabilities|oversized-private-context|botAffect/);
+});
+
 test('cancelPending aborts in-flight chat without erasing unrelated conversation state', async () => {
   let observedSignal, resolveResponse, errors = 0;
   const { instance } = makeConversation({
