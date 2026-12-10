@@ -3400,10 +3400,9 @@ function connect() {
       }
     }
     const isPlayerMessage = position === 'chat' || Boolean(incomingIdentity);
-    // Keep the public chat visible in the dashboard and continue server-auth
-    // handling, but do not let an unauthenticated player trigger bot actions.
+    // Keep all public chat visible in the dashboard, but reject unauthorized
+    // player-originated messages before they reach any chat-triggered handler.
     chat(message);
-    handleAuthMessage(messageText);
     if (!shouldAcceptOwnerOnlyChat({
       ownerOnly: agentConfig.ownerOnly,
       isPlayerMessage,
@@ -3416,6 +3415,9 @@ function connect() {
       });
       return;
     }
+    // Server-originated authentication/cooldown messages continue to pass
+    // because they are not classified as player-originated chat above.
+    handleAuthMessage(messageText);
     handleFollowTpaCooldownMessage(messageText);
     // TPA requests are explicit player-originated interactions, not raw owner commands.
     handleIncomingTpaRequest(messageText);
