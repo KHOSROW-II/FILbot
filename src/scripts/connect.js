@@ -3435,7 +3435,8 @@ function connect() {
         ...ambientMotionOptions,
         enabled: ambientMotionRequested,
         isBusy: () => Boolean(!ready || shuttingDown || followUsername || movement ||
-          (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving())),
+          (gtuiBridge && gtuiBridge.controlTimers && gtuiBridge.controlTimers.size > 0) ||
+          (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving()),
         onState: event => diagnostic('movement', 'info', 'AMBIENT_MOTION_STATE', event, { sessionId: connectionSessionId })
       });
       log('INFO', 'Vanilla ambient motion controller ready (' + (ambientMotionRequested ? 'enabled' : 'disabled') + '): 5 blocks forward + 5 back and a smooth 360-degree head turn every ' + (ambientMotionOptions.intervalMs / 1000) + ' seconds.');
