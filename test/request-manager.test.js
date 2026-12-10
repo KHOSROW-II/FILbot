@@ -243,6 +243,23 @@ test('provider circuit breaker opens after repeated transient failures', async (
 });
 
 
+test('queue timeout preserves the exact local rate-limit blocker in request history', async () => {
+  const { manager } = fixture(async () => response(), {
+    rateLimits: { global: { requestsPerMinute: 1 } },
+    queueTimeoutMs: 25,
+    overallTimeoutMs: 150
+  });
+  await manager.generate('ollama', request('first'));
+  const queued = manager.submit('ollama', request('second'));
+  await assert.rejects(queued.promise, { code: 'AI_QUEUE_TIMEOUT' });
+  const row = manager.status().recent.find(item => item.requestId === queued.requestId);
+  assert.equal(row.blockedBy, 'local_rate_limit');
+  assert.ok(row.queueWaitMs >= 20);
+  assert.ok(row.retryInMs > 0);
+  assert.equal(manager.status().capacity.queueTimeoutMs, 25);
+  await manager.close();
+});
+
 test('request lifecycle emits privacy-safe diagnostics without prompt or response content', async () => {
   const events = [];
   const diagnostics = Object.fromEntries(['info', 'warn', 'error'].map(level => [level, (event, context) => events.push({ level, event, context })]));
