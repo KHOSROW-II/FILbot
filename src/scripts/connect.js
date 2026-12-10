@@ -3787,7 +3787,11 @@ const socialContext = createSocialContext({
   profileReady: playerProfileReady,
   semanticExtractor: semanticProfileExtractor,
   ready: socialMemoryReady,
-  onError: () => diagnostic('database', 'warn', 'SOCIAL_MEMORY_OPERATION_FAILED')
+  onError: (error, details = {}) => diagnostic('database', 'warn', 'SOCIAL_MEMORY_OPERATION_FAILED', {
+    operation: details.operation || 'unknown',
+    code: error && typeof error.code === 'string' && /^[A-Z0-9_]{2,64}$/u.test(error.code)
+      ? error.code : error && /^[A-Za-z][A-Za-z0-9]{0,40}$/u.test(error.name || '') ? error.name : 'UNKNOWN'
+  })
 });
 const identityResolver = createIdentityResolver({ server: scopeForServer(host, port), getPlayers: () => bot && bot.players });
 const chatIdentityBinding = createChatIdentityBinding({ resolver: identityResolver, getPlayers: () => bot && bot.players,
