@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { createIdentityResolver } = require('../src/social/identity');
 const { scopeForServer } = require('../src/social/memory-store');
 const { createProfileRegistry } = require('../src/ai/profile-registry');
-const { parsePlayerConversationReply, extractExplicitServerCommand, isFriendFindingRequest, isTpaRequestToSender, isHighestRankGreetingRequest, createPlayerConversation } = require('../src/ai/player-conversation');
+const { parsePlayerConversationReply, extractExplicitServerCommand, isFriendFindingRequest, isTpaRequestToSender, isHighestRankGreetingRequest, isPersianOutputRequest, createPlayerConversation } = require('../src/ai/player-conversation');
 
 const profile = {
   id: 'test',
@@ -40,6 +40,23 @@ function makeConversation({ generate, now = () => 100000, timeoutMs = 1000, vali
   });
   return { instance, requests };
 }
+
+test('Persian reply requests are recognized and answered with the fixed disabled-capability notice', async () => {
+  for (const phrase of ['به فارسی جواب بده', 'فارسی حرف بزن', 'لطفاً به فارسی صحبت کن', 'از این به بعد فارسی بنویس']) {
+    assert.equal(isPersianOutputRequest(phrase), true, phrase);
+  }
+  assert.equal(isPersianOutputRequest('Can you understand Persian?'), false);
+  let providerCalls = 0;
+  const { instance } = makeConversation({ generate: async () => {
+    providerCalls++;
+    return { text: JSON.stringify({ version: 1, reply: 'unexpected' }) };
+  } });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot به فارسی جواب بده', ready: true
+  });
+  assert.equal(reply, 'این قابلیت غیرفعال است؛ مدل زبانی فعلی من در تولید متن فارسی ضعیف است.');
+  assert.equal(providerCalls, 0);
+});
 
 test('friend-finding intent is recognized in English and Persian without matching ordinary discussion', () => {
   for (const phrase of ['make friends', 'go find some new friends', 'talk to other players', 'meet new players', 'find people to play with',
