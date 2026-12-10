@@ -68,6 +68,7 @@ function compileCommunicationPrompt(profile) {
       promptVersion: profile.prompt.version, instructions: profile.prompt.text,
       identity: profile.identity.summary,
       personality: { traits: profile.personality.traits, communicationStyle: profile.personality.communicationStyle },
+      character: profile.character || null,
       behavior: profile.behavior,
       speech: { language: profile.speech.language, tone: profile.speech.tone, humor: profile.speech.humor,
         length: profile.speech.responseLength, social: profile.speech.social }
