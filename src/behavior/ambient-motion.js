@@ -126,7 +126,7 @@ function createAmbientMotion(bot, options = {}) {
         const pitch = initialPitch +
           Math.sin(elapsed / 1000 * Math.PI * 2 * settings.pitchFrequencyHz) * settings.pitchAmplitude +
           (Math.random() * 2 - 1) * settings.pitchJitter;
-        try { bot.look(yaw, pitch, false); } catch (_) {}
+        try { Promise.resolve(bot.look(yaw, pitch, false)).catch(() => {}); } catch (_) {}
         if (elapsed >= duration) {
           stopSpin(true);
         }
