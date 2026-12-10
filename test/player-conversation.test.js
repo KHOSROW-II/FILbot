@@ -103,6 +103,9 @@ test('explicit command parser accepts direct actions but rejects command discuss
     ['please execute /tpa WahramV', '/tpa WahramV'],
     ['I approve, now execute /tpa WahramV', '/tpa WahramV'],
     ['run //set stone', '//set stone'],
+    ['please accept my tpa request with "/tpaccept"', '/tpaccept'],
+    ['please accept my tpa request with /tpaccept', '/tpaccept'],
+    ['what does "/tpaccept" do?', null],
     ['دستور /spawn رو اجرا کن', '/spawn'],
     ['اجرا کن /spawn', '/spawn'],
     ['what does /spawn do?', null],
@@ -137,11 +140,11 @@ test('explicit slash commands execute directly without provider or tab-completio
     generate: async () => { throw new Error('explicit commands must not call the AI provider'); }
   });
   const reply = await instance.respond({
-    sender: 'Alice', botName: 'FILbot', message: '@FILbot please run /spawn', ready: true,
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot please accept my tpa request with "/tpaccept"', ready: true,
     onProgress: message => progress.push(message)
   });
   assert.match(reply, /sent the requested command directly/);
-  assert.deepEqual(executed.map(row => row.arguments), [{ command: '/spawn' }]);
+  assert.deepEqual(executed.map(row => row.arguments), [{ command: '/tpaccept' }]);
   assert.match(progress[0], /checking the server response/);
   assert.equal(requests.length, 0);
 });
@@ -485,19 +488,17 @@ test('a natural-language owner command executes without a second approval prompt
         return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: '/stop' } }] };
       }
       assert.equal(request.tools, undefined, 'the provider is never sent native tools');
-      assert.ok(request.messages.some(message => message.role === 'assistant' &&
-        /Application action results/.test(message.content) && /queued/.test(message.content)));
       assert.match(request.messages[0].content, /never ask for or require a second approval phrase or token/i);
       assert.doesNotMatch(request.messages[0].content, /confirm TOKEN/);
-      return { text: JSON.stringify({ version: 1, reply: 'I queued /stop. The server response is not yet confirmed.' }) };
+      throw new Error('the command result must finish the turn without another model call');
     }
   });
 
   const reply = await instance.respond({
     sender: 'Alice', botName: 'FILbot', message: '@FILbot please stop the server', ready: true
   });
-  assert.equal(reply, 'I queued /stop. The server response is not yet confirmed.');
-  assert.equal(generations, 3);
+  assert.equal(reply, 'I submitted /stop as the bot player. The server has not confirmed whether it accepted or completed the command yet.');
+  assert.equal(generations, 2);
   assert.equal(executed.length, 1);
   assert.deepEqual(executed[0].arguments, { command: '/stop' });
   assert.equal(executed[0].message, 'please stop the server');
@@ -527,8 +528,7 @@ test('natural-language gameplay requests receive the command tool and may resolv
       assert.equal(request.tools, undefined);
       return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: '/tpa Alice' } }] };
     }
-    assert.ok(request.messages.some(message => message.role === 'assistant' && /Application action results/.test(message.content) && /submitted/.test(message.content)));
-    return { text: JSON.stringify({ version: 1, reply: 'The command was submitted; server acceptance is not confirmed.' }) };
+    throw new Error('the submitted command result must finish the turn without a third model request');
   } };
   const instance = createPlayerConversation({
     registry: { has: () => true, generate: async () => { throw new Error('request manager required'); } },
@@ -543,8 +543,8 @@ test('natural-language gameplay requests receive the command tool and may resolv
   const reply = await instance.respond({
     sender: 'Alice', botName: 'FILbot', message: '@FILbot send a teleport request to me', ready: true
   });
-  assert.match(reply, /submitted; server acceptance is not confirmed/);
-  assert.equal(generated, 3);
+  assert.equal(reply, 'I submitted /tpa Alice as the bot player. The server has not confirmed whether it accepted or completed the command yet.');
+  assert.equal(generated, 2);
   assert.equal(executed.name, 'run_server_command');
   assert.deepEqual(executed.arguments, { command: '/tpa Alice' });
 });
