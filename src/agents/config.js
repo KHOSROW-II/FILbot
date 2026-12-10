@@ -92,10 +92,10 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (configPath) {
     try { file = JSON.parse(readFile(configPath, 'utf8')); } catch (_) { throw new Error('Cannot read agent configuration file'); }
     if (!file || typeof file !== 'object' || Array.isArray(file)) throw new Error('Agent configuration must be an object');
-    const allowed = new Set([...Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'), 'mirrorCreativeFlight', 'ownerOnly', 'aiBudgets', 'aiRateLimits']);
+    const allowed = new Set([...Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'), 'mirrorCreativeFlight', 'ownerOnly', 'directToolSelection', 'aiBudgets', 'aiRateLimits']);
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', timeoutMs: 10000, queueTimeoutMs: 90000, turnTimeoutMs: 300000, reasoningEffort: '', maxQueued: 128, maxActive: 8, maxPerModel: 4, maxPerCategory: 64, chatMaxOutputTokens: 2048, chatToolMaxOutputTokens: 2048, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
+  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, directToolSelection: true, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', timeoutMs: 10000, queueTimeoutMs: 90000, turnTimeoutMs: 300000, reasoningEffort: '', maxQueued: 128, maxActive: 8, maxPerModel: 4, maxPerCategory: 64, chatMaxOutputTokens: 2048, chatToolMaxOutputTokens: 2048, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
   Object.assign(settings, file);
   if (env.FILBOT_MIRROR_CREATIVE_FLIGHT !== undefined) {
     const value = String(env.FILBOT_MIRROR_CREATIVE_FLIGHT).trim().toLowerCase();
@@ -107,6 +107,12 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     if (!['1', '0', 'true', 'false', 'yes', 'no'].includes(value)) throw new Error('FILBOT_OWNER_ONLY must be true or false');
     settings.ownerOnly = ['1', 'true', 'yes'].includes(value);
   }
+  if (env.FILBOT_AI_DIRECT_TOOL_SELECTION !== undefined) {
+    const value = String(env.FILBOT_AI_DIRECT_TOOL_SELECTION).trim().toLowerCase();
+    if (!['1', '0', 'true', 'false', 'yes', 'no'].includes(value)) throw new Error('FILBOT_AI_DIRECT_TOOL_SELECTION must be true or false');
+    settings.directToolSelection = ['1', 'true', 'yes'].includes(value);
+  }
+  if (typeof settings.directToolSelection !== 'boolean') throw new Error('directToolSelection must be a boolean');
   for (const [key, variable] of Object.values(FIELDS)) if (key !== 'configPath' && env[variable] !== undefined) settings[key] = env[variable];
   Object.assign(settings, Object.fromEntries(Object.entries(cli).filter(([key]) => key !== 'configPath')));
   for (const key of ['modelLimits']) {
