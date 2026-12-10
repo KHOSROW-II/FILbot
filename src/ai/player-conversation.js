@@ -1054,7 +1054,8 @@ function createPlayerConversation({
       if (!controller.signal.aborted && !(signal && signal.aborted)) {
         try { onError(error, { stage: 'provider_request' }); } catch (_) {}
       }
-      return skip(controller.signal.aborted || (signal && signal.aborted) ? 'cancelled_or_timeout' : 'provider_error');
+      return skip(controller.signal.aborted || (signal && signal.aborted) ? 'cancelled_or_timeout'
+        : error && error.code === 'AI_DAILY_QUOTA_EXHAUSTED' ? 'daily_quota_exhausted' : 'provider_error');
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', abort);
