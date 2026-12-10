@@ -202,7 +202,7 @@ function playerRankDetails(bot, player) {
 }
 
 function observePlayerChatPrefix(bot, username, formattedMessage) {
-  if (!bot || !PLAYER_NAME.test(username || '') || typeof formattedMessage !== 'string') return null;
+  if (!bot || !PLAYER_NAME.test(username || '') || formattedMessage === null || formattedMessage === undefined) return null;
   const rendered = componentText(formattedMessage, 320);
   if (!rendered) return null;
   const nameIndex = rendered.toLowerCase().indexOf(username.toLowerCase());
