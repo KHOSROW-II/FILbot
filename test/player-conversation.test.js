@@ -424,9 +424,10 @@ test('natural-language gameplay requests receive the command tool and may resolv
         capabilities: ['run_server_command'], reason: 'The player requested a server action.'
       } }] };
     }
+    if (generated === 1) assert.match(request.messages[0].content, /never use server_command_suggestions or tab completion as a prerequisite/i);
     if (generated === 2) {
       assert.equal(request.tools, undefined);
-      return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: '/give Alice diamond 64' } }] };
+      return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: '/tpa Alice' } }] };
     }
     assert.ok(request.messages.some(message => message.role === 'assistant' && /Application action results/.test(message.content) && /submitted/.test(message.content)));
     return { text: JSON.stringify({ version: 1, reply: 'The command was submitted; server acceptance is not confirmed.' }) };
@@ -442,12 +443,12 @@ test('natural-language gameplay requests receive the command tool and may resolv
     executeGameTool: async input => { executed = input; return { status: 'submitted' }; }
   });
   const reply = await instance.respond({
-    sender: 'Alice', botName: 'FILbot', message: '@FILbot get me a stack of diamonds', ready: true
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot send a teleport request to me', ready: true
   });
   assert.match(reply, /submitted; server acceptance is not confirmed/);
   assert.equal(generated, 3);
   assert.equal(executed.name, 'run_server_command');
-  assert.deepEqual(executed.arguments, { command: '/give Alice diamond 64' });
+  assert.deepEqual(executed.arguments, { command: '/tpa Alice' });
 });
 
 test('only a ready, valid player who mentions the bot can trigger model conversation', async () => {
