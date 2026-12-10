@@ -60,6 +60,8 @@ const { MovementLogger } = require('../diagnostics/movement-logger');
 const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
+const { createOperatingSchedule } = require('../behavior/operating-schedule');
+const { createOfflineChatLogger } = require('../diagnostics/offline-chat-logger');
 const { parseAgentConfig } = require('../agents/config');
 const { createFollowAgent } = require('../agents/follow-agent');
 const { createAiPauseState } = require('../agents/ai-pause-state');
@@ -2763,6 +2765,8 @@ function stopGtuiBridge(reason) {
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (operatingSchedule) operatingSchedule.close();
+  if (offlineChatLogger) await offlineChatLogger.close().catch(() => {});
   if (chatGameTools) chatGameTools.close();
   if (agent) agent.shutdown();
   await experienceMemory.close().catch(error => {
@@ -3057,6 +3061,11 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
 }
 
 function connect() {
+  if (shuttingDown || scheduleOffline) {
+    log('SCHEDULE', 'Connection start skipped because FILbot is in its scheduled offline window.');
+    return;
+  }
+  if (bot && bot._client && bot._client.ended === false) return;
   worldModel.clearSession();
   connectionSessionId = structuredLog ? structuredLog.newId() : null;
   diagnostic('connection', 'info', 'CONNECTION_ATTEMPT', {}, { sessionId: connectionSessionId });
@@ -3452,6 +3461,12 @@ function connect() {
         return;
       }
     }
+    if (position === 'chat' && incomingIdentity && incomingIdentity.username && offlineChatLoggingActive && offlineChatLogger) {
+      void offlineChatLogger.record({ player: incomingIdentity.username, message: messageText,
+        position: 'chat', verified: Boolean(verified) }).then(result => {
+        if (result.status === 'storage_failed') diagnostic('usage', 'warn', 'OFFLINE_CHAT_LOG_WRITE_FAILED', {});
+      }).catch(() => diagnostic('usage', 'warn', 'OFFLINE_CHAT_LOG_WRITE_FAILED', {}));
+    }
     const isPlayerMessage = position === 'chat' || Boolean(incomingIdentity);
     // Keep all public chat visible in the dashboard, but reject unauthorized
     // player-originated messages before they reach any chat-triggered handler.
@@ -3711,12 +3726,42 @@ reconnectController = createReconnectController({
   isActive: () => !shuttingDown,
   onDiagnostic: (event, context) => diagnostic('connection', event.endsWith('_FAILED') || event.endsWith('_TIMEOUT') ? 'warn' : 'info', event, context, { sessionId: connectionSessionId }),
   log: (message, level = 'INFO') => log(level === 'WARN' ? 'WARN' : 'RECONNECT', message),
+  isActive: () => !shuttingDown && !scheduleOffline,
   delayMs: 1000,
   disconnectTimeoutMs: 3000
 });
 
+operatingSchedule = createOperatingSchedule({
+  enabled: agentConfig.scheduleEnabled,
+  onlineTime: agentConfig.scheduleOnlineTime,
+  offlineTime: agentConfig.scheduleOfflineTime,
+  timeZone: agentConfig.scheduleTimeZone,
+  onChange: ({ online, changed }) => {
+    scheduleOffline = !online;
+    if (!changed) {
+      log('SCHEDULE', online ? 'Scheduled operating window is currently open.' : 'Scheduled offline window is currently active.');
+      return;
+    }
+    if (!online) {
+      log('SCHEDULE', 'Midnight shutdown window started; disconnecting from Minecraft until ' + agentConfig.scheduleOnlineTime + '.');
+      if (reconnectController) reconnectController.cancel();
+      const current = bot;
+      if (current && typeof current.quit === 'function' && current._client && current._client.ended !== true) {
+        try { current.quit('FILbot scheduled offline window'); } catch (_) {}
+      }
+    } else {
+      log('SCHEDULE', 'Noon operating window started; reconnecting to Minecraft.');
+      if (!shuttingDown && (!bot || !bot._client || bot._client.ended === true)) connect();
+    }
+  }
+});
+
 let agentRegistry = new ProviderRegistry({ diagnostics: structuredLog && structuredLog.provider });
 let activeProviderEndpoints = [];
+let offlineChatLogger = null;
+let offlineChatLoggingActive = false;
+let scheduleOffline = false;
+let operatingSchedule = null;
 let aiRequestManagerCore = null;
 let aiRequestManager = null;
 function primaryProviderId() {
@@ -3739,10 +3784,16 @@ function reloadAgentProvider() {
     const limits = agentConfig.modelLimits[model];
     endpoints.push({ id, providerType, model, maxOutputTokens: limits ? limits.maxOutput : null });
   };
-  registerEndpoint(primaryProviderId(), agentConfig.provider, agentConfig.model, agentConfig.baseUrl, agentConfig.apiKeyEnv);
-  if (agentConfig.secondaryProvider) {
-    registerEndpoint(secondaryProviderId(), agentConfig.secondaryProvider, agentConfig.secondaryModel,
-      agentConfig.secondaryBaseUrl, agentConfig.secondaryApiKeyEnv);
+  if (Array.isArray(agentConfig.endpoints) && agentConfig.endpoints.length) {
+    for (const endpoint of agentConfig.endpoints) {
+      registerEndpoint(endpoint.id, endpoint.provider, endpoint.model, endpoint.baseUrl, endpoint.apiKeyEnv);
+    }
+  } else {
+    registerEndpoint(primaryProviderId(), agentConfig.provider, agentConfig.model, agentConfig.baseUrl, agentConfig.apiKeyEnv);
+    if (agentConfig.secondaryProvider) {
+      registerEndpoint(secondaryProviderId(), agentConfig.secondaryProvider, agentConfig.secondaryModel,
+        agentConfig.secondaryBaseUrl, agentConfig.secondaryApiKeyEnv);
+    }
   }
   activeProviderEndpoints = endpoints;
   // Retain the registry object used by the running agent.
@@ -3772,7 +3823,20 @@ aiRequestManagerCore = createRequestManager({
 aiRequestManager = createProviderBalancer({
   requestManager: aiRequestManagerCore,
   getEndpoints: () => activeProviderEndpoints,
-  diagnostics: structuredLog && structuredLog.ai
+  diagnostics: structuredLog && structuredLog.ai,
+  onDailyQuotaExhausted: () => {
+    if (agentConfig.offlineChatLoggingEnabled && offlineChatLogger) {
+      offlineChatLoggingActive = offlineChatLogger.setEnabled(true);
+      if (offlineChatLoggingActive) log('AI', 'Daily API quota exhausted; per-player offline chat logging is now active.');
+    }
+    sendChat('FILbot: The daily AI API quota is exhausted. I will wait until the next daily reset.');
+  },
+  onDailyQuotaReset: () => {
+    if (offlineChatLogger) offlineChatLogger.setEnabled(false);
+    offlineChatLoggingActive = false;
+    sendChat('FILbot: The daily AI quota has reset. I am available again.');
+    log('AI', 'Daily API quota reset; offline chat logging has stopped.');
+  }
 });
 aiRequestManager.pause();
 let aiManagementReady = false;
