@@ -172,7 +172,7 @@ function playerRankDetails(bot, player) {
     const normalizedName = String(username || '').toLowerCase();
     const nameIndex = displayName.toLowerCase().indexOf(normalizedName);
     if (nameIndex > 0) {
-      const rawPrefix = displayName.slice(0, nameIndex).replace(/[|»›:]+\\s*$/u, '').trim();
+      const rawPrefix = displayName.slice(0, nameIndex).replace(/[|»›:]+\s*$/u, '').trim();
       displayPrefix = rawPrefix.slice(0, 64) || null;
     }
     if (nameIndex >= 0) {
