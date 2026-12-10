@@ -83,10 +83,10 @@ For any of the examples below, first ensure `FILBOT_ALLOWED_SERVERS` includes th
 
 ```bash
 # Force login using the password already stored for this username in auth-data.json
-./start --host mc.gameup.ir --port 25565 --username tikaBot --version 1.20.4 --auto-auth --force-auth login
+./start --host mc.example.com --port 25565 --username tikaBot --version 1.20.4 --auto-auth --force-auth login
 
 # Force registration; reuses the saved password if present, otherwise generates and stores one
-./start --host mc.gameup.ir --port 25565 --username sukaBot --version 1.20.4 --auto-auth 2 --force-auth register
+./start --host mc.example.com --port 25565 --username sukaBot --version 1.20.4 --auto-auth 2 --force-auth register
 ```
 
 `--force-auth` depends on `--auto-auth` and accepts only `login` or `register`. It sends exactly one forced command per connection after five seconds from the first spawn. Normal prompt-based command dispatch is disabled in force mode, but messages are still observed so explicit success/failure evidence can update the account state. A detected AntiBot challenge cancels the forced command. Do not use `register` for an account you know is already registered unless you deliberately want to test the server's response.
