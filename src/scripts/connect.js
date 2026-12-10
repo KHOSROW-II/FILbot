@@ -115,7 +115,7 @@ const {
 } = require('../behavior/follow-recovery');
 const { FollowTrailTracker, createTrailWaypointProgress, DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS } = require('../behavior/follow-trail');
 const { flattenChatComponentText } = require('../behavior/chat-component-text');
-const { parseIncomingTpaRequest, shouldAcceptIncomingTpa } = require('../behavior/tpa-requests');
+const { parseIncomingTpaRequest, parseTpaAcceptFeedback, shouldAcceptIncomingTpa } = require('../behavior/tpa-requests');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine, terminalWidth } = require('../terminal/text-layout');
 const { getPanelContentWidth, getPanelVisibleRows, wrapPanelLines } = require('../terminal/panel-layout');
@@ -254,6 +254,7 @@ const FOLLOW_TRAIL_WAYPOINT_REACHED_DISTANCE = 1.4;
 const FOLLOW_TRAIL_WAYPOINT_GOAL_RADIUS = 1.25;
 let followFlightSprintAllowed = false;
 let incomingTpaLastAcceptedAt = 0;
+let pendingOwnerTpaAccept = null;
 const followTpaLastSentAtByTarget = new Map();
 const followTpaServerCooldownUntilByTarget = new Map();
 const MAX_TRACKED_FOLLOW_TPA_TARGETS = 128;
@@ -2211,6 +2212,58 @@ function sendChat(message, onConfirmed = null, onFailure = null, onSubmitted = n
     category: message.startsWith('/') ? 'operator' : 'public', messageLength: message.length, queueDepth: status.queued
   }, { sessionId: connectionSessionId });
   log('OUT', `Chat queued for Mineflayer bot.chat(): ${message} (pending: ${status.queued})`);
+  return true;
+}
+
+function sendServerCommand(command, { sender } = {}) {
+  if (typeof command !== 'string' || !command) return false;
+  if (!/^\/{1,2}tpaccept(?:\s|$)/iu.test(command)) {
+    return sendChat(command) ? { status: 'queued', delivery: 'unconfirmed' } : false;
+  }
+
+  return new Promise(resolve => {
+    let settled = false;
+    const pending = {
+      sender: typeof sender === 'string' ? sender : null,
+      submittedAt: 0,
+      timer: null,
+      finish(outcome) {
+        if (settled) return;
+        settled = true;
+        if (pending.timer) clearTimeout(pending.timer);
+        if (pendingOwnerTpaAccept === pending) pendingOwnerTpaAccept = null;
+        resolve(outcome);
+      }
+    };
+    const queued = sendChat(command, null,
+      () => pending.finish(false),
+      () => {
+        if (pendingOwnerTpaAccept && pendingOwnerTpaAccept !== pending) {
+          pendingOwnerTpaAccept.finish({ status: 'queued', delivery: 'unconfirmed' });
+        }
+        pending.submittedAt = Date.now();
+        pendingOwnerTpaAccept = pending;
+        // The server normally answers immediately. Do not hold the chat turn
+        // open indefinitely when the server sends no recognizable response.
+        pending.timer = setTimeout(() => pending.finish({
+          status: 'queued', delivery: 'unconfirmed'
+        }), 1800);
+        if (pending.timer && typeof pending.timer.unref === 'function') pending.timer.unref();
+      });
+    if (!queued) pending.finish(false);
+  });
+}
+
+function consumeTpaAcceptFeedback(rawMessage) {
+  const pending = pendingOwnerTpaAccept;
+  if (!pending || !pending.submittedAt || Date.now() - pending.submittedAt > 2200) return false;
+  const feedback = parseTpaAcceptFeedback(cleanText(rawMessage));
+  if (!feedback) return false;
+  pending.finish({ status: 'server_rejected', reason: feedback.status });
+  diagnostic('chat', 'warn', 'TPA_ACCEPT_REJECTED_BY_SERVER', {
+    reason: feedback.status, senderBound: Boolean(pending.sender)
+  });
+  log('CHAT', 'Server rejected /tpaccept: no pending teleport request.');
   return true;
 }
 
