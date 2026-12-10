@@ -528,7 +528,7 @@ test('an explicit follow request is decided by the model, executed, and reflecte
         capabilities: ['follow_me'], reason: 'The player directly asked me to follow.'
       } }] };
       assert.equal(request.tools, undefined);
-      assert.equal(request.maxOutputTokens, 512);
+      assert.equal(request.maxOutputTokens, 8192);
       if (providerCalls === 2) return { text: '', toolCalls: [{ name: 'follow_me', arguments: {} }] };
       assert.ok(request.messages.some(message => message.role === 'assistant' && /Application action results/.test(message.content)));
       return { text: JSON.stringify({ version: 1, reply: 'I have started following you.' }) };
@@ -719,7 +719,7 @@ test('player conversations use the injected central request manager', async () =
   assert.equal(invoked, 1);
   assert.equal(captured.provider, 'ollama');
   assert.equal(captured.options.category, 'interactive_chat');
-  assert.equal(captured.request.maxOutputTokens, 128);
+  assert.equal(captured.request.maxOutputTokens, 2048);
 });
 
 
@@ -931,8 +931,8 @@ test('interactive chat retries without response_format when a gateway rejects JS
   assert.equal(calls.length, 2);
   assert.equal(calls[0].request.structured, true);
   assert.equal(calls[1].request.structured, false);
-  assert.equal(calls[0].request.maxOutputTokens, 128);
-  assert.equal(calls[1].request.maxOutputTokens, 128);
+  assert.equal(calls[0].request.maxOutputTokens, 2048);
+  assert.equal(calls[1].request.maxOutputTokens, 2048);
 });
 
 
