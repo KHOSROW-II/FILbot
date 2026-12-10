@@ -281,7 +281,7 @@ function createPlayerConversation({
       typeof getProfile !== 'function' || typeof rememberExperience !== 'function' ||
       !Number.isInteger(toolOutputTokens) || toolOutputTokens < CHAT_MAX_OUTPUT_TOKENS || toolOutputTokens > 2048 ||
       (observeGame !== null && typeof observeGame !== 'function') ||
-      !Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 60000 ||
+      !Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 300000 ||
       !Number.isInteger(inputCooldownMs) || inputCooldownMs < 1000 || inputCooldownMs > 60000 ||
       !Number.isInteger(maxInputRequestsPerMinute) || maxInputRequestsPerMinute < 1 || maxInputRequestsPerMinute > 600 ||
       !Number.isInteger(maxConcurrentRequests) || maxConcurrentRequests < 1 || maxConcurrentRequests > 16 ||
