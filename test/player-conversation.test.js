@@ -1261,5 +1261,6 @@ test('compact fallback keeps the selected profile character and its behavioral a
   assert.match(prompt, /Selected character profile/);
   assert.match(prompt, /mature, self-respecting teammate/);
   assert.match(prompt, /Challenge a bad assumption plainly/);
+  assert.match(prompt, /voiceExamples/);
   assert.match(prompt, /Character initiative never authorizes unsolicited messages/);
 });
