@@ -60,12 +60,18 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
   }
   diagnostic('chat', 'info', 'AI_RESPONSE_RECEIVED', {});
   log('CHAT', 'AI response generated');
+  const onSubmitted = () => {
+    if (!isReady() || !isEnabled() || !binding.isCurrentMessage(event) ||
+        typeof conversation.submitted !== 'function') return;
+    Promise.resolve(conversation.submitted({ sender: event.sender }))
+      .catch(() => log('WARN', 'Submitted conversation could not be saved to player memory.'));
+  };
   const onConfirmed = () => {
     if (!isReady() || !isEnabled() || !binding.isCurrentMessage(event)) return;
     Promise.resolve(conversation.delivered({ sender: event.sender, botName, message: event.message, reply }))
-      .catch(() => log('WARN', 'Confirmed chat echo could not be recorded in player memory.'));
+      .catch(() => log('WARN', 'Confirmed chat echo could not update player interaction memory.'));
   };
-  if (!send(`${event.sender}: ${reply}`, onConfirmed)) { diagnostic('chat', 'warn', 'REPLY_QUEUE_FAILED', { sent: false }); log('WARN', 'AI reply could not be queued.'); return { status: 'send_failed' }; }
+  if (!send(event.sender + ': ' + reply, onConfirmed, null, onSubmitted)) { diagnostic('chat', 'warn', 'REPLY_QUEUE_FAILED', { sent: false }); log('WARN', 'AI reply could not be queued.'); return { status: 'send_failed' }; }
   diagnostic('chat', 'info', 'REPLY_QUEUED', { sent: false });
   log('CHAT', 'Reply queued to Mineflayer; waiting for server echo before recording the delivered turn.');
   return { status: 'queued' };
