@@ -9,7 +9,7 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
   if (!isEnabled()) return { status: 'disabled' };
   const identityContext = event.source === 'player_chat_packet' && identityPolicy === 'session' ? event.identityContext : null;
   log('CHAT', 'Incoming addressed message');
-  log('CHAT', 'Identity resolution: ' + event.source + (event.source === 'system_chat_roster_resolved' ? ' (roster match, not authenticated)' : ''));
+  log('CHAT', 'Identity resolution: ' + event.source + (event.source === 'system_chat_roster_resolved' ? ' (sender UUID matched to the current server roster; Owner authentication is checked separately)' : ''));
   log('CHAT', 'Player: ' + event.sender);
   log('CHAT', 'UUID: ' + event.senderUuid);
   // Do not duplicate unredacted player chat into the bot event log.
