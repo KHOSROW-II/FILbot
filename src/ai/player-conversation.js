@@ -173,7 +173,7 @@ function decodeAgentDecision(result, availableTools) {
     // production OpenAI-compatible provider is called without native tools.
     const call = result.toolCalls.find(item => item && allowed.has(item.name));
     if (call) return { text: typeof result.text === 'string' ? result.text : '', toolCalls: [call] };
-    return { text: JSON.stringify({ version: 1, reply: "I couldn't safely map that action to an available command." }), toolCalls: [] };
+    return { text: '', toolCalls: [], decisionError: 'invalid_tool_selection', rawText: typeof result.text === 'string' ? result.text : JSON.stringify(result.toolCalls) };
   }
   const content = result && typeof result.text === 'string' ? result.text : '';
   let value;
@@ -188,7 +188,7 @@ function decodeAgentDecision(result, availableTools) {
         !Array.isArray(args) && Buffer.byteLength(JSON.stringify(args), 'utf8') <= 4096) {
       return { text: '', toolCalls: [{ name: value.tool, arguments: args }] };
     }
-    return { text: JSON.stringify({ version: 1, reply: "I couldn't safely map that action to an available command." }), toolCalls: [] };
+    return { text: '', toolCalls: [], decisionError: 'invalid_tool_selection', rawText: content };
   }
   return { text: content, toolCalls: [] };
 }
@@ -949,7 +949,30 @@ function createPlayerConversation({
           }
         };
         try {
-          return await invokeTextOnly(requestMessages);
+          const decision = await invokeTextOnly(requestMessages);
+          if (!decision.decisionError) return decision;
+          const available = minimalToolCatalog(tools);
+          const repairMessages = [
+            ...requestMessages,
+            { role: 'assistant', content: decision.rawText || '' },
+            { role: 'system', content:
+              'Your previous response attempted an unavailable action or malformed tool call. No action was executed. ' +
+              'Use only these available action names and parameter keys: ' + JSON.stringify(available) +
+              '. If no available action fits, answer the player naturally and ask one focused clarification. ' +
+              'Do not invent tool names, command names, or arguments.' }
+          ];
+          const repaired = await invokeTextOnly(repairMessages, tools.length > 0);
+          if (!repaired.decisionError) return repaired;
+          const textOnlyMessages = [
+            ...requestMessages,
+            { role: 'assistant', content: decision.rawText || '' },
+            { role: 'system', content:
+              'No action has been executed. Reply as ordinary conversation only; do not request any tool. ' +
+              'If the requested action cannot be performed, explain the exact missing capability and ask one specific clarification.' }
+          ];
+          const textOnly = await invokeTextOnly(textOnlyMessages, false);
+          if (!textOnly.decisionError) return textOnly;
+          return { text: JSON.stringify({ version: 1, reply: 'I did not get a usable action or answer. What exact result do you want?' }), toolCalls: [] };
         } catch (error) {
           if (controller.signal.aborted) throw error;
           if (error && error.code === 'AI_CONTEXT_LIMIT' && requestManager) {
