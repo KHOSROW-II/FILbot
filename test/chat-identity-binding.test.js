@@ -260,3 +260,46 @@ test('recognized privacy request is intercepted between actual chat plugin and m
   h.emitChat('Alice', 'سلام FILbot، همه خاطراتت از من رو پاک کن', ALICE, null); await wait();
   assert.equal(calls, 0); assert.match(replies[0], /cannot verify/);
 });
+
+
+test('resolves any live player-chat sender without requiring a bot mention', () => {
+  const h = harness();
+  h.join('Alice', ALICE);
+  assert.equal(h.binding.resolveIncomingSender({
+    message: { toString: () => '<Alice> hello everyone' },
+    position: 'chat',
+    senderUuid: ALICE,
+    verified: true
+  }).username, 'Alice');
+  assert.equal(h.binding.resolveIncomingSender({
+    message: { toString: () => '<Alice> hello everyone' },
+    position: 'chat',
+    senderUuid: BOB,
+    verified: true
+  }), null);
+  assert.equal(h.binding.resolveIncomingSender({
+    message: { toString: () => '<Alice> hello everyone' },
+    position: 'chat',
+    senderUuid: ALICE,
+    verified: false
+  }), null);
+});
+
+test('resolves a decorated system-chat sender only through a unique current roster match', () => {
+  const h = harness();
+  h.join('Alice', ALICE);
+  const wrapped = value => ({ json: { text: value } });
+  assert.equal(h.binding.resolveIncomingSender({
+    message: wrapped('[Member] Alice? hello without mentioning the bot'),
+    position: 'system'
+  }).uuid, ALICE);
+  assert.equal(h.binding.resolveIncomingSender({
+    message: wrapped('[Member] Unknown? hello'),
+    position: 'system'
+  }), null);
+  h.join('Bob', ALICE);
+  assert.equal(h.binding.resolveIncomingSender({
+    message: wrapped('[Member] Alice? hello'),
+    position: 'system'
+  }), null, 'ambiguous player UUIDs cannot identify a sender');
+});

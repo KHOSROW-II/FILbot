@@ -19,6 +19,7 @@ const path = require('path');
 const crypto = require('crypto');
 const authEngine = require('../auth/auth-engine');
 const { createOwnerAuth } = require('../auth/owner-auth');
+const { allowsIncomingMessage } = require('../auth/owner-message-policy');
 const ownerAuth = createOwnerAuth();
 const commandCompletion = require('../terminal/command-completion');
 const vanillaClient = require('../behavior/vanilla-client');
@@ -867,6 +868,9 @@ function log(level, message) {
 
 diagnostic('security', 'info', 'OWNER_AUTH_CODE_GENERATED', { code: ownerAuth.snapshot().code, status: 'Active' });
 log('AUTH', ownerAuth.display());
+if (agentConfig.ownerOnly) {
+  log('WARN', 'Owner-only mode is active: authenticate the Owner with the current one-time code; all other player messages will be ignored.');
+}
 
 function chat(message) {
   // Mineflayer's ChatMessage.toAnsi() contains the server-provided Minecraft
@@ -3173,6 +3177,7 @@ function connect() {
         if (connectionBot !== bot || shuttingDown || !packet || typeof packet.message !== 'string') return;
         const identity = identityResolver.resolveUuid(packet.senderUuid, connectionBot.players);
         if (!identity || identity.username.toLowerCase() === String(connectionBot.username || '').toLowerCase()) return;
+        if (!allowsIncomingMessage({ ownerOnly: agentConfig.ownerOnly, ownerAuth, identity })) return;
         const mentionedPlayers = [...packet.message.matchAll(/@([A-Za-z0-9_]{1,16})/gu)].map(match => match[1]);
         if (chatGameTools && typeof chatGameTools.notePublicMessage === 'function') {
           chatGameTools.notePublicMessage(identity.username, packet.message);
@@ -3235,6 +3240,10 @@ function connect() {
 
   bot.on('chat', (sender, message, translation) => traced(() => {
     if (connectionBot !== bot) return;
+    if (agentConfig.ownerOnly && !allowsIncomingMessage({ ownerOnly: true, ownerAuth, identity: identityResolver.get(sender) })) {
+      diagnostic('security', 'info', 'OWNER_ONLY_MESSAGE_IGNORED', { source: 'mineflayer_chat_event' }, { sessionId: connectionSessionId });
+      return;
+    }
     const chatReady = Boolean(ready && !shuttingDown && !authSession.antibotPaused);
     if (agentConfig.chatMode !== 'canned') return;
     diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: typeof message === 'string' ? message.length : 0 });
@@ -3247,30 +3256,31 @@ function connect() {
   bot.on('message', (message, position, sender, verified) => {
     if (connectionBot !== bot) return;
     const messageText = message && typeof message.toString === 'function' ? message.toString() : String(message);
-    chat(message);
-    // GameUP decorates public chat as system messages. Resolve it through the
-    // existing bounded roster/header parser before considering owner auth.
+    // Resolve player identity even for chat that is not addressed to the bot.
+    // The owner code is processed first so the first valid authentication message
+    // can establish the only sender accepted by owner-only mode.
     const preResolvedIncoming = position === 'system'
       ? chatIdentityBinding.consumeIncoming({ message, position, senderUuid: sender, verified })
       : null;
-    if (position === 'chat' && verified !== false && [true, null, undefined].includes(verified)) {
-      const identity = identityResolver.resolveUuid(sender, bot && bot.players);
-      if (identity) {
-        const ownerResult = ownerAuth.authenticateMessage({
-          sender: identity.username, uuid: identity.uuid, formattedText: messageText,
-          botUsername: connectionBot.username
-        });
-        if (ownerResult.status !== 'not_auth_message') {
-          if (ownerResult.status === 'authenticated') {
-            diagnostic('security', 'info', 'OWNER_AUTHENTICATED', { username: identity.username, codeStatus: 'Inactive' });
-            log('AUTH', 'Owner authenticated: ' + identity.username + '. Code status: Inactive.');
-            sendChat(identity.username + ': Owner authentication successful.');
-          } else {
-            diagnostic('security', 'warn', 'OWNER_AUTH_ATTEMPT_REJECTED', { username: identity.username, reason: ownerResult.status });
-            log('WARN', 'Owner authentication rejected (' + ownerResult.status + ').');
-          }
-          return;
+    const incomingIdentity = chatIdentityBinding.resolveIncomingSender({ message, position, senderUuid: sender, verified }) ||
+      (preResolvedIncoming && preResolvedIncoming.event
+        ? { username: preResolvedIncoming.event.sender, uuid: preResolvedIncoming.event.senderUuid }
+        : null);
+    if (position === 'chat' && incomingIdentity) {
+      const ownerResult = ownerAuth.authenticateMessage({
+        sender: incomingIdentity.username, uuid: incomingIdentity.uuid, formattedText: messageText,
+        botUsername: connectionBot.username
+      });
+      if (ownerResult.status !== 'not_auth_message') {
+        if (ownerResult.status === 'authenticated') {
+          diagnostic('security', 'info', 'OWNER_AUTHENTICATED', { username: incomingIdentity.username, codeStatus: 'Inactive' });
+          log('AUTH', 'Owner authenticated: ' + incomingIdentity.username + '. Code status: Inactive.');
+          sendChat(incomingIdentity.username + ': Owner authentication successful.');
+        } else {
+          diagnostic('security', 'warn', 'OWNER_AUTH_ATTEMPT_REJECTED', { username: incomingIdentity.username, reason: ownerResult.status });
+          log('WARN', 'Owner authentication rejected (' + ownerResult.status + ').');
         }
+        return;
       }
     }
     if (preResolvedIncoming && preResolvedIncoming.event) {
@@ -3294,6 +3304,16 @@ function connect() {
         return;
       }
     }
+    const isPlayerMessage = position === 'chat' || Boolean(incomingIdentity);
+    if (agentConfig.ownerOnly && isPlayerMessage &&
+        !allowsIncomingMessage({ ownerOnly: true, ownerAuth, identity: incomingIdentity })) {
+      diagnostic('security', 'info', 'OWNER_ONLY_MESSAGE_IGNORED', {
+        source: position === 'chat' ? 'player_chat_packet' : 'decorated_system_chat',
+        identityResolved: Boolean(incomingIdentity)
+      }, { sessionId: connectionSessionId });
+      return;
+    }
+    chat(message);
     handleAuthMessage(messageText);
     handleFollowTpaCooldownMessage(messageText);
     handleIncomingTpaRequest(messageText);
@@ -3388,7 +3408,7 @@ function connect() {
     observePlayerIdentity(player);
     serverObserver.player('join', player && player.username);
     worldModel.recordEvent('player_join', { name: player && player.username });
-    if (player && player.username) {
+    if (player && player.username && !agentConfig.ownerOnly) {
       void playerProfileReady.then(async enabled => {
         if (enabled) await socialContext.recordJoin(player.username);
         if (socialInitiative) await socialInitiative.onJoin(player.username);
@@ -3731,6 +3751,7 @@ const chatGameTools = createGameTools({
     try { playerConversation.updateAffect(event, { player: details.player }); } catch (_) {}
   },
   onSocialNoResponse: details => {
+    if (agentConfig.ownerOnly) return;
     if (socialInitiative && typeof socialInitiative.continueAfterSilence === 'function') {
       void socialInitiative.continueAfterSilence(details);
     }
@@ -3802,7 +3823,7 @@ const playerConversation = createPlayerConversation({
 const socialInitiative = createSocialInitiative({
   memory: socialMemory,
   social: socialContext,
-  getMode: () => agentConfig.socialMode,
+  getMode: () => agentConfig.ownerOnly ? 'off' : agentConfig.socialMode,
   isAvailable: player => Boolean(ready && !shuttingDown && getCurrentOnlinePlayer(player) &&
     agentConfig.chatMode === 'ai' && aiGenerationAvailable()),
   generate: player => playerConversation.initiate({

@@ -81,3 +81,16 @@ test('keeps the existing single-provider configuration backward-compatible', () 
   assert.equal(settings.secondaryModel, '');
   assert.equal(settings.secondaryBaseUrl, '');
 });
+
+
+test('owner-only mode defaults off and accepts the environment, JSON, and CLI flag', () => {
+  assert.equal(parseAgentConfig([], {}).ownerOnly, false);
+  assert.equal(parseAgentConfig([], { FILBOT_OWNER_ONLY: 'true' }).ownerOnly, true);
+  assert.equal(parseAgentConfig([], { FILBOT_OWNER_ONLY: '1' }).ownerOnly, true);
+  assert.equal(parseAgentConfig([], { FILBOT_OWNER_ONLY: 'false' }).ownerOnly, false);
+  assert.equal(parseAgentConfig(['--owner-only'], {}).ownerOnly, true);
+  assert.equal(parseAgentConfig(['--agent-config', 'settings.json'], {}, () => '{"ownerOnly":true}').ownerOnly, true);
+  assert.equal(parseAgentConfig(['--owner-only'], { FILBOT_OWNER_ONLY: 'false' }).ownerOnly, true);
+  assert.throws(() => parseAgentConfig([], { FILBOT_OWNER_ONLY: 'sometimes' }), /FILBOT_OWNER_ONLY/u);
+  assert.throws(() => parseAgentConfig([], {}, () => '{"ownerOnly":"yes"}'), /ownerOnly must be a boolean/u);
+});

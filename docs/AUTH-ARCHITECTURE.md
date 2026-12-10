@@ -208,3 +208,21 @@ The launcher accepts `--force-auth login` or `--force-auth register` only when `
 ## Player population telemetry
 
 The server profile records the number of other visible players at first spawn and the lowest/highest observed counts during the session. This is contextual telemetry only. A low player count may be consistent with an authentication lobby, but it is not reliable proof of a separate auth world, successful login, or registration and never triggers an auth command.
+
+
+## Owner-only chat test mode
+
+Use `./start --owner-only` or set `FILBOT_OWNER_ONLY=true` to restrict incoming
+player-chat processing to the current one-time authenticated Owner. The mode is
+off by default. On startup, authenticate the intended Owner with the displayed
+six-digit code using `@<botusername> code: <code>`. Until that succeeds,
+player-authored messages are discarded except for the authentication attempt.
+After authentication, messages are accepted only when both the Owner username
+and UUID match the authenticated identity. Other players' messages are excluded
+from canned replies, AI routing, social-memory observation, game-chat tools and
+the chat panel. Proactive social outreach is disabled while this mode is active.
+
+The Owner identity and one-time code are process-scoped. Restarting FILbot or
+regenerating the code requires Owner authentication again. Server/system status
+messages that cannot be bound to a player are still retained for normal
+authentication and connection diagnostics.

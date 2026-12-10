@@ -57,6 +57,56 @@ function createChatIdentityBinding({ resolver, getPlayers, getBotName, isConvers
   if (!resolver || typeof resolver.resolveUuid !== 'function' || typeof getPlayers !== 'function' || typeof getBotName !== 'function' || typeof isConversationActive !== 'function') throw TypeError('Invalid chat identity binding');
   let metadata = new WeakMap(), seen = new WeakSet(), incomingSeen = new WeakSet(), systemSeen = new WeakSet(), eventRefs = new WeakMap();
 
+  // Resolve the sender of any public player-chat event, including messages that
+  // are not addressed to the bot. Player packets require their protocol UUID;
+  // server-decorated system chat requires a unique online-roster header match.
+  function resolveIncomingSender({ message, position, senderUuid, verified } = {}) {
+    if (!message || typeof message !== 'object') return null;
+    const botName = getBotName();
+    if (!PLAYER.test(botName || '')) return null;
+    const players = getPlayers();
+    if (!players || typeof players !== 'object' || Array.isArray(players)) return null;
+
+    if (position === 'chat') {
+      if (verified === false || ![true, null, undefined].includes(verified)) return null;
+      const uuid = normalizeUuid(senderUuid);
+      if (!uuid) return null;
+      const identity = resolver.resolveUuid(uuid, players);
+      if (!identity || identity.username.toLowerCase() === botName.toLowerCase()) return null;
+      return identity;
+    }
+
+    if (position !== 'system') return null;
+    let text;
+    try {
+      const inspected = inspectChatText(message.json);
+      if (!inspected.text) return null;
+      text = inspected.text;
+    } catch (_) {
+      return null;
+    }
+    if (typeof text !== 'string' || !text || text.length > MAX_FORMATTED_CHAT_CHARS ||
+        /[\x00-\x1f\x7f]/u.test(text)) return null;
+
+    text = text.replace(/§[0-9a-fk-orx]/giu, '').replace(/\s+/gu, ' ').trim();
+    const header = /^(?:\[[^\]\r\n]{1,48}\]\s*){0,3}(?:<([A-Za-z0-9_]{1,16})>\s*|([A-Za-z0-9_]{1,16})\s*[:：»›|?\-–—>]+\s*)/u.exec(text);
+    const headerName = header && (header[1] || header[2]);
+    if (!headerName || Object.keys(players).length > 512) return null;
+
+    const matches = Object.values(players).filter(player =>
+      player && typeof player.username === 'string' &&
+      player.username.toLowerCase() === headerName.toLowerCase()
+    );
+    if (matches.length !== 1) return null;
+    const player = matches[0];
+    if (!PLAYER.test(player.username || '') || players[player.username] !== player ||
+        player.username.toLowerCase() === botName.toLowerCase()) return null;
+    const uuid = normalizeUuid(player.uuid);
+    if (!uuid) return null;
+    const identity = resolver.resolveUuid(uuid, players);
+    return identity && identity.username === player.username ? identity : null;
+  }
+
   // Legacy Mineflayer chat-pattern correlation is retained for consumers that
   // still need it. AI routing uses consumeMessage() from the raw player packet.
   function capture(jsonMsg, position, sender, verified) {
@@ -230,6 +280,6 @@ function createChatIdentityBinding({ resolver, getPlayers, getBotName, isConvers
     return Boolean(current && current.username === event.sender && current.sessionKey === ref.sessionKey);
   }
   function clear() { metadata = new WeakMap(); seen = new WeakSet(); incomingSeen = new WeakSet(); systemSeen = new WeakSet(); eventRefs = new WeakMap(); }
-  return { capture, consume, consumeMessage, consumeIncoming, isCurrentMessage, clear };
+  return { capture, consume, consumeMessage, consumeIncoming, resolveIncomingSender, isCurrentMessage, clear };
 }
 module.exports = { createChatIdentityBinding };

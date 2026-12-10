@@ -73,6 +73,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--allow-world-changes') { cli.allowWorldChanges = true; continue; }
     if (args[i] === '--allow-creative-follow-flight') { cli.mirrorCreativeFlight = true; continue; }
+    if (args[i] === '--owner-only') { cli.ownerOnly = true; continue; }
     const field = FIELDS[args[i]];
     if (!field || i + 1 >= args.length || args[i + 1].startsWith('--')) throw new Error('Invalid agent option or missing value: ' + args[i]);
     cli[field[0]] = args[++i];
@@ -82,15 +83,20 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (configPath) {
     try { file = JSON.parse(readFile(configPath, 'utf8')); } catch (_) { throw new Error('Cannot read agent configuration file'); }
     if (!file || typeof file !== 'object' || Array.isArray(file)) throw new Error('Agent configuration must be an object');
-    const allowed = new Set([...Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'), 'mirrorCreativeFlight', 'aiBudgets', 'aiRateLimits']);
+    const allowed = new Set([...Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'), 'mirrorCreativeFlight', 'ownerOnly', 'aiBudgets', 'aiRateLimits']);
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
+  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
   Object.assign(settings, file);
   if (env.FILBOT_MIRROR_CREATIVE_FLIGHT !== undefined) {
     const value = String(env.FILBOT_MIRROR_CREATIVE_FLIGHT).trim().toLowerCase();
     if (!['1', '0', 'true', 'false', 'yes', 'no'].includes(value)) throw new Error('FILBOT_MIRROR_CREATIVE_FLIGHT must be true or false');
     settings.mirrorCreativeFlight = ['1', 'true', 'yes'].includes(value);
+  }
+  if (env.FILBOT_OWNER_ONLY !== undefined) {
+    const value = String(env.FILBOT_OWNER_ONLY).trim().toLowerCase();
+    if (!['1', '0', 'true', 'false', 'yes', 'no'].includes(value)) throw new Error('FILBOT_OWNER_ONLY must be true or false');
+    settings.ownerOnly = ['1', 'true', 'yes'].includes(value);
   }
   for (const [key, variable] of Object.values(FIELDS)) if (key !== 'configPath' && env[variable] !== undefined) settings[key] = env[variable];
   Object.assign(settings, Object.fromEntries(Object.entries(cli).filter(([key]) => key !== 'configPath')));
@@ -101,6 +107,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     try { settings.aiRateLimits = JSON.parse(settings.aiRateLimits); } catch (_) { throw new Error('Invalid AI rate limits JSON'); }
   }
   if (typeof settings.mirrorCreativeFlight !== 'boolean') throw new Error('mirrorCreativeFlight must be a boolean');
+  if (typeof settings.ownerOnly !== 'boolean') throw new Error('ownerOnly must be a boolean');
   if (!['default', 'llm', 'hybrid', 'assisted'].includes(settings.mode)) throw new Error('Invalid agent mode');
   if (typeof settings.goal !== 'string') throw new Error('Goal must be a string');
   const follow = /^follow:([A-Za-z0-9_]{1,16})$/.exec(settings.goal);
