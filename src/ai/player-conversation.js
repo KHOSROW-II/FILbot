@@ -420,6 +420,16 @@ function createPlayerConversation({
   const pendingHistory = new Map();
   const sessionConversationKeys = new Map();
   const persistentHistory = Boolean(socialContext && typeof socialContext.getConversationHistory === 'function' && typeof socialContext.saveConversationHistory === 'function');
+
+  async function loadConversationHistory(sender, playerKey) {
+    if (persistentHistory) {
+      try {
+        const stored = await socialContext.getConversationHistory(sender);
+        if (Array.isArray(stored) && stored.length) return stored;
+      } catch (_) {}
+    }
+    return conversations.get(playerKey) || [];
+  }
   const interactionOrchestrator = createInteractionOrchestrator({
     proposeMemory: socialContext && typeof socialContext.proposeMemory === 'function'
       ? proposal => socialContext.proposeMemory(proposal) : null
@@ -594,12 +604,7 @@ function createPlayerConversation({
     async function saveImmediateReply(reply) {
       const repliedAt = now();
       if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
-      let priorHistory = [];
-      if (persistentHistory) {
-        try { priorHistory = await socialContext.getConversationHistory(sender); } catch (_) {}
-      } else if (bound) {
-        priorHistory = conversations.get(playerKey) || [];
-      }
+      const priorHistory = await loadConversationHistory(sender, playerKey);
       const updated = [...priorHistory,
         { role: 'user', content: playerMessage },
         { role: 'assistant', content: reply }
@@ -766,12 +771,7 @@ function createPlayerConversation({
 
         const repliedAt = now();
         if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
-        let history = [];
-        if (persistentHistory) {
-          try { history = await socialContext.getConversationHistory(sender); } catch (_) {}
-        } else if (bound) {
-          history = conversations.get(playerKey) || [];
-        }
+        const history = await loadConversationHistory(sender, playerKey);
         const updated = [...history,
           { role: 'user', content: playerMessage },
           { role: 'assistant', content: reply }
@@ -840,12 +840,7 @@ function createPlayerConversation({
 
       const repliedAt = now();
       if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
-      let history = [];
-      if (persistentHistory) {
-        try { history = await socialContext.getConversationHistory(sender); } catch (_) {}
-      } else if (bound) {
-        history = conversations.get(playerKey) || [];
-      }
+      const history = await loadConversationHistory(sender, playerKey);
       const updated = [...history,
         { role: 'user', content: playerMessage },
         { role: 'assistant', content: reply }
@@ -881,10 +876,7 @@ function createPlayerConversation({
     try { profile = getProfile(); } catch (_) { return skip('profile_unavailable'); }
     if (!profile) return skip('profile_unavailable');
 
-    let history = [];
-    if (persistentHistory) {
-      try { history = await socialContext.getConversationHistory(sender); } catch (_) { history = []; }
-    } else if (bound) history = conversations.get(playerKey) || [];
+    const history = await loadConversationHistory(sender, playerKey);
     const canRunServerCommands = gameTools.some(tool => tool && tool.function && tool.function.name === 'run_server_command');
     const hasSocialTools = gameTools.some(tool => tool && tool.function && tool.function.name === 'start_social_conversation');
     const hasBuildTool = gameTools.some(tool => tool && tool.function && tool.function.name === 'build_blocks');
@@ -1143,7 +1135,11 @@ function createPlayerConversation({
         pendingHistory.delete(key);
         if (history) {
           const saved = await socialContext.saveConversationHistory(sender, history);
-          if (saved === false) throw new Error('Persistent conversation history was not saved.');
+          if (saved === false) {
+            rememberPlayer(conversations, key, history);
+            throw new Error('Persistent conversation history was not saved; keeping it in session memory.');
+          }
+          conversations.delete(key);
         }
       }
       if (typeof socialContext.onSubmitted === 'function') {
