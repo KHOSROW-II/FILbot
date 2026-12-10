@@ -169,7 +169,7 @@ test('parses a multi-endpoint pool with the same model and independent API crede
     FILBOT_AI_MODEL_LIMITS: modelLimits,
     FILBOT_AI_BUDGET_MODE: 'strict',
     FILBOT_AI_BUDGETS: JSON.stringify({ providers: {
-      'api-one': { total: 10000 }, 'api-two': { total: 10000 }, 'api-three': { total: 10000 }
+      'api-one': { total: 10000, requests: 100 }, 'api-two': { total: 10000 }, 'api-three': { total: 10000 }
     } }),
     KEY_ONE: 'secret-one', KEY_TWO: 'secret-two', KEY_THREE: 'secret-three'
   });
