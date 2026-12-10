@@ -51,7 +51,7 @@ function createAmbientMotion(bot, options = {}) {
   }
 
   function controlsOff() {
-    for (const control of ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak']) {
+    for (const control of ['forward', 'back']) {
       try { bot.setControlState(control, false); } catch (_) {}
     }
   }
