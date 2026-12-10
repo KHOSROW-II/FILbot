@@ -40,7 +40,7 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
     });
     log('WARN', `AI conversation failed unexpectedly (${code}); no reply was sent.`);
     if (isReady() && isEnabled() && binding.isCurrentMessage(event)) {
-      send(`${event.sender}: پیام شما دریافت شد، اما سرویس هوش مصنوعی نتوانست پاسخ را آماده کند. لطفاً کمی بعد دوباره امتحان کنید.`);
+      send(`${event.sender}: Your message was received, but the AI service could not prepare a reply right now. Please try again shortly.`);
     }
     return { status: 'provider_failed', code };
   }
@@ -55,9 +55,9 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
       provider_unavailable: 'AI provider is not configured or available.'
     };
     log(skipReason === 'provider_error' ? 'ERROR' : 'WARN', explanations[skipReason] || ('AI conversation produced no reply: ' + skipReason + '.'));
-    if (['provider_error', 'invalid_provider_response'].includes(skipReason) &&
+    if (['provider_error', 'invalid_provider_response', 'provider_unavailable'].includes(skipReason) &&
         isReady() && isEnabled() && binding.isCurrentMessage(event)) {
-      send(`${event.sender}: پیام شما دریافت شد، اما سرویس هوش مصنوعی نتوانست پاسخ را آماده کند. لطفاً کمی بعد دوباره امتحان کنید.`);
+      send(`${event.sender}: Your message was received, but the AI service could not prepare a reply right now. Please try again shortly.`);
     }
     return { status: skipReason };
   }
