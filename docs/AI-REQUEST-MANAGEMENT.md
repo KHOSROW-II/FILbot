@@ -152,7 +152,7 @@ Rate limits may also be supplied as JSON with `--ai-rate-limits` or `FILBOT_AI_R
   --ai-rate-limits '{"global":{"requestsPerMinute":20,"tokensPerMinute":100000}}'
 ```
 
-Or set `FILBOT_AI_RATE_LIMITS='{"global":{"requestsPerMinute":20,"tokensPerMinute":100000}}'`. Global limits apply across providers; optional provider-specific limits remain supported for compatibility. An omitted rate limit is not a provider quota. **These windows are currently process-local and reset at restart; this configuration does not yet provide durable enforcement.**
+Or set `FILBOT_AI_RATE_LIMITS='{"global":{"requestsPerMinute":20,"tokensPerMinute":100000}}'`. Global limits apply across providers; optional provider-specific limits remain supported. An omitted rate limit is not a provider quota. The request manager uses a fast in-memory sliding-window cache and SQLite `rate_events` as the durable admission authority; the same rate window survives process restarts. Each admission is keyed by a request ID so its reserved token count can be reconciled after the provider reports actual usage.
 
 ### Separate request and conversation deadlines
 
@@ -180,9 +180,9 @@ A 429, 502 or 503 response may fail over the same generation request to the othe
 
 Budgets support global, provider, model and request-category scopes, with `input`, `output` and/or `total` caps. Only fields explicitly configured are limited. Strict mode is rejected at startup unless at least one numeric cap is configured; a zero cap is valid and blocks all usage in that scope.
 
-The request manager reserves estimated input tokens plus the requested maximum output tokens before dispatch. Provider-reported usage reconciles the reservation after completion. If a dispatched request has unknown usage, the reserved amount is retained conservatively. A request cancelled before dispatch is durably settled at zero usage. A post-dispatch cancellation remains `cancelled` in history and the ledger even if the provider later returns a response; reported usage is still recorded, and missing usage is counted as uncertain. Strict mode caps the estimated reservation at admission; because the default estimator is not guaranteed to be an upper bound and a provider can report more tokens than reserved, it is not a guaranteed hard cap on provider billing. When actual usage is reported, that amount is reflected in later same-day budget checks, but the request that exceeded the reservation may already have incurred the additional usage.
+The request manager reserves estimated input tokens plus the requested maximum output tokens before dispatch. After a successful provider response, provider-reported prompt and completion tokens replace both the daily budget reservation and the rolling TPM admission event in the in-memory cache and durable SQLite ledger. Failed or unknown-usage requests retain their conservative reservation. If a dispatched request has unknown usage, the reserved amount is retained conservatively. A request cancelled before dispatch is durably settled at zero usage. A post-dispatch cancellation remains `cancelled` in history and the ledger even if the provider later returns a response; reported usage is still recorded, and missing usage is counted as uncertain. Strict mode caps the estimated reservation at admission; because the default estimator is not guaranteed to be an upper bound and a provider can report more tokens than reserved, it is not a guaranteed hard cap on provider billing. When actual usage is reported, that amount is reflected in later same-day budget checks, but the request that exceeded the reservation may already have incurred the additional usage.
 
-The default estimator is UTF-8 byte-based with structural overhead. It is not a model tokenizer and is not guaranteed to be an upper bound. Distinguish all estimates from provider-reported numbers in operational decisions.
+The default estimator uses a conservative character-class heuristic (ASCII characters and non-ASCII code points) with structural overhead. It is not a model tokenizer and is not guaranteed to be an upper bound; provider-reported token counts replace its reservation after a successful response. Distinguish all estimates from provider-reported numbers in operational decisions.
 
 ## Current controls and limits
 
@@ -209,7 +209,7 @@ Implemented:
 ### Deliberate limitations
 
 - Rate limiting currently covers per-minute request and estimated-token windows only. Hourly/daily provider request-rate windows are not implemented.
-- Rate-limit windows and circuit-breaker state are in-memory, local to one FILbot process, and reset on process restart. The bounded sliding event window fails closed at capacity rather than discarding still-live events. Daily token budgets are reconstructed from the persistent ledger in UTC.
+- The in-memory rate window and circuit-breaker cache are process-local. Rate-window events are also durably recorded in SQLite and survive restarts; circuit-breaker state resets on restart. The bounded event window fails closed at capacity rather than discarding still-live events. Daily token budgets are reconstructed from the persistent ledger in UTC.
 - No model pricing catalogue or monetary cost calculation is implemented. Do not infer spend from token counts without current provider pricing and an independently verified price configuration.
 - The optional two-endpoint balancer provides least-active routing, rotating tie-breaks, provider-specific circuit-breaker avoidance and bounded failover for explicit overload/unavailable responses. It deliberately does not replay ambiguous timeouts or connection failures.
 - Automatic retries are intentionally narrow: only 429 with Retry-After. A timeout/network failure after dispatch is treated as potentially billed and is not retried automatically.
