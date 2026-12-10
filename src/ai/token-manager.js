@@ -229,18 +229,31 @@ function createTokenManager({ budgetMode = 'warn', budgets = {}, now = Date.now,
     }).then(finalize, error => { state = 'degraded'; fault = error; throw error; });
     return { ...normalized, requestId, chargedInput, chargedOutput, dispatched, durable };
   }
+  function ledgerStatus() {
+    return ledger ? ledger.status() : {
+      state: 'unavailable', pending: 0, queuedBytes: 0, queueLimit: 0,
+      queueBytes: 0, lock: 'not_owned', lastError: null
+    };
+  }
+  function recent(limit = 100) {
+    if (!ledger || state !== 'ready') return Promise.reject(fail('AI_LEDGER_UNAVAILABLE', 'Usage history is unavailable because durable accounting is not ready.'));
+    return ledger.recent(limit);
+  }
+  function closeLedger(options) {
+    return ledger ? ledger.close(options) : Promise.resolve(null);
+  }
   function status() {
     let current = null;
     try { current = day(); } catch (_) {}
     const data = {};
     if (current) for (const [key, value] of aggregates) if (key.startsWith(current + '|')) data[key.slice(11)] = { ...value };
     const global = current ? get(`${current}|global`) : null;
-    return { state, budgetMode, ledger: ledger ? (ledger.status().state || 'unknown') : 'unavailable',
+    return { state, budgetMode, ledger: ledger ? (ledgerStatus().state || 'unknown') : 'unavailable',
       persistent: Boolean(ledger && state === 'ready'), day: current, pendingReservations: reservations.size,
       ledgerPendingReservations: Math.max(0, (global && global.pendingRequests || 0) - reservations.size),
       warningCount, aggregateBucketCount: aggregates.size, fault: fault ? fault.code || 'AI_LEDGER_ERROR' : null, aggregates: data };
   }
-  const manager = { initialize, estimateInput, normalizeUsage, reserve, reconcile, status };
+  const manager = { initialize, estimateInput, normalizeUsage, reserve, reconcile, status, ledgerStatus, recent, closeLedger };
   if (ledger && typeof ledger.admitRate === 'function') {
     manager.admitRate = input => {
       if (state !== 'ready') return Promise.reject(fail('AI_LEDGER_UNAVAILABLE', 'Durable rate accounting is not initialized or is degraded.'));
