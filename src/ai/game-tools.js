@@ -220,20 +220,6 @@ function observePlayerChatPrefix(bot, username, formattedMessage) {
   return prefix;
 }
 
-function listOnlinePlayers(bot) {');
-  const match = new RegExp('^\\s*(.{1,64}?)\\s*' + escaped + '\\s*(?::|»|›|\\|)\\s*', 'iu').exec(rendered);
-  if (!match) return null;
-  const prefix = match[1].replace(/[§\\s|»›:]+$/gu, '').trim();
-  if (!prefix || prefix.length > 48 || /[\r\n\x00-\x1f\x7f]/u.test(prefix)) return null;
-  if (!bot._filbotChatRankPrefixes || !(bot._filbotChatRankPrefixes instanceof Map)) {
-    Object.defineProperty(bot, '_filbotChatRankPrefixes', { configurable: true, enumerable: false, writable: true, value: new Map() });
-  }
-  const cache = bot._filbotChatRankPrefixes;
-  cache.set(username.toLowerCase(), prefix);
-  while (cache.size > 256) cache.delete(cache.keys().next().value);
-  return prefix;
-}
-
 function listOnlinePlayers(bot) {
   if (!bot || !bot.players || typeof bot.players !== 'object') return { status: 'unavailable', reason: 'player_roster_unavailable' };
   const players = Object.values(bot.players)
