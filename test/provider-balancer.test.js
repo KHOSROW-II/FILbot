@@ -158,8 +158,9 @@ test('signals daily exhaustion once after every endpoint daily budget is exhaust
     { id: 'api-two', providerType: 'openai-compatible', model: 'model-a' }
   ];
   let timestamp = Date.UTC(2026, 0, 1, 23, 59);
-  let exhausted = 0, reset = 0;
-  const manager = fakeRequestManager({ behavior: async () => {
+  let exhausted = 0, reset = 0, quotaAvailable = false;
+  const manager = fakeRequestManager({ behavior: async provider => {
+    if (quotaAvailable) return { provider, model: 'model-a', text: 'quota reset', usage: null };
     throw Object.assign(new Error('daily cap reached'), { code: 'AI_BUDGET_EXCEEDED' });
   } });
   const balancer = createProviderBalancer({ requestManager: manager, getEndpoints: () => pool,
@@ -171,9 +172,12 @@ test('signals daily exhaustion once after every endpoint daily budget is exhaust
   assert.equal(exhausted, 1);
   assert.equal(balancer.status().loadBalancer.dailyQuotaExhausted, true);
   timestamp += 2 * 60 * 1000;
-  assert.equal(balancer.status().loadBalancer.dailyQuotaExhausted, false);
-  await assert.rejects(balancer.generate('ignored', request), { code: 'AI_DAILY_QUOTA_EXHAUSTED' });
+  quotaAvailable = true;
+  const recovered = await balancer.generate('ignored', request);
+  assert.equal(recovered.text, 'quota reset');
   assert.equal(reset, 1);
+  assert.equal(balancer.status().loadBalancer.dailyQuotaExhausted, false);
+  assert.equal(balancer.status().loadBalancer.awaitingDailyResetProbe, false);
   assert.equal(exhausted, 2);
 });
 
