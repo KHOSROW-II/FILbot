@@ -66,10 +66,27 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
     if (!VALID_STATES[job.state] || !VALID_STATES[job.state].includes(state)) throw Error('Invalid AI request transition');
     job.state = state; job.updatedAt = Date.now();
   }
+  function queueBlockInfo(job) {
+    if (!job.ready) return { reason: 'usage_reservation_persistence', delayMs: null };
+    if ((pairCounts.get(job.pair) || 0) >= maxPerModel) return { reason: 'provider_model_concurrency', delayMs: null };
+    if (active.size >= maxActive) return { reason: 'global_concurrency', delayMs: null };
+    const breaker = breakerDelay(job.provider);
+    if (breaker > 0) return { reason: 'provider_circuit_breaker', delayMs: Math.ceil(breaker) };
+    if (!Number.isFinite(breaker)) return { reason: 'provider_half_open_probe', delayMs: null };
+    const rate = rateDelay(job);
+    if (rate > 0) return { reason: 'local_rate_limit', delayMs: Math.ceil(rate) };
+    return { reason: 'scheduler', delayMs: 0 };
+  }
   function report(job) {
+    const queued = job.state === 'queued';
+    const block = queued ? queueBlockInfo(job) : null;
     return { requestId: job.id, provider: job.provider, model: job.model, category: job.category, state: job.state,
       createdAt: job.createdAt, queuedAt: job.queuedAt || null, dispatchedAt: job.dispatchedAt || null,
-      completedAt: job.completedAt || null, attempts: job.attempts, queueWaitMs: job.queueWaitMs, providerMs: job.providerMs };
+      completedAt: job.completedAt || null, attempts: job.attempts,
+      queueWaitMs: job.queueWaitMs ?? (queued ? Math.max(0, Math.round(performance.now() - job.enqueuedMono)) : null),
+      providerMs: job.providerMs, reservationReady: job.ready,
+      blockedBy: job.queueBlockReason || (block && block.reason) || null,
+      retryInMs: job.queueBlockDelayMs ?? (block && block.delayMs) };
   }
   function storeHistory(job) { history.push(report(job)); if (history.length > 128) history.shift(); }
   function settleCaller(job, error, result) {
@@ -233,9 +250,17 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
     return tokenResult;
   }
   async function cancelQueued(job, state) {
+    const block = queueBlockInfo(job);
+    job.queueBlockReason = block.reason;
+    job.queueBlockDelayMs = block.delayMs;
     const index = queue.indexOf(job); if (index >= 0) queue.splice(index, 1);
     transition(job, state); clearJobTimers(job); stats[state]++; storeHistory(job);
-    diagnostic(state === 'timed_out' ? 'warn' : 'info', 'AI_REQUEST_CANCELLED_BEFORE_DISPATCH', { provider: job.provider, category: job.category, state, reason: state === 'timed_out' ? 'queue_timeout' : 'cancelled', queueDepth: queue.length });
+    diagnostic(state === 'timed_out' ? 'warn' : 'info', state === 'timed_out' ? 'AI_REQUEST_QUEUE_TIMEOUT' : 'AI_REQUEST_CANCELLED_BEFORE_DISPATCH', {
+      provider: job.provider, model: job.model, category: job.category, state,
+      reason: state === 'timed_out' ? 'queue_timeout' : 'cancelled', blockedBy: block.reason,
+      retryInMs: block.delayMs, queueWaitMs: Math.max(0, Math.round(performance.now() - job.enqueuedMono)),
+      queueDepth: queue.length, activeCount: active.size, pendingReservations: pendingReservations.size,
+      maxActive, maxPerModel, configuredRateLimits: configuredRates });
     settleCaller(job, failure(state === 'timed_out' ? 'AI_QUEUE_TIMEOUT' : 'AI_CANCELLED', 'AI request did not dispatch.'));
     if (job.ready) {
       pendingSettlements++;
@@ -451,6 +476,8 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
   function cancelAll() { let n = 0; for (const job of [...queue, ...active.values()]) if (cancel(job)) n++; return n; }
   function status() {
     return { accepting, paused, queued: queue.map(report), active: [...active.values()].map(report), recent: history.map(x => ({ ...x })),
+      capacity: { maxQueued, maxActive, maxPerModel, maxPerCategory, queueTimeoutMs, executionTimeoutMs, overallTimeoutMs },
+      configuredRateLimits: configuredRates,
       stats: { ...stats }, pendingPersistence: pendingReservations.size + pendingSettlements,
       providers: Object.fromEntries([...breakers].map(([key, value]) => [key, { ...value }])) };
   }
