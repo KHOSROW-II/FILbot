@@ -56,6 +56,46 @@ test('the token manager is the single runtime facade for durable writes, rate ad
   assert.equal(tokens.ledgerStatus().state, 'closed');
 });
 
+test('the token manager is the single runtime facade for durable writes, rate admission and history', { timeout: 10000 }, async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-accounting-facade-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const ledger = createUsageLedger({ directory });
+  const tokens = createTokenManager({ ledger });
+  await tokens.initialize();
+
+  const requestId = 'a'.repeat(32);
+  const reservation = tokens.reserve({
+    requestId, provider: 'ollama', model: 'local-model', category: 'interactive_chat',
+    inputTokens: 24, outputTokens: 16
+  });
+  await reservation.durable;
+
+  const admission = await tokens.admitRate({
+    timestamp: Date.now(), provider: 'ollama', reservedTokens: 40,
+    globalLimits: { requestsPerMinute: 1, tokensPerMinute: null },
+    providerLimits: null
+  });
+  assert.equal(admission.admitted, true);
+  assert.equal(tokens.ledgerStatus().state, 'ready');
+
+  const pending = await tokens.recent(10);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].requestId, requestId);
+  assert.equal(pending[0].state, 'reserved');
+
+  const settlement = tokens.reconcile(requestId, {
+    usage: { promptTokens: 20, completionTokens: 12 }, dispatched: true,
+    state: 'succeeded', durationMs: 120, attempts: 1
+  });
+  await settlement.durable;
+  const [settled] = await tokens.recent(10);
+  assert.equal(settled.state, 'succeeded');
+  assert.equal(settled.inputTokens, 20);
+  assert.equal(settled.outputTokens, 12);
+  await tokens.closeLedger();
+  assert.equal(tokens.ledgerStatus().state, 'closed');
+});
+
 test('a dispatch before restart still consumes the global one-minute request window', { timeout: 10000 }, async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-durable-rate-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
