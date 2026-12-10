@@ -712,6 +712,35 @@ test('player conversations use the injected central request manager', async () =
 
 
 
+test('central provider balancer is authoritative when provider registry uses endpoint aliases', async () => {
+  let calls = 0;
+  const registry = {
+    has: provider => provider === 'openai-compatible-primary',
+    generate: async () => { throw new Error('central request manager must own provider selection'); }
+  };
+  const requestManager = {
+    generate: async (provider, request, options) => {
+      calls++;
+      assert.equal(provider, 'openai-compatible');
+      assert.equal(options.category, 'interactive_chat');
+      return { text: JSON.stringify({ version: 1, reply: 'The secondary endpoint can answer.' }) };
+    }
+  };
+  const instance = createPlayerConversation({
+    registry,
+    requestManager,
+    getProvider: () => 'openai-compatible',
+    getModel: () => 'test-model',
+    getProfile: () => profile,
+    timeoutMs: 1000
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot hello', ready: true
+  });
+  assert.equal(reply, 'The secondary endpoint can answer.');
+  assert.equal(calls, 1);
+});
+
 test('interactive chat retries once with compact context after AI_CONTEXT_LIMIT', async () => {
   const calls = [];
   const registry = { has: () => true, generate: async () => { throw new Error('direct registry must not be used'); } };
