@@ -553,7 +553,9 @@ function createGameTools({
       const bot = getBot();
       if (bot && bot.pathfinder && typeof bot.pathfinder.goto === 'function') return [NAVIGATE_TOOL];
     }
-    if (/(?:\b(?:build|place|make a|construct)\b|بساز|ساختن|قرار بده)/iu.test(text)) {
+    let buildAllowed = false;
+    try { buildAllowed = canBuild({ sender, bound }) === true; } catch (_) {}
+    if (buildAllowed) {
       const bot = getBot();
       if (gameMode(bot) === 'creative' && bot && bot.creative &&
           typeof bot.creative.setInventorySlot === 'function' && typeof bot.placeBlock === 'function') return [BUILD_TOOL];
