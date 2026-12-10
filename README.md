@@ -12,7 +12,7 @@ FILbot is a Mineflayer-based Minecraft bot with a Blessed terminal dashboard.
 
 ## Data policy and player notice
 
-Before starting a live bot session, read `DATA_POLICY.txt` and replace `[REPLACE WITH TRUE]` with a standalone line containing exactly `TRUE`. The launcher refuses to connect without this operator acknowledgement. Before collecting player data, publish `SERVER_NOTICE.txt` at a visible place such as spawn and fill in the operator contact and retention details. The acknowledgement does not replace player consent or any legal notice required by applicable law. Keep encryption keys out of Git.
+Each operator must review `DATA_POLICY.txt` and acknowledge it for their own deployment. For Railway or another environment-managed deployment, set `FILBOT_DATA_POLICY_ACKNOWLEDGED=true` in that deployment's private Variables after reviewing the policy; do not commit an uncommented acknowledgement to the public repository. The public policy file must remain present and readable. For a local standalone installation, the alternative is to replace `[REPLACE WITH TRUE]` with a standalone line containing exactly `TRUE` in the local policy file. If neither acknowledgement method is used, the launcher refuses to start a live bot session. This operator acknowledgement does not replace player consent or any legal notice required by applicable law. Before collecting player data, publish `SERVER_NOTICE.txt` at a visible place such as spawn and fill in the operator contact and retention details. Keep encryption keys out of Git.
 
 ## Quick start
 
