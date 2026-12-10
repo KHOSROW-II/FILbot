@@ -19,7 +19,6 @@ const path = require('path');
 const crypto = require('crypto');
 const authEngine = require('../auth/auth-engine');
 const { createOwnerAuth } = require('../auth/owner-auth');
-const { allowsIncomingMessage } = require('../auth/owner-message-policy');
 const ownerAuth = createOwnerAuth();
 const commandCompletion = require('../terminal/command-completion');
 const vanillaClient = require('../behavior/vanilla-client');
@@ -869,7 +868,7 @@ function log(level, message) {
 diagnostic('security', 'info', 'OWNER_AUTH_CODE_GENERATED', { code: ownerAuth.snapshot().code, status: 'Active' });
 log('AUTH', ownerAuth.display());
 if (agentConfig.ownerOnly) {
-  log('WARN', 'Owner-only mode is active: authenticate the Owner with the current one-time code; all other player messages will be ignored.');
+  log('INFO', 'Legacy ownerOnly setting no longer blocks public player chat. Only raw server-command execution requires Owner authentication.');
 }
 
 function chat(message) {
@@ -3188,7 +3187,6 @@ function connect() {
         if (connectionBot !== bot || shuttingDown || !packet || typeof packet.message !== 'string') return;
         const identity = identityResolver.resolveUuid(packet.senderUuid, connectionBot.players);
         if (!identity || identity.username.toLowerCase() === String(connectionBot.username || '').toLowerCase()) return;
-        if (!allowsIncomingMessage({ ownerOnly: agentConfig.ownerOnly, ownerAuth, identity })) return;
         const mentionedPlayers = [...packet.message.matchAll(/@([A-Za-z0-9_]{1,16})/gu)].map(match => match[1]);
         if (chatGameTools && typeof chatGameTools.notePublicMessage === 'function') {
           chatGameTools.notePublicMessage(identity.username, packet.message);
@@ -3251,10 +3249,6 @@ function connect() {
 
   bot.on('chat', (sender, message, translation) => traced(() => {
     if (connectionBot !== bot) return;
-    if (agentConfig.ownerOnly && !allowsIncomingMessage({ ownerOnly: true, ownerAuth, identity: identityResolver.get(sender) })) {
-      diagnostic('security', 'info', 'OWNER_ONLY_MESSAGE_IGNORED', { source: 'mineflayer_chat_event' }, { sessionId: connectionSessionId });
-      return;
-    }
     const chatReady = Boolean(ready && !shuttingDown && !authSession.antibotPaused);
     if (agentConfig.chatMode !== 'canned') return;
     diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: typeof message === 'string' ? message.length : 0 });
@@ -3277,6 +3271,10 @@ function connect() {
       (preResolvedIncoming && preResolvedIncoming.event
         ? { username: preResolvedIncoming.event.sender, uuid: preResolvedIncoming.event.senderUuid }
         : null);
+    if (incomingIdentity && incomingIdentity.username) {
+      const { observePlayerChatPrefix } = require('../ai/game-tools');
+      observePlayerChatPrefix(bot, incomingIdentity.username, messageText);
+    }
     if (position === 'chat' && incomingIdentity) {
       const ownerResult = ownerAuth.authenticateMessage({
         sender: incomingIdentity.username, uuid: incomingIdentity.uuid, formattedText: messageText,
@@ -3316,20 +3314,11 @@ function connect() {
       }
     }
     const isPlayerMessage = position === 'chat' || Boolean(incomingIdentity);
-    if (agentConfig.ownerOnly && isPlayerMessage &&
-        !allowsIncomingMessage({ ownerOnly: true, ownerAuth, identity: incomingIdentity })) {
-      diagnostic('security', 'info', 'OWNER_ONLY_MESSAGE_IGNORED', {
-        source: position === 'chat' ? 'player_chat_packet' : 'decorated_system_chat',
-        identityResolved: Boolean(incomingIdentity)
-      }, { sessionId: connectionSessionId });
-      return;
-    }
     chat(message);
     handleAuthMessage(messageText);
     handleFollowTpaCooldownMessage(messageText);
-    if (!agentConfig.ownerOnly || allowsIncomingMessage({ ownerOnly: true, ownerAuth, identity: incomingIdentity })) {
-      handleIncomingTpaRequest(messageText);
-    }
+    // TPA requests are explicit player-originated interactions, not raw owner commands.
+    handleIncomingTpaRequest(messageText);
 
     if (agentConfig.chatMode !== 'ai') return;
     traced(() => {
@@ -3739,13 +3728,10 @@ const chatGameTools = createGameTools({
       (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase()));
   },
   canRunCommands: ({ sender }) => isAuthenticatedOwnerOnline(sender),
-  canSocialize: ({ sender }) => {
-    const owner = isAuthenticatedOwnerOnline(sender);
-    return owner || (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase()));
-  },
-  canBuild: ({ sender }) => {
-    return isAuthenticatedOwnerOnline(sender);
-  },
+  // Ordinary in-game capabilities are available to every identified player.
+  // Owner authentication is reserved for run_server_command inside its executor.
+  canSocialize: () => true,
+  canBuild: () => true,
   sendPublicMessage: (message, callbacks = {}) => sendChat(message, callbacks.onConfirmed, callbacks.onFailure, callbacks.onSubmitted),
   sendServerCommand: command => sendChat(command),
   withBuildLock: async operation => {
@@ -3789,7 +3775,7 @@ const playerConversation = createPlayerConversation({
   chatOutputTokens: agentConfig.chatMaxOutputTokens,
   socialContext,
   validateIdentity: identity => agentConfig.socialIdentityPolicy === 'session' && identityResolver.isCurrent(identity),
-  getGameTools: ({ sender, bound }) => chatGameTools.definitions({ sender, bound }),
+  getGameTools: ({ sender, bound, message }) => chatGameTools.definitions({ sender, bound, message }),
   observeGame: () => chatGameTools.inspectWorld(),
   executeGameTool: input => chatGameTools.execute(input),
   toolOutputTokens: agentConfig.chatToolMaxOutputTokens,
