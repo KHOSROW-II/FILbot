@@ -105,6 +105,48 @@ test('explicit commands fail closed when the owner-only command tool is not avai
   assert.equal(requests.length, 0);
 });
 
+test('conversation history is saved after packet submission even when no self-echo arrives', async () => {
+  let time = 100000;
+  let history = [], active = false, submitted = 0, calls = 0;
+  const socialContext = {
+    async getConversationHistory() { return history; },
+    async saveConversationHistory(_player, value) { history = value; return true; },
+    async onSubmitted() { active = true; submitted++; },
+    async canContinue() { return active; }
+  };
+  const { instance, requests } = makeConversation({
+    now: () => time,
+    socialContext,
+    generate: async (_provider, request) => {
+      calls++;
+      if (calls === 1) return { text: JSON.stringify({ version: 1, reply: 'We could build a stone bridge.' }) };
+      assert.ok(request.messages.some(item => item.role === 'assistant' && item.content === 'We could build a stone bridge.'));
+      assert.ok(request.messages.some(item => item.role === 'user' && item.content === 'How tall should it be?'));
+      return { text: JSON.stringify({ version: 1, reply: 'A few blocks above the river should work.' }) };
+    }
+  });
+
+  const first = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot we should build a bridge', ready: true
+  });
+  assert.equal(first, 'We could build a stone bridge.');
+  assert.deepEqual(history, []);
+  await instance.submitted({ sender: 'Alice' });
+  assert.equal(submitted, 1);
+  assert.deepEqual(history, [
+    { role: 'user', content: 'we should build a bridge' },
+    { role: 'assistant', content: 'We could build a stone bridge.' }
+  ]);
+
+  time += 6000;
+  const followup = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: 'How tall should it be?', ready: true
+  });
+  assert.equal(followup, 'A few blocks above the river should work.');
+  assert.equal(calls, 2);
+  assert.equal(requests.length, 2);
+});
+
 test('chat completion token budget is configurable independently from tool planning', async () => {
   const { instance, requests } = makeConversation({
     chatOutputTokens: 1024,
