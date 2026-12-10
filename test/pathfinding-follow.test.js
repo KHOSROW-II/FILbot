@@ -246,7 +246,7 @@ test('follow stall recovery only repaths when target distance grows while bot ba
   assert.equal(shouldRepathAfterFollowStall({ ...base, distanceGain: NaN }), false);
 });
 
-test('safe movement configuration uses ordinary jumps but disables parkour, mining and building', () => {
+test('safe movement configuration allows doors and short-gap parkour but disables mining and building', () => {
   const movements = {
     canDig: true,
     canOpenDoors: true,
@@ -259,9 +259,9 @@ test('safe movement configuration uses ordinary jumps but disables parkour, mini
 
   assert.equal(configureSafeFollowMovements(movements, true), movements);
   assert.equal(movements.canDig, false);
-  assert.equal(movements.canOpenDoors, false);
+  assert.equal(movements.canOpenDoors, true);
   assert.equal(movements.allow1by1towers, false);
-  assert.equal(movements.allowParkour, false);
+  assert.equal(movements.allowParkour, true);
   assert.equal(movements.allowFreeMotion, false);
   assert.equal(movements.allowSprinting, true);
   assert.deepEqual(movements.scafoldingBlocks, []);
