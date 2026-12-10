@@ -921,9 +921,11 @@ function createGameTools({
 
       try {
         if (sendServerCommand) {
-          return sendServerCommand(wireCommand)
-            ? { status: 'queued', delivery: 'unconfirmed' }
-            : { status: 'send_failed' };
+          const dispatched = await sendServerCommand(wireCommand, { sender, command: wireCommand });
+          if (dispatched === false) return { status: 'send_failed' };
+          if (dispatched && typeof dispatched === 'object' &&
+              typeof dispatched.status === 'string') return dispatched;
+          return { status: 'queued', delivery: 'unconfirmed' };
         }
         if (typeof bot.chat !== 'function') return { status: 'unavailable', reason: 'chat_unavailable' };
         bot.chat(wireCommand);
