@@ -159,108 +159,40 @@ test('run_server_command queues one command through the application outbox and r
     { status: 'invalid_arguments' });
 });
 
-test('high-impact server commands require exact one-time owner confirmation before dispatch', async () => {
+test('authorized owner commands execute directly without a second approval step', async () => {
   const bot = makeBot();
-  bot.players.Alice.uuid = '12345678-1234-4234-8234-123456789abc';
   const sent = [];
   const tools = createGameTools({
     getBot: () => bot, isReady: () => true,
-    canRunCommands: () => true,
+    canRunCommands: ({ sender }) => sender === 'Alice',
     sendServerCommand: command => { sent.push(command); return true; },
     getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
   });
-  const first = await tools.execute({
-    name: 'run_server_command', sender: 'Alice', message: 'run /stop',
+  const commands = ['/stop', '/execute as @s run tp @s ~ ~ ~', '/tpa WahramV', '//set stone'];
+  for (const command of commands) {
+    const result = await tools.execute({
+      name: 'run_server_command', sender: 'Alice', message: 'I approve, run it',
+      arguments: { command }
+    });
+    assert.deepEqual(result, { status: 'queued', delivery: 'unconfirmed' });
+  }
+  assert.deepEqual(sent, commands);
+
+  const unauthorized = await tools.execute({
+    name: 'run_server_command', sender: 'Bob', message: 'run /stop',
     arguments: { command: '/stop' }
   });
-  assert.equal(first.status, 'approval_required');
-  assert.match(first.approval_token, /^[A-F0-9]{6}$/u);
-  assert.equal(first.command, '/stop');
-  assert.deepEqual(sent, []);
+  assert.equal(unauthorized.status, 'not_authorized');
+  assert.deepEqual(sent, commands);
 
-  const wrongPhrase = await tools.execute({
-    name: 'run_server_command', sender: 'Alice', message: 'yes',
-    arguments: { approval_token: first.approval_token }
+  const obsoleteApprovalToken = await tools.execute({
+    name: 'run_server_command', sender: 'Alice',
+    arguments: { approval_token: 'ABC123' }
   });
-  assert.equal(wrongPhrase.status, 'confirmation_mismatch');
-  assert.deepEqual(sent, []);
-
-  // A reused username with a different UUID must not inherit the pending token.
-  bot.players.Alice.uuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-  const changedIdentity = await tools.execute({
-    name: 'run_server_command', sender: 'Alice', message: 'confirm ' + first.approval_token,
-    arguments: { approval_token: first.approval_token }
-  });
-  assert.equal(changedIdentity.status, 'approval_expired_or_missing');
-  assert.deepEqual(sent, []);
-
-  bot.players.Alice.uuid = '12345678-1234-4234-8234-123456789abc';
-  const confirmed = await tools.execute({
-    name: 'run_server_command', sender: 'Alice', message: 'confirm ' + first.approval_token,
-    arguments: { approval_token: first.approval_token }
-  });
-  assert.deepEqual(confirmed, {
-    status: 'queued', delivery: 'unconfirmed', confirmed: true, command: '/stop'
-  });
-  assert.deepEqual(sent, ['/stop']);
-
-  const replay = await tools.execute({
-    name: 'run_server_command', sender: 'Alice', message: 'confirm ' + first.approval_token,
-    arguments: { approval_token: first.approval_token }
-  });
-  assert.equal(replay.status, 'approval_expired_or_missing');
-  assert.deepEqual(sent, ['/stop']);
-  tools.close();
-});
-
-test('high-impact command tokens expire and clear; WorldEdit double-slash prefixes are preserved', async () => {
-  const bot = makeBot();
-  let time = 100000;
-  const sent = [];
-  const tools = createGameTools({
-    getBot: () => bot, isReady: () => true, canRunCommands: () => true,
-    sendServerCommand: command => { sent.push(command); return true; },
-    getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {},
-    now: () => time, commandApprovalTtlMs: 5000
-  });
-  const worldEdit = await tools.execute({
-    name: 'run_server_command', sender: 'Alice', message: 'run //set stone',
-    arguments: { command: '//set stone' }
-  });
-  assert.equal(worldEdit.status, 'approval_required');
-  assert.equal(worldEdit.command, '//set stone');
-  const confirmedWorldEdit = await tools.execute({
-    name: 'run_server_command', sender: 'Alice', message: 'confirm ' + worldEdit.approval_token,
-    arguments: { approval_token: worldEdit.approval_token }
-  });
-  assert.equal(confirmedWorldEdit.command, '//set stone');
-  assert.deepEqual(sent, ['//set stone']);
-
-  const expiring = await tools.execute({
-    name: 'run_server_command', sender: 'Alice', message: 'run /ban Bob',
-    arguments: { command: '/ban Bob' }
-  });
-  time += 5001;
-  const expired = await tools.execute({
-    name: 'run_server_command', sender: 'Alice', message: 'confirm ' + expiring.approval_token,
-    arguments: { approval_token: expiring.approval_token }
-  });
-  assert.equal(expired.status, 'approval_expired_or_missing');
-
-  const reconnect = await tools.execute({
-    name: 'run_server_command', sender: 'Alice', message: 'run /restart',
-    arguments: { command: '/restart' }
-  });
-  assert.equal(reconnect.status, 'approval_required');
-  tools.clearCommandApprovals();
-  const cleared = await tools.execute({
-    name: 'run_server_command', sender: 'Alice', message: 'confirm ' + reconnect.approval_token,
-    arguments: { approval_token: reconnect.approval_token }
-  });
-  assert.equal(cleared.status, 'approval_expired_or_missing');
+  assert.equal(obsoleteApprovalToken.status, 'invalid_arguments');
 
   const tripleSlash = await tools.execute({
-    name: 'run_server_command', sender: 'Alice', message: 'run ///set stone',
+    name: 'run_server_command', sender: 'Alice',
     arguments: { command: '///set stone' }
   });
   assert.equal(tripleSlash.status, 'invalid_arguments');
