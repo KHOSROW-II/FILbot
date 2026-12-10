@@ -78,9 +78,9 @@ test('read-only world and server tools are always available, but movement tools 
     stopMovement: () => {}
   });
   const denied = tools.definitions({ sender: 'Bob', bound: false }).map(tool => tool.function.name);
-  assert.deepEqual(denied, ['inspect_world', 'server_command_suggestions']);
+  assert.deepEqual(denied, ['inspect_world', 'server_command_suggestions', 'list_players']);
   const allowed = tools.definitions({ sender: 'Alice', bound: false }).map(tool => tool.function.name);
-  assert.deepEqual(allowed, ['inspect_world', 'server_command_suggestions', 'follow_me', 'stop_following_me', 'look_at_me', 'run_server_command']);
+  assert.deepEqual(allowed, ['inspect_world', 'server_command_suggestions', 'list_players', 'follow_me', 'stop_following_me', 'look_at_me', 'run_server_command']);
 });
 
 test('follow tool can only target the sender and reuses the established follow controller', async () => {
@@ -157,6 +157,31 @@ test('run_server_command queues one command through the application outbox and r
     { status: 'invalid_arguments' });
   assert.deepEqual(await tools.execute({ name: 'run_server_command', arguments: { command: 'spawn;op Bob' }, sender: 'Alice' }),
     { status: 'invalid_arguments' });
+});
+
+test('list_players returns server-provided tab display names and rank prefixes without inventing missing ranks', async () => {
+  const bot = makeBot();
+  bot.players.Alice.displayName = { toString: () => '§6[VIP] Alice' };
+  bot.players.Remote = { username: 'Remote', entity: null, displayName: { toString: () => 'Remote' } };
+  bot.teamMap = {
+    Alice: { team: 'vip', prefix: { toString: () => '§6[VIP] ' }, suffix: { toString: () => '' } }
+  };
+  const tools = createGameTools({
+    getBot: () => bot, isReady: () => true,
+    getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
+  });
+  const result = await tools.execute({ name: 'list_players', sender: 'Alice', arguments: {} });
+  assert.equal(result.status, 'ok');
+  assert.equal(result.onlineCount, 2);
+  assert.deepEqual(result.players.find(player => player.name === 'Alice'), {
+    name: 'Alice', rank: '[VIP]', rankSource: 'scoreboard_team_prefix',
+    displayName: '[VIP] Alice', team: 'vip', visible: true, gamemode: 'unknown', ping: null
+  });
+  const remote = result.players.find(player => player.name === 'Remote');
+  assert.equal(remote.rank, 'unknown');
+  assert.equal(remote.rankSource, 'unknown');
+  assert.equal(remote.visible, false);
+  tools.close();
 });
 
 test('command suggestion failure never blocks an explicitly requested server command', async () => {
