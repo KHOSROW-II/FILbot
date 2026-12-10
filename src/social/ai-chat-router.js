@@ -59,7 +59,7 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
     if (['provider_error', 'invalid_provider_response', 'provider_unavailable', 'daily_quota_exhausted'].includes(skipReason) &&
         isReady() && isEnabled() && binding.isCurrentMessage(event)) {
       const message = skipReason === 'daily_quota_exhausted'
-        ? 'The daily AI quota for every configured API is exhausted. I have saved the server chat and will try again after the next daily reset.'
+        ? 'The daily AI quota for every configured API is exhausted. I will wait until the next daily reset.'
         : 'Your message was received, but the AI service could not prepare a reply right now. Please try again shortly.';
       send(`${event.sender}: ${message}`);
     }
