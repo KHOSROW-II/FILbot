@@ -237,12 +237,12 @@ test('conversation history is saved after packet submission even when no self-ec
 });
 
 test('session history remains available when persistent conversation storage rejects a save', async () => {
-  let time = 100000, generation = 0, submitted = 0;
+  let time = 100000, generation = 0, submitted = 0, active = false;
   const socialContext = {
     async getConversationHistory() { return []; },
     async saveConversationHistory() { return false; },
-    async onSubmitted() { submitted++; },
-    async canContinue() { return false; }
+    async onSubmitted() { submitted++; active = true; },
+    async canContinue() { return active; }
   };
   const { instance } = makeConversation({
     now: () => time,
@@ -260,10 +260,10 @@ test('session history remains available when persistent conversation storage rej
   await assert.rejects(instance.submitted({ sender: 'Alice' }), /kept it in session memory/);
   time += 5000;
   assert.equal(await instance.respond({
-    sender: 'Alice', botName: 'FILbot', message: '@FILbot how tall should it be?', ready: true
+    sender: 'Alice', botName: 'FILbot', message: 'How tall should it be?', ready: true
   }), 'A few blocks above the river should work.');
   assert.equal(generation, 2);
-  assert.equal(submitted, 0, 'persistent failure must not mark the conversation as durably submitted');
+  assert.equal(submitted, 1, 'session follow-up state must survive even when durable history saving fails');
 });
 
 test('chat completion token budget is configurable independently from tool planning', async () => {
