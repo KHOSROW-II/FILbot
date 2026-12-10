@@ -166,6 +166,8 @@ function listOnlinePlayers(bot) {
         rankSource: rank.rankSource,
         displayName: rank.displayName,
         team: rank.team,
+        teamPrefix: rank.teamPrefix,
+        teamSuffix: rank.teamSuffix,
         visible: Boolean(player.entity && player.entity.position),
         gamemode,
         ping: Number.isFinite(player.ping) && player.ping >= 0 ? Math.round(player.ping) : null
