@@ -106,6 +106,28 @@ test('Agent Core final reflection supports synchronous observation and affect ca
   assert.equal(result.actionCount, 1);
 });
 
+test('Agent Core can stop immediately after an authoritative terminal tool result', async () => {
+  let generations = 0, executions = 0;
+  const core = createAgentCore({
+    getCapabilities: () => [tool('run_server_command')],
+    execute: async () => { executions++; return { status: 'queued', delivery: 'unconfirmed' }; },
+    shouldStopAfterAction: ({ name, result }) => name === 'run_server_command' && result.status === 'queued',
+    maxToolRounds: 4
+  });
+  const result = await core.runTurn({
+    messages: [{ role: 'user', content: 'accept my TPA' }],
+    toolHistoryMode: 'text',
+    decide: async () => {
+      generations++;
+      return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: '/tpaccept' } }] };
+    }
+  });
+  assert.equal(executions, 1);
+  assert.equal(generations, 1);
+  assert.equal(result.stoppedAfterAction, true);
+  assert.equal(result.outcomes[0].result.status, 'queued');
+});
+
 test('Agent Core blocks tools absent from the live capability catalog and lets the model recover', async () => {
   let executed = 0, generation = 0;
   const core = createAgentCore({ getCapabilities: () => [tool()], execute: async () => { executed++; return { status: 'ok' }; } });
