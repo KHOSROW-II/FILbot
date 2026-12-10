@@ -92,7 +92,7 @@ test('loads Groq Free model limits, rate limits, budgets and reasoning from envi
     FILBOT_AI_RATE_LIMITS: JSON.stringify({ global: { requestsPerMinute: 30, tokensPerMinute: 8000 } }),
     FILBOT_AI_BUDGET_MODE: 'strict',
     FILBOT_AI_BUDGETS: JSON.stringify({ models: { 'openai/gpt-oss-120b': { total: 200000 } } }),
-    FILBOT_AI_REASONING_EFFORT: 'high',
+    FILBOT_AI_REASONING_EFFORT: 'low', FILBOT_AI_DIRECT_TOOL_SELECTION: 'true',
     FILBOT_AI_MAX_QUEUED: '128', FILBOT_AI_MAX_ACTIVE: '8',
     FILBOT_AI_MAX_PER_MODEL: '4', FILBOT_AI_MAX_PER_CATEGORY: '64',
     FILBOT_AI_CHAT_MAX_OUTPUT_TOKENS: '2048', FILBOT_AI_TOOL_MAX_OUTPUT_TOKENS: '2048'
@@ -100,7 +100,8 @@ test('loads Groq Free model limits, rate limits, budgets and reasoning from envi
   assert.deepEqual(settings.modelLimits, limits);
   assert.deepEqual(settings.aiRateLimits.global, { requestsPerMinute: 30, tokensPerMinute: 8000 });
   assert.equal(settings.aiBudgets.models['openai/gpt-oss-120b'].total, 200000);
-  assert.equal(settings.reasoningEffort, 'high');
+  assert.equal(settings.reasoningEffort, 'low');
+  assert.equal(settings.directToolSelection, true);
   assert.equal(settings.maxActive, 8);
   assert.equal(settings.chatMaxOutputTokens, 2048);
   assert.equal(settings.chatToolMaxOutputTokens, 2048);
@@ -135,6 +136,14 @@ test('separates per-request timeout from the complete multi-step AI turn timeout
   assert.throws(() => parseAgentConfig([], { FILBOT_AI_TURN_TIMEOUT: '999' }), /AI turn timeout/u);
   assert.throws(() => parseAgentConfig([], { FILBOT_AI_TURN_TIMEOUT: '600001' }), /AI turn timeout/u);
   assert.throws(() => parseAgentConfig(['--ai-turn-timeout', '12000000'], {}), /AI turn timeout/u);
+});
+
+test('direct tool selection defaults on and can be controlled through env or JSON', () => {
+  assert.equal(parseAgentConfig([], {}).directToolSelection, true);
+  assert.equal(parseAgentConfig([], { FILBOT_AI_DIRECT_TOOL_SELECTION: 'false' }).directToolSelection, false);
+  assert.equal(parseAgentConfig([], { FILBOT_AI_DIRECT_TOOL_SELECTION: '1' }).directToolSelection, true);
+  assert.equal(parseAgentConfig(['--agent-config', 'settings.json'], {}, () => '{"directToolSelection":false}').directToolSelection, false);
+  assert.throws(() => parseAgentConfig([], { FILBOT_AI_DIRECT_TOOL_SELECTION: 'maybe' }), /FILBOT_AI_DIRECT_TOOL_SELECTION/u);
 });
 
 test('owner-only mode defaults off and accepts the environment, JSON, and CLI flag', () => {
