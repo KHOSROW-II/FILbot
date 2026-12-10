@@ -83,6 +83,24 @@ test('keeps the existing single-provider configuration backward-compatible', () 
 });
 
 
+test('separates per-request timeout from the complete multi-step AI turn timeout', () => {
+  const defaults = parseAgentConfig([], {});
+  assert.equal(defaults.timeoutMs, 10000);
+  assert.equal(defaults.turnTimeoutMs, 120000);
+
+  assert.equal(parseAgentConfig(['--ai-timeout', '30000', '--ai-turn-timeout', '180000'], {}).timeoutMs, 30000);
+  assert.equal(parseAgentConfig(['--ai-timeout', '30000', '--ai-turn-timeout', '180000'], {}).turnTimeoutMs, 180000);
+  assert.equal(parseAgentConfig([], {
+    FILBOT_AI_TIMEOUT: '25000',
+    FILBOT_AI_TURN_TIMEOUT: '150000'
+  }).turnTimeoutMs, 150000);
+  assert.equal(parseAgentConfig(['--agent-config', 'settings.json'], {},
+    () => '{"turnTimeoutMs":210000}').turnTimeoutMs, 210000);
+
+  assert.throws(() => parseAgentConfig([], { FILBOT_AI_TURN_TIMEOUT: '999' }), /AI turn timeout/u);
+  assert.throws(() => parseAgentConfig([], { FILBOT_AI_TURN_TIMEOUT: '300001' }), /AI turn timeout/u);
+});
+
 test('owner-only mode defaults off and accepts the environment, JSON, and CLI flag', () => {
   assert.equal(parseAgentConfig([], {}).ownerOnly, false);
   assert.equal(parseAgentConfig([], { FILBOT_OWNER_ONLY: 'true' }).ownerOnly, true);
