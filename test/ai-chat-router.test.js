@@ -68,3 +68,34 @@ test('unexpected conversation errors retain a diagnostic code instead of becomin
   assert.ok(logs.some(message => message.includes('CONVERSATION_INTERNAL_FAILED')));
   assert.ok(events.some(([, , eventName, context]) => eventName === 'AI_CONVERSATION_ROUTING_FAILED' && context.code === 'CONVERSATION_INTERNAL_FAILED'));
 });
+
+
+test('provider failures acknowledge message receipt without exposing console diagnostics', async () => {
+  const sent = [];
+  const event = {
+    source: 'system_chat_roster_resolved',
+    sender: 'WahramV',
+    senderUuid: '406cf726-fb6d-3fa0-8a76-8aa449abcddb',
+    body: '@FILbot hello',
+    message: '@FILbot hello'
+  };
+  const result = await routeAiChat({
+    event,
+    binding: { isCurrentMessage: () => true },
+    conversation: { respond: async ({ onOutcome }) => { onOutcome('provider_error'); return null; } },
+    privacyGuard: { handle: () => ({ handled: false }) },
+    botName: 'FILbot',
+    identityPolicy: 'disabled',
+    isReady: () => true,
+    isEnabled: () => true,
+    getContext: () => ({}),
+    send: message => { sent.push(message); return true; },
+    log: () => {},
+    diagnostic: () => {}
+  });
+  assert.equal(result.status, 'provider_error');
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /پیام شما دریافت شد/u);
+  assert.match(sent[0], /نتوانست پاسخ را آماده کند/u);
+  assert.doesNotMatch(sent[0], /HTTP|provider|request ID/i);
+});
