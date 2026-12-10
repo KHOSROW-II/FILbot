@@ -12,7 +12,8 @@ let db = null;
 let rowCount = 0;
 
 function createRateTables(lastTimestamp, legacyCooldownUntil) {
-  db.exec('CREATE TABLE rate_events (id INTEGER PRIMARY KEY, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, reserved_tokens INTEGER NOT NULL)');
+  db.exec('CREATE TABLE rate_events (id INTEGER PRIMARY KEY, request_id TEXT, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, reserved_tokens INTEGER NOT NULL)');
+  db.exec('CREATE UNIQUE INDEX rate_events_request_id_idx ON rate_events(request_id) WHERE request_id IS NOT NULL');
   db.exec('CREATE INDEX rate_events_timestamp_idx ON rate_events(timestamp)');
   db.exec('CREATE INDEX rate_events_provider_timestamp_idx ON rate_events(provider, timestamp)');
   db.exec('CREATE TABLE rate_state (id INTEGER PRIMARY KEY CHECK(id=1), last_timestamp INTEGER NOT NULL, legacy_cooldown_until INTEGER NOT NULL)');
@@ -26,13 +27,19 @@ function validateRateStorage() {
     throw err('AI_LEDGER_CORRUPT', 'Invalid durable rate state');
   }
   let count = 0;
-  for (const row of db.prepare('SELECT timestamp, provider, reserved_tokens FROM rate_events').iterate()) {
-    if (++count > MAX_LEDGER_ROWS || !Number.isSafeInteger(row.timestamp) || row.timestamp < 0 ||
+  for (const row of db.prepare('SELECT request_id, timestamp, provider, reserved_tokens FROM rate_events').iterate()) {
+    if (++count > MAX_LEDGER_ROWS || (row.request_id !== null && (typeof row.request_id !== 'string' || !/^[a-f0-9]{32}$/u.test(row.request_id))) ||
+        !Number.isSafeInteger(row.timestamp) || row.timestamp < 0 ||
         typeof row.provider !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/u.test(row.provider) ||
         !Number.isSafeInteger(row.reserved_tokens) || row.reserved_tokens < 0 || row.reserved_tokens > 100000000) {
       throw err('AI_LEDGER_CORRUPT', 'Invalid durable rate event');
     }
   }
+}
+function validRateSettlement(input) {
+  return Boolean(input && typeof input === 'object' && !Array.isArray(input) &&
+    Object.keys(input).length === 2 && /^[a-f0-9]{32}$/u.test(input.requestId || '') &&
+    Number.isSafeInteger(input.usedTokens) && input.usedTokens >= 0 && input.usedTokens <= 100000000);
 }
 function validRateScope(scope, nullable = false) {
   if (scope === null && nullable) return true;
@@ -44,7 +51,7 @@ function validRateScope(scope, nullable = false) {
 }
 function validRateAdmission(input) {
   return Boolean(input && typeof input === 'object' && !Array.isArray(input) &&
-    Object.keys(input).length === 5 &&
+    Object.keys(input).length === 6 && /^[a-f0-9]{32}$/u.test(input.requestId || '') &&
     Number.isSafeInteger(input.timestamp) && input.timestamp >= 0 &&
     typeof input.provider === 'string' && /^[a-z0-9][a-z0-9._-]{1,63}$/u.test(input.provider) &&
     Number.isSafeInteger(input.reservedTokens) && input.reservedTokens >= 0 && input.reservedTokens <= 100000000 &&
@@ -92,7 +99,7 @@ function initialize({ filename, create }) {
       try {
         db.exec('CREATE TABLE requests (request_id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, category TEXT NOT NULL, reserved_input INTEGER NOT NULL, reserved_output INTEGER NOT NULL, state TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER, usage_source TEXT, duration_ms INTEGER, attempts INTEGER)');
         createRateTables(0, 0);
-        db.exec(`PRAGMA application_id=${APP_ID}; PRAGMA user_version=2; COMMIT`);
+        db.exec(`PRAGMA application_id=${APP_ID}; PRAGMA user_version=3; COMMIT`);
         rowCount = 0;
       } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
     } else {
@@ -106,9 +113,18 @@ function initialize({ filename, create }) {
         db.exec('BEGIN IMMEDIATE');
         try {
           createRateTables(migratedAt, migratedAt + 60000);
-          db.exec('PRAGMA user_version=2; COMMIT');
+          db.exec('PRAGMA user_version=3; COMMIT');
         } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
       } else if (version === 2 && objects.join(',') === 'rate_events,rate_state,requests') {
+        rowCount = validateStoredRows();
+        validateRateStorage();
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          db.exec('ALTER TABLE rate_events ADD COLUMN request_id TEXT');
+          db.exec('CREATE UNIQUE INDEX rate_events_request_id_idx ON rate_events(request_id) WHERE request_id IS NOT NULL');
+          db.exec('PRAGMA user_version=3; COMMIT');
+        } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
+      } else if (version === 3 && objects.join(',') === 'rate_events,rate_state,requests') {
         rowCount = validateStoredRows();
         validateRateStorage();
       } else {
@@ -116,7 +132,7 @@ function initialize({ filename, create }) {
       }
       db.exec('PRAGMA journal_mode=DELETE');
     }
-    return { schemaVersion: 2 };
+    return { schemaVersion: 3 };
   } catch (e) { try { db.close(); } catch (_) {} db = null; throw e; }
 }
 function record(row) {
@@ -166,6 +182,12 @@ function admitRate(input) {
   db.exec('BEGIN IMMEDIATE');
   let commitStarted = false;
   try {
+    const existing = db.prepare('SELECT timestamp, provider, reserved_tokens FROM rate_events WHERE request_id=?').get(input.requestId);
+    if (existing) {
+      if (existing.timestamp !== input.timestamp || existing.provider !== input.provider || existing.reserved_tokens !== input.reservedTokens) throw err('AI_LEDGER_CONFLICT', 'Rate admission replay conflicts with its original reservation');
+      db.exec('ROLLBACK');
+      return { admitted: true, retryAfterMs: 0, replayed: true };
+    }
     const state = db.prepare('SELECT last_timestamp, legacy_cooldown_until FROM rate_state WHERE id=1').get();
     if (!state) throw err('AI_LEDGER_CORRUPT', 'Durable rate state is missing');
     if (input.timestamp < state.last_timestamp) throw err('AI_LEDGER_CLOCK_ROLLBACK', 'System clock moved backward; durable rate admission is paused');
@@ -193,7 +215,7 @@ function admitRate(input) {
       db.exec('COMMIT');
       return { admitted: false, retryAfterMs, reason: 'rate_limit' };
     }
-    db.prepare('INSERT INTO rate_events (timestamp, provider, reserved_tokens) VALUES (?, ?, ?)').run(input.timestamp, input.provider, input.reservedTokens);
+    db.prepare('INSERT INTO rate_events (request_id, timestamp, provider, reserved_tokens) VALUES (?, ?, ?, ?)').run(input.requestId, input.timestamp, input.provider, input.reservedTokens);
     commitStarted = true;
     db.exec('COMMIT');
     return { admitted: true, retryAfterMs: 0 };
@@ -201,6 +223,33 @@ function admitRate(input) {
     let rolledBack = false;
     try { db.exec('ROLLBACK'); rolledBack = true; } catch (_) {}
     if (commitStarted && !rolledBack) throw err('AI_LEDGER_INDETERMINATE', 'Rate admission commit may have succeeded');
+    throw e;
+  }
+}
+function settleRate(input) {
+  checkOpen();
+  if (!validRateSettlement(input)) throw err('AI_LEDGER_INVALID', 'Invalid durable rate settlement');
+  db.exec('BEGIN IMMEDIATE');
+  let commitStarted = false;
+  try {
+    const row = db.prepare('SELECT reserved_tokens FROM rate_events WHERE request_id=?').get(input.requestId);
+    if (!row) {
+      commitStarted = true;
+      db.exec('COMMIT');
+      return { updated: false, expired: true };
+    }
+    if (row.reserved_tokens === input.usedTokens) {
+      db.exec('ROLLBACK');
+      return { updated: false, replayed: true };
+    }
+    db.prepare('UPDATE rate_events SET reserved_tokens=? WHERE request_id=?').run(input.usedTokens, input.requestId);
+    commitStarted = true;
+    db.exec('COMMIT');
+    return { updated: true, previousReservedTokens: row.reserved_tokens, usedTokens: input.usedTokens };
+  } catch (e) {
+    let rolledBack = false;
+    try { db.exec('ROLLBACK'); rolledBack = true; } catch (_) {}
+    if (commitStarted && !rolledBack) throw err('AI_LEDGER_INDETERMINATE', 'Rate settlement commit may have succeeded');
     throw e;
   }
 }
@@ -248,6 +297,7 @@ function dispatch(method, input) {
   if (method === 'reserve') return reserve(input);
   if (method === 'settle') return settle(input);
   if (method === 'admitRate') return admitRate(input);
+  if (method === 'settleRate') return settleRate(input);
   if (method === 'recent') return recent(input);
   if (method === 'summary') return summary(input);
   if (method === 'close') { if (db) db.close(); db = null; return null; }
