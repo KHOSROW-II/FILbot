@@ -1,6 +1,5 @@
 'use strict';
 
-const crypto = require('node:crypto');
 const PLAYER_NAME = /^[A-Za-z0-9_]{1,16}$/u;
 const TOOL = (name, description) => ({
   type: 'function',
@@ -15,41 +14,17 @@ const READ_TOOLS = Object.freeze([
   TOOL('inspect_world', 'Read the live Minecraft world snapshot: bot location and state, health, hunger, inventory, nearby players/entities, nearby blocks, and the block in view. Use for questions or paraphrases such as "where are you?", "what are you carrying?", "check your inventory", "what is around us?", "who is nearby?", "give me your status", or "look around". Read-only; never changes the world.'),
   TOOL('server_command_suggestions', 'Retrieve command suggestions currently exposed by the Minecraft server. Use when asked what commands exist, what commands are available to you, or to show/list possible server commands. Suggestions only; this does not execute a command.')
 ]);
-const HIGH_IMPACT_COMMANDS = new Set([
-  'op', 'deop', 'ban', 'ban-ip', 'pardon', 'pardon-ip', 'whitelist',
-  'kick', 'stop', 'restart', 'reload', 'save-off', 'save-all', 'save-on',
-  'kill', 'setblock', 'fill', 'clone', 'summon', 'gamerule', 'difficulty',
-  'gamemode', 'time', 'weather', 'tp', 'teleport', 'clear', 'give', 'item',
-  'execute', 'function', 'datapack', 'worldborder', 'setworldspawn',
-  'defaultgamemode', 'forceload', 'effect', 'attribute', 'experience',
-  'xp', 'spreadplayers', 'spawnpoint', 'advancement', 'bossbar', 'enchant',
-  'set', 'replace', 'copy', 'paste', 'cut', 'move', 'stack', 'schem', 'schematic',
-  'undo', 'redo', 'deform', 'hollow', 'walls', 'sphere', 'cyl', 'line', 'curve',
-  'overlay', 'naturalize', 'smooth', 'faces', 'forest', 'drain', 'fixwater', 'fixlava'
-]);
-function requiresCommandApproval(command) {
-  const root = String(command || '').trim().toLowerCase()
-    .replace(/^\/{1,2}/u, '').split(/\s+/u)[0].split(':').pop();
-  return HIGH_IMPACT_COMMANDS.has(root);
-}
-function commandConfirmationMatches(message, token) {
-  if (typeof message !== 'string' || typeof token !== 'string' || !/^[A-F0-9]{6}$/u.test(token)) return false;
-  const normalized = message.normalize('NFKC').trim();
-  const match = normalized.match(/^confirm\s+([A-F0-9]{6})$/iu);
-  return Boolean(match && match[1].toUpperCase() === token);
-}
 const COMMAND_TOOL = Object.freeze({
   type: 'function',
   function: {
     name: 'run_server_command',
-    description: 'Execute one Minecraft server command as this bot player, not as console. Use whenever the player clearly asks you to run a command. The server enforces this account’s permissions. For high-impact commands the first call returns approval_required with a one-time token. Ask the owner to reply exactly confirm TOKEN. When the owner sends that phrase, call this same tool with only {approval_token:TOKEN}; the runtime retrieves and verifies the pending owner-bound command before sending. Never infer or fabricate a token. If syntax is unknown, inspect server_command_suggestions.',
+    description: 'Execute one Minecraft server command as this bot player, not as console. Use whenever the authenticated owner clearly asks you to run a command. The application enforces owner authorization before exposing and executing this tool; the Minecraft server enforces this account’s permissions. Execute directly without requesting a second approval or token. If syntax is unknown, inspect server_command_suggestions.',
     parameters: {
       type: 'object',
       properties: {
-        command: { type: 'string', minLength: 1, maxLength: 256, description: 'A single Minecraft command, with or without the leading slash.' },
-        approval_token: { type: 'string', pattern: '^[A-F0-9]{6}$', description: 'Use only after the owner has sent the exact confirm TOKEN phrase returned by this tool.' }
+        command: { type: 'string', minLength: 1, maxLength: 256, description: 'A single Minecraft command, with or without the leading slash.' }
       },
-      required: [],
+      required: ['command'],
       additionalProperties: false
     }
   }
@@ -265,8 +240,7 @@ function createGameTools({
   now = Date.now,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
-  socialReplyTimeoutMs = 20000,
-  commandApprovalTtlMs = 60000
+  socialReplyTimeoutMs = 20000
 } = {}) {
   if (typeof getBot !== 'function' || typeof isReady !== 'function' ||
       typeof canControl !== 'function' || typeof canRunCommands !== 'function' || typeof getFollowTarget !== 'function' ||
@@ -275,22 +249,12 @@ function createGameTools({
       typeof sendPublicMessage !== 'function' || (sendServerCommand !== null && typeof sendServerCommand !== 'function') || typeof withBuildLock !== 'function' || typeof isSocialOptedOut !== 'function' || typeof getSocialPreference !== 'function' ||
       typeof noteAffect !== 'function' || typeof onSocialNoResponse !== 'function' || typeof now !== 'function' ||
       typeof setTimer !== 'function' || typeof clearTimer !== 'function' ||
-      !Number.isInteger(socialReplyTimeoutMs) || socialReplyTimeoutMs < 1000 || socialReplyTimeoutMs > 120000 ||
-      !Number.isInteger(commandApprovalTtlMs) || commandApprovalTtlMs < 5000 || commandApprovalTtlMs > 300000) {
+      !Number.isInteger(socialReplyTimeoutMs) || socialReplyTimeoutMs < 1000 || socialReplyTimeoutMs > 120000) {
     throw new TypeError('Invalid game tool runtime');
   }
 
   const socialCooldowns = new Map();
   const socialPending = new Map();
-  const pendingCommandApprovals = new Map();
-  function approvalOwnerKey(sender) {
-    const bot = getBot();
-    const player = Object.values(bot && bot.players || {}).find(row => row && typeof row.username === 'string' &&
-      row.username.toLowerCase() === String(sender || '').toLowerCase());
-    const uuid = player && (player.uuid || (player.entity && player.entity.uuid));
-    return String(sender || '').toLowerCase() + ':' +
-      (typeof uuid === 'string' && uuid ? uuid.toLowerCase() : 'unbound');
-  }
   let socialGlobalAt = 0;
   let closed = false;
 
@@ -509,67 +473,22 @@ function createGameTools({
     }
 
     if (name === 'run_server_command') {
+      // The one-time Owner authentication is the authorization gate. Do not
+      // add a second per-command approval step after that check has passed.
       if (!canRunCommands({ sender, bound })) return { status: 'not_authorized' };
-      const keys = Object.keys(args).sort();
-      if (keys.length === 1 && keys[0] === 'approval_token') {
-        const token = args.approval_token;
-        if (typeof token !== 'string' || !/^[A-F0-9]{6}$/u.test(token)) return { status: 'invalid_arguments' };
-        const ownerKey = approvalOwnerKey(sender), pending = pendingCommandApprovals.get(ownerKey), time = now();
-        if (!pending || !Number.isFinite(time) || time < pending.createdAt || time - pending.createdAt > commandApprovalTtlMs) {
-          pendingCommandApprovals.delete(ownerKey);
-          return { status: 'approval_expired_or_missing' };
-        }
-        if (token !== pending.token || !commandConfirmationMatches(message, pending.token)) {
-          return { status: 'confirmation_mismatch' };
-        }
-        // Consume before dispatch so a replay cannot submit the command twice.
-        pendingCommandApprovals.delete(ownerKey);
-        try {
-          if (sendServerCommand) {
-            return sendServerCommand(pending.command)
-              ? { status: 'queued', delivery: 'unconfirmed', confirmed: true, command: pending.command }
-              : { status: 'send_failed' };
-          }
-          if (typeof bot.chat !== 'function') return { status: 'unavailable', reason: 'chat_unavailable' };
-          bot.chat(pending.command);
-          return { status: 'submitted', confirmed: true, command: pending.command };
-        } catch (_) {
-          return { status: 'failed' };
-        }
-      }
-      if (keys.length !== 1 || keys[0] !== 'command' ||
+      if (Object.keys(args).length !== 1 || !Object.hasOwn(args, 'command') ||
           typeof args.command !== 'string' || args.command.length > 256 ||
-          /[\x00-\x1f\x7f]/u.test(args.command)) {
+          /[\\x00-\\x1f\\x7f]/u.test(args.command)) {
         return { status: 'invalid_arguments' };
       }
       const rawCommand = args.command.trim();
       const slashPrefix = rawCommand.startsWith('//') ? '//' : '/';
-      const command = rawCommand.replace(/^\/{1,2}/u, '');
+      const command = rawCommand.replace(/^\\/{1,2}/u, '');
       if (!command || command.length > 256 || command.trimStart().startsWith('/') || command.includes(';')) {
         return { status: 'invalid_arguments' };
       }
       const wireCommand = slashPrefix + command;
       if (signal && signal.aborted) return { status: 'cancelled' };
-
-      if (slashPrefix === '//' || requiresCommandApproval(command)) {
-        const ownerKey = approvalOwnerKey(sender), time = now();
-        if (!Number.isFinite(time)) return { status: 'approval_clock_unavailable' };
-        let pending = pendingCommandApprovals.get(ownerKey);
-        if (pending && (time < pending.createdAt || time - pending.createdAt > commandApprovalTtlMs)) {
-          pendingCommandApprovals.delete(ownerKey);
-          pending = null;
-        }
-        if (!pending || pending.command !== wireCommand) {
-          const approvalToken = crypto.randomBytes(3).toString('hex').toUpperCase();
-          pendingCommandApprovals.delete(ownerKey);
-          pendingCommandApprovals.set(ownerKey, { command: wireCommand, token: approvalToken, createdAt: time });
-          while (pendingCommandApprovals.size > 128) pendingCommandApprovals.delete(pendingCommandApprovals.keys().next().value);
-          return { status: 'approval_required', command: wireCommand, approval_token: approvalToken,
-            expiresInMs: commandApprovalTtlMs };
-        }
-        return { status: 'approval_required', command: wireCommand, approval_token: pending.token,
-          expiresInMs: Math.max(0, commandApprovalTtlMs - (time - pending.createdAt)) };
-      }
 
       try {
         if (sendServerCommand) {
@@ -634,12 +553,9 @@ function createGameTools({
     closed = true;
     for (const pending of socialPending.values()) clearTimer(pending.timer);
     socialPending.clear();
-    pendingCommandApprovals.clear();
   }
 
-  function clearCommandApprovals() { pendingCommandApprovals.clear(); }
-
-  return { definitions, execute, inspectWorld: () => inspectWorld(getBot()), notePublicMessage, clearCommandApprovals, close };
+  return { definitions, execute, inspectWorld: () => inspectWorld(getBot()), notePublicMessage, close };
 }
 
-module.exports = { createGameTools, inspectWorld, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, BUILD_TOOL, requiresCommandApproval, commandConfirmationMatches };
+module.exports = { createGameTools, inspectWorld, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, BUILD_TOOL };
