@@ -516,11 +516,6 @@ function createPlayerConversation({
     if (!initiative && !mentioned && !followup) return skip('not_addressed');
     const playerMessage = initiative ? '' : message.replace(mention, ' ').replace(/^[\s,:!?]+/u, '').replace(/\s+([,!?])/gu, '$1').replace(/\s{2,}/gu, ' ').trim();
     if (!initiative && (!playerMessage || playerMessage.length > MAX_INPUT_CHARS)) return skip('invalid_message');
-    if (!initiative && isPersianOutputRequest(playerMessage)) {
-      const repliedAt = now();
-      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
-      return 'این قابلیت غیرفعال است؛ مدل زبانی فعلی من در تولید متن فارسی ضعیف است.';
-    }
     if (!initiative && socialContext && typeof socialContext.control === 'function' && await socialContext.control({ sender, message: playerMessage })) return skip('privacy_guard');
 
     let bound = false;
@@ -544,6 +539,11 @@ function createPlayerConversation({
     if (!initiative && lastInboundByPlayer.has(playerKey) &&
         (time < lastInboundByPlayer.get(playerKey) || time - lastInboundByPlayer.get(playerKey) < inputCooldownMs)) return skip('input_cooldown');
     if (!initiative) rememberPlayer(lastInboundByPlayer, playerKey, time);
+    if (!initiative && isPersianOutputRequest(playerMessage)) {
+      const repliedAt = now();
+      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
+      return 'این قابلیت غیرفعال است؛ مدل زبانی فعلی من در تولید متن فارسی ضعیف است.';
+    }
 
     if (!initiative && /^(?:are you (?:an? )?(?:ai|bot|human)(?: or (?:an? )?(?:ai|bot|human))?|are you (?:a )?real (?:person|human)|are you real)[?!. ]*$/iu.test(playerMessage)) {
       const repliedAt = now();
