@@ -2464,7 +2464,7 @@ async function executeCommand(raw) {
     if (sub === 'limits') return log('AI', JSON.stringify({ modelLimits: agentConfig.modelLimits, budgetMode: agentConfig.aiBudgetMode, budgets: agentConfig.aiBudgets, rateLimits: agentConfig.aiRateLimits }));
     if (sub === 'usage') {
       const accounting = aiTokenManager.status();
-      const ledger = aiUsageLedger.status();
+      const ledger = aiTokenManager.ledgerStatus();
       if (ledger.state !== 'ready') {
         return log('WARN', 'AI usage accounting is not ready: ' + JSON.stringify({
           accounting: { state: accounting.state, fault: accounting.fault, persistent: accounting.persistent },
@@ -2472,14 +2472,14 @@ async function executeCommand(raw) {
         }));
       }
       try {
-        const recent = await aiUsageLedger.recent(20);
+        const recent = await aiTokenManager.recent(20);
         return log('AI', JSON.stringify({ accounting, ledger, recent }));
       } catch (error) {
-        return log('WARN', 'AI usage history unavailable (' + (error.code || 'AI_LEDGER_ERROR') + '); accounting=' + accounting.state + '; ledger=' + aiUsageLedger.status().state + '.');
+        return log('WARN', 'AI usage history unavailable (' + (error.code || 'AI_LEDGER_ERROR') + '); accounting=' + accounting.state + '; ledger=' + aiTokenManager.ledgerStatus().state + '.');
       }
     }
     if (sub === 'history') {
-      try { return log('AI', JSON.stringify(await aiUsageLedger.recent(50))); }
+      try { return log('AI', JSON.stringify(await aiTokenManager.recent(50))); }
       catch (error) { return log('WARN', 'AI usage history unavailable (' + (error.code || 'AI_LEDGER_ERROR') + ').'); }
     }
     if (sub === 'pause') {
@@ -2521,7 +2521,7 @@ async function executeCommand(raw) {
     }
     if (sub === 'status' || sub === 'providers' || (sub === 'provider' && !value)) {
       const accounting = aiTokenManager.status();
-      const ledger = aiUsageLedger.status();
+      const ledger = aiTokenManager.ledgerStatus();
       return log('AI', `provider=${agentConfig.provider}; endpointConfigured=${Boolean(agentConfig.baseUrl)}; secondary=${agentConfig.secondaryProvider || 'disabled'}; model=${agentConfig.model || 'none'}; mode=${agent ? agent.snapshot().mode : 'none'}; chatMode=${agentConfig.chatMode}; managerReady=${aiManagementAvailable()}; requestsPaused=${aiRequestManager.status().paused}; accounting=${accounting.state}; accountingFault=${accounting.fault || 'none'}; ledger=${ledger.state}; ledgerError=${ledger.lastError || 'none'}; ledgerLock=${ledger.lock}`);
     }
     if (sub === 'provider' && value === 'ollama') {
@@ -2727,7 +2727,7 @@ async function shutdown() {
     try { process.stderr.write('AI request shutdown incomplete (' + (error.code || 'AI_ERROR') + '); usage reservations may remain pending. The usage-ledger lock will be left for manual inspection.\n'); } catch (_) {}
   }
   if (aiRequestsDrained) {
-    try { await aiUsageLedger.close({ timeoutMs: agentConfig.memoryShutdownTimeoutMs }); }
+    try { await aiTokenManager.closeLedger({ timeoutMs: agentConfig.memoryShutdownTimeoutMs }); }
     catch (error) {
       exitCode = 1;
       try { process.stderr.write('AI usage-ledger shutdown incomplete (' + (error.code || 'AI_LEDGER_ERROR') + '); inspect its database and lock before restart.\n'); } catch (_) {}
@@ -3645,7 +3645,7 @@ const aiManagementInitialization = (async () => {
 })();
 function aiManagementAvailable() {
   if (!aiManagementReady || shuttingDown) return false;
-  try { return aiTokenManager.status().state === 'ready' && aiUsageLedger.status().state === 'ready' && aiTokenManager.status().persistent === true; }
+  try { return aiTokenManager.status().state === 'ready' && aiTokenManager.ledgerStatus().state === 'ready' && aiTokenManager.status().persistent === true; }
   catch (_) { return false; }
 }
 function aiGenerationAvailable() {
