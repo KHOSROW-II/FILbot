@@ -157,6 +157,8 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
         !Number.isSafeInteger(limit.context) || limit.context < 1 || limit.context > 10000000 || !Number.isSafeInteger(limit.maxInput) || limit.maxInput < 1 || limit.maxInput > limit.context ||
         !Number.isSafeInteger(limit.maxOutput) || limit.maxOutput < 1 || limit.maxOutput > limit.context || (limit.margin !== undefined && (!Number.isSafeInteger(limit.margin) || limit.margin < 0 || limit.margin > limit.context))) throw new Error('Invalid context limit for AI model ' + model);
   }
+  if (secondaryFieldsSet && (!settings.model || !settings.baseUrl || !Object.hasOwn(settings.modelLimits, settings.model))) throw new Error('A complete primary AI endpoint and explicit model limits are required when a secondary endpoint is enabled');
+  if (secondaryFieldsSet && settings.apiKeyEnv && !env[settings.apiKeyEnv]) throw new Error('Configured primary API key environment variable is empty');
   if (secondaryFieldsSet && !Object.hasOwn(settings.modelLimits, settings.secondaryModel)) throw new Error('AI generation requires explicit context, maxInput and maxOutput limits for the exact secondary model in modelLimits');
   if (secondaryFieldsSet && settings.secondaryApiKeyEnv && !env[settings.secondaryApiKeyEnv]) throw new Error('Configured secondary API key environment variable is empty');
   validateTokenBudgets(settings.aiBudgets);

@@ -42,6 +42,17 @@ test('requires a complete secondary endpoint and its exact model limits', () => 
   }), /explicit context.*secondary model/u);
 });
 
+test('requires a complete primary endpoint before enabling a secondary endpoint', () => {
+  const env = {
+    FILBOT_AI_SECONDARY_PROVIDER: 'openai-compatible',
+    FILBOT_AI_SECONDARY_MODEL: 'model-b',
+    FILBOT_AI_SECONDARY_BASE_URL: 'https://secondary.example/v1',
+    FILBOT_AI_MODEL_LIMITS: modelLimits
+  };
+  assert.throws(() => parseAgentConfig([], env), /complete primary AI endpoint/u);
+  assert.throws(() => parseAgentConfig([], { ...env, FILBOT_AI_PROVIDER: 'openai-compatible', FILBOT_AI_MODEL: 'model-a', FILBOT_AI_BASE_URL: 'https://primary.example/v1', FILBOT_AI_API_KEY_ENV: 'PRIMARY_KEY' }), /primary API key environment variable is empty/u);
+});
+
 test('requires the named secondary credential and protects remote credentials with HTTPS', () => {
   const base = {
     FILBOT_AI_SECONDARY_PROVIDER: 'openai-compatible',
