@@ -3785,6 +3785,7 @@ const playerConversation = createPlayerConversation({
   inputCooldownMs: agentConfig.chatInputCooldownMs,
   maxInputRequestsPerMinute: agentConfig.chatMaxRequestsPerMinute,
   maxConcurrentRequests: agentConfig.chatMaxConcurrentRequests,
+  directToolSelection: agentConfig.directToolSelection,
   chatOutputTokens: agentConfig.chatMaxOutputTokens,
   socialContext,
   validateIdentity: identity => agentConfig.socialIdentityPolicy === 'session' && identityResolver.isCurrent(identity),
