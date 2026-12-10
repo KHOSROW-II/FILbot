@@ -95,7 +95,7 @@ test('provider failures acknowledge message receipt without exposing console dia
   });
   assert.equal(result.status, 'provider_error');
   assert.equal(sent.length, 1);
-  assert.match(sent[0], /پیام شما دریافت شد/u);
-  assert.match(sent[0], /نتوانست پاسخ را آماده کند/u);
+  assert.match(sent[0], /Your message was received/u);
+  assert.match(sent[0], /could not prepare a reply/u);
   assert.doesNotMatch(sent[0], /HTTP|provider|request ID/i);
 });
