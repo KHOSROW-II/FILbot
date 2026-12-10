@@ -40,6 +40,16 @@ function makeConversation({ generate, now = () => 100000, timeoutMs = 1000, vali
   return { instance, requests };
 }
 
+test('supports the configured multi-step turn timeout above the per-request timeout', async () => {
+  const { instance } = makeConversation({
+    timeoutMs: 120000,
+    generate: async () => ({ text: JSON.stringify({ version: 1, reply: 'The multi-step turn is alive.' }) })
+  });
+  assert.equal(await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot hi', ready: true
+  }), 'The multi-step turn is alive.');
+});
+
 test('reply parser accepts only a bounded plain public-chat response', () => {
   assert.deepEqual(parsePlayerConversationReply('{"version":1,"reply":"Hello!"}'), { version: 1, reply: 'Hello!' });
   for (const value of [
