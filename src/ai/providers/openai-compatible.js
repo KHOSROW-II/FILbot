@@ -68,7 +68,7 @@ async function readProviderErrorMetadata(response) {
   return metadata;
 }
 
-function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetch, reasoningEffort = 'high' } = {}) {
+function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetch, reasoningEffort = null } = {}) {
   if (!baseUrl || typeof fetchImpl !== 'function') throw new TypeError('A base URL and fetch implementation are required');
   const endpoint = baseUrl.replace(/\/+$/, '') + '/chat/completions';
   let isGroq = false;
@@ -93,7 +93,7 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
         temperature: request.temperature,
         ...tokenLimit,
         stream: false,
-        ...(isGroqGptOss ? { reasoning_effort: ['low', 'medium', 'high'].includes(reasoningEffort) ? reasoningEffort : 'high', include_reasoning: false } : {}),
+        ...(isGroqGptOss ? { ...(['low', 'medium', 'high'].includes(reasoningEffort) ? { reasoning_effort: reasoningEffort } : {}), include_reasoning: false } : {}),
         ...(Array.isArray(request.tools) && request.tools.length
           ? { tools: request.tools, tool_choice: 'auto', ...(isGroqGptOss ? { parallel_tool_calls: false } : {}) } : {}),
         ...(request.structured === false || (Array.isArray(request.tools) && request.tools.length)
