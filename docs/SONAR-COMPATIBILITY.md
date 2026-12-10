@@ -3,7 +3,7 @@
 FILbot now has a narrowly scoped compatibility adapter for the public
 [jonesdevelopment/Sonar](https://github.com/jonesdevelopment/sonar) verification
 flow observed in its current `main` branch. It activates only after an absolute
-player-position teleport above Y=1000, which matches Sonar's public limbo gravity
+player-position teleport in the public Sonar limbo range Y=3000–3499, which matches Sonar's public limbo gravity
 challenge. It does not activate during ordinary world movement.
 
 ## Supported behavior
@@ -29,7 +29,7 @@ from 0 through 20.
 
 ## Deliberate limitations
 
-- Map CAPTCHA is not solved or bypassed. When map data is received, FILbot marks
+- Map CAPTCHA is not solved or bypassed. When a map/map-data CAPTCHA packet is received, FILbot marks
   the session as requiring a human answer and does not claim successful
   verification.
 - This implementation is based on public upstream source, not a private fork.

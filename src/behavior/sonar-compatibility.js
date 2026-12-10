@@ -2,7 +2,8 @@
 
 const BOAT_GRAVITY = 0.03999999910593033;
 const DEFAULT_MINIMUM_PACKETS = 2;
-const HIGH_ALTITUDE_THRESHOLD = 1000;
+const HIGH_ALTITUDE_MIN = 3000;
+const HIGH_ALTITUDE_MAX = 3500;
 
 function toNotchianYaw(yaw) {
   return 180 - (yaw * 180 / Math.PI);
@@ -21,7 +22,7 @@ function isRelativeY(flags) {
 function isSonarHighAltitudeTeleport(packet) {
   return Boolean(packet) &&
     Number.isFinite(packet.y) &&
-    packet.y >= HIGH_ALTITUDE_THRESHOLD &&
+    packet.y >= HIGH_ALTITUDE_MIN && packet.y < HIGH_ALTITUDE_MAX &&
     !isRelativeY(packet.flags);
 }
 

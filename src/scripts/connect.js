@@ -2961,6 +2961,8 @@ function connect() {
         ready = false;
         if (followTimer) clearInterval(followTimer);
         followTimer = null;
+        if (forceAuthTimer) clearTimeout(forceAuthTimer);
+        forceAuthTimer = null;
         if (bot && bot.pathfinder && typeof bot.pathfinder.stop === 'function') bot.pathfinder.stop();
         if (bot && typeof bot.clearControlStates === 'function') {
           try { bot.clearControlStates(); } catch (_) {}

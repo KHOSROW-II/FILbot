@@ -54,6 +54,9 @@ test('recognizes Sonar absolute high-altitude teleports without confusing relati
   assert.equal(isSonarHighAltitudeTeleport({ x: 8, y: 3200, z: 8, flags: 0 }), true);
   assert.equal(isSonarHighAltitudeTeleport({ x: 8, y: -2800, z: 8, flags: 2 }), false);
   assert.equal(isSonarHighAltitudeTeleport({ x: 8, y: 80, z: 8, flags: 0 }), false);
+  assert.equal(isSonarHighAltitudeTeleport({ x: 8, y: 3000, z: 8, flags: 0 }), true);
+  assert.equal(isSonarHighAltitudeTeleport({ x: 8, y: 3499.99, z: 8, flags: 0 }), true);
+  assert.equal(isSonarHighAltitudeTeleport({ x: 8, y: 3500, z: 8, flags: 0 }), false);
   assert.equal(isSonarHighAltitudeTeleport({
     x: 8, y: 3200, z: 8, flags: { x: false, y: true, z: false }
   }), false);
@@ -198,6 +201,8 @@ test('does not simulate unsupported versions, unknown vehicles, or map CAPTCHAs'
   });
   try {
     second.client.emit('position', { x: 8, y: 3200, z: 8, flags: 0 });
+    second.client.emit('packet', {}, { name: 'map_chunk', state: 'play' });
+    assert.equal(captcha.getState().captchaPending, false, 'ordinary empty limbo chunks are not map CAPTCHAs');
     second.client.emit('packet', {}, { name: 'map', state: 'play' });
     assert.equal(captcha.getState().captchaPending, true);
     assert.equal(captcha.wasVerificationPassed(), false);
