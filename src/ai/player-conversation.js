@@ -19,7 +19,7 @@ const PLAYER_REPLY_COOLDOWN_MS = 3500;
 const DEFAULT_INPUT_COOLDOWN_MS = 5000;
 const DEFAULT_MAX_INPUT_REQUESTS_PER_MINUTE = 20;
 const DEFAULT_MAX_CONCURRENT_REQUESTS = 4;
-const MAX_HISTORY_MESSAGES = 8;
+const MAX_HISTORY_MESSAGES = 12;
 const MAX_ONLINE_PLAYERS = 200;
 
 function escapeRegExp(value) {
@@ -410,6 +410,7 @@ function createPlayerConversation({
       initiativePolicy,
       capabilityPolicy,
       memoryPolicy,
+      'Use recent conversation history as active context, not as isolated old messages. Resolve pronouns, ellipsis, follow-up questions and references such as “that”, “it”, “the thing you said”, or their Persian equivalents against the immediately preceding assistant reply and recent topic. Continue the same subject when one referent is clear; ask only when multiple referents are genuinely plausible.',
       'After every tool result, reason from the returned evidence. A queued or submitted action is not confirmed complete. Ask for clarification only when the target or intended outcome is genuinely ambiguous.',
       'run_server_command is available only after the application authorizes the authenticated Owner. Execute the requested command directly; never ask for or require a second approval phrase or token. The command is sent as the bot account with its normal player permissions; do not assume OP or console access.',
       'Never use server_command_suggestions or tab completion as a prerequisite to execute a command. Use suggestions only when the owner explicitly asks to list/search commands. For natural-language actions, construct a best-effort command from context (for example, a TPA request to the current sender uses /tpa <sender>) and try it directly. Empty or unavailable suggestions are not evidence that a command is unavailable. Do not claim permission is missing unless the application returns not_authorized or the server explicitly rejects the command.',
@@ -427,7 +428,7 @@ function createPlayerConversation({
       ? 'Use only tools and argument fields listed in the compact action catalog. Return an action as JSON {"version":1,"tool":"exact_tool_name","arguments":{...}}.'
       : 'No gameplay tools are available in this response. Do not claim to perform or complete game actions.';
     return 'You are FILbot, an AI Minecraft bot. Understand paraphrases and answer the current player briefly. ' +
-      actionPolicy + ' For explicit server command requests, call run_server_command directly without first using tab completion or server_command_suggestions. For natural-language actions, make a best-effort command and try it as the bot player. Command suggestions are optional and only for explicit list/search requests. Do not assume OP or console access, and do not claim a permission error without an actual rejection. For conversation return JSON {"version":1,"reply":"public chat text"}. The application verifies authorization and action results. Never invent facts or completion. Respect opt-outs.';
+      'Use recent conversation history to resolve references and follow-up questions; do not treat each message as unrelated. ' + actionPolicy + ' For explicit server command requests, call run_server_command directly without first using tab completion or server_command_suggestions. For natural-language actions, make a best-effort command and try it as the bot player. Command suggestions are optional and only for explicit list/search requests. Do not assume OP or console access, and do not claim a permission error without an actual rejection. For conversation return JSON {"version":1,"reply":"public chat text"}. The application verifies authorization and action results. Never invent facts or completion. Respect opt-outs.';
   }
 
   async function runInternal({
@@ -861,20 +862,31 @@ function createPlayerConversation({
     clearPlayer,
     cancelPending,
     clear,
+    async submitted({ sender }) {
+      if (!PLAYER_NAME.test(sender || '') || !socialContext) return false;
+      const key = persistentHistory ? 'player:' + sender.toLowerCase() : null;
+      if (persistentHistory) {
+        const history = pendingHistory.get(key);
+        pendingHistory.delete(key);
+        if (history) {
+          const saved = await socialContext.saveConversationHistory(sender, history);
+          if (saved === false) throw new Error('Persistent conversation history was not saved.');
+        }
+      }
+      if (typeof socialContext.onSubmitted === 'function') {
+        await socialContext.onSubmitted({ sender });
+      }
+      return true;
+    },
     delivered({ sender, botName, message, reply }) {
       if (!socialContext || typeof botName !== 'string' || !PLAYER_NAME.test(botName) || typeof message !== 'string') return;
       const mention = new RegExp('(?:^|\\s)@?' + escapeRegExp(botName) + '(?=$|[\\s,:!?])', 'iu');
-      const playerMessage = message.replace(mention, ' ').replace(/^[\s,:!?]+/u, '').replace(/\s{2,}/gu, ' ').trim();
-      if (persistentHistory) {
-        const key = 'player:' + sender.toLowerCase();
-        const history = pendingHistory.get(key);
-        pendingHistory.delete(key);
-        return (async () => {
-          if (history) await socialContext.saveConversationHistory(sender, history);
-          if (typeof socialContext.onDelivered === 'function') await socialContext.onDelivered({ sender, message: playerMessage, reply });
-        })().catch(() => { try { onError(new Error('Persistent player memory write failed')); } catch (_) {} });
-      }
-      try { return socialContext.onDelivered({ sender, message: playerMessage, reply }); } catch (_) { return undefined; }
+      const playerMessage = message.replace(mention, ' ').replace(/^[\\s,:!?]+/u, '').replace(/\\s{2,}/gu, ' ').trim();
+      try {
+        if (typeof socialContext.onDelivered === 'function') {
+          return socialContext.onDelivered({ sender, message: playerMessage, reply });
+        }
+      } catch (_) { return undefined; }
     },
     snapshot() {
       return {
