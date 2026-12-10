@@ -40,6 +40,7 @@ function createAmbientMotion(bot, options = {}) {
   let cycleTimer = null;
   let task = null;
   let spinTimer = null;
+  let spinResolve = null;
   let state = 'disabled';
   let lastCycleAt = 0;
   let generation = 0;
@@ -55,9 +56,12 @@ function createAmbientMotion(bot, options = {}) {
     }
   }
 
-  function stopSpin() {
+  function stopSpin(result = false) {
     if (spinTimer) clearInterval(spinTimer);
     spinTimer = null;
+    const resolve = spinResolve;
+    spinResolve = null;
+    if (resolve) resolve(result);
   }
 
   function stop(reason = 'stopped') {
@@ -109,10 +113,10 @@ function createAmbientMotion(bot, options = {}) {
     stopSpin();
     report('turning', { degrees: 360, durationMs: duration });
     return new Promise(resolve => {
+      spinResolve = resolve;
       spinTimer = setInterval(() => {
         if (token !== generation || closed || !enabled || isBusy()) {
-          stopSpin();
-          resolve(false);
+          stopSpin(false);
           return;
         }
         const elapsed = Math.min(duration, Date.now() - started);
@@ -124,8 +128,7 @@ function createAmbientMotion(bot, options = {}) {
           (Math.random() * 2 - 1) * settings.pitchJitter;
         try { bot.look(yaw, pitch, false); } catch (_) {}
         if (elapsed >= duration) {
-          stopSpin();
-          resolve(true);
+          stopSpin(true);
         }
       }, settings.tickMs);
       if (spinTimer.unref) spinTimer.unref();
