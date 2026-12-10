@@ -83,6 +83,25 @@ test('keeps the existing single-provider configuration backward-compatible', () 
 });
 
 
+test('uses the documented maximum context for Groq GPT-OSS 120B and keeps reasoning configurable', () => {
+  const settings = parseAgentConfig([], {
+    FILBOT_AI_PROVIDER: 'openai-compatible',
+    FILBOT_AI_MODEL: 'openai/gpt-oss-120b',
+    FILBOT_AI_BASE_URL: 'https://api.groq.com/openai/v1',
+    FILBOT_AI_MODEL_LIMITS: JSON.stringify({
+      'openai/gpt-oss-120b': { context: 8192, maxInput: 7000, maxOutput: 1024, margin: 128 }
+    })
+  });
+  assert.deepEqual(settings.modelLimits['openai/gpt-oss-120b'], {
+    context: 131072, maxInput: 130048, maxOutput: 65536, margin: 1024
+  });
+  assert.equal(settings.reasoningEffort, 'high');
+  assert.equal(parseAgentConfig(['--ai-reasoning-effort', 'medium'], {}).reasoningEffort, 'medium');
+  assert.equal(parseAgentConfig(['--ai-queue-timeout', '120000'], {}).queueTimeoutMs, 120000);
+  assert.throws(() => parseAgentConfig(['--ai-queue-timeout', '999'], {}), /AI queue timeout/u);
+  assert.throws(() => parseAgentConfig(['--ai-reasoning-effort', 'max'], {}), /AI reasoning effort/u);
+});
+
 test('separates per-request timeout from the complete multi-step AI turn timeout', () => {
   const defaults = parseAgentConfig([], {});
   assert.equal(defaults.timeoutMs, 10000);
