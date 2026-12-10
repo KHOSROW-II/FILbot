@@ -479,7 +479,7 @@ function createPlayerConversation({
       'Stable Agent Core contract (v1): ' + CORE_PRINCIPLES.join(' '),
       'Bounded game context: ' + JSON.stringify(context) + '.',
       'Return one JSON object without markdown. A final message is {"version":1,"reply":"public chat text","affect":{"interaction":"positive|neutral|negative","curiosity":false}}. To request an available action, return {"version":1,"tool":"exact_tool_name","arguments":{...}}. Do not output both. The application executes at most one action per decision and supplies the result before you continue. The affect field is optional and conservative; it is not shown to players.',
-      'Persona settings: ' + compiled.personality
+      'Follow the selected persona already integrated above; do not restate its settings.'
     ].join('\n\n');
   }
 
