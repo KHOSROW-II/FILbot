@@ -27,10 +27,13 @@ function validRateScope(scope, nullable = false) {
       value === null || (Number.isSafeInteger(value) && value >= 1 && value <= 100000000)));
 }
 function validateRateAdmission(x) {
-  return Boolean(shape(x, ['timestamp', 'provider', 'reservedTokens', 'globalLimits', 'providerLimits']) &&
-    count(x.timestamp) &&
+  return Boolean(shape(x, ['requestId', 'timestamp', 'provider', 'reservedTokens', 'globalLimits', 'providerLimits']) &&
+    requestId(x.requestId) && count(x.timestamp) &&
     typeof x.provider === 'string' && /^[a-z0-9][a-z0-9._-]{1,63}$/u.test(x.provider) &&
     count(x.reservedTokens) && x.reservedTokens <= 100000000 &&
     validRateScope(x.globalLimits) && validRateScope(x.providerLimits, true));
 }
-module.exports = { validateReservation, validateSettlement, validateRateAdmission };
+function validateRateSettlement(x) {
+  return Boolean(shape(x, ['requestId', 'usedTokens']) && requestId(x.requestId) && count(x.usedTokens) && x.usedTokens <= 100000000);
+}
+module.exports = { validateReservation, validateSettlement, validateRateAdmission, validateRateSettlement };
