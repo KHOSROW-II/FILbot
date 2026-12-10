@@ -192,3 +192,29 @@ test('does not label a partially unavailable pool as daily quota exhaustion', as
     model: 'model-a', messages: [{ role: 'user', content: 'hello' }]
   }), { status: 503 });
 });
+
+test('quarantines an endpoint with an explicit daily quota error until the UTC reset', async () => {
+  const pool = [
+    { id: 'api-one', providerType: 'openai-compatible', model: 'model-a' },
+    { id: 'api-two', providerType: 'openai-compatible', model: 'model-a' }
+  ];
+  let timestamp = Date.UTC(2026, 0, 1, 23, 59);
+  let firstCalls = 0, secondCalls = 0;
+  const manager = fakeRequestManager({ behavior: async provider => {
+    if (provider === 'api-one') {
+      firstCalls++;
+      throw Object.assign(new Error('quota exceeded'), { code: 'AI_PROVIDER_HTTP_ERROR', status: 429, providerErrorCode: 'insufficient_quota' });
+    }
+    secondCalls++;
+    return { provider, model: 'model-a', text: 'fallback', usage: null };
+  } });
+  const balancer = createProviderBalancer({ requestManager: manager, getEndpoints: () => pool, now: () => timestamp });
+  const request = { model: 'model-a', messages: [{ role: 'user', content: 'hello' }] };
+  assert.equal((await balancer.generate('ignored', request)).provider, 'api-two');
+  assert.equal((await balancer.generate('ignored', request)).provider, 'api-two');
+  assert.equal(firstCalls, 1, 'daily exhausted endpoint is not retried on every message');
+  assert.equal(secondCalls, 2);
+  timestamp += 2 * 60 * 1000;
+  assert.equal((await balancer.generate('ignored', request)).provider, 'api-two');
+  assert.equal(firstCalls, 2, 'endpoint becomes eligible after the UTC day changes');
+});
