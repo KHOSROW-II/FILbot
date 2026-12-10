@@ -303,6 +303,7 @@ let sessionLogger = null;
 let movementLogger = null;
 let gtuiBridge = null;
 let ambientMotion = null;
+let ambientMotionRequested = ambientMotionEnabled;
 let webDashboard = null;
 const processStartedAt = Date.now();
 let chatTransportMonitor = null;
@@ -926,8 +927,11 @@ if (webDashboardEnabled) {
         uptime
       };
     },
-    getAmbientMotion: () => ambientMotion ? ambientMotion.status() : { enabled: false, state: 'not_spawned' },
-    onAmbientToggle: enabled => Boolean(ambientMotion && ambientMotion.setEnabled(enabled)),
+    getAmbientMotion: () => ambientMotion ? ambientMotion.status() : { enabled: ambientMotionRequested, state: 'waiting_for_spawn' },
+    onAmbientToggle: enabled => {
+      ambientMotionRequested = enabled;
+      return ambientMotion ? ambientMotion.setEnabled(enabled) : enabled;
+    },
     onAmbientStop: () => { if (ambientMotion) ambientMotion.stop('web_panel_stop'); }
   });
   webDashboard.start().then(address => {
@@ -3426,15 +3430,15 @@ function connect() {
     const sonarVerifying = Boolean(sonarCompatibility && sonarCompatibility.isActive());
     ready = !sonarVerifying;
     if (!sonarVerifying) initializePathfinding();
-    if (!sonarVerifying && ambientMotionEnabled) {
+    if (!sonarVerifying) {
       ambientMotion = createAmbientMotion(bot, {
         ...ambientMotionOptions,
-        enabled: true,
+        enabled: ambientMotionRequested,
         isBusy: () => Boolean(!ready || shuttingDown || followUsername || movement ||
           (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving())),
         onState: event => diagnostic('movement', 'info', 'AMBIENT_MOTION_STATE', event, { sessionId: connectionSessionId })
       });
-      log('INFO', 'Vanilla ambient motion enabled: 5 blocks forward + 5 back and a smooth 360-degree head turn every ' + (ambientMotionOptions.intervalMs / 1000) + ' seconds.');
+      log('INFO', 'Vanilla ambient motion controller ready (' + (ambientMotionRequested ? 'enabled' : 'disabled') + '): 5 blocks forward + 5 back and a smooth 360-degree head turn every ' + (ambientMotionOptions.intervalMs / 1000) + ' seconds.');
     }
     authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'spawn', dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
     observePlayerPopulation(true);
