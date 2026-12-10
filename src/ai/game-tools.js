@@ -629,14 +629,20 @@ function createGameTools({
     const roster = listOnlinePlayers(bot, rankPriorities);
     if (roster.status !== 'ok' || !roster.players.length) return { status: 'roster_unavailable' };
     const known = roster.players.filter(player => Number.isSafeInteger(player.rankPriority));
+    const unknownRankCount = roster.players.length - known.length;
     if (!known.length) return { status: 'rank_order_unavailable', unknownRankCount: roster.players.length };
+    // A player with an unknown rank could outrank every known player. Never
+    // claim "highest" or greet a partial-coverage guess.
+    if (unknownRankCount > 0) {
+      return { status: 'rank_coverage_incomplete', knownRankCount: known.length, unknownRankCount };
+    }
     known.sort((a, b) => b.rankPriority - a.rankPriority ||
       (a.distance === null ? Infinity : a.distance) - (b.distance === null ? Infinity : b.distance) ||
       a.name.localeCompare(b.name));
     return {
       status: 'ok',
       player: known[0],
-      unknownRankCount: roster.players.length - known.length,
+      unknownRankCount: 0,
       rankOrderSource: known[0].rankPrioritySource
     };
   }
