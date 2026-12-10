@@ -2120,10 +2120,10 @@ async function addCreativeItem(itemName, countText, slotText) {
   }
 }
 
-function sendChat(message, onConfirmed = null, onFailure = null) {
+function sendChat(message, onConfirmed = null, onFailure = null, onSubmitted = null) {
   if (!ready || !bot || shuttingDown) { log('WARN', 'Cannot send chat: bot is not connected.'); return false; }
   if (typeof message !== 'string' || !message) return false;
-  const queued = Boolean(chatSendQueue && chatSendQueue.enqueue(message, { onConfirmed, onFailure }));
+  const queued = Boolean(chatSendQueue && chatSendQueue.enqueue(message, { onConfirmed, onFailure, onSubmitted }));
   if (!queued) {
     diagnostic('chat', 'warn', 'CHAT_OUTBOX_REJECTED', {
       category: message.startsWith('/') ? 'operator' : 'public', messageLength: message.length
