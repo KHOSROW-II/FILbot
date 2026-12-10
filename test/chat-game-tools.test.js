@@ -592,3 +592,23 @@ test('only raw command execution is Owner-only; command suggestions stay public'
   assert.deepEqual(names('Owner', '/spawn'), ['run_server_command']);
   tools.close();
 });
+
+test('inventory requests use a focused read-only tool instead of the full world snapshot', async () => {
+  const bot = makeBot();
+  bot.inventory.items = () => [
+    { name: 'stone', count: 12, slot: 9 },
+    { name: 'bread', count: 3, slot: 10 }
+  ];
+  bot.inventory.slots = Array(45).fill(null);
+  bot.inventory.slots[9] = { name: 'stone', count: 12 };
+  bot.inventory.slots[10] = { name: 'bread', count: 3 };
+  bot.heldItem = { name: 'stone', count: 12 };
+  const tools = createGameTools({ getBot: () => bot, isReady: () => true });
+  assert.deepEqual(tools.definitions({ sender: 'RegularPlayer', message: 'check your inventory' }).map(tool => tool.function.name), ['inspect_inventory']);
+  const result = await tools.execute({ name: 'inspect_inventory', sender: 'RegularPlayer', arguments: {} });
+  assert.equal(result.status, 'ok');
+  assert.equal(result.totalItems, 15);
+  assert.equal(result.emptySlots, 34);
+  assert.deepEqual(result.heldItem, { name: 'stone', count: 12 });
+  tools.close();
+});
