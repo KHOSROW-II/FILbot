@@ -543,3 +543,25 @@ test('rank detection falls back to a visible chat prefix when scoreboard metadat
   assert.equal(details.rankSource, 'chat_message_prefix');
   assert.equal(observePlayerChatPrefix(bot, 'Alice', 'Alice: ordinary message'), null);
 });
+
+test('coordinate navigation is an on-demand public tool with a strict local range', async () => {
+  const bot = makeBot();
+  bot.pathfinder = { goto: async () => {} };
+  let request = null;
+  const tools = createGameTools({
+    getBot: () => bot,
+    isReady: () => true,
+    navigateTo: async input => { request = input; return { status: 'reached', target: { x: input.x, y: input.y, z: input.z } }; }
+  });
+  assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'go to coordinates 12 64 -4' }).map(tool => tool.function.name), ['navigate_to']);
+  const result = await tools.execute({
+    name: 'navigate_to', sender: 'Alice', arguments: { x: 12, y: 64, z: -4 }
+  });
+  assert.equal(result.status, 'reached');
+  assert.deepEqual({ x: request.x, y: request.y, z: request.z }, { x: 12, y: 64, z: -4 });
+  const tooFar = await tools.execute({
+    name: 'navigate_to', sender: 'Alice', arguments: { x: 1000, y: 64, z: -4 }
+  });
+  assert.equal(tooFar.status, 'out_of_range');
+  tools.close();
+});
