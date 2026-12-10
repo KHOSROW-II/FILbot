@@ -46,8 +46,9 @@ function extractExplicitServerCommand(message) {
     const match = /(\/{1,2}[A-Za-z0-9_][^\r\n;]*)$/u.exec(text);
     if (!match) return null;
     const prefix = text.slice(0, match.index).trim();
-    const englishAction = /^(?:(?:i\s+approve|okay|ok|yes|please|kindly|now|just|hey|can\s+you|could\s+you|would\s+you|i\s+want\s+you\s+to|you\s+can)\s*[,;:]?\s*)*(?:run|execute|send|issue|try|use|perform)(?:\s+(?:(?:the|this|server)\s+)?command)?\s*$/iu.test(prefix);
-    const englishTpaAccept = /^(?:(?:please|kindly|hey|can\s+you|could\s+you|would\s+you)\s*[,;:]?\s*)*(?:accept|approve)\s+(?:(?:my|the|this)\s+)?(?:tpa|teleport(?:ation)?)\s+requests?(?:\s+(?:with|using|via))?$/iu.test(prefix);
+    const intentPrefix = prefix.replace(/["'`]$/u, '').trim();
+    const englishAction = /^(?:(?:i\s+approve|okay|ok|yes|please|kindly|now|just|hey|can\s+you|could\s+you|would\s+you|i\s+want\s+you\s+to|you\s+can)\s*[,;:]?\s*)*(?:run|execute|send|issue|try|use|perform)(?:\s+(?:(?:the|this|server)\s+)?command)?\s*$/iu.test(intentPrefix);
+    const englishTpaAccept = /^(?:(?:please|kindly|hey|can\s+you|could\s+you|would\s+you)\s*[,;:]?\s*)*(?:accept|approve)\s+(?:(?:my|the|this)\s+)?(?:tpa|teleport(?:ation)?)\s+requests?(?:\s+(?:with|using|via))?$/iu.test(intentPrefix);
     const persianAction = /(?:اجرا\s+کن(?:ید)?|بزن(?:ید)?|ارسال\s+کن(?:ید)?|امتحان\s+کن(?:ید)?)/u.test(text);
     if (!englishAction && !englishTpaAccept && !persianAction) return null;
     command = match[1];
