@@ -3470,7 +3470,7 @@ function connect() {
     }
     // Correlate a short, explicit server rejection window with an Owner's
     // just-submitted /tpaccept. Player-authored chat is never treated as server feedback.
-    if (!incomingIdentity && (position === 'system' || position === 'chat')) {
+    if (!incomingIdentity && position === 'system') {
       consumeTpaAcceptFeedback(messageText);
     }
     // Server-originated authentication/cooldown messages continue to pass
