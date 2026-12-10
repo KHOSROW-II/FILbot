@@ -321,6 +321,8 @@ function listOnlinePlayers(bot, rankPriorities = null) {
         name: player.username,
         rank: rank.rank,
         rankSource: rank.rankSource,
+        rankPriority: rank.rankPriority,
+        rankPrioritySource: rank.rankPrioritySource,
         displayName: rank.displayName,
         team: rank.team,
         teamPrefix: rank.teamPrefix,
