@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createIdentityResolver } = require('../src/social/identity');
 const { scopeForServer } = require('../src/social/memory-store');
+const { createProfileRegistry } = require('../src/ai/profile-registry');
 const { parsePlayerConversationReply, extractExplicitServerCommand, isFriendFindingRequest, isTpaRequestToSender, isHighestRankGreetingRequest, createPlayerConversation } = require('../src/ai/player-conversation');
 
 const profile = {
@@ -1349,4 +1350,31 @@ test('highest-ranked greeting uses the dedicated rank-aware message tool without
   assert.equal(executed.length, 1);
   assert.equal(executed[0].name, 'greet_highest_ranked_player');
   assert.equal(requests.length, 0);
+});
+
+
+test('russian-man persona stays within the provider per-message limit', async () => {
+  const russianMan = createProfileRegistry().get('russian-man');
+  const { instance, requests } = makeConversation({
+    getProfile: () => russianMan,
+    generate: async (_provider, request) => {
+      for (const message of request.messages) {
+        assert.ok(message.content.length <= 16000,
+          message.role + ' message exceeded the 16000-character provider limit (' + message.content.length + ').');
+      }
+      assert.ok(request.messages[0].content.length < 16000,
+        'the complete system prompt must leave room under the provider limit');
+      return { text: JSON.stringify({ version: 1, reply: 'Hey!' }) };
+    }
+  });
+
+  const reply = await instance.respond({
+    sender: 'WahramV',
+    botName: 'blyatBot',
+    message: '@blyatBot hi',
+    ready: true
+  });
+
+  assert.equal(reply, 'Hey!');
+  assert.equal(requests.length, 1);
 });
