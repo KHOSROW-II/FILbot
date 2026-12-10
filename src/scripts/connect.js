@@ -3316,7 +3316,9 @@ function connect() {
     chat(message);
     handleAuthMessage(messageText);
     handleFollowTpaCooldownMessage(messageText);
-    handleIncomingTpaRequest(messageText);
+    if (!agentConfig.ownerOnly || allowsIncomingMessage({ ownerOnly: true, ownerAuth, identity: incomingIdentity })) {
+      handleIncomingTpaRequest(messageText);
+    }
 
     if (agentConfig.chatMode !== 'ai') return;
     traced(() => {
