@@ -542,6 +542,8 @@ test('rank detection falls back to a visible chat prefix when scoreboard metadat
   assert.equal(details.rank, '[VIP]');
   assert.equal(details.rankSource, 'chat_message_prefix');
   assert.equal(observePlayerChatPrefix(bot, 'Alice', 'Alice: ordinary message'), null);
+  const questionDelimiter = observePlayerChatPrefix(bot, 'Bob', '§8[§cSUPREME§8] §fBob ? hello');
+  assert.equal(questionDelimiter, '[SUPREME]');
 });
 
 test('coordinate navigation is an on-demand public tool with a strict local range', async () => {
