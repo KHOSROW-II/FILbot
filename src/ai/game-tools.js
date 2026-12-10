@@ -112,6 +112,7 @@ function playerRankDetails(bot, player) {
   const username = player && player.username;
   const team = PLAYER_NAME.test(username || '') ? playerTeam(bot, username) : null;
   const teamPrefix = componentText(team && team.prefix, 64);
+  const teamSuffix = componentText(team && team.suffix, 64);
   const listScoreboard = bot && bot.scoreboard && bot.scoreboard.list;
   const scoreboardItem = listScoreboard && listScoreboard.itemsMap && listScoreboard.itemsMap[username];
   const scoreboardDisplayName = componentText(scoreboardItem && scoreboardItem.displayName, 96);
@@ -119,19 +120,33 @@ function playerRankDetails(bot, player) {
   if (!displayName && team && typeof team.displayName === 'function') {
     try { displayName = componentText(team.displayName(username), 96); } catch (_) {}
   }
-  let displayPrefix = null;
+  let displayPrefix = null, displaySuffix = null;
   if (displayName) {
-    const nameIndex = displayName.toLowerCase().indexOf(String(username || '').toLowerCase());
+    const normalizedName = String(username || '').toLowerCase();
+    const nameIndex = displayName.toLowerCase().indexOf(normalizedName);
     if (nameIndex > 0) displayPrefix = displayName.slice(0, nameIndex).trim().slice(0, 64) || null;
-    else {
+    if (nameIndex >= 0) {
+      const afterName = displayName.slice(nameIndex + normalizedName.length).trim();
+      const bracket = /^\[[^\]]{1,40}\]/u.exec(afterName);
+      if (bracket) displaySuffix = bracket[0];
+    } else {
       const bracket = /^\[[^\]]{1,40}\]/u.exec(displayName);
       if (bracket) displayPrefix = bracket[0];
     }
   }
-  const rank = teamPrefix || displayPrefix || 'unknown';
-  const rankSource = teamPrefix ? 'scoreboard_team_prefix'
-    : displayPrefix ? (scoreboardDisplayName ? 'scoreboard_list_display_name' : 'tab_list_display_name') : 'unknown';
-  return { rank, rankSource, displayName, team: componentText(team && (team.team || team.name), 64) };
+  const teamParts = [teamPrefix, teamSuffix].filter(Boolean);
+  const rank = teamParts.length ? teamParts.join(' ') : displayPrefix || displaySuffix || 'unknown';
+  const rankSource = teamPrefix && teamSuffix ? 'scoreboard_team_prefix_suffix'
+    : teamPrefix ? 'scoreboard_team_prefix'
+      : teamSuffix ? 'scoreboard_team_suffix'
+        : displayPrefix || displaySuffix
+          ? (scoreboardDisplayName ? 'scoreboard_list_display_name' : 'tab_list_display_name')
+          : 'unknown';
+  return {
+    rank, rankSource, displayName,
+    team: componentText(team && (team.team || team.name), 64),
+    teamPrefix, teamSuffix
+  };
 }
 
 function listOnlinePlayers(bot) {
