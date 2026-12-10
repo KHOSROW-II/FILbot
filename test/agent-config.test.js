@@ -84,7 +84,7 @@ test('keeps the existing single-provider configuration backward-compatible', () 
 
 
 test('loads Groq Free model limits, rate limits, budgets and reasoning from environment', () => {
-  const limits = { 'openai/gpt-oss-120b': { context: 131072, maxInput: 130048, maxOutput: 65536, margin: 1024 } };
+  const limits = { 'openai/gpt-oss-120b': { context: 131072, maxInput: 5800, maxOutput: 65536, margin: 1024 } };
   const settings = parseAgentConfig([], {
     FILBOT_AI_PROVIDER: 'openai-compatible', FILBOT_AI_MODEL: 'openai/gpt-oss-120b',
     FILBOT_AI_BASE_URL: 'https://api.groq.com/openai/v1',
