@@ -664,6 +664,8 @@ test('only raw command execution is Owner-only; command suggestions stay public'
   assert.deepEqual(names('RegularPlayer', 'list server commands'), ['server_command_suggestions']);
   assert.deepEqual(names('RegularPlayer', 'چه دستوراتی داریم؟'), ['server_command_suggestions']);
   assert.deepEqual(names('RegularPlayer', 'لیست دستورهای سرور'), ['server_command_suggestions']);
+  assert.deepEqual(names('RegularPlayer', 'چه کامندهایی میتونی بزنی؟'), ['server_command_suggestions']);
+  assert.deepEqual(names('RegularPlayer', 'دستورها رو از سرور بگیر'), ['server_command_suggestions']);
   assert.deepEqual(names('RegularPlayer', '/spawn'), []);
   assert.deepEqual(names('Owner', '/spawn'), ['run_server_command']);
   tools.close();
