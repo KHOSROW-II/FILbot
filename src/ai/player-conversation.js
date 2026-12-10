@@ -627,6 +627,8 @@ function createPlayerConversation({
           reply = immediateToolName === 'request_tpa'
             ? 'I already sent a TPA request recently; I will not repeat it during the cooldown.'
             : 'I recently messaged that player, so I will not send another greeting yet.';
+        } else if (result && result.status === 'rank_coverage_incomplete') {
+          reply = 'I can identify ranks for ' + result.knownRankCount + ' online player(s), but ' + result.unknownRankCount + ' rank(s) are unknown. I did not guess who is highest or send a greeting.';
         } else if (result && result.status === 'rank_order_unavailable') {
           reply = 'I can read the online roster, but I cannot safely order the visible rank labels. Configure FILBOT_RANK_PRIORITY for this server; I did not guess or message anyone.';
         } else if (result && result.status === 'target_opted_out') {
