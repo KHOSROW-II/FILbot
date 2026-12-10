@@ -3585,7 +3585,7 @@ function reloadAgentProvider() {
   const registerEndpoint = (id, providerType, model, baseUrl, apiKeyEnv) => {
     if (!baseUrl || (apiKeyEnv && !process.env[apiKeyEnv])) return;
     const options = { baseUrl, timeoutMs: agentConfig.timeoutMs,
-      apiKey: apiKeyEnv ? process.env[apiKeyEnv] : '' };
+      apiKey: apiKeyEnv ? process.env[apiKeyEnv] : '', reasoningEffort: agentConfig.reasoningEffort };
     registry.register(id, providerType === 'ollama'
       ? createOllamaProvider(options) : createOpenAICompatibleProvider(options));
     const limits = agentConfig.modelLimits[model];
@@ -3610,12 +3610,13 @@ aiRequestManagerCore = createRequestManager({
   diagnostics: structuredLog && structuredLog.ai,
   modelLimits: agentConfig.modelLimits,
   rateLimits: agentConfig.aiRateLimits,
-  queueTimeoutMs: agentConfig.timeoutMs,
+  queueTimeoutMs: agentConfig.queueTimeoutMs,
   executionTimeoutMs: agentConfig.timeoutMs,
-  overallTimeoutMs: agentConfig.timeoutMs,
-  maxQueued: 32,
-  maxActive: 4,
-  maxPerModel: 2,
+  overallTimeoutMs: agentConfig.queueTimeoutMs + agentConfig.timeoutMs,
+  maxQueued: 128,
+  maxActive: 8,
+  maxPerModel: 4,
+  maxPerCategory: 64,
   maxAttempts: 2,
   circuitBreakerThreshold: 3,
   circuitBreakerCooldownMs: 30000
@@ -3789,7 +3790,7 @@ const playerConversation = createPlayerConversation({
   getGameTools: ({ sender, bound }) => chatGameTools.definitions({ sender, bound }),
   observeGame: () => chatGameTools.inspectWorld(),
   executeGameTool: input => chatGameTools.execute(input),
-  toolOutputTokens: Math.max(128, Math.min(2048,
+  toolOutputTokens: Math.max(128, Math.min(8192,
     Number.isInteger(agentConfig.modelLimits[agentConfig.model] && agentConfig.modelLimits[agentConfig.model].maxOutput)
       ? agentConfig.modelLimits[agentConfig.model].maxOutput : 2048)),
   rememberExperience: item => experienceMemory.record({
