@@ -156,11 +156,11 @@ Or set `FILBOT_AI_RATE_LIMITS='{"global":{"requestsPerMinute":20,"tokensPerMinut
 
 ### Separate request and conversation deadlines
 
-`--ai-timeout` (or `FILBOT_AI_TIMEOUT`) bounds each individual generation request, including its queue wait. `--ai-turn-timeout` (or `FILBOT_AI_TURN_TIMEOUT`) bounds the complete interactive conversation across multiple model decisions and tool executions. Its default is 120000 ms and its valid range is 1000–300000 ms. This separation preserves model-led multi-step behavior without allowing one slow provider request to occupy the request manager indefinitely. It does not make a slow model inference faster; inspect `ai requests` for `queueWaitMs` and `providerMs` to distinguish queue delay from provider latency.
+`--ai-timeout` (`FILBOT_AI_TIMEOUT`) bounds each provider execution. `--ai-queue-timeout` (`FILBOT_AI_QUEUE_TIMEOUT`) independently bounds waiting for a scheduler slot or rate window. `--ai-turn-timeout` (`FILBOT_AI_TURN_TIMEOUT`) bounds the full multi-step conversation. These values are configured in `.env`; a long turn timeout does not extend an individual provider execution.
 
 ### GPT-OSS 120B on Groq
 
-When the exact model ID `openai/gpt-oss-120b` is configured against `api.groq.com`, FILbot applies the documented model limits automatically: 131072 context, 65536 max completion tokens, a 1024-token safety margin and input admission up to 130048 tokens. For Groq GPT-OSS requests the configured `FILBOT_AI_REASONING_EFFORT` (`low`, `medium`, `high`; default `high`) is passed through. The .env example rate window uses the documented Developer-plan model ceiling (1000 RPM / 250000 TPM); this is only a local admission ceiling, not a way to increase the Groq organization quota. The Groq Console Limits page remains authoritative for the account's actual plan, and provider 429/Retry-After responses remain authoritative at runtime. A 65K model output ceiling does not mean every chat request asks for or reserves 65K output tokens: normal chat and tool-plan output are still separately bounded to avoid needlessly reserving the entire completion allowance.
+When the exact model ID `openai/gpt-oss-120b` is configured against `api.groq.com`, set its model limits explicitly through `FILBOT_AI_MODEL_LIMITS` in `.env`: the published model limits are 131072 context and 65536 max completion tokens. FILbot does not silently inject or override them. `FILBOT_AI_REASONING_EFFORT` (`low`, `medium`, `high`) is passed through only when configured. The Free-plan table lists 30 RPM, 1,000 RPD, 8,000 TPM and 200,000 TPD for GPT-OSS 120B. The `.env.example` uses the 30 RPM / 8,000 TPM local rate window and a strict model budget of 200,000 tokens/day. The local scheduler does not currently enforce RPD; Groq enforces the 1,000 requests/day limit. The exact quota on the account Limits page is authoritative. The 131K context window is a model capability, not a promise that a Free-plan request can carry 131K tokens in one minute: the 8K TPM quota limits actual request throughput.
 
 ### Two-endpoint load balancing
 
@@ -188,9 +188,9 @@ The default estimator is UTF-8 byte-based with structural overhead. It is not a 
 
 Implemented:
 
-- Bounded queue (128 by default), eight global active requests, four active requests per provider/model pair.
+- Queue, global concurrency, per-model concurrency and per-category capacity are configurable through `.env`.
 - Priority aging across interactive chat, agent decisions, background and maintenance categories.
-- Per-minute request and estimated-token rate windows, configurable globally and per provider.
+- Per-minute request and estimated-token rate windows, configurable globally and per provider through `.env`.
 - Provider circuit breaker with closed/open/half-open states.
 - Retry only for HTTP 429 responses carrying a valid `Retry-After` delay; maximum attempts are bounded.
 - Per-request execution is bounded by `--ai-timeout`; time waiting for a scheduler slot or local rate window is independently bounded by `--ai-queue-timeout` (default 90 seconds). The request-wide deadline is their sum, while the complete interactive turn has its own `--ai-turn-timeout`. Queue timeout diagnostics identify whether a request was waiting for durable reservation persistence, model/global concurrency, a circuit breaker or a local rate window. `ai requests` exposes those reasons and configured capacity/rate limits. Active slots and reservations remain until an abort-ignoring provider promise actually settles.
