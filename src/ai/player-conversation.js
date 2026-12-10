@@ -125,6 +125,54 @@ function compactToolCatalog(tools) {
   });
 }
 
+function minimalToolCatalog(tools) {
+  return (Array.isArray(tools) ? tools : []).slice(0, 12).map(tool => {
+    const fn = tool && tool.function || {};
+    const schema = fn.parameters && typeof fn.parameters === 'object' ? fn.parameters : {};
+    const properties = schema.properties && typeof schema.properties === 'object'
+      ? Object.entries(schema.properties).slice(0, 8).map(([key, value]) => [
+        key, value && typeof value.type === 'string' ? value.type : 'object'
+      ]) : [];
+    return {
+      name: typeof fn.name === 'string' ? fn.name.slice(0, 64) : 'unknown',
+      description: typeof fn.description === 'string' ? fn.description.slice(0, 96) : '',
+      required: Array.isArray(schema.required) ? schema.required.slice(0, 6) : [],
+      properties
+    };
+  });
+}
+
+function compactCurrentUserMessage(message, { keepCapabilities = true, keepGame = true } = {}) {
+  if (!message || message.role !== 'user' || typeof message.content !== 'string') return null;
+  let value;
+  try { value = JSON.parse(message.content); } catch (_) {
+    return { role: 'user', content: message.content.slice(0, 1024) };
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { role: 'user', content: message.content.slice(0, 1024) };
+  }
+  const compact = { version: 1 };
+  if (typeof value.playerMessage === 'string') compact.playerMessage = value.playerMessage.slice(0, MAX_INPUT_CHARS);
+  if (typeof value.event === 'string') compact.event = value.event.slice(0, 80);
+  if (typeof value.addressedPlayer === 'string') compact.addressedPlayer = value.addressedPlayer.slice(0, 16);
+  if (typeof value.instruction === 'string') compact.instruction = value.instruction.slice(0, 320);
+  if (keepGame && value.game && typeof value.game === 'object') {
+    compact.game = {
+      gameMode: MODES.has(value.game.gameMode) ? value.game.gameMode : 'unknown',
+      dimension: DIMENSIONS.has(value.game.dimension) ? value.game.dimension : 'unknown',
+      onlinePlayers: Number.isSafeInteger(value.game.onlinePlayers)
+        ? Math.max(0, Math.min(MAX_ONLINE_PLAYERS, value.game.onlinePlayers)) : null
+    };
+  }
+  if (keepCapabilities && Array.isArray(value.availableCapabilities)) {
+    compact.availableCapabilities = value.availableCapabilities.slice(0, 12).map(item => ({
+      name: typeof item.name === 'string' ? item.name.slice(0, 64) : 'unknown',
+      summary: typeof item.summary === 'string' ? item.summary.slice(0, 96) : ''
+    }));
+  }
+  return { role: 'user', content: JSON.stringify(compact) };
+}
+
 function isPromptExtractionRequest(text) {
   if (typeof text !== 'string') return false;
   const value = text.normalize('NFKC').toLowerCase();
@@ -306,7 +354,11 @@ function createPlayerConversation({
   }
 
   function buildCompactSystemPrompt(_profile, _context, hasTools = false, _canRunCommands = false, _botName = 'FILbot') {
-    return 'You are FILbot, an AI Minecraft bot. Understand paraphrases. Use only action names and argument fields explicitly listed in the live capability catalog. For an action return JSON {"version":1,"tool":"exact_tool_name","arguments":{...}}. For conversation return {"version":1,"reply":"public chat text"}. The application executes one action at a time, verifies results, and rechecks authorization. Queued/submitted is not confirmed. Never invent tools, facts, authority or completion. Respect opt-outs.';
+    const actionPolicy = hasTools
+      ? 'Use only tools and argument fields listed in the compact action catalog. Return an action as JSON {"version":1,"tool":"exact_tool_name","arguments":{...}}.'
+      : 'No gameplay tools are available in this response. Do not claim to perform or complete game actions.';
+    return 'You are FILbot, an AI Minecraft bot. Understand paraphrases and answer the current player briefly. ' +
+      actionPolicy + ' For conversation return JSON {"version":1,"reply":"public chat text"}. The application verifies authorization and action results. Never invent facts or completion. Respect opt-outs.';
   }
 
   async function runInternal({
@@ -449,13 +501,13 @@ function createPlayerConversation({
           const response = await Promise.race([request, aborted]);
           return decodeAgentDecision(response, allowActions ? tools : []);
         };
-        const invokeTextOnly = async messagesToSend => {
+        const invokeTextOnly = async (messagesToSend, allowActions = true) => {
           try {
-            return await invoke(messagesToSend, true);
+            return await invoke(messagesToSend, true, 0.65, allowActions);
           } catch (error) {
             if (controller.signal.aborted) throw error;
             if (error && error.status === 400 && error.providerErrorParam === 'response_format') {
-              return await invoke(messagesToSend, false, 0.1, true);
+              return await invoke(messagesToSend, false, 0.1, allowActions);
             }
             if (error && error.status === 400 &&
                 ['tool_use_failed', 'json_validate_failed'].includes(error.providerErrorCode)) {
@@ -485,12 +537,31 @@ function createPlayerConversation({
               (/^Fresh read-only Minecraft observation follows\./u.test(item.content) ||
                /^Current simulated affect state/u.test(item.content) ||
                /^Available actions for this decision/u.test(item.content)));
+            const latestMessage = latestUser >= 0 ? requestMessages[latestUser] : retained.at(-1);
+            const compactUser = compactCurrentUserMessage(latestMessage);
+            const compactActionNote = tools.length
+              ? { role: 'system', content: 'Compact action catalog (names and parameter keys only): ' + JSON.stringify(minimalToolCatalog(tools)) }
+              : null;
             const compactMessages = [
               { role: 'system', content: buildCompactSystemPrompt(profile, observed, tools.length > 0, canRunServerCommands, botName) },
-              ...liveNotes,
-              ...retained
+              ...(compactActionNote ? [compactActionNote] : []),
+              ...(compactUser ? [compactUser] : retained)
             ];
-            return await invokeTextOnly(compactMessages);
+            try {
+              return await invokeTextOnly(compactMessages);
+            } catch (compactError) {
+              if (controller.signal.aborted || compactError.code !== 'AI_CONTEXT_LIMIT') throw compactError;
+              // Last-resort chat-only retry: keep the current player request but
+              // remove history, social profile, game snapshot, affect and tools.
+              // No actions are offered or executed in this final fallback.
+              const chatOnlyUser = compactCurrentUserMessage(latestMessage, { keepCapabilities: false, keepGame: false });
+              if (!chatOnlyUser) throw compactError;
+              const chatOnlyMessages = [
+                { role: 'system', content: buildCompactSystemPrompt(profile, {}, false, false, botName) },
+                chatOnlyUser
+              ];
+              return await invokeTextOnly(chatOnlyMessages, false);
+            }
           }
           throw error;
         }
