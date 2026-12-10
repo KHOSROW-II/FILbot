@@ -49,7 +49,9 @@ test('stop while idle does not abort the next pathfinder goal', async () => {
   pathfinder(bot);
   bot.pathfinder.stop();
   const goal = new GoalNear(10, 64, 10, 1);
-  await bot.pathfinder.goto(goal);
+  const pending = bot.pathfinder.goto(goal);
+  bot.emit('physicsTick');
+  await pending;
   assert.equal(bot.pathfinder.goal, null);
 });
 
