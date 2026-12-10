@@ -36,6 +36,12 @@ test('requires a complete secondary endpoint and its exact model limits', () => 
     FILBOT_AI_SECONDARY_PROVIDER: 'openai-compatible'
   }), /secondary AI model/u);
   assert.throws(() => parseAgentConfig([], {
+    FILBOT_AI_PROVIDER: 'openai-compatible',
+    FILBOT_AI_MODEL: 'model-a',
+    FILBOT_AI_BASE_URL: 'https://primary.example/v1',
+    FILBOT_AI_MODEL_LIMITS: JSON.stringify({
+      'model-a': { context: 8192, maxInput: 7000, maxOutput: 1024, margin: 128 }
+    }),
     FILBOT_AI_SECONDARY_PROVIDER: 'openai-compatible',
     FILBOT_AI_SECONDARY_MODEL: 'model-b',
     FILBOT_AI_SECONDARY_BASE_URL: 'https://secondary.example/v1'
@@ -55,11 +61,14 @@ test('requires a complete primary endpoint before enabling a secondary endpoint'
 
 test('requires the named secondary credential and protects remote credentials with HTTPS', () => {
   const base = {
+    FILBOT_AI_PROVIDER: 'openai-compatible',
+    FILBOT_AI_MODEL: 'model-a',
+    FILBOT_AI_BASE_URL: 'https://primary.example/v1',
+    FILBOT_AI_MODEL_LIMITS: modelLimits,
     FILBOT_AI_SECONDARY_PROVIDER: 'openai-compatible',
     FILBOT_AI_SECONDARY_MODEL: 'model-b',
     FILBOT_AI_SECONDARY_BASE_URL: 'https://secondary.example/v1',
-    FILBOT_AI_SECONDARY_API_KEY_ENV: 'SECONDARY_KEY',
-    FILBOT_AI_MODEL_LIMITS: modelLimits
+    FILBOT_AI_SECONDARY_API_KEY_ENV: 'SECONDARY_KEY'
   };
   assert.throws(() => parseAgentConfig([], base), /secondary API key environment variable is empty/u);
   assert.throws(() => parseAgentConfig([], { ...base, SECONDARY_KEY: 'secret', FILBOT_AI_SECONDARY_BASE_URL: 'http://secondary.example/v1' }),
