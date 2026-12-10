@@ -324,6 +324,35 @@ test('social outreach is gated, respects opt-outs, queues one message and does n
   tools.close();
 });
 
+test('social no-response timer is armed on protocol submission even when server echo is absent', async () => {
+  const bot = makeBot();
+  bot.players.Bob = { username: 'Bob', entity: null };
+  let timerCallback = null, timerArmed = 0, sent = [];
+  const tools = createGameTools({
+    getBot: () => bot, isReady: () => true, canSocialize: () => true,
+    getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {},
+    sendPublicMessage: (message, callbacks) => {
+      sent.push(message);
+      callbacks.onSubmitted();
+      return true;
+    },
+    isSocialOptedOut: async () => false,
+    getSocialPreference: async () => ({ noResponseStreak: 0 }),
+    setTimer: callback => { timerCallback = callback; timerArmed++; return { callback }; },
+    clearTimer: () => {},
+    now: () => 200000
+  });
+  const result = await tools.execute({
+    name: 'start_social_conversation', sender: 'Alice',
+    arguments: { target: 'Bob', message: 'Hey, want to explore?', continueOnSilence: true }
+  });
+  assert.equal(result.status, 'queued');
+  assert.deepEqual(sent, ['@Bob Hey, want to explore?']);
+  assert.equal(timerArmed, 1);
+  assert.equal(typeof timerCallback, 'function');
+  tools.close();
+});
+
 test('social outreach refuses opted-out targets and backs off without waiting when ignored', async () => {
   const bot = makeBot();
   bot.players.Bob = { username: 'Bob', entity: null };
