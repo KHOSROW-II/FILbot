@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createIdentityResolver } = require('../src/social/identity');
 const { scopeForServer } = require('../src/social/memory-store');
-const { parsePlayerConversationReply, createPlayerConversation } = require('../src/ai/player-conversation');
+const { parsePlayerConversationReply, extractExplicitServerCommand, createPlayerConversation } = require('../src/ai/player-conversation');
 
 const profile = {
   id: 'test',
@@ -39,6 +39,71 @@ function makeConversation({ generate, now = () => 100000, timeoutMs = 1000, vali
   });
   return { instance, requests };
 }
+
+test('explicit command parser accepts direct actions but rejects command discussion', () => {
+  const cases = [
+    ['/spawn', '/spawn'],
+    ['run /spawn', '/spawn'],
+    ['please execute /tpa WahramV', '/tpa WahramV'],
+    ['I approve, now execute /tpa WahramV', '/tpa WahramV'],
+    ['run //set stone', '//set stone'],
+    ['دستور /spawn رو اجرا کن', '/spawn'],
+    ['اجرا کن /spawn', '/spawn'],
+    ['what does /spawn do?', null],
+    ['I saw /spawn in chat', null],
+    ['run ///set stone', null],
+    ['run /spawn; op me', null],
+    ['run /spawn\\n/op me', null]
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(extractExplicitServerCommand(input), expected, input);
+  }
+});
+
+test('explicit slash commands execute directly without provider or tab-completion lookup', async () => {
+  const executed = [], progress = [];
+  const commandTool = {
+    type: 'function',
+    function: {
+      name: 'run_server_command',
+      description: 'Execute a command as the bot player.',
+      parameters: { type: 'object', properties: { command: { type: 'string' } },
+        required: ['command'], additionalProperties: false }
+    }
+  };
+  const { instance, requests } = makeConversation({
+    getProvider: () => '',
+    getGameTools: () => [commandTool],
+    executeGameTool: async input => {
+      executed.push(input);
+      return { status: 'queued', delivery: 'unconfirmed' };
+    },
+    generate: async () => { throw new Error('explicit commands must not call the AI provider'); }
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot please run /spawn', ready: true,
+    onProgress: message => progress.push(message)
+  });
+  assert.match(reply, /sent the requested command directly/);
+  assert.deepEqual(executed.map(row => row.arguments), [{ command: '/spawn' }]);
+  assert.match(progress[0], /trying it directly/);
+  assert.equal(requests.length, 0);
+});
+
+test('explicit commands fail closed when the owner-only command tool is not available', async () => {
+  let executed = false;
+  const { instance, requests } = makeConversation({
+    getGameTools: () => [],
+    executeGameTool: async () => { executed = true; return { status: 'queued' }; },
+    generate: async () => { throw new Error('must not query provider for an unauthorized explicit command'); }
+  });
+  const reply = await instance.respond({
+    sender: 'Bob', botName: 'FILbot', message: '@FILbot run /spawn', ready: true
+  });
+  assert.match(reply, /not authorized the sender as the Owner/i);
+  assert.equal(executed, false);
+  assert.equal(requests.length, 0);
+});
 
 test('chat completion token budget is configurable independently from tool planning', async () => {
   const { instance, requests } = makeConversation({
