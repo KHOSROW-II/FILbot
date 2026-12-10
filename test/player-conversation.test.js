@@ -86,7 +86,7 @@ test('explicit slash commands execute directly without provider or tab-completio
   });
   assert.match(reply, /sent the requested command directly/);
   assert.deepEqual(executed.map(row => row.arguments), [{ command: '/spawn' }]);
-  assert.match(progress[0], /trying it directly/);
+  assert.match(progress[0], /checking the server response/);
   assert.equal(requests.length, 0);
 });
 
