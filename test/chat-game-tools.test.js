@@ -82,6 +82,8 @@ test('chat tool manifests expose only the one capability relevant to the sender 
   assert.deepEqual(tools.definitions({ sender: 'Bob', message: 'follow me' }).map(tool => tool.function.name), ['follow_me']);
   assert.deepEqual(tools.definitions({ sender: 'Bob', message: 'make friends' }).map(tool => tool.function.name), ['start_social_conversation']);
   assert.deepEqual(tools.definitions({ sender: 'Alice', message: '/spawn' }).map(tool => tool.function.name), ['run_server_command']);
+  assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'لطفاً دستور /gamemode creative رو اجرا کن' }).map(tool => tool.function.name), ['run_server_command']);
+  assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'این دستور رو اجرا کن' }).map(tool => tool.function.name), ['run_server_command']);
   assert.deepEqual(tools.definitions({ sender: 'Bob', message: '/spawn' }), []);
 });
 
