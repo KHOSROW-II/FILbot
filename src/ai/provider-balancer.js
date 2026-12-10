@@ -98,9 +98,9 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
 
   function isDailyQuotaError(error) {
     if (error && error.code === 'AI_BUDGET_EXCEEDED') return true;
-    return Boolean(error && error.status === 429 &&
+    return Boolean(error && error.status === 429 && (error.providerQuotaScope === 'daily' ||
       ['insufficient_quota', 'billing_hard_limit_reached', 'daily_limit_exceeded', 'quota_exceeded', 'usage_limit_exceeded']
-        .includes(error.providerErrorCode));
+        .includes(error.providerErrorCode)));
   }
 
   function mayFailOver(error) {
