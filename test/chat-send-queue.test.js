@@ -55,6 +55,28 @@ test('queue capacity is bounded and close discards pending messages', () => {
   assert.deepEqual(h.dropped.map(x => x.reason), ['reconnect', 'reconnect']);
   assert.equal(h.queue.enqueue('after-close'), false); h.advance(10000); assert.deepEqual(h.sent, []);
 });
+test('onSubmitted fires after the sender succeeds even when no server echo callback fires', () => {
+  const submitted = [], confirmed = [];
+  const h = fixture();
+  h.queue.enqueue('reply', {
+    onSubmitted: details => submitted.push(details),
+    onConfirmed: details => confirmed.push(details)
+  });
+  assert.deepEqual(submitted, []);
+  h.advance(0);
+  assert.deepEqual(submitted, [{ id: 1, message: 'reply' }]);
+  assert.deepEqual(confirmed, []);
+});
+
+test('onSubmitted does not fire when the sender throws', () => {
+  const submitted = [];
+  const h = fixture({ send() { throw new Error('protocol write failed'); } });
+  h.queue.enqueue('reply', { onSubmitted: () => submitted.push(true) });
+  h.advance(0);
+  assert.deepEqual(submitted, []);
+  assert.equal(h.failures.length, 1);
+});
+
 test('queued metadata is retained through the dispatch lifecycle', () => {
   const h = fixture(); const callback = () => {};
   assert.equal(h.queue.enqueue('reply', { onConfirmed: callback }), true);
