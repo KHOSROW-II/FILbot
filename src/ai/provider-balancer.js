@@ -6,17 +6,34 @@ function failure(code, message) {
   return error;
 }
 
-function createProviderBalancer({ requestManager, getEndpoints, diagnostics = null } = {}) {
+function createProviderBalancer({ requestManager, getEndpoints, diagnostics = null, onDailyQuotaExhausted = () => {}, onDailyQuotaReset = () => {}, now = Date.now } = {}) {
   if (!requestManager || typeof requestManager.generate !== 'function' ||
       typeof requestManager.status !== 'function' || typeof getEndpoints !== 'function' ||
       (diagnostics !== null && (!diagnostics || typeof diagnostics.info !== 'function' ||
-        typeof diagnostics.warn !== 'function' || typeof diagnostics.error !== 'function'))) {
+        typeof diagnostics.warn !== 'function' || typeof diagnostics.error !== 'function')) ||
+      typeof onDailyQuotaExhausted !== 'function' || typeof onDailyQuotaReset !== 'function' || typeof now !== 'function') {
     throw new TypeError('Invalid AI provider balancer configuration');
   }
 
   const cooldowns = new Map();
   let tieCursor = 0;
+  let exhaustedDay = null;
   const DEFAULT_COOLDOWN_MS = 15000;
+  function utcDay() {
+    const timestamp = now();
+    if (!Number.isSafeInteger(timestamp) || timestamp < 0) throw failure('AI_CLOCK_INVALID', 'Invalid provider-pool clock.');
+    return new Date(timestamp).toISOString().slice(0, 10);
+  }
+  function resetDailyExhaustionIfNeeded() {
+    if (exhaustedDay === null) return;
+    const current = utcDay();
+    if (current !== exhaustedDay) {
+      const previous = exhaustedDay;
+      exhaustedDay = null;
+      try { onDailyQuotaReset({ previousDay: previous, day: current }); } catch (_) {}
+      emit('info', 'AI_DAILY_QUOTA_RESET', { previousDay: previous, day: current });
+    }
+  }
 
   function emit(level, event, context) {
     try { if (diagnostics && typeof diagnostics[level] === 'function') diagnostics[level](event, context); } catch (_) {}
@@ -24,7 +41,7 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
 
   function endpointList() {
     const list = getEndpoints();
-    if (!Array.isArray(list) || list.length > 2) throw new TypeError('AI provider pool must contain one or two endpoints');
+    if (!Array.isArray(list) || list.length > 32) throw new TypeError('AI provider pool must contain one to 32 endpoints');
     const ids = new Set();
     return list.map(endpoint => {
       if (!endpoint || typeof endpoint.id !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/u.test(endpoint.id) ||
@@ -47,11 +64,10 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
     const cooldownUntil = Math.max(cooldowns.get(endpoint.id) || 0, Number.isFinite(breaker.openUntil) ? breaker.openUntil : 0);
     const halfOpenBusy = breaker.halfOpenBusy === true;
     return { active, queued, load: active + queued, cooldownUntil,
-      unavailable: cooldownUntil > Date.now() || halfOpenBusy };
+      unavailable: cooldownUntil > now() || halfOpenBusy };
   }
 
-  function orderEndpoints() {
-    const endpoints = endpointList();
+  function orderEndpoints(endpoints = endpointList()) {
     if (!endpoints.length) throw failure('AI_PROVIDER_UNAVAILABLE', 'No configured AI provider endpoint is available.');
     const snapshot = requestManager.status();
     const rows = endpoints.map(endpoint => ({ endpoint, ...loadSnapshot(endpoint, snapshot) }));
@@ -87,8 +103,11 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
     if (!request || typeof request !== 'object' || Array.isArray(request)) {
       throw failure('AI_INVALID_REQUEST', 'Invalid AI generation request.');
     }
-    const ordered = orderEndpoints();
+    resetDailyExhaustionIfNeeded();
+    const configuredEndpoints = endpointList();
+    const ordered = orderEndpoints(configuredEndpoints);
     let lastError = null;
+    const dailyBudgetExhausted = new Set();
     for (let index = 0; index < ordered.length; index++) {
       const row = ordered[index];
       const endpoint = row.endpoint;
@@ -106,6 +125,7 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
         return { ...result, provider: endpoint.id, model: result.model || endpoint.model };
       } catch (error) {
         lastError = error;
+        if (error && error.code === 'AI_BUDGET_EXCEEDED') dailyBudgetExhausted.add(endpoint.id);
         markTransientFailure(endpoint, error);
         const next = ordered[index + 1];
         if (!next || !mayFailOver(error)) throw error;
@@ -115,21 +135,33 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
         });
       }
     }
+    if (configuredEndpoints.length > 0 && dailyBudgetExhausted.size === configuredEndpoints.length) {
+      const day = utcDay();
+      if (exhaustedDay !== day) {
+        exhaustedDay = day;
+        const endpointIds = configuredEndpoints.map(endpoint => endpoint.id);
+        try { onDailyQuotaExhausted({ day, endpointIds }); } catch (_) {}
+        emit('warn', 'AI_DAILY_QUOTA_EXHAUSTED', { day, endpointCount: endpointIds.length });
+      }
+      throw failure('AI_DAILY_QUOTA_EXHAUSTED', 'All configured AI endpoint daily budgets are exhausted.');
+    }
     throw lastError || failure('AI_PROVIDER_UNAVAILABLE', 'No AI provider endpoint completed the request.');
   }
 
   function status() {
     const snapshot = requestManager.status();
-    const now = Date.now();
+    const currentTime = now();
     const endpoints = endpointList().map(endpoint => {
       const row = loadSnapshot(endpoint, snapshot);
       return { id: endpoint.id, providerType: endpoint.providerType, model: endpoint.model,
         active: row.active, queued: row.queued, cooldownUntil: row.cooldownUntil || null,
-        available: row.cooldownUntil <= now && !row.unavailable };
+        available: row.cooldownUntil <= currentTime && !row.unavailable };
     });
     return { ...snapshot, loadBalancer: {
       strategy: 'least_active_round_robin_tiebreak',
       configuredEndpoints: endpoints.length,
+      dailyQuotaExhausted: exhaustedDay === utcDay(),
+      dailyQuotaExhaustedDay: exhaustedDay,
       endpoints
     } };
   }
