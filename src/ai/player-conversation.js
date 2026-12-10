@@ -270,6 +270,7 @@ function createPlayerConversation({
   executeGameTool = null,
   observeGame = null,
   rememberExperience = () => {},
+  chatOutputTokens = CHAT_MAX_OUTPUT_TOKENS,
   toolOutputTokens = CHAT_MAX_TOOL_OUTPUT_TOKENS,
   inputCooldownMs = DEFAULT_INPUT_COOLDOWN_MS,
   maxInputRequestsPerMinute = DEFAULT_MAX_INPUT_REQUESTS_PER_MINUTE,
@@ -279,7 +280,8 @@ function createPlayerConversation({
       (requestManager !== null && (!requestManager || typeof requestManager.generate !== 'function')) ||
       typeof getProvider !== 'function' || typeof getModel !== 'function' ||
       typeof getProfile !== 'function' || typeof rememberExperience !== 'function' ||
-      !Number.isInteger(toolOutputTokens) || toolOutputTokens < CHAT_MAX_OUTPUT_TOKENS || toolOutputTokens > 8192 ||
+      !Number.isInteger(chatOutputTokens) || chatOutputTokens < 128 || chatOutputTokens > 65536 ||
+       !Number.isInteger(toolOutputTokens) || toolOutputTokens < 128 || toolOutputTokens > 65536 ||
       (observeGame !== null && typeof observeGame !== 'function') ||
       !Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 600000 ||
       !Number.isInteger(inputCooldownMs) || inputCooldownMs < 1000 || inputCooldownMs > 60000 ||
@@ -521,7 +523,7 @@ function createPlayerConversation({
           const requestInput = {
             model, messages: messagesToSend, structured: useStructured, temperature,
             maxOutputTokens: Array.isArray(tools) && tools.some(tool => !interactionOrchestrator.isInternalTool(tool && tool.function && tool.function.name))
-              ? toolOutputTokens : CHAT_MAX_OUTPUT_TOKENS
+              ? toolOutputTokens : chatOutputTokens
           };
           const request = requestManager
             ? requestManager.generate(provider, requestInput, { category: 'interactive_chat', signal: controller.signal })
