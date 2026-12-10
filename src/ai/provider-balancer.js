@@ -30,7 +30,6 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
     if (quotaDay === null) return;
     const current = utcDay();
     if (current !== quotaDay) {
-      const previous = quotaDay;
       quotaDay = null;
       dailyBlocked.clear();
       if (exhaustedDay !== null && exhaustedDay !== current) pendingResetNotice = true;
@@ -186,6 +185,7 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
       configuredEndpoints: endpoints.length,
       dailyQuotaExhausted: exhaustedDay === utcDay(),
       dailyQuotaExhaustedDay: exhaustedDay,
+      awaitingDailyResetProbe: pendingResetNotice,
       endpoints
     } };
   }
