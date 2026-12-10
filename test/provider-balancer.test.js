@@ -37,7 +37,7 @@ const endpoints = [
   { id: 'openai-compatible-secondary', providerType: 'openai-compatible', model: 'model-b', maxOutputTokens: 256 }
 ];
 
-test('balances concurrent requests by least active load and uses a rotating tie-breaker', async () => {
+test('uses configured API order and applies each endpoint output-token cap', async () => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   const manager = fakeRequestManager({ behavior: async (provider, request) => {
@@ -50,10 +50,9 @@ test('balances concurrent requests by least active load and uses a rotating tie-
   const second = balancer.generate('ignored', request(2));
   const third = balancer.generate('ignored', request(3));
   assert.deepEqual(manager.calls.map(call => call.provider), [
-    'openai-compatible-primary', 'openai-compatible-secondary', 'openai-compatible-primary'
+    'openai-compatible-primary', 'openai-compatible-primary', 'openai-compatible-primary'
   ]);
-  assert.equal(manager.calls[0].request.maxOutputTokens, 512);
-  assert.equal(manager.calls[1].request.maxOutputTokens, 256);
+  assert.deepEqual(manager.calls.map(call => call.request.maxOutputTokens), [512, 512, 512]);
   release();
   await Promise.all([first, second, third]);
 });
@@ -117,7 +116,7 @@ test('reports endpoint load without exposing endpoint URLs or credentials', () =
   const balancer = createProviderBalancer({ requestManager: manager, getEndpoints: () => endpoints });
   const status = balancer.status();
   assert.equal(status.loadBalancer.configuredEndpoints, 2);
-  assert.equal(status.loadBalancer.strategy, 'least_active_round_robin_tiebreak');
+  assert.equal(status.loadBalancer.strategy, 'configured_order_daily_quota_rotation');
   assert.equal(status.loadBalancer.endpoints[0].model, 'model-a');
   assert.doesNotMatch(JSON.stringify(status.loadBalancer), /https?:|api[_-]?key|secret/u);
 });
