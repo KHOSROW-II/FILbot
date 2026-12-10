@@ -3703,10 +3703,10 @@ function connect() {
     sonarCompatibility = null;
     log('DISCONNECTED', reason || 'Connection ended');
     renderStatus();
-    if (sonarReconnectPending && !shuttingDown) {
+    if (sonarReconnectPending && !shuttingDown && !scheduleOffline) {
       sonarReconnectPending = false;
       setTimeout(() => {
-        if (reconnectController && !reconnectController.pending && !shuttingDown) {
+        if (reconnectController && !reconnectController.pending && !shuttingDown && !scheduleOffline) {
           reconnectController.request();
         }
       }, 50);
@@ -3728,7 +3728,6 @@ reconnectController = createReconnectController({
   connect: () => {
     if (!shuttingDown) connect();
   },
-  isActive: () => !shuttingDown,
   onDiagnostic: (event, context) => diagnostic('connection', event.endsWith('_FAILED') || event.endsWith('_TIMEOUT') ? 'warn' : 'info', event, context, { sessionId: connectionSessionId }),
   log: (message, level = 'INFO') => log(level === 'WARN' ? 'WARN' : 'RECONNECT', message),
   isActive: () => !shuttingDown && !scheduleOffline,
