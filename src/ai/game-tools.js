@@ -526,8 +526,9 @@ function createGameTools({
     // patterns only expose local tools relevant to the current natural-language intent.
     const text = typeof message === 'string' ? message.normalize('NFKC').toLowerCase() : '';
     const isOwner = canRunCommands({ sender, bound });
-    const directTpa = /(?:\b(?:send|make|request|issue)\b.{0,55}\b(?:tpa|teleport\s+request)\b.{0,55}\b(?:to me|to myself|for me|to you)\b|\b(?:tpa|teleport)\s+request\b.{0,55}\b(?:to me|for me)\b|درخواست\s*(?:تی\s*پی|تلپورت).{0,45}(?:به\s*من|برام)|(?:تی\s*پی|tpa)\s*(?:بده|بفرست).{0,35}(?:من|خودم))/iu.test(text) ||
-      (typeof sender === 'string' && new RegExp('(?:^|[\\s"])\\/{1,2}tpa\\s+@?' + sender.replace(/[.*+?^${}()|[\\]\\\\]/gu, '\\new RegExp('(?:^|[\\s"\\'])/{1,2}tpa\\s+@?' + sender.replace(/[.*+?^${}()|[\\]\\\\]/gu, '\\$&') + '(?=$|[\\s"\\'])', 'iu')') + '(?=$|[\\s"])', 'iu').test(text));
+    const tpaCommand = /(?:^|[\\s"'])\\/{1,2}tpa\\s+@?([a-z0-9_]{1,16})(?=$|[\\s"'])/iu.exec(text);
+    const directTpa = /(?:\\b(?:send|make|request|issue)\\b.{0,55}\\b(?:tpa|teleport\\s+request)\\b.{0,55}\\b(?:to me|to myself|for me|to you)\\b|\\b(?:tpa|teleport)\\s+request\\b.{0,55}\\b(?:to me|for me)\\b|درخواست\\s*(?:تی\\s*پی|تلپورت).{0,45}(?:به\\s*من|برام)|(?:تی\\s*پی|tpa)\\s*(?:بده|بفرست).{0,35}(?:من|خودم))/iu.test(text) ||
+      Boolean(tpaCommand && typeof sender === 'string' && tpaCommand[1].toLowerCase() === sender.toLowerCase());
     if (directTpa) return [REQUEST_TPA_TOOL];
 
     if (/(?:\b(?:say\s+(?:hi|hello)|greet|send\s+(?:a\s+)?greeting)\b.{0,90}\b(?:highest|top|most\s+senior|highest[- ]ranked)\b|\b(?:highest|top|most\s+senior|highest[- ]ranked)\b.{0,90}\b(?:say\s+(?:hi|hello)|greet)\b|به\s*(?:بالاترین|ارشدترین)\s*رنک.{0,50}(?:سلام|سلام\s*کن))/iu.test(text)) {
