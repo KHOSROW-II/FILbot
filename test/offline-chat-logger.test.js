@@ -15,8 +15,6 @@ test('offline chat logger writes one JSON record per player and can be toggled',
   assert.equal((await logger.record({ player: 'Alice', message: 'hello' })).status, 'written');
   assert.equal((await logger.record({ player: 'Bob', message: 'hi' })).status, 'written');
   await logger.flush();
-  const files = await fs.readdir(path.join(root, 'offline-logs-does-not-exist')).catch(() => []);
-  assert.deepEqual(files, []);
   const dirs = await fs.readdir(root);
   assert.equal(dirs.length, 1);
   const serverDir = path.join(root, dirs[0]);
