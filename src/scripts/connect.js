@@ -18,7 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const authEngine = require('../auth/auth-engine');
-const { createOwnerAuth } = require('../auth/owner-auth');
+const { createOwnerAuth, shouldAcceptOwnerOnlyChat } = require('../auth/owner-auth');
 const ownerAuth = createOwnerAuth();
 const commandCompletion = require('../terminal/command-completion');
 const vanillaClient = require('../behavior/vanilla-client');
@@ -868,7 +868,7 @@ function log(level, message) {
 diagnostic('security', 'info', 'OWNER_AUTH_CODE_GENERATED', { code: ownerAuth.snapshot().code, status: 'Active' });
 log('AUTH', ownerAuth.display());
 if (agentConfig.ownerOnly) {
-  log('INFO', 'Legacy ownerOnly setting no longer blocks public player chat. Only raw server-command execution requires Owner authentication.');
+  log('INFO', 'Owner-only chat is enabled. Only the one-time authenticated Owner can trigger chat responses and chat-initiated actions; other player messages are ignored.');
 }
 
 function chat(message) {
@@ -2284,6 +2284,7 @@ function showHelp() {
     '  cmd /cmd <command>    Send a server command (slash added automatically)',
     '  show-code             Show the one-time owner authentication code and status',
     '  regenerate-code       Invalidate the current code and generate a new one',
+    '  --owner-only          Ignore player chat/actions unless the sender authenticated as Owner',
     '  .move <direction>     Toggle forward/back/left/right/jump/sprint/sneak',
     '  stop                  Stop all movement',
     '  .players              Print players and positions (or not in view)',
@@ -3327,6 +3328,15 @@ function connect() {
     if (connectionBot !== bot) return;
     const chatReady = Boolean(ready && !shuttingDown && !authSession.antibotPaused);
     if (agentConfig.chatMode !== 'canned') return;
+    if (!shouldAcceptOwnerOnlyChat({
+      ownerOnly: agentConfig.ownerOnly,
+      isPlayerMessage: true,
+      sender,
+      isAuthenticatedOwnerOnline
+    })) {
+      diagnostic('security', 'info', 'OWNER_ONLY_CHAT_IGNORED', { source: 'canned_chat' });
+      return;
+    }
     diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: typeof message === 'string' ? message.length : 0 });
     const privacy = privacyGuard.handle({ sender, botName: connectionBot.username, message, translation, ready: chatReady });
     if (privacy.handled) { if (privacy.reply) sendChat(`${sender}: ${privacy.reply}`); return; }
@@ -3390,8 +3400,22 @@ function connect() {
       }
     }
     const isPlayerMessage = position === 'chat' || Boolean(incomingIdentity);
+    // Keep the public chat visible in the dashboard and continue server-auth
+    // handling, but do not let an unauthenticated player trigger bot actions.
     chat(message);
     handleAuthMessage(messageText);
+    if (!shouldAcceptOwnerOnlyChat({
+      ownerOnly: agentConfig.ownerOnly,
+      isPlayerMessage,
+      sender: incomingIdentity && incomingIdentity.username,
+      isAuthenticatedOwnerOnline
+    })) {
+      diagnostic('security', 'info', 'OWNER_ONLY_CHAT_IGNORED', {
+        source: 'player_message',
+        senderResolved: Boolean(incomingIdentity && incomingIdentity.username)
+      });
+      return;
+    }
     handleFollowTpaCooldownMessage(messageText);
     // TPA requests are explicit player-originated interactions, not raw owner commands.
     handleIncomingTpaRequest(messageText);
