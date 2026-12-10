@@ -100,7 +100,7 @@ test('provider failures acknowledge message receipt without exposing console dia
   assert.doesNotMatch(sent[0], /HTTP|provider|request ID/i);
 });
 
-test('daily API quota exhaustion is explained plainly to the addressed player', async () => {
+test('daily API quota exhaustion is reported to the caller without repeating a global notice', async () => {
   const sent = [];
   const event = {
     source: 'player_chat_packet', sender: 'Alice',
@@ -117,7 +117,5 @@ test('daily API quota exhaustion is explained plainly to the addressed player', 
     send: message => { sent.push(message); return true; }, log: () => {}, diagnostic: () => {}
   });
   assert.equal(result.status, 'daily_quota_exhausted');
-  assert.equal(sent.length, 1);
-  assert.match(sent[0], /daily AI quota/u);
-  assert.match(sent[0], /next daily reset/u);
+  assert.equal(sent.length, 0, 'the provider-pool callback broadcasts the daily notice once for the server');
 });
