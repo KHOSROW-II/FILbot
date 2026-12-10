@@ -133,3 +133,62 @@ test('rejects empty or invalid endpoint pools', async () => {
   ] });
   assert.throws(() => invalid.status(), /Invalid AI provider pool endpoint/u);
 });
+
+test('supports larger endpoint pools and falls through daily exhausted API budgets', async () => {
+  const pool = [
+    { id: 'api-one', providerType: 'openai-compatible', model: 'model-a', maxOutputTokens: 512 },
+    { id: 'api-two', providerType: 'openai-compatible', model: 'model-a', maxOutputTokens: 512 },
+    { id: 'api-three', providerType: 'openai-compatible', model: 'model-a', maxOutputTokens: 512 }
+  ];
+  const manager = fakeRequestManager({ behavior: async (provider, request) => {
+    if (provider !== 'api-three') throw Object.assign(new Error('daily cap reached'), { code: 'AI_BUDGET_EXCEEDED' });
+    return { provider, model: request.model, text: 'fallback response', usage: null };
+  } });
+  const balancer = createProviderBalancer({ requestManager: manager, getEndpoints: () => pool });
+  const result = await balancer.generate('ignored', {
+    model: 'model-a', messages: [{ role: 'user', content: 'hello' }], maxOutputTokens: 100
+  });
+  assert.equal(result.provider, 'api-three');
+  assert.equal(manager.calls.length, 3);
+  assert.equal(balancer.status().loadBalancer.configuredEndpoints, 3);
+});
+
+test('signals daily exhaustion once after every endpoint daily budget is exhausted and resets on UTC day change', async () => {
+  const pool = [
+    { id: 'api-one', providerType: 'openai-compatible', model: 'model-a' },
+    { id: 'api-two', providerType: 'openai-compatible', model: 'model-a' }
+  ];
+  let timestamp = Date.UTC(2026, 0, 1, 23, 59);
+  let exhausted = 0, reset = 0;
+  const manager = fakeRequestManager({ behavior: async () => {
+    throw Object.assign(new Error('daily cap reached'), { code: 'AI_BUDGET_EXCEEDED' });
+  } });
+  const balancer = createProviderBalancer({ requestManager: manager, getEndpoints: () => pool,
+    now: () => timestamp, onDailyQuotaExhausted: event => { exhausted++; assert.equal(event.endpointIds.length, 2); },
+    onDailyQuotaReset: event => { reset++; assert.equal(event.day, '2026-01-02'); } });
+  const request = { model: 'model-a', messages: [{ role: 'user', content: 'hello' }] };
+  await assert.rejects(balancer.generate('ignored', request), { code: 'AI_DAILY_QUOTA_EXHAUSTED' });
+  await assert.rejects(balancer.generate('ignored', request), { code: 'AI_DAILY_QUOTA_EXHAUSTED' });
+  assert.equal(exhausted, 1);
+  assert.equal(balancer.status().loadBalancer.dailyQuotaExhausted, true);
+  timestamp += 2 * 60 * 1000;
+  assert.equal(balancer.status().loadBalancer.dailyQuotaExhausted, false);
+  await assert.rejects(balancer.generate('ignored', request), { code: 'AI_DAILY_QUOTA_EXHAUSTED' });
+  assert.equal(reset, 1);
+  assert.equal(exhausted, 2);
+});
+
+test('does not label a partially unavailable pool as daily quota exhaustion', async () => {
+  const pool = [
+    { id: 'api-one', providerType: 'openai-compatible', model: 'model-a' },
+    { id: 'api-two', providerType: 'openai-compatible', model: 'model-a' }
+  ];
+  const manager = fakeRequestManager({ behavior: async provider => {
+    if (provider === 'api-one') throw Object.assign(new Error('daily cap reached'), { code: 'AI_BUDGET_EXCEEDED' });
+    throw Object.assign(new Error('temporary outage'), { status: 503 });
+  } });
+  const balancer = createProviderBalancer({ requestManager: manager, getEndpoints: () => pool });
+  await assert.rejects(balancer.generate('ignored', {
+    model: 'model-a', messages: [{ role: 'user', content: 'hello' }]
+  }), { status: 503 });
+});
