@@ -3746,7 +3746,7 @@ const chatGameTools = createGameTools({
   canBuild: ({ sender }) => {
     return isAuthenticatedOwnerOnline(sender);
   },
-  sendPublicMessage: (message, callbacks = {}) => sendChat(message, callbacks.onConfirmed, callbacks.onFailure),
+  sendPublicMessage: (message, callbacks = {}) => sendChat(message, callbacks.onConfirmed, callbacks.onFailure, callbacks.onSubmitted),
   sendServerCommand: command => sendChat(command),
   withBuildLock: async operation => {
     const currentAgent = agent;
@@ -3860,7 +3860,7 @@ const socialInitiative = createSocialInitiative({
       name.toLowerCase() !== String(bot && bot.username || '').toLowerCase()),
   send: (player, reply, onConfirmed) => {
     if (!ready || shuttingDown || !bot || !bot.players || !bot.players[player] || agentConfig.chatMode !== 'ai') return false;
-    const queued = sendChat(`@${player} ${reply}`, onConfirmed);
+    const queued = sendChat(`@${player} ${reply}`, null, null, onConfirmed);
     if (queued) {
       diagnostic('social', 'info', 'PROACTIVE_SOCIAL_MESSAGE_QUEUED', {});
       log('CHAT', 'Proactive social message queued locally; server delivery is not confirmed.');
