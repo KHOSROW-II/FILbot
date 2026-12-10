@@ -50,8 +50,10 @@ Options:
   --ai-timeout MS   Individual provider execution timeout (100–60000; default 10000)
   --ai-queue-timeout MS  AI queue/rate-window wait timeout (1000–120000; default 90000)
   --ai-turn-timeout MS  Complete multi-step turn deadline (1000–600000; default 300000)
-  --ai-reasoning-effort MODE  GPT-OSS reasoning: low, medium, high (default high)
-  --ai-model-limits JSON  Explicit model context/maxInput/maxOutput limits (required for AI requests)
+  --ai-reasoning-effort MODE  GPT-OSS reasoning: low, medium, high (configured in .env)
+  --ai-max-queued N / --ai-max-active N / --ai-max-per-model N / --ai-max-per-category N
+  --ai-chat-max-output-tokens N / --ai-tool-max-output-tokens N
+  --ai-model-limits JSON  Explicit model context/maxInput/maxOutput limits (normally configured in .env)
   --ai-rate-limits JSON  Global and optional per-provider request/token limits per minute
   --ai-budget-mode MODE  off, warn (default), or strict
   --ai-usage-dir DIR  Persistent AI usage-ledger directory (default: ./data/ai-usage)
@@ -97,7 +99,7 @@ else
       --force-auth)
         (($# >= 2)) || { echo "Missing value for --force-auth (login|register)" >&2; exit 2; }
         FORCE_AUTH="$2"; shift 2 ;;
-      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-input-cooldown|--chat-max-requests-per-minute|--chat-max-concurrent-requests|--chat-mode|--social-identity-policy|--chat-control-users|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--ai-queue-timeout|--ai-turn-timeout|--ai-reasoning-effort|--ai-model-limits|--ai-rate-limits|--ai-budget-mode|--ai-usage-dir|--decision-interval)
+      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-input-cooldown|--chat-max-requests-per-minute|--chat-max-concurrent-requests|--chat-mode|--social-identity-policy|--chat-control-users|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--ai-queue-timeout|--ai-turn-timeout|--ai-reasoning-effort|--ai-max-queued|--ai-max-active|--ai-max-per-model|--ai-max-per-category|--ai-chat-max-output-tokens|--ai-tool-max-output-tokens|--ai-model-limits|--ai-rate-limits|--ai-budget-mode|--ai-usage-dir|--decision-interval)
         (($# >= 2)) && [[ "$2" != --* ]] || { echo "Missing value for $1" >&2; exit 2; }
         AGENT_ARGS+=("$1" "$2"); shift 2 ;;
       --allow-world-changes|--allow-creative-follow-flight|--owner-only) AGENT_ARGS+=("$1"); shift ;;
