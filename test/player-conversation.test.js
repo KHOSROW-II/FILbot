@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createIdentityResolver } = require('../src/social/identity');
 const { scopeForServer } = require('../src/social/memory-store');
-const { parsePlayerConversationReply, extractExplicitServerCommand, isFriendFindingRequest, createPlayerConversation } = require('../src/ai/player-conversation');
+const { parsePlayerConversationReply, extractExplicitServerCommand, isFriendFindingRequest, isTpaRequestToSender, isHighestRankGreetingRequest, createPlayerConversation } = require('../src/ai/player-conversation');
 
 const profile = {
   id: 'test',
@@ -1263,4 +1263,64 @@ test('compact fallback keeps the selected profile character and its behavioral a
   assert.match(prompt, /Challenge a bad assumption plainly/);
   assert.match(prompt, /voiceExamples/);
   assert.match(prompt, /Character initiative never authorizes unsolicited messages/);
+});
+
+test('TPA and highest-ranked greeting intents are recognized deterministically', () => {
+  assert.equal(isTpaRequestToSender('send tpa request to me "/tpa @WahramV"', 'WahramV'), true);
+  assert.equal(isTpaRequestToSender('/tpa @WahramV', 'WahramV'), true);
+  assert.equal(isTpaRequestToSender('what does /tpa do?', 'WahramV'), false);
+  assert.equal(isTpaRequestToSender('send a tpa request to Alice', 'WahramV'), false);
+  assert.equal(isHighestRankGreetingRequest('say hi to highest ranked player in server'), true);
+  assert.equal(isHighestRankGreetingRequest('who is the highest ranked player?'), false);
+});
+
+test('a TPA request to the current player uses the whitelisted public tool without consulting the AI or Owner command path', async () => {
+  const executed = [];
+  const { instance, requests } = makeConversation({
+    getGameTools: () => [{
+      type: 'function',
+      function: { name: 'request_tpa', description: 'Queue TPA to requester.', parameters: {
+        type: 'object', properties: {}, required: [], additionalProperties: false
+      } }
+    }],
+    executeGameTool: async input => {
+      executed.push(input);
+      return { status: 'queued', target: 'WahramV', command: '/tpa WahramV', delivery: 'unconfirmed' };
+    },
+    generate: async () => { throw new Error('supported TPA action must not ask the model to invent its capability'); }
+  });
+  const reply = await instance.respond({
+    sender: 'WahramV', botName: 'FILbot',
+    message: '@FILbot send tpa request to me "/tpa @WahramV"', ready: true
+  });
+  assert.match(reply, /queued a TPA request to you using \/tpa WahramV/);
+  assert.equal(executed.length, 1);
+  assert.equal(executed[0].name, 'request_tpa');
+  assert.deepEqual(executed[0].arguments, {});
+  assert.equal(requests.length, 0);
+});
+
+test('highest-ranked greeting uses the dedicated rank-aware message tool without model planning', async () => {
+  const executed = [];
+  const { instance, requests } = makeConversation({
+    getGameTools: () => [{
+      type: 'function',
+      function: { name: 'greet_highest_ranked_player', description: 'Greet top rank.', parameters: {
+        type: 'object', properties: {}, required: [], additionalProperties: false
+      } }
+    }],
+    executeGameTool: async input => {
+      executed.push(input);
+      return { status: 'queued', target: 'snow_fox', rank: '[SUPREME]', unknownRankCount: 0 };
+    },
+    generate: async () => { throw new Error('rank greeting must not rely on model planning'); }
+  });
+  const reply = await instance.respond({
+    sender: 'WahramV', botName: 'FILbot',
+    message: '@FILbot say hi to highest ranked player in server', ready: true
+  });
+  assert.match(reply, /queued a greeting to snow_fox \(\[SUPREME\]\)/);
+  assert.equal(executed.length, 1);
+  assert.equal(executed[0].name, 'greet_highest_ranked_player');
+  assert.equal(requests.length, 0);
 });
