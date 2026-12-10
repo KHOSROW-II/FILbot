@@ -180,7 +180,7 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
         available: row.cooldownUntil <= currentTime && !row.unavailable && dailyBlocked.get(endpoint.id) !== utcDay() };
     });
     return { ...snapshot, loadBalancer: {
-      strategy: 'least_active_round_robin_tiebreak',
+      strategy: 'configured_order_daily_quota_rotation',
       configuredEndpoints: endpoints.length,
       dailyQuotaExhausted: exhaustedDay === utcDay(),
       dailyQuotaExhaustedDay: exhaustedDay,
