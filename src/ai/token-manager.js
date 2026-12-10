@@ -260,6 +260,12 @@ function createTokenManager({ budgetMode = 'warn', budgets = {}, now = Date.now,
       return ledger.admitRate(input);
     };
   }
+  if (ledger && typeof ledger.settleRate === 'function') {
+    manager.settleRate = input => {
+      if (state !== 'ready') return Promise.reject(fail('AI_LEDGER_UNAVAILABLE', 'Durable rate accounting is not initialized or is degraded.'));
+      return ledger.settleRate(input);
+    };
+  }
   return manager;
 }
 module.exports = { createTokenManager, estimateInput, normalizeUsage, MAX_PROMPT_BYTES };
