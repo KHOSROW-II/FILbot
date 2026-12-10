@@ -165,7 +165,6 @@ test('parses a multi-endpoint pool with the same model and independent API crede
     { id: 'api-three', provider: 'openai-compatible', model: 'model-b', baseUrl: 'https://three.example/v1', apiKeyEnv: 'KEY_THREE' }
   ];
   const settings = parseAgentConfig([], {
-    FILBOT_CHAT_MODE: 'ai',
     FILBOT_AI_ENDPOINTS: JSON.stringify(endpoints),
     FILBOT_AI_MODEL_LIMITS: modelLimits,
     FILBOT_AI_BUDGET_MODE: 'strict',
