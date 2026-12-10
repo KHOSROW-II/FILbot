@@ -99,3 +99,25 @@ test('provider failures acknowledge message receipt without exposing console dia
   assert.match(sent[0], /could not prepare a reply/u);
   assert.doesNotMatch(sent[0], /HTTP|provider|request ID/i);
 });
+
+test('daily API quota exhaustion is explained plainly to the addressed player', async () => {
+  const sent = [];
+  const event = {
+    source: 'player_chat_packet', sender: 'Alice',
+    senderUuid: '406cf726-fb6d-3fa0-8a76-8aa449abcddb',
+    body: '@FILbot hello', message: '@FILbot hello'
+  };
+  const result = await routeAiChat({
+    event,
+    binding: { isCurrentMessage: () => true },
+    conversation: { respond: async ({ onOutcome }) => { onOutcome('daily_quota_exhausted'); return null; } },
+    privacyGuard: { handle: () => ({ handled: false }) },
+    botName: 'FILbot', identityPolicy: 'session',
+    isReady: () => true, isEnabled: () => true, getContext: () => ({}),
+    send: message => { sent.push(message); return true; }, log: () => {}, diagnostic: () => {}
+  });
+  assert.equal(result.status, 'daily_quota_exhausted');
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /daily AI quota/u);
+  assert.match(sent[0], /next daily reset/u);
+});
