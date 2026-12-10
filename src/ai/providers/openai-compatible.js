@@ -47,6 +47,10 @@ async function readProviderErrorMetadata(response) {
     const code = safeProviderToken(detail.code);
     const param = safeProviderToken(detail.param);
     const failed = detail.failed_generation;
+    const providerMessage = typeof detail.message === 'string' ? detail.message.slice(0, 512) : '';
+    if (/\\b(?:requests?\\s+per\\s+day|rpd|tokens?\\s+per\\s+day|tpd|daily\\s+(?:request|token)\\s+(?:limit|quota)|per-day\\s+(?:request|token)\\s+(?:limit|quota))\\b/iu.test(providerMessage)) {
+      metadata.providerQuotaScope = 'daily';
+    }
     const failedText = typeof failed === 'string'
       ? failed
       : failed && typeof failed === 'object' && typeof failed.reason === 'string'
