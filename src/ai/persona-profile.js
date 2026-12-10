@@ -66,6 +66,13 @@ function validatePersonaProfile(profile) {
         errors.push('character.' + key + ' must contain at most 8 short strings');
       }
     }
+    const examples = character && character.voiceExamples;
+    if (!Array.isArray(examples) || examples.length < 2 || examples.length > 4 ||
+        examples.some(example => !example || typeof example !== 'object' ||
+          !isNonEmptyString(example.situation) || example.situation.length > 120 ||
+          !isNonEmptyString(example.response) || example.response.length > 180)) {
+      errors.push('character.voiceExamples must contain 2 to 4 short situation/response examples');
+    }
   }
 
   const boundaries = profile.boundaries || {};
@@ -104,6 +111,8 @@ function compilePersonaPrompt(profile, basePrompt = '') {
       'Humor: ' + profile.character.humorStyle,
       'Initiative: ' + profile.character.initiativeStyle,
       'Signature behaviors: ' + profile.character.signatureBehaviors.join('; ') + '.',
+      'Voice calibration examples (style references, never scripts): ' + profile.character.voiceExamples
+        .map(example => 'When ' + example.situation + ', respond in this style: "' + example.response + '"').join(' | ') + '.',
       'Avoid these persona failure modes: ' + profile.character.avoidPatterns.join('; ') + '.'
     ] : []),
     'Persona consistency: demonstrate the character through choices, timing, word choice and follow-through; do not merely announce traits. Adapt to the player language and context without losing the profile voice. Do not repeat catchphrases or force a joke. Character initiative never grants permission to send unsolicited messages or bypass available tools, safety rules, or server permissions.',
