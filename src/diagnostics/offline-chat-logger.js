@@ -33,7 +33,7 @@ function createOfflineChatLogger({ directory = './data/offline-logs', server = '
   const serverKey = crypto.createHash('sha256').update(server).digest('hex').slice(0, 20);
   const root = path.resolve(directory);
   const serverDirectory = path.join(root, serverKey);
-  let active = enabled, readyPromise = null, closed = false;
+  let active = enabled, readyPromise = null, closed = false, closing = false;
   const writes = new Map();
 
   function setEnabled(value) {
@@ -43,7 +43,7 @@ function createOfflineChatLogger({ directory = './data/offline-logs', server = '
   }
 
   async function record({ player, message, position = 'chat', verified = false } = {}) {
-    if (!active || closed) return { status: 'disabled' };
+    if (!active || closed || closing) return { status: 'disabled' };
     if (typeof player !== 'string' || !PLAYER.test(player) || typeof message !== 'string' ||
         !message.trim() || message.length > MAX_MESSAGE_CHARS || typeof position !== 'string' ||
         !['chat', 'system'].includes(position) || typeof verified !== 'boolean') return { status: 'invalid' };
@@ -53,7 +53,7 @@ function createOfflineChatLogger({ directory = './data/offline-logs', server = '
     const filename = path.join(serverDirectory, player.toLowerCase() + '.jsonl');
     const previous = writes.get(filename) || Promise.resolve();
     const next = previous.then(async () => {
-      if (!active || closed) return { status: 'disabled' };
+      if (closed) return { status: 'disabled' };
       const timestamp = now();
       if (!Number.isSafeInteger(timestamp) || timestamp < 0) return { status: 'invalid' };
       const row = JSON.stringify({ timestamp: new Date(timestamp).toISOString(), player, position, verified, message });
@@ -78,8 +78,8 @@ function createOfflineChatLogger({ directory = './data/offline-logs', server = '
   }
 
   async function flush() { await Promise.allSettled([...writes.values()]); }
-  async function close() { closed = true; active = false; await flush(); }
-  return { setEnabled, record, flush, close, status: () => ({ enabled: active, closed, pending: writes.size, directory: root }) };
+  async function close() { if (closed || closing) return flush(); closing = true; await flush(); active = false; closed = true; closing = false; }
+  return { setEnabled, record, flush, close, status: () => ({ enabled: active, closed, closing, pending: writes.size, directory: root }) };
 }
 
 module.exports = { createOfflineChatLogger, secureDirectory };
