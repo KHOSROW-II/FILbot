@@ -99,6 +99,7 @@ test('separates per-request timeout from the complete multi-step AI turn timeout
 
   assert.throws(() => parseAgentConfig([], { FILBOT_AI_TURN_TIMEOUT: '999' }), /AI turn timeout/u);
   assert.throws(() => parseAgentConfig([], { FILBOT_AI_TURN_TIMEOUT: '300001' }), /AI turn timeout/u);
+  assert.throws(() => parseAgentConfig(['--ai-turn-timeout', '12000000'], {}), /AI turn timeout/u);
 });
 
 test('owner-only mode defaults off and accepts the environment, JSON, and CLI flag', () => {
