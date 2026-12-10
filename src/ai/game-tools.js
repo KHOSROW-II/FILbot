@@ -82,7 +82,7 @@ const SOCIAL_TOOL = Object.freeze({
   type: 'function',
   function: {
     name: 'start_social_conversation',
-    description: 'Send one short, natural, public first-contact message to another online player when the authorized operator asks to socialize or make friends. Choose a player other than the requester and bot, or set target="auto" for an eligible online player. Set continueOnSilence=true only for a general meet-people request; after 20 seconds without a response the runtime may make at most one further attempt with a different eligible player. Leave it false for a named target or one-off message. Opt-outs and cooldowns are enforced.',
+    description: 'Send one short, natural, public first-contact message to another online player when any player asks to socialize or make friends. Choose a player other than the requester and bot, or set target="auto" for an eligible online player. Set continueOnSilence=true only for a general meet-people request; after 20 seconds without a response the runtime may make at most one further attempt with a different eligible player. Leave it false for a named target or one-off message. Opt-outs and cooldowns are enforced.',
     parameters: {
       type: 'object',
       properties: {
