@@ -2463,10 +2463,20 @@ async function executeCommand(raw) {
     if (sub === 'requests') return log('AI', JSON.stringify(aiRequestManager.status()));
     if (sub === 'limits') return log('AI', JSON.stringify({ modelLimits: agentConfig.modelLimits, budgetMode: agentConfig.aiBudgetMode, budgets: agentConfig.aiBudgets, rateLimits: agentConfig.aiRateLimits }));
     if (sub === 'usage') {
+      const accounting = aiTokenManager.status();
+      const ledger = aiUsageLedger.status();
+      if (ledger.state !== 'ready') {
+        return log('WARN', 'AI usage accounting is not ready: ' + JSON.stringify({
+          accounting: { state: accounting.state, fault: accounting.fault, persistent: accounting.persistent },
+          ledger: { state: ledger.state, lastError: ledger.lastError, lock: ledger.lock, pending: ledger.pending }
+        }));
+      }
       try {
-        const [accounting, recent] = await Promise.all([Promise.resolve(aiTokenManager.status()), aiUsageLedger.recent(20)]);
-        return log('AI', JSON.stringify({ accounting, ledger: aiUsageLedger.status(), recent }));
-      } catch (error) { return log('WARN', 'AI usage ledger unavailable (' + (error.code || 'AI_LEDGER_ERROR') + ').'); }
+        const recent = await aiUsageLedger.recent(20);
+        return log('AI', JSON.stringify({ accounting, ledger, recent }));
+      } catch (error) {
+        return log('WARN', 'AI usage history unavailable (' + (error.code || 'AI_LEDGER_ERROR') + '); accounting=' + accounting.state + '; ledger=' + aiUsageLedger.status().state + '.');
+      }
     }
     if (sub === 'history') {
       try { return log('AI', JSON.stringify(await aiUsageLedger.recent(50))); }
@@ -2510,7 +2520,9 @@ async function executeCommand(raw) {
       return log('AI', 'Player chat mode set to ' + chatMode);
     }
     if (sub === 'status' || sub === 'providers' || (sub === 'provider' && !value)) {
-      return log('AI', `provider=${agentConfig.provider}; endpointConfigured=${Boolean(agentConfig.baseUrl)}; secondary=${agentConfig.secondaryProvider || 'disabled'}; model=${agentConfig.model || 'none'}; mode=${agent ? agent.snapshot().mode : 'none'}; chatMode=${agentConfig.chatMode}; managerReady=${aiManagementAvailable()}; requestsPaused=${aiRequestManager.status().paused}`);
+      const accounting = aiTokenManager.status();
+      const ledger = aiUsageLedger.status();
+      return log('AI', `provider=${agentConfig.provider}; endpointConfigured=${Boolean(agentConfig.baseUrl)}; secondary=${agentConfig.secondaryProvider || 'disabled'}; model=${agentConfig.model || 'none'}; mode=${agent ? agent.snapshot().mode : 'none'}; chatMode=${agentConfig.chatMode}; managerReady=${aiManagementAvailable()}; requestsPaused=${aiRequestManager.status().paused}; accounting=${accounting.state}; accountingFault=${accounting.fault || 'none'}; ledger=${ledger.state}; ledgerError=${ledger.lastError || 'none'}; ledgerLock=${ledger.lock}`);
     }
     if (sub === 'provider' && value === 'ollama') {
       agentConfig.provider = 'ollama';
