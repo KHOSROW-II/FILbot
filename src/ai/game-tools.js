@@ -14,7 +14,8 @@ const TOOL = (name, description) => ({
 const READ_TOOLS = Object.freeze([
   TOOL('inspect_world', 'Read the live Minecraft world snapshot: bot location and state, health, hunger, inventory, nearby players/entities, nearby blocks, and the block in view. Use for questions or paraphrases such as "where are you?", "what are you carrying?", "check your inventory", "what is around us?", "who is nearby?", "give me your status", or "look around". Read-only; never changes the world.'),
   TOOL('server_command_suggestions', 'Use only when a player explicitly asks to list or search available server commands. Suggestions are optional and informational; never use tab completion to validate a requested command or as a prerequisite to execution. An empty or unavailable result does not mean a command cannot be run.'),
-  TOOL('list_players', 'List every online player with the tab-list display name and rank prefix when the server exposes it through player displayName or scoreboard team prefix. Include rankSource and report unknown when the server does not publish rank metadata. This is read-only and does not infer permissions or private data.')
+  TOOL('list_players', 'List every online player with the tab-list display name and rank prefix when the server exposes it through player displayName, scoreboard team prefix, or visible chat prefix. Include rankSource and report unknown when no prefix is visible. This is read-only and does not infer permissions or private data.'),
+  TOOL('inspect_inventory', 'Read only the bot inventory: item names, stack counts, slots, total item count, empty inventory slots, and held item. Use for inventory or equipment questions instead of sending the full world snapshot.')
 ]);
 const LOCATE_PLAYER_TOOL = Object.freeze({
   type: 'function',
@@ -218,6 +219,34 @@ function observePlayerChatPrefix(bot, username, formattedMessage) {
   cache.set(username.toLowerCase(), prefix);
   while (cache.size > 256) cache.delete(cache.keys().next().value);
   return prefix;
+}
+
+function inspectInventory(bot) {
+  if (!bot || !bot.inventory || typeof bot.inventory.items !== 'function') {
+    return { status: 'unavailable', reason: 'inventory_unavailable' };
+  }
+  let items = [];
+  try {
+    items = bot.inventory.items().filter(item => item && typeof item.name === 'string' &&
+      Number.isSafeInteger(item.count) && item.count > 0).slice(0, 48)
+      .map(item => ({
+        name: safeName(item.name),
+        count: Math.min(2304, item.count),
+        slot: Number.isInteger(item.slot) && item.slot >= 0 ? item.slot : null
+      }));
+  } catch (_) {
+    return { status: 'unavailable', reason: 'inventory_read_failed' };
+  }
+  const slots = Array.isArray(bot.inventory.slots) ? bot.inventory.slots.slice(9, 45) : null;
+  const held = bot.heldItem;
+  return {
+    status: 'ok',
+    stackCount: items.length,
+    totalItems: items.reduce((total, item) => total + item.count, 0),
+    emptySlots: slots ? slots.filter(item => !item).length : null,
+    heldItem: held ? { name: safeName(held.name), count: Number.isSafeInteger(held.count) ? held.count : null } : null,
+    items
+  };
 }
 
 function listOnlinePlayers(bot) {
@@ -454,6 +483,7 @@ function createGameTools({
     }
     if (/(?:\b(?:where is|where's|locate)\s+[a-z0-9_]{1,16}\b|\bfind\s+(?!nearby\b|blocks?\b|ores?\b|logs?\b|chests?\b)[a-z0-9_]{1,16}\b|کجاست|موقعیت\s+\S+)/iu.test(text)) return [LOCATE_PLAYER_TOOL];
     if (/(?:\b(?:find|locate|search for)\s+(?:nearby\s+)?(?:blocks?|ores?|logs?|chests?)\b|بلوک پیدا کن|سنگ معدن پیدا کن|چوب پیدا کن)/iu.test(text)) return [FIND_BLOCKS_TOOL];
+    if (/(?:\b(?:inventory|items|what are you carrying|what do you have|gear|equipment)\b|اینونتوری|موجودی|وسایل|چی داری)/iu.test(text)) return [READ_TOOLS[3]];
     if (/(?:\b(?:players|online|roster|rank|ranks|list players|who is online|who's online)\b|پلیر|بازیکن|رنک|رتبه|آنلاین|لیست افراد)/iu.test(text)) return [READ_TOOLS[2]];
     if (/(?:\b(?:where|location|position|coordinates|inventory|health|food|status|look around|nearby|what do you see)\b|کجایی|موقعیت|مختصات|اینونتوری|موجودی|سلامتی|اطراف|وضعیت)/iu.test(text)) return [READ_TOOLS[0]];
     return [];
@@ -758,6 +788,7 @@ function createGameTools({
     if (Object.keys(args).length !== 0) return { status: 'invalid_arguments' };
     if (name === 'inspect_world') return inspectWorld(bot);
     if (name === 'list_players') return listOnlinePlayers(bot);
+    if (name === 'inspect_inventory') return inspectInventory(bot);
     if (name === 'server_command_suggestions') {
       if (typeof bot.tabComplete !== 'function') return { status: 'unavailable', reason: 'tab_completion_unavailable' };
       try {
@@ -811,4 +842,4 @@ function createGameTools({
   return { definitions, execute, inspectWorld: () => inspectWorld(getBot()), notePublicMessage, close };
 }
 
-module.exports = { createGameTools, inspectWorld, listOnlinePlayers, playerRankDetails, observePlayerChatPrefix, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, BUILD_TOOL, LOCATE_PLAYER_TOOL, FIND_BLOCKS_TOOL, NAVIGATE_TOOL };
+module.exports = { createGameTools, inspectWorld, inspectInventory, listOnlinePlayers, playerRankDetails, observePlayerChatPrefix, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, BUILD_TOOL, LOCATE_PLAYER_TOOL, FIND_BLOCKS_TOOL, NAVIGATE_TOOL };
