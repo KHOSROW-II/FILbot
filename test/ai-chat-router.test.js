@@ -7,6 +7,7 @@ const { routeAiChat } = require('../src/social/ai-chat-router');
 test('AI reply is queued with the addressed player username before the reply text', async () => {
   const sent = [];
   const logs = [];
+  let submittedCount = 0;
   const event = {
     source: 'system_chat_roster_resolved',
     sender: 'WahramV',
