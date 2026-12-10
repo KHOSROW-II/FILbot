@@ -216,5 +216,7 @@ test('quarantines an endpoint with an explicit daily quota error until the UTC r
   assert.equal(secondCalls, 2);
   timestamp += 2 * 60 * 1000;
   assert.equal((await balancer.generate('ignored', request)).provider, 'api-two');
-  assert.equal(firstCalls, 2, 'endpoint becomes eligible after the UTC day changes');
+  const resetStatus = balancer.status().loadBalancer.endpoints.find(endpoint => endpoint.id === 'api-one');
+  assert.equal(resetStatus.dailyQuotaExhausted, false, 'endpoint becomes eligible after the UTC day changes');
+  assert.equal(resetStatus.available, true);
 });
