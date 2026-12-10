@@ -188,7 +188,22 @@ function observePlayerChatPrefix(bot, username, formattedMessage) {
   if (!bot || !PLAYER_NAME.test(username || '') || typeof formattedMessage !== 'string') return null;
   const rendered = componentText(formattedMessage, 320);
   if (!rendered) return null;
-  const escaped = username.replace(/[.*+?^\${}()|[\]\\]/gu, '\\function listOnlinePlayers(bot) {');
+  const nameIndex = rendered.toLowerCase().indexOf(username.toLowerCase());
+  if (nameIndex < 1 || nameIndex > 64) return null;
+  const afterName = rendered.slice(nameIndex + username.length);
+  if (!/^\s*(?::|»|›|\|)\s*/u.test(afterName)) return null;
+  const prefix = rendered.slice(0, nameIndex).trim().replace(/[|»›:]+$/u, '').trim();
+  if (!prefix || prefix.length > 48 || /[\r\n\x00-\x1f\x7f]/u.test(prefix)) return null;
+  if (!bot._filbotChatRankPrefixes || !(bot._filbotChatRankPrefixes instanceof Map)) {
+    Object.defineProperty(bot, '_filbotChatRankPrefixes', { configurable: true, enumerable: false, writable: true, value: new Map() });
+  }
+  const cache = bot._filbotChatRankPrefixes;
+  cache.set(username.toLowerCase(), prefix);
+  while (cache.size > 256) cache.delete(cache.keys().next().value);
+  return prefix;
+}
+
+function listOnlinePlayers(bot) {');
   const match = new RegExp('^\\s*(.{1,64}?)\\s*' + escaped + '\\s*(?::|»|›|\\|)\\s*', 'iu').exec(rendered);
   if (!match) return null;
   const prefix = match[1].replace(/[§\\s|»›:]+$/gu, '').trim();
