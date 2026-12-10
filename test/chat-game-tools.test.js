@@ -452,14 +452,16 @@ test('Creative build tool runs under a shared inventory lock', async () => {
   };
   const placed = new Map(), key = p => [p.x, p.y, p.z].join(',');
   bot.blockAt = point => {
-    const name = placed.get(key(point)) || (point.x === 11 && point.y === 64 && point.z === -3 ? 'stone' : 'air');
+    const name = placed.get(key(point)) || (point.x === 11 && point.y === 64 && point.z === -3 ? 'stone' : point.y < 64 ? 'stone' : 'air');
     return { name, boundingBox: name === 'air' ? 'empty' : 'block', position: point };
   };
   bot.equip = async () => {};
   bot.placeBlock = async (support, face) => placed.set(key(support.position.plus(face)), 'oak_planks');
   let locked = 0;
+  const navigationTargets = [];
   const tools = createGameTools({
     getBot: () => bot, isReady: () => true, canBuild: () => true,
+    navigateTo: async target => { navigationTargets.push(target); return { status: 'reached' }; },
     withBuildLock: async operation => { locked++; return operation(); },
     getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
   });
@@ -467,6 +469,7 @@ test('Creative build tool runs under a shared inventory lock', async () => {
     arguments: { blocks: [{ block: 'oak_planks', x: 1, y: 1, z: 0 }] } });
   assert.equal(result.status, 'completed');
   assert.equal(locked, 1);
+  assert.ok(navigationTargets.length > 0, 'build tool must navigate to a placement approach before placing');
 });
 
 test('Creative build tool places and verifies a bounded block without replacing existing blocks', async () => {
@@ -490,8 +493,10 @@ test('Creative build tool places and verifies a bounded block without replacing 
     const target = support.position.plus(face);
     placed.set(key(target), 'oak_planks');
   };
+  const navigationTargets = [];
   const tools = createGameTools({
     getBot: () => bot, isReady: () => true, canBuild: ({ sender }) => sender === 'Alice',
+    navigateTo: async target => { navigationTargets.push(target); return { status: 'reached' }; },
     getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
   });
   assert.ok(tools.definitions({ sender: 'Alice' }).some(tool => tool.function.name === 'build_blocks'));
@@ -501,6 +506,7 @@ test('Creative build tool places and verifies a bounded block without replacing 
   assert.equal(result.status, 'completed');
   assert.equal(result.count, 1);
   assert.equal(placed.get('11,65,-3'), 'oak_planks');
+  assert.ok(navigationTargets.length > 0, 'placement must be preceded by an approach navigation request');
   const blocked = await tools.execute({ name: 'build_blocks', sender: 'Alice',
     arguments: { blocks: [{ block: 'tnt', x: 2, y: 1, z: 0 }] } });
   assert.equal(blocked.status, 'unsupported_block');
