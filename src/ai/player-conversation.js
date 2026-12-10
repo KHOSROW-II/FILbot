@@ -199,7 +199,8 @@ function createPlayerConversation({
   maxInputRequestsPerMinute = DEFAULT_MAX_INPUT_REQUESTS_PER_MINUTE,
   maxConcurrentRequests = DEFAULT_MAX_CONCURRENT_REQUESTS
 } = {}) {
-  if (!registry || typeof registry.generate !== 'function' ||
+  if ((!requestManager && (!registry || typeof registry.generate !== 'function')) ||
+      (requestManager !== null && (!requestManager || typeof requestManager.generate !== 'function')) ||
       typeof getProvider !== 'function' || typeof getModel !== 'function' ||
       typeof getProfile !== 'function' || typeof rememberExperience !== 'function' ||
       !Number.isInteger(toolOutputTokens) || toolOutputTokens < CHAT_MAX_OUTPUT_TOKENS || toolOutputTokens > 2048 ||
@@ -377,7 +378,11 @@ function createPlayerConversation({
     const provider = getProvider();
     const model = getModel();
     if (typeof provider !== 'string' || !provider || typeof model !== 'string' || !model) return skip('provider_unavailable');
-    if (typeof registry.has === 'function' && !registry.has(provider)) return skip('provider_unavailable');
+    // When the central balancer is injected, provider IDs may be endpoint
+    // aliases such as "openai-compatible-primary". The configured provider
+    // type is not a registry key in that mode. Let the balancer resolve the
+    // current endpoint pool; direct registry validation is legacy fallback only.
+    if (!requestManager && typeof registry.has === 'function' && !registry.has(provider)) return skip('provider_unavailable');
 
     if (pendingPlayers.size >= maxConcurrentRequests) return skip('capacity');
 
