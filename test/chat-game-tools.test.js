@@ -673,6 +673,29 @@ test('highest-rank greeting selects the highest visible prefix and sends one tar
   tools.close();
 });
 
+test('highest-rank greeting refuses to guess when any online player rank is unknown', async () => {
+  const bot = makeBot();
+  bot.players.Bob = { username: 'Bob', entity: { position: makeVector(11, 64, -2) } };
+  bot.players.Charlie = { username: 'Charlie', entity: { position: makeVector(13, 64, -2) } };
+  observePlayerChatPrefix(bot, 'Alice', '[SUPREME] Alice: hello');
+  observePlayerChatPrefix(bot, 'Bob', '[HELPER] Bob: hello');
+  const sent = [];
+  const tools = createGameTools({
+    getBot: () => bot,
+    isReady: () => true,
+    sendPublicMessage: message => { sent.push(message); return true; },
+    isSocialOptedOut: async () => false
+  });
+  const result = await tools.execute({
+    name: 'greet_highest_ranked_player', arguments: {}, sender: 'Bob'
+  });
+  assert.deepEqual(result, {
+    status: 'rank_coverage_incomplete', knownRankCount: 2, unknownRankCount: 1
+  });
+  assert.deepEqual(sent, []);
+  tools.close();
+});
+
 test('manual rank order overrides the built-in heuristic for highest-player selection', async () => {
   const bot = makeBot();
   bot.players.Bob = { username: 'Bob', entity: { position: makeVector(11, 64, -2) } };
