@@ -565,3 +565,16 @@ test('coordinate navigation is an on-demand public tool with a strict local rang
   assert.equal(tooFar.status, 'out_of_range');
   tools.close();
 });
+
+test('tool routing distinguishes block search, player lookup, status and movement intents', () => {
+  const bot = makeBot();
+  bot.pathfinder = { goto: async () => {} };
+  const tools = createGameTools({ getBot: () => bot, isReady: () => true });
+  const names = message => tools.definitions({ sender: 'RegularPlayer', message }).map(tool => tool.function.name);
+  assert.deepEqual(names('find nearby blocks'), ['find_nearby_blocks']);
+  assert.deepEqual(names('where is Alice'), ['locate_player']);
+  assert.deepEqual(names('what are your coordinates'), ['inspect_world']);
+  assert.deepEqual(names('go to coordinates 12 64 -4'), ['navigate_to']);
+  assert.deepEqual(names('who are you'), []);
+  tools.close();
+});
