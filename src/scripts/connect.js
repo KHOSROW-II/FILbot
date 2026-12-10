@@ -3717,16 +3717,7 @@ function getLiveConversationContext() {
 const chatGameTools = createGameTools({
   getBot: () => bot,
   isReady: () => Boolean(ready && !shuttingDown && bot && bot.entity && !authSession.antibotPaused),
-  canControl: ({ sender }) => {
-    // Owner authorization is bound to the UUID captured during one-time
-    // authentication. Resolve that UUID from Mineflayer's current online
-    // player object; system-chat messages intentionally have no session-bound
-    // identityContext, and the identity resolver may not have a matching entry
-    // for every server-decorated chat event.
-    const ownerAuthorized = isAuthenticatedOwnerOnline(sender);
-    return ownerAuthorized ||
-      (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase()));
-  },
+  canControl: () => true,
   canRunCommands: ({ sender }) => isAuthenticatedOwnerOnline(sender),
   // Ordinary in-game capabilities are available to every identified player.
   // Owner authentication is reserved for run_server_command inside its executor.
