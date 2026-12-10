@@ -93,4 +93,20 @@ function createOwnerAuth({ code = generateOwnerCode(), codeGenerator = generateO
 
   return Object.freeze({ authenticateMessage, isOwner, snapshot, display, regenerate });
 }
-module.exports = { createOwnerAuth, extractPlayerChatBody, extractMentionedOwnerAuthBody };
+
+function shouldAcceptOwnerOnlyChat({
+  ownerOnly = false,
+  isPlayerMessage = false,
+  sender = null,
+  isAuthenticatedOwnerOnline
+} = {}) {
+  if (ownerOnly !== true || isPlayerMessage !== true) return true;
+  if (!PLAYER.test(sender || '') || typeof isAuthenticatedOwnerOnline !== 'function') return false;
+  try {
+    return isAuthenticatedOwnerOnline(sender) === true;
+  } catch (_) {
+    return false;
+  }
+}
+
+module.exports = { createOwnerAuth, shouldAcceptOwnerOnlyChat, extractPlayerChatBody, extractMentionedOwnerAuthBody };
