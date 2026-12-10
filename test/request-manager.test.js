@@ -256,6 +256,28 @@ test('provider-reported token usage releases conservative local TPM reservation 
   await manager.close();
 });
 
+test('request manager settles the durable TPM admission with provider-reported usage', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-ai-rate-settlement-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const ledger = createUsageLedger({ directory });
+  const tokenManager = createTokenManager({ ledger, budgetMode: 'warn' });
+  await tokenManager.initialize();
+  let calls = 0;
+  const manager = createRequestManager({
+    invoke: async () => { calls++; return response(); },
+    tokenManager,
+    modelLimits: { 'model-a': { context: 4096, maxInput: 4000, maxOutput: 100 } },
+    rateLimits: { global: { requestsPerMinute: null, tokensPerMinute: 100 } },
+    queueTimeoutMs: 100,
+    overallTimeoutMs: 500
+  });
+  await manager.generate('ollama', request('first'));
+  await manager.generate('ollama', request('second'));
+  assert.equal(calls, 2, 'the durable SQLite TPM event must be reconciled before the second admission');
+  await manager.close();
+  await ledger.close();
+});
+
 test('queue timeout preserves the exact local rate-limit blocker in request history', async () => {
   const { manager } = fixture(async () => response(), {
     rateLimits: { global: { requestsPerMinute: 1 } },
