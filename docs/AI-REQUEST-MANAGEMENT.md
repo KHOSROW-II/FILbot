@@ -29,19 +29,22 @@ Auto-agent goal selection ───┘
  OpenAI-compatible   Ollama
           |
           v
-   Token Manager
-   - conservative reservation
-   - configured budgets
+   Token Manager (single accounting facade)
+   - conservative reservation / budgets
    - actual usage reconciliation
+   - durable rate admission
+   - usage status and history reads
           |
           v
   SQLite Usage Ledger
-  - durable reservation
-  - durable settlement
+  - one bounded FIFO persistence queue
+  - one SQLite worker / connection
+  - durable reservation and settlement
+  - durable rate-window events
   - daily aggregate hydration
 ```
 
-The manager is process-scoped and remains in place across Minecraft reconnects. Provider reload cancels active and queued requests before swapping the provider adapter map. Application shutdown stops admission, cancels queued/active work, waits for provider settlement up to the configured deadline, and only closes the ledger after outstanding accounting reservations have settled. If a timeout or unresolved settlement occurs, the ledger lock is deliberately left for operator inspection.
+The request manager, token manager and ledger are composed once per FILbot process and remain in place across Minecraft reconnects. Both configured providers share that same request path and accounting instance. Runtime consumers must use the token manager for reservation, settlement, durable rate admission, status and history; the raw ledger object is injected once and is not a second application-facing database client. The request queue schedules model work, while the ledger's bounded FIFO queue serializes SQLite operations; these are two different resource queues, not two database connections. Provider reload cancels active and queued requests before swapping the provider adapter map. Application shutdown stops admission, drains provider work, and closes the ledger only after outstanding accounting reservations have settled. A same-host stale lock is reclaimed only after its PID is verified absent under an exclusive recovery guard; live, foreign-host or unverifiable locks remain fail-closed for operator inspection.
 
 ## Four production generation paths
 
@@ -203,7 +206,7 @@ Implemented:
 - The optional two-endpoint balancer provides least-active routing, rotating tie-breaks, provider-specific circuit-breaker avoidance and bounded failover for explicit overload/unavailable responses. It deliberately does not replay ambiguous timeouts or connection failures.
 - Automatic retries are intentionally narrow: only 429 with Retry-After. A timeout/network failure after dispatch is treated as potentially billed and is not retried automatically.
 - The ledger retains request rows without automatic retention/pruning. It accepts at most 1,000,000 rows; after that, new reservations fail closed so the next restart can still validate the database within its bounded scan. Disk growth must be monitored and the operator must archive/replace the ledger before it reaches this limit; this is not automatic cleanup.
-- The ledger uses a cooperative lock and does not automatically clear stale locks. After a crash, inspect that the owning process is gone before manually removing the lock. A reserved row left by a crash is retained as potentially billed usage for the UTC day recorded on that row; older-day rows remain visible in history but do not consume the current day's budget. Startup initialization has a 30-second default deadline; if the worker does not settle, it is terminated before the lock can be released. A timeout during initial schema creation may leave an incomplete database, so the next start fails closed and requires operator inspection rather than replacing the file.
+- The ledger uses a cooperative lock. On startup, a stale lock is reclaimed automatically only when its recorded hostname matches the current host, its PID is valid and demonstrably absent, and an exclusive recovery guard is acquired. Live, foreign-host, malformed, changed or otherwise unverifiable locks are never removed automatically. A reserved row left by a crash is retained as potentially billed usage for the UTC day recorded on that row; older-day rows remain visible in history but do not consume the current day's budget. Startup initialization has a 30-second default deadline; if the worker does not settle, it is terminated before the lock can be released. A timeout during initial schema creation may leave an incomplete database, so the next start fails closed and requires operator inspection rather than replacing the file.
 - Database corruption or an uncertain transaction requires operator inspection; there is no automatic reconstruction of the accounting ledger.
 - The queue and in-memory reporting history are bounded; the SQLite history is the durable record.
 - Token estimates do not guarantee provider billing accuracy or exact context sizing.
