@@ -13,7 +13,7 @@ const TOOL = (name, description) => ({
 
 const READ_TOOLS = Object.freeze([
   TOOL('inspect_world', 'Read the live Minecraft world snapshot: bot location and state, health, hunger, inventory, nearby players/entities, nearby blocks, and the block in view. Use for questions or paraphrases such as "where are you?", "what are you carrying?", "check your inventory", "what is around us?", "who is nearby?", "give me your status", or "look around". Read-only; never changes the world.'),
-  TOOL('server_command_suggestions', 'Use only when the owner explicitly asks to list or search available server commands. Suggestions are optional and informational; never use tab completion to validate a requested command or as a prerequisite to execution. An empty or unavailable result does not mean a command cannot be run.'),
+  TOOL('server_command_suggestions', 'Use only when a player explicitly asks to list or search available server commands. Suggestions are optional and informational; never use tab completion to validate a requested command or as a prerequisite to execution. An empty or unavailable result does not mean a command cannot be run.'),
   TOOL('list_players', 'List every online player with the tab-list display name and rank prefix when the server exposes it through player displayName or scoreboard team prefix. Include rankSource and report unknown when the server does not publish rank metadata. This is read-only and does not infer permissions or private data.')
 ]);
 const LOCATE_PLAYER_TOOL = Object.freeze({
@@ -436,7 +436,7 @@ function createGameTools({
     const text = typeof message === 'string' ? message.normalize('NFKC').toLowerCase() : '';
     const isOwner = canRunCommands({ sender, bound });
     if ((/^\s*\/[a-z][a-z0-9:_-]*/u.test(text) || /^(?:run|execute)\s+(?:the\s+)?(?:server\s+)?command\s*:/iu.test(text)) && isOwner) return [COMMAND_TOOL];
-    if (/(?:\b(?:list|show|search)\s+(?:server\s+)?commands?\b|(?:server\s+)?command\s+(?:list|suggestions)|لیست\s+کامند|دستورهای\s+سرور)/iu.test(text) && isOwner) return [READ_TOOLS[1]];
+    if (/(?:\b(?:list|show|search)\s+(?:server\s+)?commands?\b|(?:server\s+)?command\s+(?:list|suggestions)|لیست\s+کامند|دستورهای\s+سرور)/iu.test(text)) return [READ_TOOLS[1]];
     if (/(?:\b(?:friend|friends|social|talk to|meet people|make friends)\b|دوست|آشنا شو|با پلیر|با بازیکن)/iu.test(text)) return [SOCIAL_TOOL];
     if (/(?:\b(?:follow|come with|accompany|stop following|unfollow|look at me|face me)\b|دنبالم|همراهم|دنبالم نیا|نگام کن|به من نگاه)/iu.test(text)) {
       if (/stop following|unfollow|دنبالم نیا|دیگه دنبالم نیا/iu.test(text)) return [CONTROL_TOOLS[1]];
