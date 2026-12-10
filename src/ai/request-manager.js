@@ -299,9 +299,13 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
     let accountingError = null, accounting = null;
     try {
       accounting = await finalizeReservation(job, Boolean(job.providerInvoked), result, error);
+      const cachedPromptTokens = result && result.usage && Number.isSafeInteger(result.usage.cachedPromptTokens)
+        ? Math.min(accounting && Number.isSafeInteger(accounting.inputTokens) ? accounting.inputTokens : 0, result.usage.cachedPromptTokens) : 0;
+      const billableInputTokens = accounting && Number.isSafeInteger(accounting.inputTokens)
+        ? Math.max(0, accounting.inputTokens - cachedPromptTokens) : null;
       const actualTokens = accounting && accounting.usageSource === 'provider_reported' &&
-        Number.isSafeInteger(accounting.inputTokens) && Number.isSafeInteger(accounting.outputTokens)
-        ? accounting.inputTokens + accounting.outputTokens : null;
+        Number.isSafeInteger(billableInputTokens) && Number.isSafeInteger(accounting.outputTokens)
+        ? billableInputTokens + accounting.outputTokens : null;
       if (actualTokens !== null && job.lastRateEvent) {
         // Replace the conservative pre-dispatch reservation with the exact
         // provider-reported usage. Keep the reservation when usage is unknown.
@@ -315,7 +319,9 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
       paused = true;
       diagnostic('error', 'AI_USAGE_SETTLEMENT_FAILED', { provider: job.provider, category: job.category, state: 'indeterminate', attempt: job.attempts, durationMs: Math.max(0, Math.round(job.providerMs || 0)), error: accountingError });
     }
-    else diagnostic(error ? 'warn' : 'info', 'AI_REQUEST_PROVIDER_SETTLED', { provider: job.provider, category: job.category, state: job.state === 'cancelled' || job.state === 'timed_out' ? job.state : (accounting && accounting.usageSource === 'unknown' ? 'indeterminate' : (error ? 'indeterminate' : 'succeeded')), usageSource: accounting && accounting.usageSource, attempt: job.attempts, durationMs: Math.max(0, Math.round(job.providerMs || 0)), inputTokens: accounting && accounting.inputTokens, outputTokens: accounting && accounting.outputTokens, reservedTokens: job.reservedTokens, queueWaitMs: Math.max(0, Math.round(job.queueWaitMs || 0)), error });
+    else diagnostic(error ? 'warn' : 'info', 'AI_REQUEST_PROVIDER_SETTLED', { provider: job.provider, category: job.category, state: job.state === 'cancelled' || job.state === 'timed_out' ? job.state : (accounting && accounting.usageSource === 'unknown' ? 'indeterminate' : (error ? 'indeterminate' : 'succeeded')), usageSource: accounting && accounting.usageSource, attempt: job.attempts, durationMs: Math.max(0, Math.round(job.providerMs || 0)), inputTokens: accounting && accounting.inputTokens, outputTokens: accounting && accounting.outputTokens,
+      cachedPromptTokens: Number.isSafeInteger(cachedPromptTokens) ? cachedPromptTokens : null, rateWindowTokens: job.lastRateEvent && actualTokens !== null ? actualTokens : null,
+      reservedTokens: job.reservedTokens, queueWaitMs: Math.max(0, Math.round(job.queueWaitMs || 0)), error });
     if (job.state === 'running') {
       const finalError = accountingError || error;
       const state = finalError ? 'failed' : 'succeeded'; transition(job, state); stats[state]++;
