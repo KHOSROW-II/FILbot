@@ -508,7 +508,7 @@ function createPlayerConversation({
     let gameTools = [];
     if (!initiative && getGameTools) {
       try {
-        const supplied = getGameTools({ sender, bound, identityContext, context: observed });
+        const supplied = getGameTools({ sender, bound, identityContext, context: observed, message: playerMessage });
         if (Array.isArray(supplied) && supplied.length <= 12) gameTools = supplied;
       } catch (_) {
         gameTools = [];
