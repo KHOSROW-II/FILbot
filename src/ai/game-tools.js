@@ -535,7 +535,7 @@ function createGameTools({
       return [GREET_HIGHEST_RANKED_TOOL];
     }
 
-    if ((/^\s*\/[a-z][a-z0-9:_-]*/u.test(text) || /^(?:run|execute)\s+(?:the\s+)?(?:server\s+)?command\s*:/iu.test(text)) && isOwner) return [COMMAND_TOOL];
+    const commandIntent = /(?:^|[\\s:])\\/{1,2}[a-z][a-z0-9:_-]*/iu.test(text) ||\n      /\\b(?:run|execute|send|issue|try|use|perform)\\b.{0,70}\\b(?:server\\s+)?commands?\\b|\\b(?:commands?|slash\\s+commands?)\\b.{0,70}\\b(?:run|execute|send|issue|try|use)\\b/iu.test(text) ||\n      /(?:دستور|کامند).{0,80}(?:اجرا|بزن|ارسال|امتحان|استفاده)|(?:اجرا|بزن|ارسال|امتحان|استفاده).{0,80}(?:دستور|کامند)/u.test(text);\n    if (commandIntent && isOwner) return [COMMAND_TOOL];
     if (/(?:\b(?:list|show|search)\s+(?:server\s+)?commands?\b|(?:server\s+)?command\s+(?:list|suggestions)|لیست\s+کامند|دستورهای\s+سرور)/iu.test(text)) return [READ_TOOLS[1]];
     if (/(?:\b(?:friend|friends|social|talk to|meet people|make friends)\b|دوست|آشنا شو|با پلیر|با بازیکن)/iu.test(text)) return [SOCIAL_TOOL];
     if (/(?:\b(?:send|message|tell|text)\b.{0,45}\b(?:to|player)\s+@?[a-z0-9_]{1,16}\b|\b(?:say|tell)\s+(?:hi|hello)\s+to\s+@?[a-z0-9_]{1,16}\b|به\s+@?[a-z0-9_]{1,16}\s+(?:پیام|سلام)\b)/iu.test(text)) {
