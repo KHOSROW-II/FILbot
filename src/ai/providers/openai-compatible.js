@@ -167,7 +167,9 @@ function createOpenAICompatibleProvider({ baseUrl, apiKey = '', fetchImpl = fetc
         model: typeof data.model === 'string' ? data.model.slice(0, 128) : request.model,
         usage: data.usage && typeof data.usage === 'object' ? {
           promptTokens: Number.isFinite(data.usage.prompt_tokens) ? data.usage.prompt_tokens : null,
-          completionTokens: Number.isFinite(data.usage.completion_tokens) ? data.usage.completion_tokens : null
+          completionTokens: Number.isFinite(data.usage.completion_tokens) ? data.usage.completion_tokens : null,
+          cachedPromptTokens: Number.isFinite(data.usage.prompt_tokens_details && data.usage.prompt_tokens_details.cached_tokens)
+            ? data.usage.prompt_tokens_details.cached_tokens : null
         } : null
       };
     }
