@@ -23,8 +23,8 @@ const DEFAULT_MAX_CONCURRENT_REQUESTS = 4;
 function isPersianOutputRequest(message) {
   if (typeof message !== 'string' || message.length > MAX_INPUT_CHARS) return false;
   const text = message.normalize('NFKC').replace(/[ي]/gu, 'ی').replace(/[ك]/gu, 'ک')
-    .replace(/[\\u200c]/gu, ' ').replace(/\\s+/gu, ' ').trim();
-  return /(?:به\\s*فارسی|فارسی\\s*(?:حرف|صحبت|جواب|پاسخ|بنویس)|(?:حرف|صحبت|جواب|پاسخ|بنویس).{0,24}فارسی|فقط\\s*فارسی)/u.test(text);
+    .replace(/[\u200c]/gu, ' ').replace(/\s+/gu, ' ').trim();
+  return /(?:به\s*فارسی|فارسی\s*(?:حرف|صحبت|جواب|پاسخ|بنویس)|(?:حرف|صحبت|جواب|پاسخ|بنویس).{0,24}فارسی|فقط\s*فارسی)/u.test(text);
 }
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_ONLINE_PLAYERS = 200;
