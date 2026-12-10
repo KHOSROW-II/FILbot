@@ -18,6 +18,7 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
   const cooldowns = new Map();
   let exhaustedDay = null;
   let quotaDay = null;
+  let pendingResetNotice = false;
   const dailyBlocked = new Map();
   const DEFAULT_COOLDOWN_MS = 15000;
   function utcDay() {
@@ -32,18 +33,9 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
       const previous = quotaDay;
       quotaDay = null;
       dailyBlocked.clear();
-      if (exhaustedDay !== null) {
-        exhaustedDay = null;
-        try { onDailyQuotaReset({ previousDay: previous, day: current }); } catch (_) {}
-        emit('info', 'AI_DAILY_QUOTA_RESET', { previousDay: previous, day: current });
-      }
+      if (exhaustedDay !== null && exhaustedDay !== current) pendingResetNotice = true;
     }
   }
-
-  const dailyResetTimer = setInterval(() => {
-    try { resetDailyExhaustionIfNeeded(); } catch (_) {}
-  }, 30000);
-  if (dailyResetTimer && typeof dailyResetTimer.unref === 'function') dailyResetTimer.unref();
 
   function emit(level, event, context) {
     try { if (diagnostics && typeof diagnostics[level] === 'function') diagnostics[level](event, context); } catch (_) {}
@@ -144,6 +136,13 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
       try {
         const result = await requestManager.generate(endpoint.id, routedRequest, options);
         cooldowns.delete(endpoint.id);
+        if (pendingResetNotice) {
+          const previousDay = exhaustedDay;
+          exhaustedDay = null;
+          pendingResetNotice = false;
+          try { onDailyQuotaReset({ previousDay, day }); } catch (_) {}
+          emit('info', 'AI_DAILY_QUOTA_RESET', { previousDay, day });
+        }
         return { ...result, provider: endpoint.id, model: result.model || endpoint.model };
       } catch (error) {
         lastError = error;
@@ -159,10 +158,13 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
     }
     if (configuredEndpoints.length > 0 && configuredEndpoints.every(endpoint => dailyBlocked.get(endpoint.id) === day)) {
       if (exhaustedDay !== day) {
+        const wasAwaitingReset = pendingResetNotice;
         exhaustedDay = day;
-        const endpointIds = configuredEndpoints.map(endpoint => endpoint.id);
-        try { onDailyQuotaExhausted({ day, endpointIds }); } catch (_) {}
-        emit('warn', 'AI_DAILY_QUOTA_EXHAUSTED', { day, endpointCount: endpointIds.length });
+        if (!wasAwaitingReset) {
+          const endpointIds = configuredEndpoints.map(endpoint => endpoint.id);
+          try { onDailyQuotaExhausted({ day, endpointIds }); } catch (_) {}
+          emit('warn', 'AI_DAILY_QUOTA_EXHAUSTED', { day, endpointCount: endpointIds.length });
+        }
       }
       throw failure('AI_DAILY_QUOTA_EXHAUSTED', 'All configured AI endpoint daily budgets are exhausted.');
     }
@@ -197,7 +199,7 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
     cancel: (...args) => requestManager.cancel(...args),
     cancelByCategory: (...args) => requestManager.cancelByCategory(...args),
     cancelAll: (...args) => requestManager.cancelAll(...args),
-    close: (...args) => { clearInterval(dailyResetTimer); return requestManager.close(...args); }
+    close: (...args) => requestManager.close(...args)
   };
 }
 
