@@ -51,7 +51,7 @@ const FIELDS = {
 function validateTokenBudgets(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['global', 'providers', 'models', 'categories'].includes(key))) throw new Error('Invalid AI token budgets');
   const validateLimits = limits => {
-    if (!limits || typeof limits !== 'object' || Array.isArray(limits) || Object.keys(limits).some(key => !['input', 'output', 'total'].includes(key))) throw new Error('Invalid AI token budget scope');
+    if (!limits || typeof limits !== 'object' || Array.isArray(limits) || Object.keys(limits).some(key => !['input', 'output', 'total', 'requests'].includes(key))) throw new Error('Invalid AI token budget scope');
     for (const amount of Object.values(limits)) if (amount !== null && (!Number.isSafeInteger(amount) || amount < 0)) throw new Error('AI token budgets must be non-negative safe integers or null');
   };
   validateLimits(value.global === undefined ? {} : value.global);
