@@ -548,10 +548,10 @@ function createGameTools({
     // into a command; never expose it to non-owners.
     const naturalServerAction = !commandDiscussion && (
       /\b(?:teleport|tp|summon|spawn|warp|home|fly|gamemode|game\s*mode|weather|time|difficulty|effect|enchant|kick|ban|mute|unmute|whitelist|op|deop|restart|heal|feed)\b/iu.test(text) ||
-      /\b(?:set|change|switch|toggle|enable|disable|clear|grant)\b.{0,48}\b(?:gamemode|game\s*mode|difficulty|weather|time|spawn|home|fly|effect|enchant|permission|operator|op|inventory)\b/iu.test(text) ||
+      /\b(?:set|change|switch|toggle|enable|disable|clear|grant)\b.{0,48}\b(?:gamemode|game\s*mode|mode|difficulty|weather|time|spawn|home|fly|effect|enchant|permission|operator|op|inventory|creative|survival|adventure|spectator)\b/iu.test(text) ||
       /\bgive\s+(?:me|[a-z0-9_]{1,16})\s+(?:\d+\s+)?(?:diamond(?:s)?|iron(?:_ingot| ingot)?|gold(?:_ingot| ingot)?|emerald(?:s)?|netherite|stone|cobblestone|oak_planks|bread|food|blocks?|items?|tools?)\b/iu.test(text) ||
       /\bmake\s+(?:me\s+)?(?:creative|survival|adventure|spectator|op|operator|night|day)\b/iu.test(text) ||
-      /\bstop\s+(?:the\s+)?server\b/iu.test(text) ||
+      /\b(?:stop\s+(?:the\s+)?server|send\s+me\s+(?:to|into)\s+(?:spawn|home|warp))\b/iu.test(text) ||
       /(?:تغییر\s*(?:بده|کن)|عوض\s*کن|تلپورت\s*کن|اسپاون\s*کن|فعال\s*کن|غیرفعال\s*کن|روشن\s*کن|خاموش\s*کن|قرار\s*بده|تنظیم\s*کن|ریست\s*کن|بن\s*کن|کیک\s*کن|اپ\s*کن|اوپی\s*کن|کریتیو\s*کن|سروایول\s*کن|ببر.{0,32}(?:اسپاون|اسپان|خانه|مختصات))/u.test(text)
     );
     if ((commandIntent || naturalServerAction) && isOwner) return [COMMAND_TOOL];
