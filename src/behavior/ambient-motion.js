@@ -168,7 +168,6 @@ function createAmbientMotion(bot, options = {}) {
       if (!task) runCycle().catch(() => stop('cycle_error'));
     }, settings.intervalMs);
     if (cycleTimer.unref) cycleTimer.unref();
-    if (!lastCycleAt) setTimeout(() => { if (enabled && !task) runCycle().catch(() => stop('cycle_error')); }, 1500).unref?.();
   }
 
   function setEnabled(value) {
