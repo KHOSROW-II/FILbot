@@ -509,9 +509,12 @@ function createPlayerConversation({
     const capabilityManifest = interactionOrchestrator.manifest(actor);
     // Unambiguous, low-risk movement requests are local control operations.
     // Avoid spending a remote inference round just to select a single known tool.
-    const directIntent = !initiative && bound ? deterministicControlIntent(playerMessage) : null;
+    const directIntent = !initiative ? deterministicControlIntent(playerMessage) : null;
+    // The live tool list is only exposed to authorized senders, and executeGameTool
+    // rechecks the Owner UUID/permissions at execution time. Session binding is
+    // not required for server-decorated chat messages.
     if (directIntent && gameTools.some(tool => tool && tool.function && tool.function.name === directIntent.name) &&
-        typeof executeGameTool === 'function' && validateIdentity(identityContext)) {
+        typeof executeGameTool === 'function' && (!bound || validateIdentity(identityContext))) {
       try {
         const result = await executeGameTool({
           name: directIntent.name, arguments: {}, sender, identityContext, bound: true,
