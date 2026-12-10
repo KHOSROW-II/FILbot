@@ -179,7 +179,9 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
         continue;
       }
       if (typeof tokenManager.admitRate === 'function' && hasRateCaps(job)) {
+        const admissionId = crypto.randomBytes(16).toString('hex');
         const decision = await tokenManager.admitRate({
+          requestId: admissionId,
           timestamp: Date.now(),
           provider: job.provider,
           reservedTokens: job.reservedTokens,
@@ -199,7 +201,10 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
       if (job.controller.signal.aborted) throw failure('AI_CANCELLED', 'AI request cancelled before provider invocation.');
       // The local cache keeps same-process queue scheduling efficient. The
       // SQLite admission above is authoritative and records every retry too.
-      rateEvents.push({ at: Date.now(), provider: job.provider, tokens: job.reservedTokens });
+      const event = { at: Date.now(), provider: job.provider, tokens: job.reservedTokens };
+      rateEvents.push(event);
+      job.lastRateEvent = event;
+      job.lastRateAdmissionId = typeof admissionId === 'string' ? admissionId : null;
       return;
     }
   }
@@ -291,8 +296,20 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
     job.providerMs = Math.max(0, performance.now() - job.startedMono);
     updateBreaker(job, error);
     let accountingError = null, accounting = null;
-    try { accounting = await finalizeReservation(job, Boolean(job.providerInvoked), result, error); }
-    catch (failureError) { accountingError = failureError; }
+    try {
+      accounting = await finalizeReservation(job, Boolean(job.providerInvoked), result, error);
+      const actualTokens = accounting && accounting.usageSource === 'provider_reported' &&
+        Number.isSafeInteger(accounting.inputTokens) && Number.isSafeInteger(accounting.outputTokens)
+        ? accounting.inputTokens + accounting.outputTokens : null;
+      if (actualTokens !== null && job.lastRateEvent) {
+        // Replace the conservative pre-dispatch reservation with the exact
+        // provider-reported usage. Keep the reservation when usage is unknown.
+        job.lastRateEvent.tokens = actualTokens;
+        if (job.lastRateAdmissionId && typeof tokenManager.settleRate === 'function') {
+          await tokenManager.settleRate({ requestId: job.lastRateAdmissionId, usedTokens: actualTokens });
+        }
+      }
+    } catch (failureError) { accountingError = failureError; }
     if (accountingError) {
       paused = true;
       diagnostic('error', 'AI_USAGE_SETTLEMENT_FAILED', { provider: job.provider, category: job.category, state: 'indeterminate', attempt: job.attempts, durationMs: Math.max(0, Math.round(job.providerMs || 0)), error: accountingError });
