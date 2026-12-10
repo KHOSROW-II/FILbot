@@ -59,10 +59,10 @@ test('OpenAI-compatible provider omits JSON response format for plain-text maint
   assert.equal(result.text, 'FILBOT_OK');
 });
 
-test('Groq GPT-OSS uses completion-token limits and low visible-output reasoning settings', async () => {
+test('Groq GPT-OSS uses completion-token limits and configurable high reasoning', async () => {
   let captured;
   const provider = createOpenAICompatibleProvider({
-    baseUrl: 'https://api.groq.com/openai/v1',
+    baseUrl: 'https://api.groq.com/openai/v1', reasoningEffort: 'high',
     fetchImpl: async (_url, options) => {
       captured = JSON.parse(options.body);
       return new Response(JSON.stringify({ model: 'openai/gpt-oss-120b',
@@ -76,7 +76,7 @@ test('Groq GPT-OSS uses completion-token limits and low visible-output reasoning
   });
   assert.equal(captured.max_completion_tokens, 128);
   assert.equal(Object.hasOwn(captured, 'max_tokens'), false);
-  assert.equal(captured.reasoning_effort, 'low');
+  assert.equal(captured.reasoning_effort, 'high');
   assert.equal(captured.include_reasoning, false);
   assert.equal(result.text, 'FILBOT_OK');
 });
