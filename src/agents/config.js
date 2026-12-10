@@ -29,6 +29,12 @@ const FIELDS = {
   '--ai-queue-timeout': ['queueTimeoutMs', 'FILBOT_AI_QUEUE_TIMEOUT'],
   '--ai-turn-timeout': ['turnTimeoutMs', 'FILBOT_AI_TURN_TIMEOUT'],
   '--ai-reasoning-effort': ['reasoningEffort', 'FILBOT_AI_REASONING_EFFORT'],
+  '--ai-max-queued': ['maxQueued', 'FILBOT_AI_MAX_QUEUED'],
+  '--ai-max-active': ['maxActive', 'FILBOT_AI_MAX_ACTIVE'],
+  '--ai-max-per-model': ['maxPerModel', 'FILBOT_AI_MAX_PER_MODEL'],
+  '--ai-max-per-category': ['maxPerCategory', 'FILBOT_AI_MAX_PER_CATEGORY'],
+  '--ai-chat-max-output-tokens': ['chatMaxOutputTokens', 'FILBOT_AI_CHAT_MAX_OUTPUT_TOKENS'],
+  '--ai-tool-max-output-tokens': ['chatToolMaxOutputTokens', 'FILBOT_AI_TOOL_MAX_OUTPUT_TOKENS'],
   '--ai-model-limits': ['modelLimits', 'FILBOT_AI_MODEL_LIMITS'],
   '--ai-rate-limits': ['aiRateLimits', 'FILBOT_AI_RATE_LIMITS'],
   '--ai-budget-mode': ['aiBudgetMode', 'FILBOT_AI_BUDGET_MODE'],
@@ -89,7 +95,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     const allowed = new Set([...Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'), 'mirrorCreativeFlight', 'ownerOnly', 'aiBudgets', 'aiRateLimits']);
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', timeoutMs: 10000, queueTimeoutMs: 90000, turnTimeoutMs: 300000, reasoningEffort: 'high', intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
+  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', timeoutMs: 10000, queueTimeoutMs: 90000, turnTimeoutMs: 300000, reasoningEffort: '', maxQueued: 128, maxActive: 8, maxPerModel: 4, maxPerCategory: 64, chatMaxOutputTokens: 2048, chatToolMaxOutputTokens: 2048, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
   Object.assign(settings, file);
   if (env.FILBOT_MIRROR_CREATIVE_FLIGHT !== undefined) {
     const value = String(env.FILBOT_MIRROR_CREATIVE_FLIGHT).trim().toLowerCase();
@@ -108,6 +114,9 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   }
   if (cli.aiRateLimits !== undefined || env.FILBOT_AI_RATE_LIMITS !== undefined) {
     try { settings.aiRateLimits = JSON.parse(settings.aiRateLimits); } catch (_) { throw new Error('Invalid AI rate limits JSON'); }
+  }
+  if (env.FILBOT_AI_BUDGETS !== undefined) {
+    try { settings.aiBudgets = JSON.parse(env.FILBOT_AI_BUDGETS); } catch (_) { throw new Error('Invalid AI token budgets JSON'); }
   }
   if (typeof settings.mirrorCreativeFlight !== 'boolean') throw new Error('mirrorCreativeFlight must be a boolean');
   if (typeof settings.ownerOnly !== 'boolean') throw new Error('ownerOnly must be a boolean');
@@ -162,17 +171,6 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (!['off', 'warn', 'strict'].includes(settings.aiBudgetMode)) throw new Error('AI budget mode must be off, warn, or strict');
   if (typeof settings.aiUsageDir !== 'string' || settings.aiUsageDir.length > 1024 || /[\x00-\x1f\x7f]/.test(settings.aiUsageDir)) throw new Error('Invalid AI usage directory');
   if (!settings.modelLimits || typeof settings.modelLimits !== 'object' || Array.isArray(settings.modelLimits) || Object.keys(settings.modelLimits).length > 128) throw new Error('Invalid AI model limits');
-  const isGroq = value => {
-    try { return new URL(value).hostname === 'api.groq.com'; } catch (_) { return false; }
-  };
-  const applyGroqGptOss120bLimits = (provider, model, baseUrl) => {
-    if (provider === 'openai-compatible' && model === 'openai/gpt-oss-120b' && isGroq(baseUrl)) {
-      // Groq documents 131,072 context and 65,536 max completion for GPT-OSS 120B.
-      settings.modelLimits[model] = { context: 131072, maxInput: 130048, maxOutput: 65536, margin: 1024 };
-    }
-  };
-  applyGroqGptOss120bLimits(settings.provider, settings.model, settings.baseUrl);
-  applyGroqGptOss120bLimits(settings.secondaryProvider, settings.secondaryModel, settings.secondaryBaseUrl);
   for (const [model, limit] of Object.entries(settings.modelLimits)) {
     if (!model || model.length > 128 || /[\x00-\x20\x7f]/u.test(model) || !limit || typeof limit !== 'object' || Array.isArray(limit) || Object.keys(limit).some(key => !['context', 'maxInput', 'maxOutput', 'margin'].includes(key)) ||
         !Number.isSafeInteger(limit.context) || limit.context < 1 || limit.context > 10000000 || !Number.isSafeInteger(limit.maxInput) || limit.maxInput < 1 || limit.maxInput > limit.context ||
@@ -195,11 +193,23 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (!Number.isInteger(settings.timeoutMs) || settings.timeoutMs < 100 || settings.timeoutMs > 60000) throw new Error('AI request timeout must be 100–60000 ms');
   if (!Number.isInteger(settings.queueTimeoutMs) || settings.queueTimeoutMs < 1000 || settings.queueTimeoutMs > 120000) throw new Error('AI queue timeout must be 1000–120000 ms');
   if (!Number.isInteger(settings.turnTimeoutMs) || settings.turnTimeoutMs < 1000 || settings.turnTimeoutMs > 600000) throw new Error('AI turn timeout must be 1000–600000 ms');
-  if (!['low', 'medium', 'high'].includes(settings.reasoningEffort)) throw new Error('AI reasoning effort must be low, medium, or high');
+  if (settings.reasoningEffort !== '' && !['low', 'medium', 'high'].includes(settings.reasoningEffort)) throw new Error('AI reasoning effort must be empty, low, medium, or high');
   if (!Number.isInteger(settings.intervalMs) || settings.intervalMs < 1000 || settings.intervalMs > 300000) throw new Error('Decision interval must be 1000–300000 ms');
+  for (const [key, min, max, label] of [
+    ['maxQueued', 1, 128, 'AI maximum queued requests'], ['maxActive', 1, 32, 'AI maximum active requests'],
+    ['maxPerModel', 1, 32, 'AI maximum requests per model'], ['maxPerCategory', 1, 128, 'AI maximum requests per category'],
+    ['chatMaxOutputTokens', 128, 65536, 'AI chat maximum output tokens'], ['chatToolMaxOutputTokens', 128, 65536, 'AI tool maximum output tokens']
+  ]) {
+    settings[key] = Number(settings[key]);
+    if (!Number.isInteger(settings[key]) || settings[key] < min || settings[key] > max) throw new Error(label + ' must be ' + min + '–' + max);
+  }
+  if (settings.maxPerModel > settings.maxActive) throw new Error('AI maximum requests per model cannot exceed maximum active requests');
+  if (settings.maxPerCategory > settings.maxQueued) throw new Error('AI maximum requests per category cannot exceed maximum queued requests');
   if (settings.mode !== 'default' || settings.chatMode === 'ai') {
     if (!settings.model || !settings.baseUrl) throw new Error('AI agent modes or AI chat require --ai-model and --ai-base-url');
     if (!Object.hasOwn(settings.modelLimits, settings.model)) throw new Error('AI generation requires explicit context, maxInput and maxOutput limits for the exact configured model in modelLimits');
+    const outputLimit = settings.modelLimits[settings.model].maxOutput;
+    if (settings.chatMaxOutputTokens > outputLimit || settings.chatToolMaxOutputTokens > outputLimit) throw new Error('Chat/tool output token settings cannot exceed the configured model maxOutput');
     if (settings.apiKeyEnv && !env[settings.apiKeyEnv]) throw new Error('Configured API key environment variable is empty');
   }
   if (settings.baseUrl) {
