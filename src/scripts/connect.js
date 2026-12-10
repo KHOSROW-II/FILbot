@@ -3461,7 +3461,7 @@ function connect() {
         return;
       }
     }
-    if (position === 'chat' && incomingIdentity && incomingIdentity.username && offlineChatLoggingActive && offlineChatLogger) {
+    if ((position === 'chat' || position === 'system') && incomingIdentity && incomingIdentity.username && offlineChatLoggingActive && offlineChatLogger) {
       void offlineChatLogger.record({ player: incomingIdentity.username, message: messageText,
         position: 'chat', verified: Boolean(verified) }).then(result => {
         if (result.status === 'storage_failed') diagnostic('usage', 'warn', 'OFFLINE_CHAT_LOG_WRITE_FAILED', {});
