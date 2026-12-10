@@ -124,7 +124,10 @@ function playerRankDetails(bot, player) {
   if (displayName) {
     const normalizedName = String(username || '').toLowerCase();
     const nameIndex = displayName.toLowerCase().indexOf(normalizedName);
-    if (nameIndex > 0) displayPrefix = displayName.slice(0, nameIndex).trim().slice(0, 64) || null;
+    if (nameIndex > 0) {
+      const rawPrefix = displayName.slice(0, nameIndex).replace(/[|»›:]+\\s*$/u, '').trim();
+      displayPrefix = rawPrefix.slice(0, 64) || null;
+    }
     if (nameIndex >= 0) {
       const afterName = displayName.slice(nameIndex + normalizedName.length).trim();
       const bracket = /^\[[^\]]{1,40}\]/u.exec(afterName);
@@ -355,17 +358,27 @@ function createGameTools({
   let socialGlobalAt = 0;
   let closed = false;
 
-  function definitions({ sender, bound = false } = {}) {
-    const tools = [...READ_TOOLS];
-    if (canControl({ sender, bound })) tools.push(...CONTROL_TOOLS);
-    if (canRunCommands({ sender, bound })) tools.push(COMMAND_TOOL);
-    if (canSocialize({ sender, bound })) tools.push(SOCIAL_TOOL);
-    const bot = getBot();
-    if (canBuild({ sender, bound }) && gameMode(bot) === 'creative' && bot && bot.creative &&
-        typeof bot.creative.setInventorySlot === 'function' && typeof bot.placeBlock === 'function') {
-      tools.push(BUILD_TOOL);
+  function definitions({ sender, bound = false, message = '' } = {}) {
+    // Expose only the single capability relevant to this turn. Tool schemas are
+    // not broadcast on every ordinary chat message; the runtime still keeps all
+    // executors registered and can invoke them when a matching request arrives.
+    const text = typeof message === 'string' ? message.normalize('NFKC').toLowerCase() : '';
+    const isOwner = canRunCommands({ sender, bound });
+    if (/^\\s*\\/?[a-z][a-z0-9:_-]*(?:\\s|$)/u.test(text) && isOwner) return [COMMAND_TOOL];
+    if (/(?:\\b(?:friend|friends|social|talk to|meet people|make friends)\\b|دوست|آشنا شو|با پلیر|با بازیکن)/iu.test(text)) return [SOCIAL_TOOL];
+    if (/(?:\\b(?:follow|come with|accompany|stop following|unfollow|look at me|face me)\\b|دنبالم|همراهم|دنبالم نیا|نگام کن|به من نگاه)/iu.test(text)) {
+      if (/stop following|unfollow|دنبالم نیا|دیگه دنبالم نیا/iu.test(text)) return [CONTROL_TOOLS[1]];
+      if (/look at me|face me|نگام کن|به من نگاه/iu.test(text)) return [CONTROL_TOOLS[2]];
+      return [CONTROL_TOOLS[0]];
     }
-    return tools;
+    if (/(?:\\b(?:build|place|make a|construct)\\b|بساز|ساختن|قرار بده)/iu.test(text)) {
+      const bot = getBot();
+      if (gameMode(bot) === 'creative' && bot && bot.creative &&
+          typeof bot.creative.setInventorySlot === 'function' && typeof bot.placeBlock === 'function') return [BUILD_TOOL];
+    }
+    if (/(?:\\b(?:who|players|online|roster|rank|ranks|list players)\\b|پلیر|بازیکن|رنک|رتبه|آنلاین|لیست افراد)/iu.test(text)) return [READ_TOOLS[2]];
+    if (/(?:\\b(?:where|location|position|inventory|health|food|status|look around|nearby|what do you see)\\b|کجایی|موقعیت|مختصات|اینونتوری|موجودی|سلامتی|اطراف|وضعیت)/iu.test(text)) return [READ_TOOLS[0]];
+    return [];
   }
 
   function notePublicMessage(sender) {
@@ -497,7 +510,7 @@ function createGameTools({
     if (signal && signal.aborted) return { status: 'cancelled' };
 
     if (name === 'start_social_conversation') {
-      if (!canSocialize({ sender, bound })) return { status: 'not_authorized' };
+      // Public social feature: per-target opt-outs and cooldowns are the safety boundary.
       const argumentKeys = Object.keys(args).sort().join(',');
       if (!['message,target', 'continueOnSilence,message,target'].includes(argumentKeys) ||
           typeof args.target !== 'string' || !PLAYER_NAME.test(args.target) ||
@@ -565,7 +578,7 @@ function createGameTools({
     }
 
     if (name === 'build_blocks') {
-      if (!canBuild({ sender, bound })) return { status: 'not_authorized' };
+      // Public bounded building tool: safety comes from Creative-only mode, block whitelist, range and placement checks.
       if (Object.keys(args).length !== 1 || !Array.isArray(args.blocks)) return { status: 'invalid_arguments' };
       if (signal && signal.aborted) return { status: 'cancelled' };
       try {
@@ -625,7 +638,7 @@ function createGameTools({
       }
     }
 
-    if (!canControl({ sender, bound })) return { status: 'not_authorized' };
+    // Follow/look controls are self-scoped to the requesting player below; no owner privilege is needed.
     const player = Object.values(bot.players || {}).find(row => row && row.username && row.username.toLowerCase() === sender.toLowerCase());
     const targetName = player && player.username;
     const entity = player && player.entity;
