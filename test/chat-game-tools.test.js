@@ -159,6 +159,35 @@ test('run_server_command queues one command through the application outbox and r
     { status: 'invalid_arguments' });
 });
 
+test('command suggestion failure never blocks an explicitly requested server command', async () => {
+  const bot = makeBot();
+  let suggestionCalls = 0;
+  bot.tabComplete = async () => {
+    suggestionCalls++;
+    throw new Error('server tab completion is unavailable');
+  };
+  const sent = [];
+  const tools = createGameTools({
+    getBot: () => bot, isReady: () => true,
+    canRunCommands: ({ sender }) => sender === 'Alice',
+    sendServerCommand: command => { sent.push(command); return true; },
+    getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
+  });
+
+  const suggestions = await tools.execute({
+    name: 'server_command_suggestions', sender: 'Alice', arguments: {}
+  });
+  assert.equal(suggestions.status, 'failed');
+
+  const result = await tools.execute({
+    name: 'run_server_command', sender: 'Alice', arguments: { command: '/spawn' }
+  });
+  assert.deepEqual(result, { status: 'queued', delivery: 'unconfirmed' });
+  assert.deepEqual(sent, ['/spawn']);
+  assert.equal(suggestionCalls, 1, 'direct command execution does not invoke tab completion');
+  tools.close();
+});
+
 test('authorized owner commands execute directly without a second approval step', async () => {
   const bot = makeBot();
   const sent = [];
