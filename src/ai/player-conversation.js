@@ -76,6 +76,9 @@ function publicCommandOutcomeReply(outcome) {
   if (result.status === 'not_authorized') {
     return 'I could not submit ' + command + ' because this sender is not authenticated as the Owner in this session. This is an application authorization check, not a Minecraft permission error.';
   }
+  if (result.status === 'server_rejected' && result.reason === 'no_pending_teleport_request') {
+    return 'I sent /tpaccept, but the server says there is no pending teleport request to accept.';
+  }
   if (result.status === 'send_failed') {
     return 'I could not send ' + command + ' because the outgoing chat queue rejected it.';
   }
@@ -749,6 +752,9 @@ function createPlayerConversation({
           reply = 'I sent the requested command directly as the bot player. The server has not confirmed execution yet.';
         } else if (result && result.status === 'not_authorized') {
           reply = 'The application rejected this command because the sender is not recognized as the authenticated Owner. This is not a Minecraft server permission denial.';
+        } else if (result && result.status === 'server_rejected' &&
+            result.reason === 'no_pending_teleport_request') {
+          reply = 'I sent /tpaccept, but the server says there is no pending teleport request to accept.';
         } else if (result && result.status === 'send_failed') {
           reply = 'I could not place the command in the outgoing chat queue.';
         } else if (result && result.status === 'invalid_arguments') {
