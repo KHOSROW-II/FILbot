@@ -26,6 +26,7 @@ const FIELDS = {
   '--ai-secondary-base-url': ['secondaryBaseUrl', 'FILBOT_AI_SECONDARY_BASE_URL'],
   '--ai-secondary-api-key-env': ['secondaryApiKeyEnv', 'FILBOT_AI_SECONDARY_API_KEY_ENV'],
   '--ai-timeout': ['timeoutMs', 'FILBOT_AI_TIMEOUT'],
+  '--ai-turn-timeout': ['turnTimeoutMs', 'FILBOT_AI_TURN_TIMEOUT'],
   '--ai-model-limits': ['modelLimits', 'FILBOT_AI_MODEL_LIMITS'],
   '--ai-rate-limits': ['aiRateLimits', 'FILBOT_AI_RATE_LIMITS'],
   '--ai-budget-mode': ['aiBudgetMode', 'FILBOT_AI_BUDGET_MODE'],
@@ -86,7 +87,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     const allowed = new Set([...Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'), 'mirrorCreativeFlight', 'ownerOnly', 'aiBudgets', 'aiRateLimits']);
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', timeoutMs: 10000, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
+  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', timeoutMs: 10000, turnTimeoutMs: 120000, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
   Object.assign(settings, file);
   if (env.FILBOT_MIRROR_CREATIVE_FLIGHT !== undefined) {
     const value = String(env.FILBOT_MIRROR_CREATIVE_FLIGHT).trim().toLowerCase();
@@ -175,8 +176,10 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     if (!scopes.some(scope => Object.values(scope).some(amount => Number.isSafeInteger(amount) && amount >= 0))) throw new Error('Strict AI budget mode requires at least one explicit numeric cap in aiBudgets');
   }
   settings.timeoutMs = Number(settings.timeoutMs);
+  settings.turnTimeoutMs = Number(settings.turnTimeoutMs);
   settings.intervalMs = Number(settings.intervalMs);
-  if (!Number.isInteger(settings.timeoutMs) || settings.timeoutMs < 100 || settings.timeoutMs > 60000) throw new Error('AI timeout must be 100–60000 ms');
+  if (!Number.isInteger(settings.timeoutMs) || settings.timeoutMs < 100 || settings.timeoutMs > 60000) throw new Error('AI request timeout must be 100–60000 ms');
+  if (!Number.isInteger(settings.turnTimeoutMs) || settings.turnTimeoutMs < 1000 || settings.turnTimeoutMs > 300000) throw new Error('AI turn timeout must be 1000–300000 ms');
   if (!Number.isInteger(settings.intervalMs) || settings.intervalMs < 1000 || settings.intervalMs > 300000) throw new Error('Decision interval must be 1000–300000 ms');
   if (settings.mode !== 'default' || settings.chatMode === 'ai') {
     if (!settings.model || !settings.baseUrl) throw new Error('AI agent modes or AI chat require --ai-model and --ai-base-url');
