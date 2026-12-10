@@ -47,8 +47,10 @@ Options:
   --ai-model MODEL  Model identifier for AI modes (models are not downloaded)
   --ai-base-url URL Provider base (Ollama default: http://127.0.0.1:11434)
   --ai-api-key-env NAME  Environment variable holding the key; never pass the key itself
-  --ai-timeout MS   Individual AI request timeout (100–60000; default 10000)
-  --ai-turn-timeout MS  Complete multi-step chat/agent turn deadline (1000–300000; default 120000)
+  --ai-timeout MS   Individual provider execution timeout (100–60000; default 10000)
+  --ai-queue-timeout MS  AI queue/rate-window wait timeout (1000–120000; default 90000)
+  --ai-turn-timeout MS  Complete multi-step turn deadline (1000–600000; default 300000)
+  --ai-reasoning-effort MODE  GPT-OSS reasoning: low, medium, high (default high)
   --ai-model-limits JSON  Explicit model context/maxInput/maxOutput limits (required for AI requests)
   --ai-rate-limits JSON  Global and optional per-provider request/token limits per minute
   --ai-budget-mode MODE  off, warn (default), or strict
@@ -95,7 +97,7 @@ else
       --force-auth)
         (($# >= 2)) || { echo "Missing value for --force-auth (login|register)" >&2; exit 2; }
         FORCE_AUTH="$2"; shift 2 ;;
-      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-input-cooldown|--chat-max-requests-per-minute|--chat-max-concurrent-requests|--chat-mode|--social-identity-policy|--chat-control-users|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--ai-turn-timeout|--ai-model-limits|--ai-rate-limits|--ai-budget-mode|--ai-usage-dir|--decision-interval)
+      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-input-cooldown|--chat-max-requests-per-minute|--chat-max-concurrent-requests|--chat-mode|--social-identity-policy|--chat-control-users|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--ai-queue-timeout|--ai-turn-timeout|--ai-reasoning-effort|--ai-model-limits|--ai-rate-limits|--ai-budget-mode|--ai-usage-dir|--decision-interval)
         (($# >= 2)) && [[ "$2" != --* ]] || { echo "Missing value for $1" >&2; exit 2; }
         AGENT_ARGS+=("$1" "$2"); shift 2 ;;
       --allow-world-changes|--allow-creative-follow-flight|--owner-only) AGENT_ARGS+=("$1"); shift ;;
