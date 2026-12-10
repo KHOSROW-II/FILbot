@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createGameTools, inspectWorld, observePlayerChatPrefix, playerRankDetails } = require('../src/ai/game-tools');
+const { createGameTools, inspectWorld, observePlayerChatPrefix, playerRankDetails, parseRankPriorityOverrides, rankPriorityFor } = require('../src/ai/game-tools');
 const { parseAgentConfig } = require('../src/agents/config');
 
 function makeVector(x, y, z) {
@@ -610,5 +610,104 @@ test('inventory requests use a focused read-only tool instead of the full world 
   assert.equal(result.totalItems, 15);
   assert.equal(result.emptySlots, 34);
   assert.deepEqual(result.heldItem, { name: 'stone', count: 12 });
+  tools.close();
+});
+
+test('rank priority is computed from visible prefixes and supports manual overrides', () => {
+  assert.deepEqual(rankPriorityFor('[SUPREME]'), { value: 900, source: 'built_in_heuristic' });
+  assert.deepEqual(rankPriorityFor('[HELPER]'), { value: 700, source: 'built_in_heuristic' });
+  assert.deepEqual(rankPriorityFor('[CUSTOMRANK]'), { value: null, source: 'unknown' });
+  const overrides = parseRankPriorityOverrides('SUPREME=10,HELPER=100,CUSTOMRANK=500');
+  assert.deepEqual(rankPriorityFor('[CUSTOMRANK]', overrides), { value: 500, source: 'configured' });
+  assert.deepEqual(rankPriorityFor('[HELPER]', overrides), { value: 100, source: 'configured' });
+});
+
+test('public TPA tool sends only a request to the requesting online player', async () => {
+  const bot = makeBot();
+  const commands = [];
+  const tools = createGameTools({
+    getBot: () => bot,
+    isReady: () => true,
+    sendServerCommand: command => { commands.push(command); return true; }
+  });
+  assert.deepEqual(tools.definitions({
+    sender: 'Alice', message: 'send tpa request to me "/tpa @Alice"'
+  }).map(tool => tool.function.name), ['request_tpa']);
+  const result = await tools.execute({ name: 'request_tpa', arguments: {}, sender: 'Alice' });
+  assert.deepEqual(result, {
+    status: 'queued', target: 'Alice', command: '/tpa Alice', delivery: 'unconfirmed'
+  });
+  assert.deepEqual(commands, ['/tpa Alice']);
+  assert.deepEqual(await tools.execute({
+    name: 'request_tpa', arguments: { target: 'Bob' }, sender: 'Alice'
+  }), { status: 'invalid_arguments' });
+  tools.close();
+});
+
+test('highest-rank greeting selects the highest visible prefix and sends one targeted message', async () => {
+  const bot = makeBot();
+  bot.players.Bob = { username: 'Bob', entity: { position: makeVector(11, 64, -2) } };
+  observePlayerChatPrefix(bot, 'Alice', '[SUPREME] Alice: hello');
+  observePlayerChatPrefix(bot, 'Bob', '[HELPER] Bob: hello');
+  const sent = [];
+  const tools = createGameTools({
+    getBot: () => bot,
+    isReady: () => true,
+    sendPublicMessage: (message, callbacks) => { sent.push({ message, callbacks }); return true; },
+    isSocialOptedOut: async () => false
+  });
+  assert.deepEqual(tools.definitions({
+    sender: 'Bob', message: 'say hi to highest ranked player in server'
+  }).map(tool => tool.function.name), ['greet_highest_ranked_player']);
+  const roster = await tools.execute({ name: 'list_players', arguments: {}, sender: 'Bob' });
+  assert.equal(roster.players.find(row => row.name === 'Alice').rankPriority, 900);
+  const result = await tools.execute({ name: 'greet_highest_ranked_player', arguments: {}, sender: 'Bob' });
+  assert.equal(result.status, 'queued');
+  assert.equal(result.target, 'Alice');
+  assert.equal(result.rank, '[SUPREME]');
+  assert.equal(result.rankPrioritySource, 'built_in_heuristic');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].message, '@Alice Hi!');
+  tools.close();
+});
+
+test('manual rank order overrides the built-in heuristic for highest-player selection', async () => {
+  const bot = makeBot();
+  bot.players.Bob = { username: 'Bob', entity: { position: makeVector(11, 64, -2) } };
+  observePlayerChatPrefix(bot, 'Alice', '[SUPREME] Alice: hello');
+  observePlayerChatPrefix(bot, 'Bob', '[HELPER] Bob: hello');
+  const sent = [];
+  const tools = createGameTools({
+    getBot: () => bot,
+    isReady: () => true,
+    rankPriorities: parseRankPriorityOverrides('SUPREME=10,HELPER=100'),
+    sendPublicMessage: message => { sent.push(message); return true; },
+    isSocialOptedOut: async () => false
+  });
+  const result = await tools.execute({ name: 'greet_highest_ranked_player', arguments: {}, sender: 'Alice' });
+  assert.equal(result.target, 'Bob');
+  assert.equal(result.rankPriority, 100);
+  assert.equal(result.rankPrioritySource, 'configured');
+  assert.deepEqual(sent, ['@Bob Hi!']);
+  tools.close();
+});
+
+test('direct message tool is public, bounded, and respects target opt-outs', async () => {
+  const bot = makeBot();
+  const sent = [];
+  const tools = createGameTools({
+    getBot: () => bot,
+    isReady: () => true,
+    sendPublicMessage: message => { sent.push(message); return true; },
+    isSocialOptedOut: async target => target === 'Alice'
+  });
+  assert.deepEqual(tools.definitions({
+    sender: 'Bob', message: 'send a message to Alice saying hello'
+  }).map(tool => tool.function.name), ['send_player_message']);
+  const optedOut = await tools.execute({
+    name: 'send_player_message', arguments: { target: 'Alice', message: 'Hello!' }, sender: 'Bob'
+  });
+  assert.equal(optedOut.status, 'target_opted_out');
+  assert.deepEqual(sent, []);
   tools.close();
 });
