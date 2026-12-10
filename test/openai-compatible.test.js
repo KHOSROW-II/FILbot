@@ -15,7 +15,7 @@ test('OpenAI-compatible provider maps structured requests to JSON response forma
       return new Response(JSON.stringify({
         model: 'model-a',
         choices: [{ message: { content: '{"version":1,"reply":"hello"}' } }],
-        usage: { prompt_tokens: 17, completion_tokens: 4 }
+        usage: { prompt_tokens: 17, completion_tokens: 4, prompt_tokens_details: { cached_tokens: 12 } }
       }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
   });
@@ -34,6 +34,7 @@ test('OpenAI-compatible provider maps structured requests to JSON response forma
   assert.equal(result.text, '{"version":1,"reply":"hello"}');
   assert.equal(result.usage.promptTokens, 17);
   assert.equal(result.usage.completionTokens, 4);
+  assert.equal(result.usage.cachedPromptTokens, 12);
 });
 
 test('OpenAI-compatible provider omits JSON response format for plain-text maintenance requests', async () => {
