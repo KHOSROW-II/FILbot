@@ -35,7 +35,7 @@ function parseTpaAcceptFeedback(rawMessage) {
     /\b(?:there is|there's|you have|you've)\s+no\s+(?:(?:pending|active|open)\s+)?(?:tpa|teleport(?:ation)?)\s+requests?\b/iu.test(message) ||
     /\bno\s+(?:(?:pending|active|open)\s+)?(?:tpa|teleport(?:ation)?)\s+requests?\s+(?:found|available|exist)\b/iu.test(message) ||
     /هیچ\s+درخواست\s+(?:تی\s*پی|تلپورت|تله\s*پورت).{0,32}(?:وجود\s*ندارد|نیست)|درخواست\s+(?:تی\s*پی|تلپورت|تله\s*پورت).{0,32}(?:ندارید|وجود\s*ندارد)/u.test(message) ||
-    /\bhich\s+darkhast\s+(?:tpa|teleport(?:ation)?)\w*\s+voj(?:o|u)d\s+nad(?:a|ar)d\b/iu.test(message) ||
+    /\bhich\s+darkhast\s+(?:tpa|teleport(?:ation)?)\w*\s+voj(?:o|u)d\s+nad(?:arad|are)\b/iu.test(message) ||
     /\bdarkhast\s+(?:tpa|teleport(?:ation)?)\w*.{0,24}\b(?:vojod\s+nadarad|nist|nadari)\b/iu.test(message);
   return noPendingRequest ? { status: 'no_pending_teleport_request' } : null;
 }
