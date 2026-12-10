@@ -1708,6 +1708,63 @@ function handleFollowServerCorrection() {
   }
 }
 
+async function navigateToCoordinate({ x, y, z, signal = null } = {}) {
+  if (!ready || !bot || !bot.entity || !isMovementReady() ||
+      !bot.pathfinder || typeof bot.pathfinder.goto !== 'function' ||
+      !followMovements || !bot._client || bot._client.state !== 'play') {
+    return { status: 'unavailable', reason: 'movement_not_ready' };
+  }
+  const origin = bot.entity.position;
+  const distance = Math.hypot(x - origin.x, y - origin.y, z - origin.z);
+  if (!Number.isFinite(distance) || distance > 64) return { status: 'out_of_range', maxDistance: 64 };
+  if (signal && signal.aborted) return { status: 'cancelled' };
+
+  const currentAgent = agent;
+  if (currentAgent && currentAgent.inventoryBusy()) return { status: 'inventory_busy' };
+  if (currentAgent && currentAgent.snapshot().pending) return { status: 'agent_busy' };
+  const wasPaused = Boolean(currentAgent && currentAgent.snapshot().paused);
+  if (currentAgent && !wasPaused) currentAgent.pause();
+
+  stopMovement('chat_navigation');
+  const goal = new GoalNear(x, y, z, 1.25);
+  let timeoutId = null;
+  let abortHandler = null;
+  let timedOut = false;
+  const abortPromise = new Promise((_, reject) => {
+    abortHandler = () => {
+      try { if (bot.pathfinder.goal === goal) bot.pathfinder.setGoal(null); } catch (_) {}
+      reject(new Error('navigation cancelled'));
+    };
+    if (signal) signal.addEventListener('abort', abortHandler, { once: true });
+  });
+  movement = 'navigating to ' + x + ' ' + y + ' ' + z;
+  renderStatus();
+  try {
+    await Promise.race([
+      bot.pathfinder.goto(goal),
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+          timedOut = true;
+          try { if (bot.pathfinder.goal === goal) bot.pathfinder.setGoal(null); } catch (_) {}
+          reject(new Error('navigation timeout'));
+        }, 60000);
+      }),
+      abortPromise
+    ]);
+    return { status: 'reached', target: { x, y, z } };
+  } catch (error) {
+    if (signal && signal.aborted) return { status: 'cancelled' };
+    return { status: timedOut ? 'timeout' : 'no_path', reason: String(error && error.message || error).slice(0, 120) };
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (signal && abortHandler) signal.removeEventListener('abort', abortHandler);
+    try { if (bot && bot.pathfinder && bot.pathfinder.goal === goal) bot.pathfinder.setGoal(null); } catch (_) {}
+    if (movement === 'navigating to ' + x + ' ' + y + ' ' + z) movement = null;
+    if (currentAgent && !wasPaused && !shuttingDown && agent === currentAgent) currentAgent.resume();
+    renderStatus();
+  }
+}
+
 function followPlayer(playerName) {
   if (!ready || !bot) return log('WARN', 'Bot is not connected yet.');
   if (!isValidPlayerName(playerName)) return log('WARN', 'Usage: .follow <valid Minecraft player name>');
@@ -3723,6 +3780,7 @@ const chatGameTools = createGameTools({
   // Owner authentication is reserved for run_server_command inside its executor.
   canSocialize: () => true,
   canBuild: () => true,
+  navigateTo: navigateToCoordinate,
   sendPublicMessage: (message, callbacks = {}) => sendChat(message, callbacks.onConfirmed, callbacks.onFailure, callbacks.onSubmitted),
   sendServerCommand: command => sendChat(command),
   withBuildLock: async operation => {
