@@ -47,6 +47,9 @@ function createChatSendQueue({
       const result = send(item.message, item.metadata);
       if (result === false) throw Object.assign(new Error('Chat sender rejected the message'), { code: 'CHAT_SEND_REJECTED' });
       sent++; emit('submitted', item);
+      if (typeof item.metadata.onSubmitted === 'function') {
+        try { item.metadata.onSubmitted({ id: item.id, message: item.message }); } catch (_) {}
+      }
     } catch (error) {
       failed++; emit('failed', item, { reason: 'send_failed' });
       try { onFailure(item, error); } catch (_) {}
