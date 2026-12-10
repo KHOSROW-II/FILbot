@@ -38,12 +38,12 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
   async function list(options) {
     if (!await waitUntilReady()) return [];
     try { return await memory.list(options); }
-    catch (_) { try { onError(); } catch (_) {} return []; }
+    catch (error) { try { onError(error, { operation: 'list' }); } catch (_) {} return []; }
   }
   async function put(record) {
     if (!await waitUntilReady()) return false;
     try { await memory.put(record); return true; }
-    catch (_) { try { onError(); } catch (_) {} return false; }
+    catch (error) { try { onError(error, { operation: 'put' }); } catch (_) {} return false; }
   }
   async function questionStatus(player, records = null) {
     const rows = records || await list({ player, category: 'question_clans' });
