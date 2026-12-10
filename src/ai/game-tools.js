@@ -12,13 +12,13 @@ const TOOL = (name, description) => ({
 
 const READ_TOOLS = Object.freeze([
   TOOL('inspect_world', 'Read the live Minecraft world snapshot: bot location and state, health, hunger, inventory, nearby players/entities, nearby blocks, and the block in view. Use for questions or paraphrases such as "where are you?", "what are you carrying?", "check your inventory", "what is around us?", "who is nearby?", "give me your status", or "look around". Read-only; never changes the world.'),
-  TOOL('server_command_suggestions', 'Retrieve command suggestions currently exposed by the Minecraft server. Use when asked what commands exist, what commands are available to you, or to show/list possible server commands. Suggestions only; this does not execute a command.')
+  TOOL('server_command_suggestions', 'Use only when the owner explicitly asks to list or search available server commands. Suggestions are optional and informational; never use tab completion to validate a requested command or as a prerequisite to execution. An empty or unavailable result does not mean a command cannot be run.')
 ]);
 const COMMAND_TOOL = Object.freeze({
   type: 'function',
   function: {
     name: 'run_server_command',
-    description: 'Execute one Minecraft server command as this bot player, not as console. Use whenever the authenticated owner clearly asks you to run a command. The application enforces owner authorization before exposing and executing this tool; the Minecraft server enforces this account’s permissions. Execute directly without requesting a second approval or token. If syntax is unknown, inspect server_command_suggestions.',
+    description: 'Execute one Minecraft server command as this bot player, not as console. Use whenever the authenticated owner clearly asks for an action or supplies a command. Send the command directly using the bot account’s normal player permissions. Do not query tab completion or server_command_suggestions first; a missing or empty suggestions list never blocks execution. Never claim permission is missing unless the application returns not_authorized or the Minecraft server explicitly rejects the command.',
     parameters: {
       type: 'object',
       properties: {
@@ -478,7 +478,7 @@ function createGameTools({
       if (!canRunCommands({ sender, bound })) return { status: 'not_authorized' };
       if (Object.keys(args).length !== 1 || !Object.hasOwn(args, 'command') ||
           typeof args.command !== 'string' || args.command.length > 256 ||
-          /[\\x00-\\x1f\\x7f]/u.test(args.command)) {
+          /[\x00-\x1f\x7f]/u.test(args.command)) {
         return { status: 'invalid_arguments' };
       }
       const rawCommand = args.command.trim();
