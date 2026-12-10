@@ -178,8 +178,9 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
         await delayWithSignal(wait, job.controller.signal);
         continue;
       }
+      let admissionId = null;
       if (typeof tokenManager.admitRate === 'function' && hasRateCaps(job)) {
-        const admissionId = crypto.randomBytes(16).toString('hex');
+        admissionId = crypto.randomBytes(16).toString('hex');
         const decision = await tokenManager.admitRate({
           requestId: admissionId,
           timestamp: Date.now(),
