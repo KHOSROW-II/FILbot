@@ -560,11 +560,6 @@ function createPlayerConversation({
             const retained = latestUser >= 0
               ? requestMessages.slice(latestUser)
               : requestMessages.slice(1).slice(-8);
-            const liveNotes = requestMessages.filter((item, index) => index > 0 &&
-              item && item.role === 'system' &&
-              (/^Fresh read-only Minecraft observation follows\./u.test(item.content) ||
-               /^Current simulated affect state/u.test(item.content) ||
-               /^Available actions for this decision/u.test(item.content)));
             const latestMessage = latestUser >= 0 ? requestMessages[latestUser] : retained.at(-1);
             const compactUser = compactCurrentUserMessage(latestMessage);
             const compactResults = compactActionResultNote(retained);
