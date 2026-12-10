@@ -27,8 +27,12 @@ function validateRateStorage() {
     throw err('AI_LEDGER_CORRUPT', 'Invalid durable rate state');
   }
   let count = 0;
-  for (const row of db.prepare('SELECT request_id, timestamp, provider, reserved_tokens FROM rate_events').iterate()) {
-    if (++count > MAX_LEDGER_ROWS || (row.request_id !== null && (typeof row.request_id !== 'string' || !/^[a-f0-9]{32}$/u.test(row.request_id))) ||
+  const hasRequestId = db.prepare('PRAGMA table_info(rate_events)').all().some(column => column.name === 'request_id');
+  const query = hasRequestId
+    ? 'SELECT request_id, timestamp, provider, reserved_tokens FROM rate_events'
+    : 'SELECT timestamp, provider, reserved_tokens FROM rate_events';
+  for (const row of db.prepare(query).iterate()) {
+    if (++count > MAX_LEDGER_ROWS || (hasRequestId && row.request_id !== null && (typeof row.request_id !== 'string' || !/^[a-f0-9]{32}$/u.test(row.request_id))) ||
         !Number.isSafeInteger(row.timestamp) || row.timestamp < 0 ||
         typeof row.provider !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/u.test(row.provider) ||
         !Number.isSafeInteger(row.reserved_tokens) || row.reserved_tokens < 0 || row.reserved_tokens > 100000000) {
