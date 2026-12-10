@@ -23,7 +23,7 @@ button,input{font:inherit}button{cursor:pointer;border:1px solid var(--line);bor
 <div class="card"><div class="sectionhead"><h2>Runtime</h2><span class="small">Live snapshot</span></div><div class="row"><span>Bot username</span><strong id="sUsername">—</strong></div><div class="row"><span>Uptime</span><strong id="sUptime">—</strong></div><div class="row"><span>Last movement cycle</span><strong id="sLastCycle">Never</strong></div><div class="row"><span>Web panel</span><strong id="sPanel">Authenticated</strong></div></div></div>
 <div class="card section"><div class="sectionhead"><h2>Quick actions</h2><span class="small">Actions are local to this process</span></div><div class="actions"><button id="refresh">Refresh status</button><button id="downloadBackup" class="primary">Create & download backup</button><button data-jump="files">Browse data files →</button></div></div></section>
 <section id="files" class="view hidden"><div class="sectionhead"><div><div class="eyebrow">Storage</div><h2>Data & files</h2><div class="muted small">Only approved runtime data folders are exposed. Secrets and .env are excluded.</div></div><button id="reloadFiles">Refresh files</button></div><div class="card"><div id="fileList" class="muted">Loading…</div></div></section>
-<section id="backups" class="view hidden"><div class="eyebrow">Recovery</div><h2>Backups</h2><p class="muted">Create a compressed archive of structured logs, AI usage data, offline chat logs and agent memory. API keys, .env and plaintext Minecraft credentials are never included.</p><div class="card"><div class="sectionhead"><h2>Runtime data archive</h2><span class="pill">.tar.gz</span></div><div class="row"><span>Included</span><strong>logs/structured · data/offline-logs · data/ai-usage · data/agent-memory</strong></div><div class="row"><span>Excluded</span><strong>Secrets · .env · auth-data.json</strong></div><button id="backup2" class="primary" style="margin-top:14px">Create backup archive</button></div></section>
+<section id="backups" class="view hidden"><div class="eyebrow">Recovery</div><h2>Backups</h2><p class="muted">Create a compressed archive of structured logs, AI usage data, offline chat logs and agent memory. API keys, .env and plaintext Minecraft credentials are never included.</p><div class="card"><div class="sectionhead"><h2>Runtime data archive</h2><span class="pill">.tar.gz</span></div><div class="row"><span>Included</span><strong>logs/structured · data/offline-logs · data/ai-usage · agent memory · encrypted profiles · social memory</strong></div><div class="row"><span>Excluded</span><strong>Secrets · .env · auth-data.json</strong></div><button id="backup2" class="primary" style="margin-top:14px">Create backup archive</button></div></section>
 </main></div><div id="toast" class="toast hidden"></div>
 <script>
 const $=id=>document.getElementById(id);let poll=null;
@@ -60,7 +60,7 @@ function createWebDashboard(options = {}) {
 
   const sessions = new Map();
   const failures = new Map();
-  const allowedRoots = ['logs/structured', 'data/offline-logs', 'data/ai-usage', 'data/agent-memory'];
+  const allowedRoots = ['logs/structured', 'data/offline-logs', 'data/ai-usage', 'data/agent-memory', 'data/player-profiles', 'data/social-memory', 'social-memory'];
   const sessionTtlMs = 8 * 60 * 60 * 1000;
   const maxAttempts = 5;
   const lockoutMs = 15 * 60 * 1000;
