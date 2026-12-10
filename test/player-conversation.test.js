@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createIdentityResolver } = require('../src/social/identity');
 const { scopeForServer } = require('../src/social/memory-store');
-const { parsePlayerConversationReply, extractExplicitServerCommand, createPlayerConversation } = require('../src/ai/player-conversation');
+const { parsePlayerConversationReply, extractExplicitServerCommand, isFriendFindingRequest, createPlayerConversation } = require('../src/ai/player-conversation');
 
 const profile = {
   id: 'test',
@@ -39,6 +39,44 @@ function makeConversation({ generate, now = () => 100000, timeoutMs = 1000, vali
   });
   return { instance, requests };
 }
+
+test('friend-finding intent is recognized in English and Persian without matching ordinary discussion', () => {
+  for (const phrase of ['make friends', 'go find some new friends', 'talk to other players', 'meet new players', 'find people to play with',
+    'دوست پیدا کن', 'برو با بقیه حرف بزن', 'با پلیرها آشنا شو', 'با بازیکنان ارتباط برقرار کن']) {
+    assert.equal(isFriendFindingRequest(phrase), true, phrase);
+  }
+  for (const phrase of ['I made a friend yesterday', 'what is a good way to make friends?', 'I saw players talking']) {
+    assert.equal(isFriendFindingRequest(phrase), false, phrase);
+  }
+});
+
+test('explicit friend-finding request starts a bounded social outreach without asking the model', async () => {
+  const executed = [];
+  const socialTool = {
+    type: 'function',
+    function: { name: 'start_social_conversation', description: 'Reach out to one eligible online player.',
+      parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }
+  };
+  const { instance, requests } = makeConversation({
+    getProvider: () => '',
+    getGameTools: () => [socialTool],
+    executeGameTool: async input => {
+      executed.push(input);
+      return { status: 'queued', target: 'Bob' };
+    },
+    generate: async () => { throw new Error('friend-finding should not wait for model planning'); }
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot make friends', ready: true
+  });
+  assert.match(reply, /queued a friendly message to Bob/i);
+  assert.deepEqual(executed[0].arguments, {
+    target: 'auto',
+    message: "Hey! I'm looking to meet people on the server. Anyone up for exploring, building, or hanging out?",
+    continueOnSilence: true
+  });
+  assert.equal(requests.length, 0);
+});
 
 test('explicit command parser accepts direct actions but rejects command discussion', () => {
   const cases = [
