@@ -1252,3 +1252,14 @@ test('initiateContact produces a truthful first-contact opener without inventing
   assert.match(prompt, /do not imply you have met before/);
   assert.match(captured.messages[0].content, /explicitly authorized, low-pressure first-contact message/);
 });
+
+test('compact fallback keeps the selected profile character and its behavioral anchors', () => {
+  const { buildCompactSystemPrompt } = require('../src/ai/player-conversation');
+  const { createProfileRegistry } = require('../src/ai/profile-registry');
+  const profile = createProfileRegistry().get('man');
+  const prompt = buildCompactSystemPrompt(profile, {}, false);
+  assert.match(prompt, /Selected character profile/);
+  assert.match(prompt, /mature, self-respecting teammate/);
+  assert.match(prompt, /Challenge a bad assumption plainly/);
+  assert.match(prompt, /Character initiative never authorizes unsolicited messages/);
+});
