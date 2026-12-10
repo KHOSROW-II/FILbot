@@ -525,11 +525,6 @@ function createPlayerConversation({
       if (commandController.signal.aborted) handleAbort();
 
       try {
-        try {
-          if (typeof onProgress === 'function') {
-            onProgress('I’m checking the requested command by trying it directly on this server; I will not wait for command suggestions.');
-          }
-        } catch (_) {}
         const result = await Promise.race([
           Promise.resolve(executeGameTool({
             name: 'run_server_command',
@@ -541,6 +536,13 @@ function createPlayerConversation({
         ]);
         if (commandController.signal.aborted || (signal && signal.aborted) ||
             (bound && !validateIdentity(identityContext))) return skip('cancelled_or_stale');
+        if (result && (result.status === 'queued' || result.status === 'submitted')) {
+          try {
+            if (typeof onProgress === 'function') {
+              onProgress('I’m checking the server response to the command I sent directly; tab completion was not required.');
+            }
+          } catch (_) {}
+        }
 
         let reply;
         if (result && (result.status === 'queued' || result.status === 'submitted')) {
