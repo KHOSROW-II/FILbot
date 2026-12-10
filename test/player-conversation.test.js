@@ -42,7 +42,7 @@ function makeConversation({ generate, now = () => 100000, timeoutMs = 1000, vali
 
 test('supports the configured multi-step turn timeout above the per-request timeout', async () => {
   const { instance } = makeConversation({
-    timeoutMs: 120000,
+    timeoutMs: 300000,
     generate: async () => ({ text: JSON.stringify({ version: 1, reply: 'The multi-step turn is alive.' }) })
   });
   assert.equal(await instance.respond({
