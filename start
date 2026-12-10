@@ -32,7 +32,7 @@ Options:
   --owner-only       Only process messages from the authenticated Owner (one-time code required)
   --profile ID      default, boy, cool-girl, man, cool-boy, russian-man, or a custom profile
   --profile-dir DIR Load additional validated JSON profiles from DIR
-  --chat-cooldown MS  Minimum reply interval (10000–600000; default 60000)
+  --chat-cooldown MS  Minimum reply interval (10000–600000; default 10000)
   --chat-input-cooldown MS  Per-player incoming request cooldown (1000–60000; default 5000)
   --chat-max-requests-per-minute N  Global AI-chat request cap (default 20)
   --chat-max-concurrent-requests N  Maximum concurrent AI-chat requests (default 4)
