@@ -22,6 +22,7 @@ const { createOwnerAuth } = require('../auth/owner-auth');
 const ownerAuth = createOwnerAuth();
 const commandCompletion = require('../terminal/command-completion');
 const vanillaClient = require('../behavior/vanilla-client');
+const { attachSonarCompatibility } = require('../behavior/sonar-compatibility');
 const { installServerAbilities } = require('../behavior/server-abilities');
 const { createMovementLifecycle } = require('../behavior/movement-lifecycle');
 const {
@@ -267,6 +268,10 @@ let gtuiBridge = null;
 let chatTransportMonitor = null;
 let chatSendQueue = null;
 let reconnectController = null;
+let sonarCompatibility = null;
+let sonarReconnectAttempted = false;
+let sonarReconnectPending = false;
+let sonarReconnectResetTimer = null;
 let networkDiagnosticsTimer = null;
 let networkDiagnosticsClient = null;
 let networkPacketListener = null;
@@ -2230,6 +2235,10 @@ function showHelp() {
 }
 
 function initializePathfinding() {
+  if (sonarCompatibility && sonarCompatibility.isActive()) {
+    if (bot && bot.pathfinder) bot.pathfinder.stop();
+    return false;
+  }
   if (!bot || !bot.pathfinder || typeof PathfinderMovements !== 'function') {
     log('ERROR', 'mineflayer-pathfinder did not initialize correctly.');
     followMovements = null;
@@ -2931,6 +2940,34 @@ function connect() {
       username,
       version
     }));
+    sonarCompatibility = attachSonarCompatibility(bot, {
+      version,
+      onEvent(event) {
+        diagnostic('antibot', event.type === 'human_captcha_required' ? 'warn' : 'info',
+          'SONAR_' + String(event.type || 'event').toUpperCase(), event, { sessionId: connectionSessionId });
+        if (sessionLogger) {
+          sessionLogger.write({ kind: 'antibot', name: event.type || 'event', state: bot && bot._client && bot._client.state || 'unknown', detail: event });
+        }
+        if (event.type === 'verification_started') {
+          log('INFO', 'Public Sonar limbo verification detected; normal bot movement and chat automation are suspended.');
+        } else if (event.type === 'human_captcha_required') {
+          log('WARN', 'Sonar map CAPTCHA detected. FILbot will not solve or bypass human verification.');
+        } else if (event.type === 'protocol_checks_passed') {
+          log('INFO', 'Public Sonar protocol checks completed; waiting for its success disconnect before one reconnect.');
+        }
+      },
+      onVerificationState(state) {
+        if (!state.active) return;
+        ready = false;
+        if (followTimer) clearInterval(followTimer);
+        followTimer = null;
+        if (bot && bot.pathfinder && typeof bot.pathfinder.stop === 'function') bot.pathfinder.stop();
+        if (bot && typeof bot.clearControlStates === 'function') {
+          try { bot.clearControlStates(); } catch (_) {}
+        }
+        log('INFO', 'Sonar verification state: ' + state.phase + '. Follow/AI controls are paused.');
+      }
+    });
     // Mineflayer 4.39.0 does not expose bot.abilities. Read the protocol
     // ability packet directly so Creative flight follows server-granted state.
     const abilityTracking = installServerAbilities(bot);
@@ -3154,14 +3191,15 @@ function connect() {
   bot.on('spawn', () => {
     worldModel.recordEvent('respawn');
     diagnostic('connection', 'info', 'PLAYER_SPAWNED', {}, { sessionId: connectionSessionId });
-    ready = true;
-    initializePathfinding();
+    const sonarVerifying = Boolean(sonarCompatibility && sonarCompatibility.isActive());
+    ready = !sonarVerifying;
+    if (!sonarVerifying) initializePathfinding();
     authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'spawn', dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
     observePlayerPopulation(true);
     persistAuthState();
-    scheduleForcedAuth();
+    if (!sonarVerifying) scheduleForcedAuth();
     log('INFO', 'Spawn observed. Spawn alone does not establish account registration or authentication.');
-    const restoreFollowTarget = followIntent.getTarget();
+    const restoreFollowTarget = sonarVerifying ? null : followIntent.getTarget();
     if (restoreFollowTarget) {
       setImmediate(() => {
         if (!ready || !bot || shuttingDown || followUsername ||
@@ -3170,7 +3208,19 @@ function connect() {
         followPlayer(restoreFollowTarget);
       });
     }
-    startGtuiBridge();
+    if (!sonarVerifying) {
+      startGtuiBridge();
+      if (sonarReconnectResetTimer) clearTimeout(sonarReconnectResetTimer);
+      const currentSonarSession = sonarCompatibility;
+      sonarReconnectResetTimer = setTimeout(() => {
+        sonarReconnectResetTimer = null;
+        if (sonarCompatibility === currentSonarSession &&
+            (!sonarCompatibility || !sonarCompatibility.isActive())) {
+          sonarReconnectAttempted = false;
+        }
+      }, 15000);
+      if (sonarReconnectResetTimer && typeof sonarReconnectResetTimer.unref === 'function') sonarReconnectResetTimer.unref();
+    }
     renderStatus();
   });
 
@@ -3371,6 +3421,13 @@ function connect() {
     }
     const reasonText = flattenChatComponentText(reason);
     const detail = reasonText || rawDetail || String(reason || 'server kick');
+    const publicSonarSuccess = Boolean(sonarCompatibility && sonarCompatibility.wasVerificationPassed()) &&
+      /successfully passed the verification|now able to play on the server when you reconnect/i.test(detail);
+    if (publicSonarSuccess && !sonarReconnectAttempted && !shuttingDown) {
+      sonarReconnectAttempted = true;
+      sonarReconnectPending = true;
+      log('INFO', 'Sonar confirmed verification success. FILbot will reconnect once, as required by the public 1.20.4 flow.');
+    }
     let chatQueueDepth = null;
     try { chatQueueDepth = chatSendQueue ? chatSendQueue.status().queued : 0; } catch (_) {}
     const eventLoopP99Ms = Number.isFinite(eventLoopDelay.percentile(99)) ? eventLoopDelay.percentile(99) / 1e6 : null;
@@ -3443,8 +3500,18 @@ function connect() {
     observeAuthLifecycle('disconnect', reason || 'connection ended');
     stopMovement(reason || 'connection_ended', { preserveFollowIntent: true });
     cleanupMovementIntegrations();
+    if (sonarCompatibility) sonarCompatibility.destroy();
+    sonarCompatibility = null;
     log('DISCONNECTED', reason || 'Connection ended');
     renderStatus();
+    if (sonarReconnectPending && !shuttingDown) {
+      sonarReconnectPending = false;
+      setTimeout(() => {
+        if (reconnectController && !reconnectController.pending && !shuttingDown) {
+          reconnectController.request();
+        }
+      }, 50);
+    }
   });
 
   statusTimer = setInterval(renderStatus, 1000);
