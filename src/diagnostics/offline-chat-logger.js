@@ -3,7 +3,6 @@
 const fs = require('node:fs');
 const fsp = fs.promises;
 const path = require('node:path');
-const crypto = require('node:crypto');
 
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
 const MAX_MESSAGE_CHARS = 2048;
@@ -30,9 +29,7 @@ function createOfflineChatLogger({ directory = './data/offline-logs', server = '
   if (typeof directory !== 'string' || !directory || directory.length > 1024 ||
       /[\x00-\x1f\x7f]/u.test(directory) || typeof server !== 'string' || server.length > 255 ||
       typeof enabled !== 'boolean' || typeof now !== 'function') throw new TypeError('Invalid offline chat logger configuration');
-  const serverKey = crypto.createHash('sha256').update(server).digest('hex').slice(0, 20);
   const root = path.resolve(directory);
-  const serverDirectory = path.join(root, serverKey);
   let active = enabled, readyPromise = null, closed = false, closing = false;
   const writes = new Map();
 
@@ -47,16 +44,16 @@ function createOfflineChatLogger({ directory = './data/offline-logs', server = '
     if (typeof player !== 'string' || !PLAYER.test(player) || typeof message !== 'string' ||
         !message.trim() || message.length > MAX_MESSAGE_CHARS || typeof position !== 'string' ||
         !['chat', 'system'].includes(position) || typeof verified !== 'boolean') return { status: 'invalid' };
-    if (!readyPromise) readyPromise = secureDirectory(serverDirectory);
+    if (!readyPromise) readyPromise = secureDirectory(root);
     try { await readyPromise; }
     catch (_) { return { status: 'storage_failed' }; }
-    const filename = path.join(serverDirectory, player.toLowerCase() + '.jsonl');
+    const filename = path.join(root, player.toLowerCase() + '.jsonl');
     const previous = writes.get(filename) || Promise.resolve();
     const next = previous.then(async () => {
       if (closed) return { status: 'disabled' };
       const timestamp = now();
       if (!Number.isSafeInteger(timestamp) || timestamp < 0) return { status: 'invalid' };
-      const row = JSON.stringify({ timestamp: new Date(timestamp).toISOString(), player, position, verified, message });
+      const row = JSON.stringify({ timestamp: new Date(timestamp).toISOString(), server, player, position, verified, message });
       if (Buffer.byteLength(row, 'utf8') > 8192) return { status: 'invalid' };
       let handle;
       try {
