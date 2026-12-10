@@ -480,6 +480,41 @@ test('Creative build tool runs under a shared inventory lock', async () => {
   assert.equal(locked, 1);
 });
 
+test('Creative build tool does not place blocks when the approach path is unreachable', async () => {
+  const bot = makeBot();
+  bot.game.gameMode = 1;
+  bot.version = '1.20.4';
+  bot.creative = { setInventorySlot: async () => {} };
+  bot.registry = {
+    blocksByName: { oak_planks: { name: 'oak_planks', boundingBox: 'block' } },
+    itemsByName: { oak_planks: { id: 5 } }
+  };
+  const key = position => [position.x, position.y, position.z].join(',');
+  bot.blockAt = point => {
+    const name = point.x === 18 && point.y === 64 && point.z === -3 ? 'stone' :
+      point.y < 64 ? 'stone' : 'air';
+    return { name, boundingBox: name === 'air' ? 'empty' : 'block', position: point };
+  };
+  let placementCalls = 0;
+  bot.equip = async () => {};
+  bot.placeBlock = async () => { placementCalls++; };
+  const navigationTargets = [];
+  const tools = createGameTools({
+    getBot: () => bot, isReady: () => true, canBuild: ({ sender }) => sender === 'Alice',
+    navigateTo: async target => { navigationTargets.push(target); return { status: 'no_path' }; },
+    getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
+  });
+  const result = await tools.execute({
+    name: 'build_blocks', sender: 'Alice',
+    arguments: { blocks: [{ block: 'oak_planks', x: 8, y: 1, z: 0 }] }
+  });
+  assert.equal(result.status, 'navigation_failed');
+  assert.equal(result.navigationStatus, 'no_path');
+  assert.equal(navigationTargets.length, 1);
+  assert.equal(placementCalls, 0);
+  tools.close();
+});
+
 test('Creative build tool places and verifies a bounded block without replacing existing blocks', async () => {
   const Vec3 = require('vec3').Vec3;
   const bot = makeBot();
