@@ -40,6 +40,18 @@ function makeConversation({ generate, now = () => 100000, timeoutMs = 1000, vali
   return { instance, requests };
 }
 
+test('chat completion token budget is configurable independently from tool planning', async () => {
+  const { instance, requests } = makeConversation({
+    chatOutputTokens: 1024,
+    toolOutputTokens: 1536,
+    generate: async () => ({ text: JSON.stringify({ version: 1, reply: 'Configured budget accepted.' }) })
+  });
+  assert.equal(await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot hello', ready: true
+  }), 'Configured budget accepted.');
+  assert.equal(requests[0].request.maxOutputTokens, 1024);
+});
+
 test('supports the configured multi-step turn timeout above the per-request timeout', async () => {
   const { instance } = makeConversation({
     timeoutMs: 300000,
