@@ -3717,6 +3717,11 @@ function connect() {
   renderStatus();
 }
 
+let offlineChatLogger = null;
+let offlineChatLoggingActive = false;
+let scheduleOffline = false;
+let operatingSchedule = null;
+
 reconnectController = createReconnectController({
   getBot: () => bot,
   cleanup: cleanupConnectionForReconnect,
@@ -3758,10 +3763,6 @@ operatingSchedule = createOperatingSchedule({
 
 let agentRegistry = new ProviderRegistry({ diagnostics: structuredLog && structuredLog.provider });
 let activeProviderEndpoints = [];
-let offlineChatLogger = null;
-let offlineChatLoggingActive = false;
-let scheduleOffline = false;
-let operatingSchedule = null;
 let aiRequestManagerCore = null;
 let aiRequestManager = null;
 function primaryProviderId() {
