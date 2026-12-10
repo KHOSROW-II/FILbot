@@ -42,16 +42,39 @@ test('rejects arbitrary and sensitive ledger fields before disk writes', async t
   await assert.rejects(ledger.reserve({ ...reservation(1), prompt: 'private', apiKey: 'secret' }), { code: 'AI_LEDGER_INVALID' });
   assert.deepEqual(await ledger.recent(), []);
 });
-test('process termination leaves a reservation and lock for explicit recovery', { timeout: 12000 }, async t => {
+test('process termination leaves a reservation and safely recovers its stale same-host lock', { timeout: 12000 }, async t => {
   const { spawn } = require('node:child_process'); const { once } = require('node:events'); const f = await fixture(t);
   const script = `const {createUsageLedger}=require(process.argv[1]);(async()=>{const x=createUsageLedger({directory:process.argv[2]});await x.initialize();await x.reserve(JSON.parse(process.argv[3]));process.exit(0)})().catch(()=>process.exit(2));`;
   const child = spawn(process.execPath, ['-e', script, path.resolve('src/ai/usage-ledger.js'), f.directory, JSON.stringify(reservation(1))], { stdio: ['ignore', 'ignore', 'ignore'] });
   const [code] = await once(child, 'exit'); assert.equal(code, 0);
-  let ledger = f.make(); await assert.rejects(ledger.initialize(), { code: 'AI_LEDGER_LOCKED' });
-  // Simulate an operator who has confirmed the writer process has exited.
-  await fs.unlink(path.join(f.directory, '.ai-usage.lock')); ledger = f.make(); await ledger.initialize();
-  const [record] = await ledger.recent(); assert.equal(record.state, 'reserved'); assert.equal(record.reservedInput, 100); assert.equal(record.inputTokens, null);
+  const lockPath = path.join(f.directory, '.ai-usage.lock');
+  const stale = JSON.parse(await fs.readFile(lockPath, 'utf8'));
+  assert.equal(stale.hostname, os.hostname());
+  assert.notEqual(stale.pid, process.pid);
+
+  const ledger = f.make();
+  await ledger.initialize();
+  assert.equal(ledger.status().state, 'ready');
+  assert.equal(ledger.status().lock, 'owned_or_uncertain');
+  assert.equal(await fs.stat(path.join(f.directory, '.ai-usage.lock.recovery')).then(() => true, () => false), false);
+  const [record] = await ledger.recent();
+  assert.equal(record.state, 'reserved');
+  assert.equal(record.reservedInput, 100);
+  assert.equal(record.inputTokens, null);
+  const current = JSON.parse(await fs.readFile(lockPath, 'utf8'));
+  assert.equal(current.pid, process.pid);
 });
+
+test('stale locks from another host are never reclaimed automatically', async t => {
+  const f = await fixture(t);
+  const lockPath = path.join(f.directory, '.ai-usage.lock');
+  const foreign = { pid: 99999999, hostname: 'another-host', token: 'a'.repeat(48) };
+  await fs.writeFile(lockPath, JSON.stringify(foreign), { mode: 0o600 });
+  const ledger = f.make();
+  await assert.rejects(ledger.initialize(), { code: 'AI_LEDGER_LOCKED' });
+  assert.deepEqual(JSON.parse(await fs.readFile(lockPath, 'utf8')), foreign);
+});
+
 test('semantically invalid ledger rows fail closed on reopen', async t => {
   const f = await fixture(t); let ledger = f.make(); await ledger.initialize(); await ledger.reserve(reservation(1)); await ledger.close();
   const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(path.join(f.directory, 'ai-usage.sqlite'));
