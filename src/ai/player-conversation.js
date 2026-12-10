@@ -54,6 +54,28 @@ function extractExplicitServerCommand(message) {
   return command;
 }
 
+function isTpaRequestToSender(message, sender) {
+  if (typeof message !== 'string' || typeof sender !== 'string' ||
+      message.length > MAX_INPUT_CHARS || !PLAYER_NAME.test(sender)) return false;
+  const text = message.normalize('NFKC').toLowerCase();
+  const tpaMention = new RegExp('(?:^|[^a-z0-9_])/{1,2}tpa\\s+@?' + escapeRegExp(sender) + '(?=$|[^a-z0-9_])', 'iu').test(text);
+  const explicitRequest = /\b(?:send|make|request|issue)\b.{0,60}\b(?:tpa|teleport\s+request)\b.{0,60}\b(?:to me|to myself|for me|to you)\b/iu.test(text) ||
+    /\b(?:tpa|teleport)\s+request\b.{0,60}\b(?:to me|for me)\b/iu.test(text) ||
+    /(?:درخواست\s*(?:تی\s*پی|تلپورت).{0,45}(?:به\s*من|برام)|(?:تی\s*پی|tpa)\s*(?:بده|بفرست).{0,35}(?:من|خودم))/u.test(text);
+  return tpaMention || explicitRequest;
+}
+
+function isHighestRankGreetingRequest(message) {
+  if (typeof message !== 'string' || message.length > MAX_INPUT_CHARS) return false;
+  const text = message.normalize('NFKC').toLowerCase();
+  const greeting = /\b(?:say\s+(?:hi|hello)|greet|send\s+(?:a\s+)?greeting|tell\s+.{1,24}\s+(?:hi|hello))\b/iu.test(text) ||
+    /(?:سلام\s*کن|سلام\s*بده)/u.test(text);
+  const highest = /\b(?:highest|top|most\s+senior|highest[- ]ranked|top[- ]ranked)\b.{0,60}\b(?:rank|ranked|player|member|staff)\b/iu.test(text) ||
+    /\b(?:rank|ranked)\b.{0,60}\b(?:highest|top|most\s+senior)\b/iu.test(text) ||
+    /(?:بالاترین|ارشدترین).{0,30}(?:رنک|رتبه|بازیکن|پلیر)/u.test(text);
+  return greeting && highest;
+}
+
 function isFriendFindingRequest(message) {
   if (typeof message !== 'string' || message.length > MAX_INPUT_CHARS) return false;
   const text = message.normalize('NFKC').replace(/[ي]/gu, 'ی').replace(/[ك]/gu, 'ک')
@@ -428,6 +450,9 @@ function createPlayerConversation({
       capabilityPolicy,
       memoryPolicy,
       'Use recent conversation history as active context, not as isolated old messages. Resolve pronouns, ellipsis, follow-up questions and references such as “that”, “it”, “the thing you said”, or their Persian equivalents against the immediately preceding assistant reply and recent topic. Continue the same subject when one referent is clear; ask only when multiple referents are genuinely plausible.',
+      'When a player asks you to request TPA to themselves, use request_tpa. This is a supported, narrowly scoped player action and does not require Owner command authorization. Never use run_server_command for this TPA request.',
+      'When asked to greet the highest-ranked online player, use greet_highest_ranked_player. Rank comparison uses visible prefixes and the configured rank priority; do not invent a hierarchy for unknown labels.',
+      'When asked to send a message to a named online player, use send_player_message. Send only the requested short message; queued means unconfirmed delivery.',
       'When any player asks who is online, asks for the player list/roster, or asks about player ranks, call list_players. When a player asks what the bot is carrying or asks about its inventory, call inspect_inventory rather than sending the full world snapshot. Use the returned rank and rankSource fields. Never infer a rank from a username, color, skin, or guess; report unknown when the server does not publish rank metadata.',
       'After every tool result, reason from the returned evidence. A queued or submitted action is not confirmed complete. Ask for clarification only when the target or intended outcome is genuinely ambiguous.',
       'run_server_command is available only after the application authorizes the authenticated Owner. Execute the requested command directly; never ask for or require a second approval phrase or token. The command is sent as the bot account with its normal player permissions; do not assume OP or console access.',
@@ -450,7 +475,7 @@ function createPlayerConversation({
       'You are FILbot, an AI Minecraft bot. Understand paraphrases and answer the current player briefly.',
       'Selected character profile: ' + compiled.personality,
       'Apply the selected character consistently through word choice, conversational rhythm, curiosity, disagreement, humor and follow-through. Show traits through behavior, not by announcing them. Adapt to the player language without losing the character voice. Avoid catchphrase repetition and generic assistant filler.',
-      'Use recent conversation history to resolve references and follow-up questions; do not treat each message as unrelated. When asked for the online player list or player ranks, use list_players and report unknown rank metadata honestly.',
+      'Use recent conversation history to resolve references and follow-up questions; do not treat each message as unrelated. For TPA requests to the current player, use request_tpa; for a greeting to the highest-ranked online player, use greet_highest_ranked_player; for a named-player message, use send_player_message. These are supported public tools, not arbitrary command execution. Use list_players for roster and rank questions, and report unknown rank metadata honestly.',
       actionPolicy,
       'For explicit server command requests, call run_server_command directly without first using tab completion or server_command_suggestions. For natural-language actions, make a best-effort command and try it as the bot player. Command suggestions are optional and only for explicit list/search requests. Do not assume OP or console access, and do not claim a permission error without an actual rejection.',
       'For conversation return JSON {"version":1,"reply":"public chat text"}. The application verifies authorization and action results. Never invent facts or completion. Respect opt-outs.',
@@ -521,6 +546,112 @@ function createPlayerConversation({
         if (Array.isArray(supplied) && supplied.length <= 12) gameTools = supplied;
       } catch (_) {
         gameTools = [];
+      }
+    }
+
+    async function saveImmediateReply(reply) {
+      const repliedAt = now();
+      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
+      let priorHistory = [];
+      if (persistentHistory) {
+        try { priorHistory = await socialContext.getConversationHistory(sender); } catch (_) {}
+      } else if (bound) {
+        priorHistory = conversations.get(playerKey) || [];
+      }
+      const updated = [...priorHistory,
+        { role: 'user', content: playerMessage },
+        { role: 'assistant', content: reply }
+      ].slice(-MAX_HISTORY_MESSAGES);
+      if (persistentHistory) {
+        pendingHistory.set(playerKey,
+          (mayContainSensitive(playerMessage) || mayContainSensitive(reply)) ? [] : updated);
+      } else if (bound) {
+        if (mayContainSensitive(playerMessage) || mayContainSensitive(reply)) conversations.delete(playerKey);
+        else rememberPlayer(conversations, playerKey, updated);
+      }
+      return reply;
+    }
+
+    const immediateToolName = !initiative
+      ? isTpaRequestToSender(playerMessage, sender) ? 'request_tpa'
+        : isHighestRankGreetingRequest(playerMessage) ? 'greet_highest_ranked_player'
+          : null
+      : null;
+    if (immediateToolName) {
+      const available = gameTools.some(tool =>
+        tool && tool.function && tool.function.name === immediateToolName);
+      if (!available || typeof executeGameTool !== 'function') {
+        return saveImmediateReply(immediateToolName === 'request_tpa'
+          ? 'The supported TPA action is not available in the current bot runtime; no command was sent.'
+          : 'The highest-rank greeting action is not available in the current bot runtime; no message was sent.');
+      }
+      if (pendingPlayers.size >= maxConcurrentRequests) return skip('capacity');
+
+      const actionController = new AbortController();
+      const abortAction = () => actionController.abort();
+      if (signal) signal.addEventListener('abort', abortAction, { once: true });
+      const actionTimer = setTimeout(abortAction, timeoutMs);
+      const actionToken = { controller: actionController };
+      pendingPlayers.set(playerKey, actionToken);
+      let rejectAction;
+      const abortedAction = new Promise((_, reject) => {
+        rejectAction = () => reject(new Error('Direct game action aborted'));
+      });
+      const handleActionAbort = () => rejectAction();
+      actionController.signal.addEventListener('abort', handleActionAbort, { once: true });
+      if (actionController.signal.aborted) handleActionAbort();
+
+      try {
+        const result = await Promise.race([
+          Promise.resolve(executeGameTool({
+            name: immediateToolName,
+            arguments: {},
+            sender, identityContext, bound, context: observed, observation: observed,
+            signal: actionController.signal, message: playerMessage
+          })),
+          abortedAction
+        ]);
+        if (actionController.signal.aborted || (signal && signal.aborted) ||
+            (bound && !validateIdentity(identityContext))) return skip('cancelled_or_stale');
+
+        let reply;
+        if (result && result.status === 'queued' && immediateToolName === 'request_tpa') {
+          reply = 'I queued a TPA request to you using ' + result.command +
+            '. The server has not confirmed that it accepted the request yet.';
+        } else if (result && result.status === 'queued' && immediateToolName === 'greet_highest_ranked_player') {
+          reply = 'I queued a greeting to ' + result.target + ' (' + result.rank +
+            '). Delivery is not confirmed yet.' +
+            (result.unknownRankCount > 0 ? ' This selection used the highest rank I could identify from visible prefixes; ' +
+              result.unknownRankCount + ' online player(s) had an unknown rank.' : '');
+        } else if (result && result.status === 'cooldown') {
+          reply = immediateToolName === 'request_tpa'
+            ? 'I already sent a TPA request recently; I will not repeat it during the cooldown.'
+            : 'I recently messaged that player, so I will not send another greeting yet.';
+        } else if (result && result.status === 'rank_order_unavailable') {
+          reply = 'I can read the online roster, but I cannot safely order the visible rank labels. Configure FILBOT_RANK_PRIORITY for this server; I did not guess or message anyone.';
+        } else if (result && result.status === 'target_opted_out') {
+          reply = 'The selected player has opted out of proactive messages, so I did not contact them.';
+        } else if (result && (result.status === 'send_failed' || result.status === 'player_offline' ||
+            result.status === 'requester_not_online')) {
+          reply = immediateToolName === 'request_tpa'
+            ? 'I could not queue the TPA request because the outgoing chat path or your online player entry was unavailable.'
+            : 'I could not queue the greeting because the selected player or outgoing chat path was unavailable.';
+        } else {
+          const status = result && typeof result.status === 'string' ? result.status : 'unknown';
+          reply = 'The requested in-game action did not complete (local status: ' + status + ').';
+        }
+        return await saveImmediateReply(reply);
+      } catch (error) {
+        if (!actionController.signal.aborted && !(signal && signal.aborted)) {
+          try { onError(error, { stage: 'direct_game_action' }); } catch (_) {}
+        }
+        return actionController.signal.aborted ? skip('cancelled_or_timeout')
+          : 'The local in-game action path failed before it could be queued.';
+      } finally {
+        clearTimeout(actionTimer);
+        if (signal) signal.removeEventListener('abort', abortAction);
+        actionController.signal.removeEventListener('abort', handleActionAbort);
+        if (pendingPlayers.get(playerKey) === actionToken) pendingPlayers.delete(playerKey);
       }
     }
 
@@ -995,6 +1126,8 @@ module.exports = {
   parsePlayerConversationReply,
   extractExplicitServerCommand,
   isFriendFindingRequest,
+  isTpaRequestToSender,
+  isHighestRankGreetingRequest,
   decodeAgentDecision,
   compactToolCatalog,
   isPromptExtractionRequest,
