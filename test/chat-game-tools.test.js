@@ -662,6 +662,8 @@ test('only raw command execution is Owner-only; command suggestions stay public'
   });
   const names = (sender, message) => tools.definitions({ sender, message }).map(tool => tool.function.name);
   assert.deepEqual(names('RegularPlayer', 'list server commands'), ['server_command_suggestions']);
+  assert.deepEqual(names('RegularPlayer', 'چه دستوراتی داریم؟'), ['server_command_suggestions']);
+  assert.deepEqual(names('RegularPlayer', 'لیست دستورهای سرور'), ['server_command_suggestions']);
   assert.deepEqual(names('RegularPlayer', '/spawn'), []);
   assert.deepEqual(names('Owner', '/spawn'), ['run_server_command']);
   tools.close();
