@@ -56,7 +56,7 @@ function createWebDashboard(options = {}) {
   const host = String(options.host || '127.0.0.1');
   const port = Number(options.port === undefined ? 8765 : options.port);
   if (!ownerAuth || typeof ownerAuth.snapshot !== 'function') throw new TypeError('Web dashboard requires Owner authentication state');
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new TypeError('Invalid web dashboard port');
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new TypeError('Invalid web dashboard port');
 
   const sessions = new Map();
   const failures = new Map();
@@ -135,9 +135,21 @@ function createWebDashboard(options = {}) {
     if (!allowed) return null;
     const absolute = path.resolve(root, normalized);
     if (!absolute.startsWith(root + path.sep)) return null;
-    const stat = await fs.lstat(absolute).catch(() => null);
-    if (!stat || !stat.isFile() || stat.isSymbolicLink()) return null;
-    return { absolute, stat };
+    let cursor = root;
+    const segments = normalized.split('/');
+    for (let index = 0; index < segments.length; index += 1) {
+      cursor = path.join(cursor, segments[index]);
+      const segmentStat = await fs.lstat(cursor).catch(() => null);
+      if (!segmentStat || segmentStat.isSymbolicLink()) return null;
+      if (index < segments.length - 1 && !segmentStat.isDirectory()) return null;
+      if (index === segments.length - 1 && !segmentStat.isFile()) return null;
+    }
+    const stat = await fs.stat(absolute);
+    const allowedRoot = allowedRoots.find(base => normalized.startsWith(base + '/'));
+    const realRoot = await fs.realpath(path.join(root, allowedRoot));
+    const realFile = await fs.realpath(absolute);
+    if (!realFile.startsWith(realRoot + path.sep)) return null;
+    return { absolute: realFile, stat };
   }
   async function createBackup(res) {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-backup-'));
