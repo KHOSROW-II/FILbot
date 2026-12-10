@@ -1726,7 +1726,7 @@ async function navigateToCoordinate({ x, y, z, signal = null } = {}) {
   if (currentAgent && !wasPaused) currentAgent.pause();
 
   stopMovement('chat_navigation');
-  const goal = new GoalNear(x, y, z, 1.25);
+  const goal = new GoalNear(x, y, z, 1);
   let timeoutId = null;
   let abortHandler = null;
   let pathResetHandler = null;
