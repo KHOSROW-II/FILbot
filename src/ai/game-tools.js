@@ -874,12 +874,16 @@ function createGameTools({
       if (distanceToTargetFromEye(target) > 4.5) {
         return { status: placed.length ? 'partial' : 'out_of_reach', placed, skipped, blockedAt: entry };
       }
+      const liveSupport = bot.blockAt(chosen.support.position);
+      if (!liveSupport || liveSupport.boundingBox !== 'block') {
+        return { status: placed.length ? 'partial' : 'no_support', placed, skipped, blockedAt: entry };
+      }
 
       try {
         const item = new Item(bot.registry.itemsByName[entry.block].id, 64, 0);
         await bot.creative.setInventorySlot(36, item);
         await bot.equip(item, 'hand');
-        await bot.placeBlock(chosen.support, chosen.face);
+        await bot.placeBlock(liveSupport, chosen.face);
       } catch (_) {
         return { status: placed.length ? 'partial' : 'placement_failed', placed, skipped, blockedAt: entry };
       }
