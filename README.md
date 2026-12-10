@@ -124,6 +124,36 @@ The evidence-driven authentication design, state model, AntiBot pause behavior, 
 
 Plain text is sent as public chat. Ctrl+C disconnects and exits. Tab is handled directly by the Blessed input widget (so it is not inserted as whitespace). It completes local dashboard commands and arguments such as `.move`, `.follow`, and `.file`. When the input starts with `/`, or after `cmd /` or `/cmd /`, it requests command and argument suggestions from the Minecraft server through Mineflayer. Direct slash input follows normal Minecraft client syntax (for example, `/creative` or `/gamemode creative`); the server must expose suggestions for them to appear. Repeated Tab cycles through returned matches. Up/Down navigate command history. Both `cmd <command>` and `/cmd <command>` send a server command.
 
+## Web control panel and ambient motion
+
+The local web control panel starts with the bot process by default:
+
+- Open `http://127.0.0.1:8765` on the same machine.
+- Sign in with the six-digit Owner code printed in the terminal for that run.
+- Five failed codes lock that client out for 15 minutes; sessions expire after eight hours.
+- The panel shows connection/player/vitals/position telemetry, can enable or stop ambient movement, lists approved runtime data files for download, and creates a compressed backup archive.
+- Backups include `logs/structured`, `data/offline-logs`, `data/ai-usage`, and `data/agent-memory`. They deliberately exclude `.env`, API keys, and plaintext `auth-data.json`.
+
+Ambient motion uses ordinary Mineflayer control states and server-side Minecraft physics. When enabled, it waits 20 seconds between cycles, walks five blocks forward and five blocks back, then turns the head through 360 degrees with very small yaw jitter and a subtle vertical pitch oscillation. It pauses while following a player or while another movement task is active.
+
+Configure these values in `.env`:
+
+```dotenv
+FILBOT_AMBIENT_MOTION_ENABLED=true
+FILBOT_AMBIENT_MOTION_INTERVAL_MS=20000
+FILBOT_AMBIENT_MOTION_DISTANCE=5
+FILBOT_AMBIENT_MOTION_SPIN_MS=7000
+FILBOT_AMBIENT_MOTION_PITCH=0.022
+FILBOT_AMBIENT_MOTION_YAW_JITTER=0.0025
+FILBOT_AMBIENT_MOTION_PITCH_JITTER=0.0015
+
+FILBOT_WEB_DASHBOARD_ENABLED=true
+FILBOT_WEB_DASHBOARD_HOST=127.0.0.1
+FILBOT_WEB_DASHBOARD_PORT=8765
+```
+
+Keep the dashboard bound to loopback. Binding it to a public or LAN interface exposes the login page to remote clients; use a firewall and an HTTPS reverse proxy before enabling remote access. The six-digit code is the same per-run Owner code used by the Minecraft Owner authentication flow. Downloadable offline chat records contain player messages and should be handled as sensitive data.
+
 ## Network diagnostic
 
 ```bash
