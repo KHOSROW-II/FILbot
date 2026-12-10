@@ -90,6 +90,13 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
     cooldowns.set(endpoint.id, Date.now() + Math.max(1000, Math.min(60000, hinted)));
   }
 
+  function isDailyQuotaError(error) {
+    if (error && error.code === 'AI_BUDGET_EXCEEDED') return true;
+    return Boolean(error && error.status === 429 &&
+      ['insufficient_quota', 'billing_hard_limit_reached', 'daily_limit_exceeded', 'quota_exceeded', 'usage_limit_exceeded']
+        .includes(error.providerErrorCode));
+  }
+
   function mayFailOver(error) {
     return Boolean(error && (
       ['AI_CONTEXT_LIMIT', 'AI_RATE_LIMIT_REQUEST_TOO_LARGE', 'AI_RATE_LIMIT_TIMEOUT', 'AI_BUDGET_EXCEEDED'].includes(error.code) ||
@@ -125,7 +132,7 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
         return { ...result, provider: endpoint.id, model: result.model || endpoint.model };
       } catch (error) {
         lastError = error;
-        if (error && error.code === 'AI_BUDGET_EXCEEDED') dailyBudgetExhausted.add(endpoint.id);
+        if (isDailyQuotaError(error)) dailyBudgetExhausted.add(endpoint.id);
         markTransientFailure(endpoint, error);
         const next = ordered[index + 1];
         if (!next || !mayFailOver(error)) throw error;
