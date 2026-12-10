@@ -266,8 +266,8 @@ function observePlayerChatPrefix(bot, username, formattedMessage) {
   const nameIndex = rendered.toLowerCase().indexOf(username.toLowerCase());
   if (nameIndex < 1 || nameIndex > 64) return null;
   const afterName = rendered.slice(nameIndex + username.length);
-  if (!/^\s*(?::|»|›|\|)\s*/u.test(afterName)) return null;
-  const prefix = rendered.slice(0, nameIndex).trim().replace(/[|»›:]+$/u, '').trim();
+  if (!/^\s*(?::|»|›|\||\?)\s*/u.test(afterName)) return null;
+  const prefix = rendered.slice(0, nameIndex).trim().replace(/[|»›:?]+$/u, '').trim();
   if (!prefix || prefix.length > 48 || /[\r\n\x00-\x1f\x7f]/u.test(prefix)) return null;
   if (!bot._filbotChatRankPrefixes || !(bot._filbotChatRankPrefixes instanceof Map)) {
     Object.defineProperty(bot, '_filbotChatRankPrefixes', { configurable: true, enumerable: false, writable: true, value: new Map() });
