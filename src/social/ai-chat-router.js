@@ -52,12 +52,16 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
       global_rate_limit: 'Addressed message ignored: the global chat-to-AI request limit has been reached.',
       capacity: 'Addressed message ignored: the AI chat worker is at its concurrency limit.',
       invalid_provider_response: 'AI provider returned a response that did not satisfy the public-chat format.',
-      provider_unavailable: 'AI provider is not configured or available.'
+      provider_unavailable: 'AI provider is not configured or available.',
+      daily_quota_exhausted: 'All configured AI endpoints have exhausted their daily quota; the bot is waiting for the next daily reset.'
     };
     log(skipReason === 'provider_error' ? 'ERROR' : 'WARN', explanations[skipReason] || ('AI conversation produced no reply: ' + skipReason + '.'));
-    if (['provider_error', 'invalid_provider_response', 'provider_unavailable'].includes(skipReason) &&
+    if (['provider_error', 'invalid_provider_response', 'provider_unavailable', 'daily_quota_exhausted'].includes(skipReason) &&
         isReady() && isEnabled() && binding.isCurrentMessage(event)) {
-      send(`${event.sender}: Your message was received, but the AI service could not prepare a reply right now. Please try again shortly.`);
+      const message = skipReason === 'daily_quota_exhausted'
+        ? 'The daily AI quota for every configured API is exhausted. I have saved the server chat and will try again after the next daily reset.'
+        : 'Your message was received, but the AI service could not prepare a reply right now. Please try again shortly.';
+      send(`${event.sender}: ${message}`);
     }
     return { status: skipReason };
   }
