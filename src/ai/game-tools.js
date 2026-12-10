@@ -112,7 +112,6 @@ function playerRankDetails(bot, player) {
   const username = player && player.username;
   const team = PLAYER_NAME.test(username || '') ? playerTeam(bot, username) : null;
   const teamPrefix = componentText(team && team.prefix, 64);
-  const teamSuffix = componentText(team && team.suffix, 64);
   let displayName = componentText(player && player.displayName, 96);
   if (!displayName && team && typeof team.displayName === 'function') {
     try { displayName = componentText(team.displayName(username), 96); } catch (_) {}
@@ -129,7 +128,7 @@ function playerRankDetails(bot, player) {
   const rank = teamPrefix || displayPrefix || 'unknown';
   const rankSource = teamPrefix ? 'scoreboard_team_prefix'
     : displayPrefix ? 'tab_list_display_name' : 'unknown';
-  return { rank, rankSource, displayName, team: componentText(team && (team.team || team.name), 64), teamSuffix };
+  return { rank, rankSource, displayName, team: componentText(team && (team.team || team.name), 64) };
 }
 
 function listOnlinePlayers(bot) {
@@ -517,14 +516,20 @@ function createGameTools({
           (previous && (time < previous || time - previous < 300000))) return { status: 'cooldown' };
       if (signal && signal.aborted) return { status: 'cancelled' };
       let queued = false;
+      let outreachArmed = false;
       const targetName = targetRow.username;
+      const armOutreach = () => {
+        if (closed || outreachArmed) return;
+        outreachArmed = true;
+        armSocialNoResponse(targetName, sender, args.continueOnSilence === true);
+        try { noteAffect('social_outreach', { player: targetName }); } catch (_) {}
+      };
       try {
         queued = Boolean(sendPublicMessage('@' + targetName + ' ' + args.message.trim(), {
-          onConfirmed: () => {
-            if (closed) return;
-            armSocialNoResponse(targetName, sender, args.continueOnSilence === true);
-            try { noteAffect('social_outreach', { player: targetName }); } catch (_) {}
-          },
+          // Prefer the local protocol-write signal. Keep the echo fallback for
+          // integrations/tests that do not yet expose the submission callback.
+          onSubmitted: armOutreach,
+          onConfirmed: armOutreach,
           onFailure: () => {
             const pending = socialPending.get(key);
             if (pending) { clearTimer(pending.timer); socialPending.delete(key); }
