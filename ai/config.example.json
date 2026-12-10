@@ -11,6 +11,7 @@
   "baseUrl": "http://127.0.0.1:11434",
   "apiKeyEnv": "",
   "timeoutMs": 10000,
+  "turnTimeoutMs": 120000,
   "intervalMs": 10000,
   "modelLimits": {
     "YOUR_EXACT_MODEL_TAG": {
