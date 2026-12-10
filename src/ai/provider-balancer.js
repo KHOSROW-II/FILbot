@@ -16,7 +16,6 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
   }
 
   const cooldowns = new Map();
-  let tieCursor = 0;
   let exhaustedDay = null;
   let quotaDay = null;
   const dailyBlocked = new Map();
@@ -83,13 +82,9 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
     const snapshot = requestManager.status();
     const rows = endpoints.map(endpoint => ({ endpoint, ...loadSnapshot(endpoint, snapshot) }));
     const available = rows.filter(row => !row.unavailable);
-    const candidates = available.length ? available : rows;
-    const start = tieCursor % candidates.length;
-    tieCursor = (tieCursor + 1) % candidates.length;
-    return candidates.map((row, index) => ({ ...row, tieRank: (index - start + candidates.length) % candidates.length }))
-      .sort((a, b) => (available.length
-        ? a.load - b.load
-        : a.cooldownUntil - b.cooldownUntil || a.load - b.load) || a.tieRank - b.tieRank);
+    // Keep the configured order: consume the preferred API first, then move
+    // to the next key only when the current endpoint is unavailable or exhausted.
+    return available.length ? available : rows;
   }
 
   function markTransientFailure(endpoint, error) {
@@ -144,7 +139,7 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
       }
       emit('info', 'AI_PROVIDER_POOL_SELECTED', {
         provider: endpoint.id, providerType: endpoint.providerType, model: endpoint.model,
-        active: row.active, queued: row.queued, strategy: 'least_active_round_robin_tiebreak'
+        active: row.active, queued: row.queued, strategy: 'configured_order_daily_quota_rotation'
       });
       try {
         const result = await requestManager.generate(endpoint.id, routedRequest, options);
