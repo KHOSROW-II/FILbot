@@ -16,9 +16,13 @@ async function secureDirectory(directory) {
     try { await fsp.mkdir(current, { mode: 0o700 }); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
     const stat = await fsp.lstat(current);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0) {
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
       throw Object.assign(new Error('Offline chat log directory is unsafe'), { code: 'OFFLINE_LOG_UNSAFE' });
     }
+  }
+  const finalStat = await fsp.lstat(directory);
+  if ((finalStat.mode & 0o077) !== 0) {
+    throw Object.assign(new Error('Offline chat log directory permissions are unsafe'), { code: 'OFFLINE_LOG_UNSAFE' });
   }
 }
 
