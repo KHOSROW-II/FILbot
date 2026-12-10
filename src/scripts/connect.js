@@ -3467,7 +3467,7 @@ function connect() {
     observePlayerIdentity(player);
     serverObserver.player('join', player && player.username);
     worldModel.recordEvent('player_join', { name: player && player.username });
-    if (player && player.username && !agentConfig.ownerOnly) {
+    if (player && player.username) {
       void playerProfileReady.then(async enabled => {
         if (enabled) await socialContext.recordJoin(player.username);
         if (socialInitiative) await socialInitiative.onJoin(player.username);
@@ -3873,7 +3873,7 @@ const playerConversation = createPlayerConversation({
 const socialInitiative = createSocialInitiative({
   memory: socialMemory,
   social: socialContext,
-  getMode: () => agentConfig.ownerOnly ? 'off' : agentConfig.socialMode,
+  getMode: () => agentConfig.socialMode,
   isAvailable: player => Boolean(ready && !shuttingDown && getCurrentOnlinePlayer(player) &&
     agentConfig.chatMode === 'ai' && aiGenerationAvailable()),
   generate: player => playerConversation.initiate({
