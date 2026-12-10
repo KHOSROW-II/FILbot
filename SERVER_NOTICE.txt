@@ -20,7 +20,8 @@ Storage:
 - private player profiles: separate encrypted JSON files when the operator
   has configured the required encryption keys. These may contain up to 32
   recent public message snippets and persistent semantic profile summaries;
-- operational logs and AI usage records: separate storage.
+- operational logs and AI usage records: separate storage;
+- offline chat logs (when enabled): after every configured AI API daily quota is exhausted, identity-resolved incoming player chat is saved per player as JSON Lines under the server's local data/offline-logs directory. These files are not encrypted and are protected only by local filesystem permissions. Logging stops after the daily quota reset.
 
 Do not post passwords, login credentials, API keys or other secrets in public
 chat. Do not share contact details or a home address unless you intend the
