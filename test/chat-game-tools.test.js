@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createGameTools, inspectWorld } = require('../src/ai/game-tools');
+const { createGameTools, inspectWorld, observePlayerChatPrefix, playerRankDetails } = require('../src/ai/game-tools');
 const { parseAgentConfig } = require('../src/agents/config');
 
 function makeVector(x, y, z) {
@@ -532,4 +532,14 @@ test('auto social outreach excludes the requester and opted-out players and trig
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(noFollowup, []);
   oneShot.close();
+});
+
+test('rank detection falls back to a visible chat prefix when scoreboard metadata is absent', () => {
+  const bot = makeBot();
+  const prefix = observePlayerChatPrefix(bot, 'Alice', '§8[§6VIP§8] §fAlice: hello');
+  assert.equal(prefix, '[VIP]');
+  const details = playerRankDetails(bot, bot.players.Alice);
+  assert.equal(details.rank, '[VIP]');
+  assert.equal(details.rankSource, 'chat_message_prefix');
+  assert.equal(observePlayerChatPrefix(bot, 'Alice', 'Alice: ordinary message'), null);
 });
