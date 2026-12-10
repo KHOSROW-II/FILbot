@@ -66,7 +66,7 @@ test('world inspection returns a bounded snapshot of local game state', () => {
   assert.ok(JSON.stringify(result).length < 12000);
 });
 
-test('read-only world and server tools are always available, but movement tools require authorization', () => {
+test('chat tool manifests expose only the one capability relevant to the sender message', () => {
   const bot = makeBot();
   const tools = createGameTools({
     getBot: () => bot,
@@ -77,10 +77,12 @@ test('read-only world and server tools are always available, but movement tools 
     followPlayer: () => {},
     stopMovement: () => {}
   });
-  const denied = tools.definitions({ sender: 'Bob', bound: false }).map(tool => tool.function.name);
-  assert.deepEqual(denied, ['inspect_world', 'server_command_suggestions', 'list_players']);
-  const allowed = tools.definitions({ sender: 'Alice', bound: false }).map(tool => tool.function.name);
-  assert.deepEqual(allowed, ['inspect_world', 'server_command_suggestions', 'list_players', 'follow_me', 'stop_following_me', 'look_at_me', 'run_server_command']);
+  assert.deepEqual(tools.definitions({ sender: 'Bob', message: 'hello everyone' }), []);
+  assert.deepEqual(tools.definitions({ sender: 'Bob', message: 'who is online and what ranks do they have?' }).map(tool => tool.function.name), ['list_players']);
+  assert.deepEqual(tools.definitions({ sender: 'Bob', message: 'follow me' }).map(tool => tool.function.name), ['follow_me']);
+  assert.deepEqual(tools.definitions({ sender: 'Bob', message: 'make friends' }).map(tool => tool.function.name), ['start_social_conversation']);
+  assert.deepEqual(tools.definitions({ sender: 'Alice', message: '/spawn' }).map(tool => tool.function.name), ['run_server_command']);
+  assert.deepEqual(tools.definitions({ sender: 'Bob', message: '/spawn' }), []);
 });
 
 test('follow tool can only target the sender and reuses the established follow controller', async () => {
@@ -98,7 +100,7 @@ test('follow tool can only target the sender and reuses the established follow c
   assert.deepEqual(await tools.execute({ name: 'follow_me', arguments: {}, sender: 'Alice' }), { status: 'started', target: 'Alice' });
   assert.equal(followed, 'Alice');
   assert.deepEqual(await tools.execute({ name: 'follow_me', arguments: { player: 'Bob' }, sender: 'Alice' }), { status: 'invalid_arguments' });
-  assert.deepEqual(await tools.execute({ name: 'follow_me', arguments: {}, sender: 'Bob' }), { status: 'not_authorized' });
+  assert.deepEqual(await tools.execute({ name: 'follow_me', arguments: {}, sender: 'Bob' }), { status: 'player_not_visible' });
 });
 
 test('stop-following tool cannot cancel a different player follow', async () => {
@@ -308,7 +310,7 @@ test('automatic social target selection skips players who repeatedly ignored the
   tools.close();
 });
 
-test('social outreach is gated, respects opt-outs, queues one message and does not wait', async () => {
+test('social outreach is public, respects opt-outs, queues one message and does not wait', async () => {
   const bot = makeBot();
   bot.players.Bob = { username: 'Bob', entity: null };
   let now = 100000, queued = [], affect = [], timerCallback = null;
@@ -324,10 +326,9 @@ test('social outreach is gated, respects opt-outs, queues one message and does n
     setTimer: callback => { timerCallback = callback; return { callback }; },
     clearTimer: () => {}
   });
-  const names = tools.definitions({ sender: 'Alice' }).map(tool => tool.function.name);
-  assert.ok(names.includes('inspect_world'));
-  assert.ok(names.includes('start_social_conversation'));
-  assert.ok(!tools.definitions({ sender: 'Remote' }).some(tool => tool.function.name === 'start_social_conversation'));
+  const names = tools.definitions({ sender: 'Alice', message: 'make friends' }).map(tool => tool.function.name);
+  assert.deepEqual(names, ['start_social_conversation']);
+  assert.deepEqual(tools.definitions({ sender: 'Remote', message: 'make friends' }).map(tool => tool.function.name), ['start_social_conversation']);
   assert.deepEqual(await tools.execute({ name: 'start_social_conversation', sender: 'Alice', arguments: { target: 'Alice', message: 'Hi!' } }), { status: 'target_unavailable' });
   assert.deepEqual(await tools.execute({ name: 'start_social_conversation', sender: 'Alice', arguments: { target: 'Bob', message: 'Hello, want to explore?' } }),
     { status: 'queued', target: 'Bob', waitsForReply: false, confirmation: 'chat_transport_echo' });
