@@ -188,7 +188,7 @@ The default estimator is UTF-8 byte-based with structural overhead. It is not a 
 
 Implemented:
 
-- Bounded queue (32 by default), four global active requests, two active requests per provider/model pair.
+- Bounded queue (128 by default), eight global active requests, four active requests per provider/model pair.
 - Priority aging across interactive chat, agent decisions, background and maintenance categories.
 - Per-minute request and estimated-token rate windows, configurable globally and per provider.
 - Provider circuit breaker with closed/open/half-open states.
