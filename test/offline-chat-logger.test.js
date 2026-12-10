@@ -15,12 +15,11 @@ test('offline chat logger writes one JSON record per player and can be toggled',
   assert.equal((await logger.record({ player: 'Alice', message: 'hello' })).status, 'written');
   assert.equal((await logger.record({ player: 'Bob', message: 'hi' })).status, 'written');
   await logger.flush();
-  const dirs = await fs.readdir(root);
-  assert.equal(dirs.length, 1);
-  const serverDir = path.join(root, dirs[0]);
-  const alice = await fs.readFile(path.join(serverDir, 'alice.jsonl'), 'utf8');
+  const files = await fs.readdir(root);
+  assert.deepEqual(files.sort(), ['alice.jsonl', 'bob.jsonl']);
+  const alice = await fs.readFile(path.join(root, 'alice.jsonl'), 'utf8');
   assert.deepEqual(alice.trim().split('\n').map(line => JSON.parse(line).message), ['hello']);
-  assert.equal((await fs.stat(path.join(serverDir, 'alice.jsonl'))).mode & 0o077, 0);
+  assert.equal((await fs.stat(path.join(root, 'alice.jsonl'))).mode & 0o077, 0);
   await logger.close();
   assert.equal((await logger.record({ player: 'Alice', message: 'late' })).status, 'disabled');
   await fs.rm(root, { recursive: true, force: true });
