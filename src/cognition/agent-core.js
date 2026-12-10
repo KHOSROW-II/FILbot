@@ -158,6 +158,7 @@ function createAgentCore({
   remember = () => {},
   getAffect = () => null,
   onAction = () => {},
+  shouldStopAfterAction = () => false,
   maxToolRounds = 3,
   maxActions = 6
 } = {}) {
@@ -284,6 +285,22 @@ function createAgentCore({
           history.push({ role: 'tool', tool_call_id: item.id, name: item.name,
             content: serializeResult(item.result, item.verification) });
         }
+      }
+
+      if (pendingResults.some(item => {
+        try {
+          return shouldStopAfterAction({
+            name: item.name, result: item.result, verification: item.verification,
+            actor, round, outcomes
+          }) === true;
+        } catch (_) {
+          return false;
+        }
+      })) {
+        return {
+          text: '', messages: history, outcomes, rounds: round + 1,
+          actionCount, limitReached: false, stoppedAfterAction: true
+        };
       }
 
       if (approvalPending) {
