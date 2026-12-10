@@ -3330,7 +3330,7 @@ function connect() {
         : null);
     if (incomingIdentity && incomingIdentity.username) {
       const { observePlayerChatPrefix } = require('../ai/game-tools');
-      observePlayerChatPrefix(bot, incomingIdentity.username, messageText);
+      observePlayerChatPrefix(bot, incomingIdentity.username, message);
     }
     if (position === 'chat' && incomingIdentity) {
       const ownerResult = ownerAuth.authenticateMessage({
