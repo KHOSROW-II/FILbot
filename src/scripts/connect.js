@@ -3207,7 +3207,7 @@ function connect() {
   const connectionBot = bot;
   chatProtocolWriteCount = 0;
   chatSendQueue = createChatSendQueue({
-    intervalMs: 3500, maxQueued: 128,
+    intervalMs: agentConfig.chatSendIntervalMs, maxQueued: 128,
     send(message, metadata) {
       if (connectionBot !== bot || !ready || shuttingDown) {
         throw Object.assign(new Error('Minecraft connection is no longer available'), { code: 'CHAT_SESSION_UNAVAILABLE' });
@@ -3463,7 +3463,7 @@ function connect() {
     }
     if ((position === 'chat' || position === 'system') && incomingIdentity && incomingIdentity.username && offlineChatLoggingActive && offlineChatLogger) {
       void offlineChatLogger.record({ player: incomingIdentity.username, message: messageText,
-        position: 'chat', verified: Boolean(verified) }).then(result => {
+        position, verified: Boolean(verified) }).then(result => {
         if (result.status === 'storage_failed') diagnostic('usage', 'warn', 'OFFLINE_CHAT_LOG_WRITE_FAILED', {});
       }).catch(() => diagnostic('usage', 'warn', 'OFFLINE_CHAT_LOG_WRITE_FAILED', {}));
     }
