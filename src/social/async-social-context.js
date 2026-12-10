@@ -239,13 +239,23 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
     return saved ? { status: 'saved', category } : { status: 'rejected', reason: 'storage_unavailable' };
   }
 
+  function markConversationActive(sender) {
+    if (!PLAYER.test(sender || '')) return false;
+    const at = now();
+    if (!Number.isFinite(at)) return false;
+    const key = sender.toLowerCase(); activeConversations.delete(key); activeConversations.set(key, at);
+    while (activeConversations.size > 128) activeConversations.delete(activeConversations.keys().next().value);
+    return true;
+  }
+
+  async function onSubmitted({ sender } = {}) {
+    if (!PLAYER.test(sender || '') || !await waitUntilReady()) return false;
+    return markConversationActive(sender);
+  }
+
   async function onDelivered({ sender, message, reply }) {
     if (!PLAYER.test(sender || '') || typeof message !== 'string' || typeof reply !== 'string' || !await waitUntilReady()) return;
-    const deliveredAt = now();
-    if (Number.isFinite(deliveredAt)) {
-      const key = sender.toLowerCase(); activeConversations.delete(key); activeConversations.set(key, deliveredAt);
-      while (activeConversations.size > 128) activeConversations.delete(activeConversations.keys().next().value);
-    }
+    markConversationActive(sender);
     const text = normalize(message);
     let topic = null;
     if (/\b(?:like|enjoy|interest)\b/u.test(text)) topic = 'interests';
@@ -322,14 +332,14 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
     if (!record) return [];
     try {
       const history = JSON.parse(record.content);
-      return Array.isArray(history) ? history.filter(turn => turn && ['user', 'assistant'].includes(turn.role) && safeFact(turn.content, 512)).slice(-8) : [];
+      return Array.isArray(history) ? history.filter(turn => turn && ['user', 'assistant'].includes(turn.role) && safeFact(turn.content, 512)).slice(-12) : [];
     } catch (_) { return []; }
   }
 
   async function saveConversationHistory(player, history) {
-    if (!PLAYER.test(player || '') || !Array.isArray(history) || history.length > 8) return false;
+    if (!PLAYER.test(player || '') || !Array.isArray(history) || history.length > 12) return false;
     const clean = history.filter(turn => turn && ['user', 'assistant'].includes(turn.role) &&
-      typeof turn.content === 'string' && safeFact(turn.content, 512)).slice(-8);
+      typeof turn.content === 'string' && safeFact(turn.content, 512)).slice(-12);
     if (clean.length !== history.length) return clearConversationHistory(player);
     return put({ category: 'conversation_history', player, content: JSON.stringify(clean), source: 'system', confidence: 'observed', explicitlyConfirmed: false });
   }
@@ -352,7 +362,7 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
   }
   function clear() { followups.clear(); projectFollowups.clear(); activeConversations.clear(); localOptOut.clear(); activity.clear(); }
   return {
-    prepare, control, isOptedOut, relationship, observePublicMessage, recordJoin, proposeMemory, onDelivered, onProactiveDelivered, canContinue, isConversationActive, clearPlayer, isKnown,
+    prepare, control, isOptedOut, relationship, observePublicMessage, recordJoin, proposeMemory, onSubmitted, onDelivered, onProactiveDelivered, canContinue, isConversationActive, clearPlayer, isKnown,
     getConversationHistory, saveConversationHistory, clearConversationHistory,
     async clearAllConversationHistory() {
       const records = await list({ category: 'conversation_history', includeExpired: true });
