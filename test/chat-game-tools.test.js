@@ -88,6 +88,8 @@ test('chat tool manifests expose only the one capability relevant to the sender 
   assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'set my gamemode to creative' }).map(tool => tool.function.name), ['run_server_command']);
   assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'teleport me to spawn' }).map(tool => tool.function.name), ['run_server_command']);
   assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'منو کریتیو کن' }).map(tool => tool.function.name), ['run_server_command']);
+  assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'stop following me' }).map(tool => tool.function.name), ['stop_following_me']);
+  assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'make me laugh' }), []);
   assert.deepEqual(tools.definitions({ sender: 'Alice', message: 'what does /spawn do?' }), []);
   assert.deepEqual(tools.definitions({ sender: 'Bob', message: 'set my gamemode to creative' }), []);
   assert.deepEqual(tools.definitions({ sender: 'Bob', message: '/spawn' }), []);
