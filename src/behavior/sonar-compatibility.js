@@ -340,7 +340,7 @@ function attachSonarCompatibility(bot, options = {}) {
       handleKeepAlive();
       return;
     }
-    if (['map', 'map_data', 'map_chunk'].includes(metadata.name)) {
+    if (['map', 'map_data'].includes(metadata.name)) {
       captchaPending = true;
       protocolChecksPassed = false;
       stopVehicleTimer();
