@@ -535,11 +535,23 @@ function createGameTools({
       return [GREET_HIGHEST_RANKED_TOOL];
     }
 
-    const commandIntent = /(?:^|[\s:"'])\/{1,2}[a-z][a-z0-9:_-]*/iu.test(text) ||
+    const commandDiscussion = /^(?:(?:what does|what is|explain|describe|how does|how do i use|tell me about)\s+)?\/{1,2}[a-z][a-z0-9:_-]*(?:\s+do)?[?!. ]*$/iu.test(text) ||
+      /^(?:این\s+)?(?:دستور|کامند)\s+.{1,48}(?:چیست|چیه|چیکار\s+می‌کند|چه\s+کاری\s+می‌کند)[؟?!. ]*$/u.test(text);
+    const commandIntent = !commandDiscussion && (
+      /(?:^|[\s:"'])\/{1,2}[a-z][a-z0-9:_-]*/iu.test(text) ||
       /\b(?:run|execute|send|issue|try|use|perform)\b.{0,70}\b(?:server\s+)?commands?\b|\b(?:commands?|slash\s+commands?)\b.{0,70}\b(?:run|execute|send|issue|try|use)\b/iu.test(text) ||
       /\b(?:accept|approve)\s+(?:(?:my|the|this)\s+)?(?:tpa|teleport(?:ation)?)\s+requests?\b/iu.test(text) ||
-      /(?:دستور|کامند).{0,80}(?:اجرا|بزن|ارسال|امتحان|استفاده)|(?:اجرا|بزن|ارسال|امتحان|استفاده).{0,80}(?:دستور|کامند)/u.test(text);
-    if (commandIntent && isOwner) return [COMMAND_TOOL];
+      /(?:دستور|کامند).{0,80}(?:اجرا|بزن|ارسال|امتحان|استفاده)|(?:اجرا|بزن|ارسال|امتحان|استفاده).{0,80}(?:دستور|کامند)/u.test(text)
+    );
+    // Owners often describe the desired server-side change without saying "command".
+    // Expose the command tool for these action verbs so the model can translate intent
+    // into a command; never expose it to non-owners.
+    const naturalServerAction = !commandDiscussion && (
+      /\b(?:set|change|switch|toggle|enable|disable|give|grant|teleport|tp|summon|spawn|warp|home|fly|gamemode|game\s*mode|weather|time|difficulty|effect|enchant|clear|kick|ban|mute|unmute|whitelist|op|deop|restart|stop|heal|feed)\b/iu.test(text) ||
+      /\bmake\b.{0,48}\b(?:me|it|night|day|creative|survival|adventure|spectator|op|operator)\b/iu.test(text) ||
+      /(?:تغییر\s*(?:بده|کن)|عوض\s*کن|ببر|تلپورت\s*کن|اسپاون\s*کن|فعال\s*کن|غیرفعال\s*کن|روشن\s*کن|خاموش\s*کن|قرار\s*بده|تنظیم\s*کن|ریست\s*کن|بن\s*کن|کیک\s*کن|اپ\s*کن|اوپی\s*کن|کریتیو\s*کن|سروایول\s*کن)/u.test(text)
+    );
+    if ((commandIntent || naturalServerAction) && isOwner) return [COMMAND_TOOL];
     if (/(?:\b(?:list|show|search)\s+(?:server\s+)?commands?\b|(?:server\s+)?command\s+(?:list|suggestions)|لیست\s+کامند|دستورهای\s+سرور)/iu.test(text)) return [READ_TOOLS[1]];
     if (/(?:\b(?:friend|friends|social|talk to|meet people|make friends)\b|دوست|آشنا شو|با پلیر|با بازیکن)/iu.test(text)) return [SOCIAL_TOOL];
     if (/(?:\b(?:send|message|tell|text)\b.{0,45}\b(?:to|player)\s+@?[a-z0-9_]{1,16}\b|\b(?:say|tell)\s+(?:hi|hello)\s+to\s+@?[a-z0-9_]{1,16}\b|به\s+@?[a-z0-9_]{1,16}\s+(?:پیام|سلام)\b)/iu.test(text)) {
