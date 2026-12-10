@@ -19,6 +19,13 @@ const PLAYER_REPLY_COOLDOWN_MS = 3500;
 const DEFAULT_INPUT_COOLDOWN_MS = 5000;
 const DEFAULT_MAX_INPUT_REQUESTS_PER_MINUTE = 20;
 const DEFAULT_MAX_CONCURRENT_REQUESTS = 4;
+
+function isPersianOutputRequest(message) {
+  if (typeof message !== 'string' || message.length > MAX_INPUT_CHARS) return false;
+  const text = message.normalize('NFKC').replace(/[ي]/gu, 'ی').replace(/[ك]/gu, 'ک')
+    .replace(/[\\u200c]/gu, ' ').replace(/\\s+/gu, ' ').trim();
+  return /(?:به\\s*فارسی|فارسی\\s*(?:حرف|صحبت|جواب|پاسخ|بنویس)|(?:حرف|صحبت|جواب|پاسخ|بنویس).{0,24}فارسی|فقط\\s*فارسی)/u.test(text);
+}
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_ONLINE_PLAYERS = 200;
 
@@ -327,7 +334,7 @@ function buildCompactSystemPrompt(profile, _context, hasTools = false, _canRunCo
     ? 'Use only tools and argument fields listed in the compact action catalog. Return an action as JSON {"version":1,"tool":"exact_tool_name","arguments":{...}}.'
     : 'No gameplay tools are available in this response. Do not claim to perform or complete game actions.';
   return [
-    'You are FILbot, an AI Minecraft bot. Understand paraphrases and answer the current player briefly.',
+    'You are FILbot, an AI Minecraft bot. Understand the user's intent across English and Persian, including colloquial Persian, spelling variants, omitted subjects, and indirect requests. You may answer in English while understanding Persian input; do not pretend not to understand Persian.',\n    'Interpret meaning rather than matching fixed phrases. Use recent context to resolve intent, and ask a short clarification only when the requested outcome is genuinely ambiguous.',
     'Selected character profile: ' + compiled.personality,
     'Apply the selected character consistently through word choice, conversational rhythm, curiosity, disagreement, humor and follow-through. Show traits through behavior, not by announcing them. Adapt to the player language without losing the character voice. Avoid catchphrase repetition and generic assistant filler.',
     'Use recent conversation history to resolve references and follow-up questions; do not treat each message as unrelated. For TPA requests to the current player, use request_tpa; for a greeting to the highest-ranked online player, use greet_highest_ranked_player; for a named-player message, use send_player_message. These are supported public tools, not arbitrary command execution. Use list_players for roster and rank questions, and report unknown rank metadata honestly.',
@@ -462,7 +469,7 @@ function createPlayerConversation({
       : 'Interpret natural-language intent, paraphrases, casual wording and conversation history. Distinguish real requests from hypotheticals, quoted statements, jokes and negation.';
     return [
       compiled.core,
-      'You are FILbot, an AI Minecraft bot. Be conversational and concise.',
+      'You are FILbot, an AI Minecraft bot. Be conversational and concise. Understand English and Persian input, including colloquial Persian, spelling variants, omitted subjects, and indirect requests. Interpret meaning rather than matching fixed trigger phrases; use context to resolve references and ask only when the intended outcome is genuinely ambiguous.',
       initiativePolicy,
       capabilityPolicy,
       memoryPolicy,
@@ -509,6 +516,11 @@ function createPlayerConversation({
     if (!initiative && !mentioned && !followup) return skip('not_addressed');
     const playerMessage = initiative ? '' : message.replace(mention, ' ').replace(/^[\s,:!?]+/u, '').replace(/\s+([,!?])/gu, '$1').replace(/\s{2,}/gu, ' ').trim();
     if (!initiative && (!playerMessage || playerMessage.length > MAX_INPUT_CHARS)) return skip('invalid_message');
+    if (!initiative && isPersianOutputRequest(playerMessage)) {
+      const repliedAt = now();
+      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
+      return 'این قابلیت غیرفعال است؛ مدل زبانی فعلی من در تولید متن فارسی ضعیف است.';
+    }
     if (!initiative && socialContext && typeof socialContext.control === 'function' && await socialContext.control({ sender, message: playerMessage })) return skip('privacy_guard');
 
     let bound = false;
