@@ -11,6 +11,10 @@ const FIELDS = {
   '--chat-input-cooldown': ['chatInputCooldownMs', 'FILBOT_CHAT_INPUT_COOLDOWN'],
   '--chat-max-requests-per-minute': ['chatMaxRequestsPerMinute', 'FILBOT_CHAT_MAX_REQUESTS_PER_MINUTE'],
   '--chat-max-concurrent-requests': ['chatMaxConcurrentRequests', 'FILBOT_CHAT_MAX_CONCURRENT_REQUESTS'],
+  '--chat-send-interval': ['chatSendIntervalMs', 'FILBOT_CHAT_SEND_INTERVAL_MS'],
+  '--schedule-online-time': ['scheduleOnlineTime', 'FILBOT_SCHEDULE_ONLINE_TIME'],
+  '--schedule-offline-time': ['scheduleOfflineTime', 'FILBOT_SCHEDULE_OFFLINE_TIME'],
+  '--schedule-timezone': ['scheduleTimeZone', 'FILBOT_SCHEDULE_TIMEZONE'],
   '--chat-mode': ['chatMode', 'FILBOT_CHAT_MODE'],
   '--social-identity-policy': ['socialIdentityPolicy', 'FILBOT_SOCIAL_IDENTITY_POLICY'],
   '--chat-control-users': ['chatControlUsers', 'FILBOT_CHAT_CONTROL_USERS'],
@@ -25,6 +29,7 @@ const FIELDS = {
   '--ai-secondary-model': ['secondaryModel', 'FILBOT_AI_SECONDARY_MODEL'],
   '--ai-secondary-base-url': ['secondaryBaseUrl', 'FILBOT_AI_SECONDARY_BASE_URL'],
   '--ai-secondary-api-key-env': ['secondaryApiKeyEnv', 'FILBOT_AI_SECONDARY_API_KEY_ENV'],
+  '--ai-endpoints': ['endpoints', 'FILBOT_AI_ENDPOINTS'],
   '--ai-timeout': ['timeoutMs', 'FILBOT_AI_TIMEOUT'],
   '--ai-queue-timeout': ['queueTimeoutMs', 'FILBOT_AI_QUEUE_TIMEOUT'],
   '--ai-turn-timeout': ['turnTimeoutMs', 'FILBOT_AI_TURN_TIMEOUT'],
@@ -46,7 +51,7 @@ const FIELDS = {
 function validateTokenBudgets(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['global', 'providers', 'models', 'categories'].includes(key))) throw new Error('Invalid AI token budgets');
   const validateLimits = limits => {
-    if (!limits || typeof limits !== 'object' || Array.isArray(limits) || Object.keys(limits).some(key => !['input', 'output', 'total'].includes(key))) throw new Error('Invalid AI token budget scope');
+    if (!limits || typeof limits !== 'object' || Array.isArray(limits) || Object.keys(limits).some(key => !['input', 'output', 'total', 'requests'].includes(key))) throw new Error('Invalid AI token budget scope');
     for (const amount of Object.values(limits)) if (amount !== null && (!Number.isSafeInteger(amount) || amount < 0)) throw new Error('AI token budgets must be non-negative safe integers or null');
   };
   validateLimits(value.global === undefined ? {} : value.global);
@@ -95,7 +100,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     const allowed = new Set([...Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'), 'mirrorCreativeFlight', 'ownerOnly', 'directToolSelection', 'aiBudgets', 'aiRateLimits']);
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, directToolSelection: true, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 60000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', timeoutMs: 10000, queueTimeoutMs: 90000, turnTimeoutMs: 300000, reasoningEffort: '', maxQueued: 128, maxActive: 8, maxPerModel: 4, maxPerCategory: 64, chatMaxOutputTokens: 2048, chatToolMaxOutputTokens: 2048, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
+  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, directToolSelection: true, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 10000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatSendIntervalMs: 1500, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', endpoints: [], scheduleEnabled: false, scheduleOnlineTime: '12:00', scheduleOfflineTime: '00:00', scheduleTimeZone: 'system', offlineChatLoggingEnabled: true, timeoutMs: 10000, queueTimeoutMs: 90000, turnTimeoutMs: 300000, reasoningEffort: '', maxQueued: 128, maxActive: 8, maxPerModel: 4, maxPerCategory: 64, chatMaxOutputTokens: 2048, chatToolMaxOutputTokens: 2048, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
   Object.assign(settings, file);
   if (env.FILBOT_MIRROR_CREATIVE_FLIGHT !== undefined) {
     const value = String(env.FILBOT_MIRROR_CREATIVE_FLIGHT).trim().toLowerCase();
@@ -107,6 +112,19 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     if (!['1', '0', 'true', 'false', 'yes', 'no'].includes(value)) throw new Error('FILBOT_OWNER_ONLY must be true or false');
     settings.ownerOnly = ['1', 'true', 'yes'].includes(value);
   }
+  for (const [envName, settingName] of [
+    ['FILBOT_SCHEDULE_ENABLED', 'scheduleEnabled'],
+    ['FILBOT_OFFLINE_CHAT_LOGGING_ENABLED', 'offlineChatLoggingEnabled']
+  ]) {
+    if (env[envName] !== undefined) {
+      const value = String(env[envName]).trim().toLowerCase();
+      if (!['1', '0', 'true', 'false', 'yes', 'no'].includes(value)) throw new Error(envName + ' must be true or false');
+      settings[settingName] = ['1', 'true', 'yes'].includes(value);
+    }
+  }
+  if (typeof settings.scheduleEnabled !== 'boolean' || typeof settings.offlineChatLoggingEnabled !== 'boolean') {
+    throw new Error('Schedule and offline chat logging flags must be booleans');
+  }
   if (env.FILBOT_AI_DIRECT_TOOL_SELECTION !== undefined) {
     const value = String(env.FILBOT_AI_DIRECT_TOOL_SELECTION).trim().toLowerCase();
     if (!['1', '0', 'true', 'false', 'yes', 'no'].includes(value)) throw new Error('FILBOT_AI_DIRECT_TOOL_SELECTION must be true or false');
@@ -115,7 +133,15 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (typeof settings.directToolSelection !== 'boolean') throw new Error('directToolSelection must be a boolean');
   for (const [key, variable] of Object.values(FIELDS)) if (key !== 'configPath' && env[variable] !== undefined) settings[key] = env[variable];
   Object.assign(settings, Object.fromEntries(Object.entries(cli).filter(([key]) => key !== 'configPath')));
-  for (const key of ['modelLimits']) {
+  if (typeof settings.scheduleOnlineTime !== 'string' || !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/u.test(settings.scheduleOnlineTime) ||
+      typeof settings.scheduleOfflineTime !== 'string' || !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/u.test(settings.scheduleOfflineTime) ||
+      settings.scheduleOnlineTime === settings.scheduleOfflineTime) throw new Error('Schedule times must be different HH:MM values');
+  if (typeof settings.scheduleTimeZone !== 'string' || settings.scheduleTimeZone.length > 128) throw new Error('Invalid schedule time zone');
+  if (settings.scheduleTimeZone !== 'system') {
+    try { new Intl.DateTimeFormat('en', { timeZone: settings.scheduleTimeZone }).format(new Date()); }
+    catch (_) { throw new Error('Invalid schedule time zone'); }
+  }
+  for (const key of ['modelLimits', 'endpoints']) {
     if (typeof settings[key] === 'string') { try { settings[key] = JSON.parse(settings[key]); } catch (_) { throw new Error('Invalid AI model limits JSON'); } }
   }
   if (cli.aiRateLimits !== undefined || env.FILBOT_AI_RATE_LIMITS !== undefined) {
@@ -140,9 +166,11 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   settings.chatInputCooldownMs = Number(settings.chatInputCooldownMs);
   settings.chatMaxRequestsPerMinute = Number(settings.chatMaxRequestsPerMinute);
   settings.chatMaxConcurrentRequests = Number(settings.chatMaxConcurrentRequests);
+  settings.chatSendIntervalMs = Number(settings.chatSendIntervalMs);
   if (!Number.isInteger(settings.chatInputCooldownMs) || settings.chatInputCooldownMs < 1000 || settings.chatInputCooldownMs > 60000) throw new Error('Chat input cooldown must be 1000–60000 ms');
   if (!Number.isInteger(settings.chatMaxRequestsPerMinute) || settings.chatMaxRequestsPerMinute < 1 || settings.chatMaxRequestsPerMinute > 600) throw new Error('Chat maximum requests per minute must be 1–600');
   if (!Number.isInteger(settings.chatMaxConcurrentRequests) || settings.chatMaxConcurrentRequests < 1 || settings.chatMaxConcurrentRequests > 16) throw new Error('Chat maximum concurrent requests must be 1–16');
+  if (!Number.isInteger(settings.chatSendIntervalMs) || settings.chatSendIntervalMs < 500 || settings.chatSendIntervalMs > 60000) throw new Error('Chat send interval must be 500–60000 ms');
   if (!['off', 'canned', 'ai'].includes(settings.chatMode)) throw new Error('Chat mode must be off, canned, or ai');
   if (!['disabled', 'session'].includes(settings.socialIdentityPolicy)) throw new Error('Social identity policy must be disabled or session');
   if (typeof settings.chatControlUsers === 'string') {
@@ -159,10 +187,48 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (typeof settings.socialMemoryDir !== 'string' || settings.socialMemoryDir.length > 1024 || /[\x00-\x1f\x7f]/.test(settings.socialMemoryDir)) throw new Error('Invalid social memory directory');
   settings.target = follow ? follow[1] : null;
   settings.craftGoal = craft ? { item: craft[1], count: Number(craft[2]) } : null;
+  if (!Array.isArray(settings.endpoints) || settings.endpoints.length > 32) throw new Error('FILBOT_AI_ENDPOINTS must be a JSON array with at most 32 endpoints');
+  const endpointIds = new Set();
+  settings.endpoints = settings.endpoints.map((endpoint, index) => {
+    if (!endpoint || typeof endpoint !== 'object' || Array.isArray(endpoint) ||
+        Object.keys(endpoint).some(key => !['id', 'provider', 'model', 'baseUrl', 'apiKeyEnv'].includes(key))) {
+      throw new Error('Invalid AI endpoint at index ' + index);
+    }
+    const { id, provider, model, baseUrl, apiKeyEnv = '' } = endpoint;
+    if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/u.test(id) || endpointIds.has(id) ||
+        !['ollama', 'openai-compatible'].includes(provider) ||
+        typeof model !== 'string' || !model || model.length > 128 || /[\\x00-\\x20\\x7f]/u.test(model) ||
+        typeof baseUrl !== 'string' || !baseUrl || baseUrl.length > 2048 ||
+        typeof apiKeyEnv !== 'string' || (apiKeyEnv && !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(apiKeyEnv))) {
+      throw new Error('Invalid AI endpoint definition at index ' + index);
+    }
+    let url;
+    try { url = new URL(baseUrl); } catch (_) { throw new Error('Invalid AI endpoint URL at index ' + index); }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+      throw new Error('AI endpoint URL must be HTTP(S) without credentials, query or fragment');
+    }
+    if (apiKeyEnv && url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+      throw new Error('Remote AI API keys require HTTPS');
+    }
+    if (apiKeyEnv && !env[apiKeyEnv]) throw new Error('Configured API key environment variable is empty for endpoint ' + id);
+    if (!Object.hasOwn(settings.modelLimits, model)) {
+      throw new Error('AI generation requires explicit model limits for endpoint model ' + model);
+    }
+    endpointIds.add(id);
+    return { id, provider, model, baseUrl: url.toString().replace(/\\/+$/u, ''), apiKeyEnv };
+  });
+  const endpointsConfigured = settings.endpoints.length > 0;
+  if (endpointsConfigured) {
+    settings.provider = settings.endpoints[0].provider;
+    settings.model = settings.endpoints[0].model;
+    settings.baseUrl = settings.endpoints[0].baseUrl;
+    settings.apiKeyEnv = settings.endpoints[0].apiKeyEnv;
+  }
   if (!['ollama', 'openai-compatible'].includes(settings.provider)) throw new Error('Provider must be ollama or openai-compatible');
   if (typeof settings.secondaryProvider !== 'string' || typeof settings.secondaryModel !== 'string' ||
       typeof settings.secondaryBaseUrl !== 'string' || typeof settings.secondaryApiKeyEnv !== 'string') throw new Error('Invalid secondary AI endpoint configuration');
   const secondaryFieldsSet = Boolean(settings.secondaryProvider || settings.secondaryModel || settings.secondaryBaseUrl || settings.secondaryApiKeyEnv);
+  if (endpointsConfigured && secondaryFieldsSet) throw new Error('Use either FILBOT_AI_ENDPOINTS or the legacy secondary endpoint settings, not both');
   if (secondaryFieldsSet) {
     if (!['ollama', 'openai-compatible'].includes(settings.secondaryProvider)) throw new Error('Secondary provider must be ollama or openai-compatible');
     if (!settings.secondaryModel || settings.secondaryModel.length > 128 || /[\x00-\x1f\x7f]/u.test(settings.secondaryModel)) throw new Error('A valid secondary AI model is required');

@@ -157,3 +157,63 @@ test('owner-only mode defaults off and accepts the environment, JSON, and CLI fl
   assert.throws(() => parseAgentConfig([], { FILBOT_OWNER_ONLY: 'sometimes' }), /FILBOT_OWNER_ONLY/u);
   assert.throws(() => parseAgentConfig([], {}, () => '{"ownerOnly":"yes"}'), /ownerOnly must be a boolean/u);
 });
+
+test('parses a multi-endpoint pool with the same model and independent API credentials', () => {
+  const endpoints = [
+    { id: 'api-one', provider: 'openai-compatible', model: 'model-a', baseUrl: 'https://one.example/v1', apiKeyEnv: 'KEY_ONE' },
+    { id: 'api-two', provider: 'openai-compatible', model: 'model-a', baseUrl: 'https://two.example/v1', apiKeyEnv: 'KEY_TWO' },
+    { id: 'api-three', provider: 'openai-compatible', model: 'model-b', baseUrl: 'https://three.example/v1', apiKeyEnv: 'KEY_THREE' }
+  ];
+  const settings = parseAgentConfig([], {
+    FILBOT_AI_ENDPOINTS: JSON.stringify(endpoints),
+    FILBOT_AI_MODEL_LIMITS: modelLimits,
+    FILBOT_AI_BUDGET_MODE: 'strict',
+    FILBOT_AI_BUDGETS: JSON.stringify({ providers: {
+      'api-one': { total: 10000, requests: 100 }, 'api-two': { total: 10000 }, 'api-three': { total: 10000 }
+    } }),
+    KEY_ONE: 'secret-one', KEY_TWO: 'secret-two', KEY_THREE: 'secret-three'
+  });
+  assert.equal(settings.endpoints.length, 3);
+  assert.deepEqual(settings.endpoints.map(item => item.id), ['api-one', 'api-two', 'api-three']);
+  assert.equal(settings.model, 'model-a');
+  assert.equal(settings.provider, 'openai-compatible');
+  assert.equal(settings.baseUrl, 'https://one.example/v1');
+  assert.equal(settings.endpoints[1].model, 'model-a');
+});
+
+test('rejects duplicate endpoint IDs, missing credentials and mixed legacy endpoint config', () => {
+  const base = {
+    FILBOT_AI_MODEL_LIMITS: modelLimits,
+    FILBOT_AI_ENDPOINTS: JSON.stringify([
+      { id: 'api-one', provider: 'openai-compatible', model: 'model-a', baseUrl: 'https://one.example/v1', apiKeyEnv: 'KEY_ONE' },
+      { id: 'api-one', provider: 'openai-compatible', model: 'model-a', baseUrl: 'https://two.example/v1', apiKeyEnv: 'KEY_TWO' }
+    ]),
+    KEY_ONE: 'one', KEY_TWO: 'two'
+  };
+  assert.throws(() => parseAgentConfig([], base), /Invalid AI endpoint definition/u);
+  const single = [{ id: 'api-one', provider: 'openai-compatible', model: 'model-a', baseUrl: 'https://one.example/v1', apiKeyEnv: 'KEY_ONE' }];
+  assert.throws(() => parseAgentConfig([], { ...base, FILBOT_AI_ENDPOINTS: JSON.stringify(single) }), /API key environment variable is empty/u);
+  assert.throws(() => parseAgentConfig([], { ...base, FILBOT_AI_ENDPOINTS: JSON.stringify(single), KEY_ONE: 'one',
+    FILBOT_AI_SECONDARY_PROVIDER: 'openai-compatible' }), /either FILBOT_AI_ENDPOINTS/u);
+});
+
+test('parses configurable operating hours and faster chat outbox pacing', () => {
+  const settings = parseAgentConfig([], {
+    FILBOT_SCHEDULE_ENABLED: 'true',
+    FILBOT_SCHEDULE_ONLINE_TIME: '12:00',
+    FILBOT_SCHEDULE_OFFLINE_TIME: '00:00',
+    FILBOT_SCHEDULE_TIMEZONE: 'Europe/Stockholm',
+    FILBOT_OFFLINE_CHAT_LOGGING_ENABLED: 'true',
+    FILBOT_CHAT_SEND_INTERVAL_MS: '1200',
+    FILBOT_CHAT_INPUT_COOLDOWN: '1000'
+  });
+  assert.equal(settings.scheduleEnabled, true);
+  assert.equal(settings.scheduleOnlineTime, '12:00');
+  assert.equal(settings.scheduleOfflineTime, '00:00');
+  assert.equal(settings.scheduleTimeZone, 'Europe/Stockholm');
+  assert.equal(settings.offlineChatLoggingEnabled, true);
+  assert.equal(settings.chatSendIntervalMs, 1200);
+  assert.equal(settings.chatInputCooldownMs, 1000);
+  assert.throws(() => parseAgentConfig([], { FILBOT_SCHEDULE_ENABLED: 'sometimes' }), /FILBOT_SCHEDULE_ENABLED/u);
+  assert.throws(() => parseAgentConfig([], { FILBOT_SCHEDULE_ONLINE_TIME: '25:00' }), /Schedule times/u);
+});

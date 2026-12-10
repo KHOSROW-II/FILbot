@@ -139,3 +139,30 @@ test('reservation timestamp and UTC budget bucket use the same clock reading at 
   assert.equal(result.day, '2026-01-01');
   assert.equal(new Date(reserveTimestamp).toISOString().slice(0, 10), result.day);
 });
+
+test('strict provider budgets enforce daily request counts independently and reset at UTC midnight', async () => {
+  let timestamp = Date.UTC(2026, 0, 1, 23, 59);
+  let ledgerState = 'new';
+  const ledger = {
+    status: () => ({ state: ledgerState }),
+    initialize: async () => { ledgerState = 'ready'; return { state: 'ready' }; },
+    summary: async () => [],
+    reserve: async () => ({ persisted: true }),
+    settle: async () => ({ persisted: true })
+  };
+  const manager = createTokenManager({
+    budgetMode: 'strict',
+    budgets: { providers: { 'api-one': { requests: 1 } } },
+    ledger,
+    now: () => timestamp
+  });
+  await manager.initialize();
+  const first = manager.reserve(reservation(1001, { provider: 'api-one' }));
+  await first.durable;
+  const settled = manager.reconcile(id(1001), { usage: { promptTokens: 10, completionTokens: 5 }, dispatched: true });
+  await settled.durable;
+  assert.throws(() => manager.reserve(reservation(1002, { provider: 'api-one' })), { code: 'AI_BUDGET_EXCEEDED' });
+  assert.doesNotThrow(() => manager.reserve(reservation(1003, { provider: 'api-two' })));
+  timestamp = Date.UTC(2026, 0, 2, 0, 1);
+  assert.doesNotThrow(() => manager.reserve(reservation(1004, { provider: 'api-one' })));
+});

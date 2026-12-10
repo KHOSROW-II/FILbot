@@ -219,3 +219,19 @@ test('OpenAI-compatible provider exposes only bounded Retry-After metadata', asy
   assert.equal(retryAfterMs('2'), 2000);
   assert.equal(retryAfterMs('invalid'), null);
 });
+
+test('classifies explicit provider requests-per-day quota errors without retaining provider text', async () => {
+  const provider = createOpenAICompatibleProvider({
+    baseUrl: 'https://api.groq.com/openai/v1',
+    fetchImpl: async () => new Response(JSON.stringify({ error: {
+      message: 'Rate limit reached for model on requests per day (RPD): Limit 1000, Used 1000, Requested 1.',
+      type: 'rate_limit_error', code: 'rate_limit_exceeded'
+    } }), { status: 429, headers: { 'content-type': 'application/json' } })
+  });
+  await assert.rejects(provider.generate({
+    model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: 'hello' }], maxOutputTokens: 64
+  }), error => error.status === 429 &&
+    error.providerErrorCode === 'rate_limit_exceeded' &&
+    error.providerQuotaScope === 'daily' &&
+    !error.message.includes('Limit 1000'));
+});

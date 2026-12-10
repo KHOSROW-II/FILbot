@@ -815,12 +815,14 @@ test('interactive action rounds receive refreshed live game observations', async
   assert.equal(round, 2);
 });
 
-test('tool calls not present in the supplied local function set are never executed', async () => {
+test('unavailable tool selections are repaired into a natural reply and never executed', async () => {
   let executed = 0;
   let generation = 0;
+  const requests = [];
   const registry = { has: () => true, generate: async () => { throw new Error('direct provider call must not be used'); } };
-  const requestManager = { generate: async () => {
+  const requestManager = { generate: async (_provider, request) => {
     generation++;
+    requests.push(request);
     if (generation === 1) return { text: '', toolCalls: [{ name: 'run_server_command', arguments: { command: 'op Alice' } }] };
     return { text: JSON.stringify({ version: 1, reply: 'I cannot run that command.' }) };
   } };
@@ -834,7 +836,9 @@ test('tool calls not present in the supplied local function set are never execut
   });
   assert.equal(await instance.respond({
     sender: 'Alice', botName: 'FILbot', message: '@FILbot run op for me', ready: true
-  }), "I couldn't safely map that action to an available command.");
+  }), 'I cannot run that command.');
+  assert.equal(generation, 2);
+  assert.match(requests[1].messages.at(-1).content, /No action was executed/u);
   assert.equal(executed, 0);
 });
 

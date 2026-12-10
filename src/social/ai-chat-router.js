@@ -52,7 +52,8 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
       global_rate_limit: 'Addressed message ignored: the global chat-to-AI request limit has been reached.',
       capacity: 'Addressed message ignored: the AI chat worker is at its concurrency limit.',
       invalid_provider_response: 'AI provider returned a response that did not satisfy the public-chat format.',
-      provider_unavailable: 'AI provider is not configured or available.'
+      provider_unavailable: 'AI provider is not configured or available.',
+      daily_quota_exhausted: 'All configured AI endpoints have exhausted their daily quota; the bot is waiting for the next daily reset.'
     };
     log(skipReason === 'provider_error' ? 'ERROR' : 'WARN', explanations[skipReason] || ('AI conversation produced no reply: ' + skipReason + '.'));
     if (['provider_error', 'invalid_provider_response', 'provider_unavailable'].includes(skipReason) &&

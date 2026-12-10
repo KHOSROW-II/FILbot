@@ -555,7 +555,7 @@ function createGameTools({
       /(?:تغییر\s*(?:بده|کن)|عوض\s*کن|تلپورت\s*کن|اسپاون\s*کن|فعال\s*کن|غیرفعال\s*کن|روشن\s*کن|خاموش\s*کن|قرار\s*بده|تنظیم\s*کن|ریست\s*کن|بن\s*کن|کیک\s*کن|اپ\s*کن|اوپی\s*کن|کریتیو\s*کن|سروایول\s*کن|ببر.{0,32}(?:اسپاون|اسپان|خانه|مختصات))/u.test(text)
     );
     if ((commandIntent || naturalServerAction) && isOwner) return [COMMAND_TOOL];
-    if (/(?:\b(?:list|show|search)\s+(?:server\s+)?commands?\b|(?:server\s+)?command\s+(?:list|suggestions)|لیست\s+کامند|دستورهای\s+سرور)/iu.test(text)) return [READ_TOOLS[1]];
+    if (/(?:\b(?:list|show|search|display)\s+(?:server\s+)?commands?\b|\b(?:available|server)\s+commands?\b|\bwhat\s+commands?\b|(?:server\s+)?command\s+(?:list|suggestions)|(?:لیست|فهرست)\s+(?:دستور(?:ها|های|ات)?|کامند(?:ها|های)?)|(?:دستور(?:ها|های|ات)?|کامند(?:ها|های)?)\s+(?:سرور|موجود)|چه\s+(?:دستور|کامند)(?:هایی|اتی)?\s*(?:داریم|هست(?:ن)?|داری|دارید|می(?:تونی|توانی))?|(?:دستور|کامند)(?:ها|های|ات)?\s*(?:رو|را)\s*(?:از\s+سرور\s+)?(?:لیست|بگیر|نمایش\s+بده))/iu.test(text)) return [READ_TOOLS[1]];
     if (/(?:\b(?:friend|friends|social|talk to|meet people|make friends)\b|دوست|آشنا شو|با پلیر|با بازیکن)/iu.test(text)) return [SOCIAL_TOOL];
     if (/(?:\b(?:send|message|tell|text)\b.{0,45}\b(?:to|player)\s+@?[a-z0-9_]{1,16}\b|\b(?:say|tell)\s+(?:hi|hello)\s+to\s+@?[a-z0-9_]{1,16}\b|به\s+@?[a-z0-9_]{1,16}\s+(?:پیام|سلام)\b)/iu.test(text)) {
       return [SEND_PLAYER_MESSAGE_TOOL];

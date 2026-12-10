@@ -6,17 +6,35 @@ function failure(code, message) {
   return error;
 }
 
-function createProviderBalancer({ requestManager, getEndpoints, diagnostics = null } = {}) {
+function createProviderBalancer({ requestManager, getEndpoints, diagnostics = null, onDailyQuotaExhausted = () => {}, onDailyQuotaReset = () => {}, now = Date.now } = {}) {
   if (!requestManager || typeof requestManager.generate !== 'function' ||
       typeof requestManager.status !== 'function' || typeof getEndpoints !== 'function' ||
       (diagnostics !== null && (!diagnostics || typeof diagnostics.info !== 'function' ||
-        typeof diagnostics.warn !== 'function' || typeof diagnostics.error !== 'function'))) {
+        typeof diagnostics.warn !== 'function' || typeof diagnostics.error !== 'function')) ||
+      typeof onDailyQuotaExhausted !== 'function' || typeof onDailyQuotaReset !== 'function' || typeof now !== 'function') {
     throw new TypeError('Invalid AI provider balancer configuration');
   }
 
   const cooldowns = new Map();
-  let tieCursor = 0;
+  let exhaustedDay = null;
+  let quotaDay = null;
+  let pendingResetNotice = false;
+  const dailyBlocked = new Map();
   const DEFAULT_COOLDOWN_MS = 15000;
+  function utcDay() {
+    const timestamp = now();
+    if (!Number.isSafeInteger(timestamp) || timestamp < 0) throw failure('AI_CLOCK_INVALID', 'Invalid provider-pool clock.');
+    return new Date(timestamp).toISOString().slice(0, 10);
+  }
+  function resetDailyExhaustionIfNeeded() {
+    if (quotaDay === null) return;
+    const current = utcDay();
+    if (current !== quotaDay) {
+      quotaDay = null;
+      dailyBlocked.clear();
+      if (exhaustedDay !== null && exhaustedDay !== current) pendingResetNotice = true;
+    }
+  }
 
   function emit(level, event, context) {
     try { if (diagnostics && typeof diagnostics[level] === 'function') diagnostics[level](event, context); } catch (_) {}
@@ -24,7 +42,7 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
 
   function endpointList() {
     const list = getEndpoints();
-    if (!Array.isArray(list) || list.length > 2) throw new TypeError('AI provider pool must contain one or two endpoints');
+    if (!Array.isArray(list) || list.length > 32) throw new TypeError('AI provider pool must contain one to 32 endpoints');
     const ids = new Set();
     return list.map(endpoint => {
       if (!endpoint || typeof endpoint.id !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/u.test(endpoint.id) ||
@@ -47,31 +65,33 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
     const cooldownUntil = Math.max(cooldowns.get(endpoint.id) || 0, Number.isFinite(breaker.openUntil) ? breaker.openUntil : 0);
     const halfOpenBusy = breaker.halfOpenBusy === true;
     return { active, queued, load: active + queued, cooldownUntil,
-      unavailable: cooldownUntil > Date.now() || halfOpenBusy };
+      unavailable: cooldownUntil > now() || halfOpenBusy };
   }
 
-  function orderEndpoints() {
-    const endpoints = endpointList();
+  function orderEndpoints(endpoints = endpointList()) {
     if (!endpoints.length) throw failure('AI_PROVIDER_UNAVAILABLE', 'No configured AI provider endpoint is available.');
     const snapshot = requestManager.status();
     const rows = endpoints.map(endpoint => ({ endpoint, ...loadSnapshot(endpoint, snapshot) }));
     const available = rows.filter(row => !row.unavailable);
-    const candidates = available.length ? available : rows;
-    const start = tieCursor % candidates.length;
-    tieCursor = (tieCursor + 1) % candidates.length;
-    return candidates.map((row, index) => ({ ...row, tieRank: (index - start + candidates.length) % candidates.length }))
-      .sort((a, b) => (available.length
-        ? a.load - b.load
-        : a.cooldownUntil - b.cooldownUntil || a.load - b.load) || a.tieRank - b.tieRank);
+    // Keep the configured order: consume the preferred API first, then move
+    // to the next key only when the current endpoint is unavailable or exhausted.
+    return available.length ? available : rows;
   }
 
   function markTransientFailure(endpoint, error) {
-    if (error && typeof error.code === 'string' && error.code.startsWith('AI_')) return;
+    if (error && typeof error.code === 'string' && error.code.startsWith('AI_') && error.code !== 'AI_PROVIDER_HTTP_ERROR') return;
     const status = Number.isInteger(error && error.status) ? error.status : null;
     const transient = status === null || status === 408 || status === 429 || (status >= 500 && status <= 599);
     if (!transient) return;
     const hinted = Number.isSafeInteger(error && error.retryAfterMs) ? error.retryAfterMs : DEFAULT_COOLDOWN_MS;
-    cooldowns.set(endpoint.id, Date.now() + Math.max(1000, Math.min(60000, hinted)));
+    cooldowns.set(endpoint.id, now() + Math.max(1000, Math.min(60000, hinted)));
+  }
+
+  function isDailyQuotaError(error) {
+    if (error && error.code === 'AI_BUDGET_EXCEEDED') return true;
+    return Boolean(error && error.status === 429 && (error.providerQuotaScope === 'daily' ||
+      ['insufficient_quota', 'billing_hard_limit_reached', 'daily_limit_exceeded', 'quota_exceeded', 'usage_limit_exceeded']
+        .includes(error.providerErrorCode)));
   }
 
   function mayFailOver(error) {
@@ -87,7 +107,19 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
     if (!request || typeof request !== 'object' || Array.isArray(request)) {
       throw failure('AI_INVALID_REQUEST', 'Invalid AI generation request.');
     }
-    const ordered = orderEndpoints();
+    resetDailyExhaustionIfNeeded();
+    const configuredEndpoints = endpointList();
+    const day = utcDay();
+    const eligibleEndpoints = configuredEndpoints.filter(endpoint => dailyBlocked.get(endpoint.id) !== day);
+    if (configuredEndpoints.length && !eligibleEndpoints.length) {
+      if (exhaustedDay !== day) {
+        exhaustedDay = day;
+        try { onDailyQuotaExhausted({ day, endpointIds: configuredEndpoints.map(endpoint => endpoint.id) }); } catch (_) {}
+        emit('warn', 'AI_DAILY_QUOTA_EXHAUSTED', { day, endpointCount: configuredEndpoints.length });
+      }
+      throw failure('AI_DAILY_QUOTA_EXHAUSTED', 'All configured AI endpoint daily budgets are exhausted.');
+    }
+    const ordered = orderEndpoints(eligibleEndpoints);
     let lastError = null;
     for (let index = 0; index < ordered.length; index++) {
       const row = ordered[index];
@@ -98,14 +130,22 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
       }
       emit('info', 'AI_PROVIDER_POOL_SELECTED', {
         provider: endpoint.id, providerType: endpoint.providerType, model: endpoint.model,
-        active: row.active, queued: row.queued, strategy: 'least_active_round_robin_tiebreak'
+        active: row.active, queued: row.queued, strategy: 'configured_order_daily_quota_rotation'
       });
       try {
         const result = await requestManager.generate(endpoint.id, routedRequest, options);
         cooldowns.delete(endpoint.id);
+        if (pendingResetNotice) {
+          const previousDay = exhaustedDay;
+          exhaustedDay = null;
+          pendingResetNotice = false;
+          try { onDailyQuotaReset({ previousDay, day }); } catch (_) {}
+          emit('info', 'AI_DAILY_QUOTA_RESET', { previousDay, day });
+        }
         return { ...result, provider: endpoint.id, model: result.model || endpoint.model };
       } catch (error) {
         lastError = error;
+        if (isDailyQuotaError(error)) { quotaDay = day; dailyBlocked.set(endpoint.id, day); }
         markTransientFailure(endpoint, error);
         const next = ordered[index + 1];
         if (!next || !mayFailOver(error)) throw error;
@@ -115,21 +155,37 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
         });
       }
     }
+    if (configuredEndpoints.length > 0 && configuredEndpoints.every(endpoint => dailyBlocked.get(endpoint.id) === day)) {
+      if (exhaustedDay !== day) {
+        const wasAwaitingReset = pendingResetNotice;
+        exhaustedDay = day;
+        if (!wasAwaitingReset) {
+          const endpointIds = configuredEndpoints.map(endpoint => endpoint.id);
+          try { onDailyQuotaExhausted({ day, endpointIds }); } catch (_) {}
+          emit('warn', 'AI_DAILY_QUOTA_EXHAUSTED', { day, endpointCount: endpointIds.length });
+        }
+      }
+      throw failure('AI_DAILY_QUOTA_EXHAUSTED', 'All configured AI endpoint daily budgets are exhausted.');
+    }
     throw lastError || failure('AI_PROVIDER_UNAVAILABLE', 'No AI provider endpoint completed the request.');
   }
 
   function status() {
     const snapshot = requestManager.status();
-    const now = Date.now();
+    const currentTime = now();
     const endpoints = endpointList().map(endpoint => {
       const row = loadSnapshot(endpoint, snapshot);
       return { id: endpoint.id, providerType: endpoint.providerType, model: endpoint.model,
         active: row.active, queued: row.queued, cooldownUntil: row.cooldownUntil || null,
-        available: row.cooldownUntil <= now && !row.unavailable };
+        dailyQuotaExhausted: dailyBlocked.get(endpoint.id) === utcDay(),
+        available: row.cooldownUntil <= currentTime && !row.unavailable && dailyBlocked.get(endpoint.id) !== utcDay() };
     });
     return { ...snapshot, loadBalancer: {
-      strategy: 'least_active_round_robin_tiebreak',
+      strategy: 'configured_order_daily_quota_rotation',
       configuredEndpoints: endpoints.length,
+      dailyQuotaExhausted: exhaustedDay === utcDay(),
+      dailyQuotaExhaustedDay: exhaustedDay,
+      awaitingDailyResetProbe: pendingResetNotice,
       endpoints
     } };
   }

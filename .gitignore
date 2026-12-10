@@ -58,6 +58,9 @@ social-memory/
 # Persistent AI usage accounting database and lock files
 data/ai-usage/
 
+# Private per-player server chat captured while all AI API quotas are exhausted
+/data/offline-logs/
+
 # Encrypted private per-player profile files
 /data/player-profiles/
 
