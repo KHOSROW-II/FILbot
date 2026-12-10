@@ -72,10 +72,18 @@ function createSocialContext({ memory, profileStore = null, profileReady = Promi
     const rel = relationship(sender);
     return { version: 1, facts: selected, curiosity, ...(rel.distinctTopics ? { relationship: rel } : {}) };
   }
+  function onSubmitted({ sender } = {}) {
+    if (!PLAYER.test(sender || '')) return false;
+    const submittedAt = now();
+    if (Number.isFinite(submittedAt)) {
+      const key = sender.toLowerCase(); activeConversations.delete(key); activeConversations.set(key, submittedAt);
+      while (activeConversations.size > 128) activeConversations.delete(activeConversations.keys().next().value);
+    }
+    return true;
+  }
   function onDelivered({ sender, message, reply }) {
     if (!PLAYER.test(sender || '') || typeof message !== 'string' || typeof reply !== 'string') return;
-    const deliveredAt = now();
-    if (Number.isFinite(deliveredAt)) { const key = sender.toLowerCase(); activeConversations.delete(key); activeConversations.set(key, deliveredAt); while (activeConversations.size > 128) activeConversations.delete(activeConversations.keys().next().value); }
+    onSubmitted({ sender });
     const text = normalize(message);
     let topic = null;
     if (/^(?:remember (?:that )?)?i(?: am|'m) building (?:a |an )?(?:castle|house|farm|village|base)$/u.test(text)) topic = 'projects';
@@ -121,6 +129,6 @@ function createSocialContext({ memory, profileStore = null, profileReady = Promi
   function isKnown(player) { return PLAYER.test(player || '') && memory.list({ player }).some(r => ['player_interest', 'player_language'].includes(r.category)); }
   function clearPlayer(player) { if (!PLAYER.test(player || '')) return false; activeConversations.delete(player.toLowerCase()); followups.delete(player); projectFollowups.delete(player); return true; }
   function clear() { followups.clear(); projectFollowups.clear(); activeConversations.clear(); }
-  return { prepare, control, isOptedOut, relationship, onDelivered, onProactiveDelivered, canContinue, isConversationActive, clearPlayer, isKnown, clear };
+  return { prepare, control, isOptedOut, relationship, onSubmitted, onDelivered, onProactiveDelivered, canContinue, isConversationActive, clearPlayer, isKnown, clear };
 }
 module.exports = { createSocialContext };
