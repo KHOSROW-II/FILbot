@@ -50,6 +50,24 @@ function validatePersonaProfile(profile) {
     errors.push('speech.language and speech.tone are required');
   }
 
+  const character = profile.character;
+  if (character !== undefined) {
+    const requiredCharacterFields = [
+      'motivation', 'socialStyle', 'conversationRhythm', 'disagreementStyle',
+      'emotionalExpression', 'humorStyle', 'initiativeStyle'
+    ];
+    for (const key of requiredCharacterFields) {
+      if (!isNonEmptyString(character && character[key]) || character[key].length > 420) {
+        errors.push('character.' + key + ' must be a short, concrete behavioral instruction');
+      }
+    }
+    for (const key of ['signatureBehaviors', 'avoidPatterns']) {
+      if (!isStringList(character && character[key]) || character[key].length > 8) {
+        errors.push('character.' + key + ' must contain at most 8 short strings');
+      }
+    }
+  }
+
   const boundaries = profile.boundaries || {};
   if (!isStringList(boundaries.neverDo)) errors.push('boundaries.neverDo must be a list of short strings');
   if (!isStringList(boundaries.requiresApproval)) {
@@ -76,7 +94,19 @@ function compilePersonaPrompt(profile, basePrompt = '') {
     'Personality traits: ' + personality.traits.join(', ') + '.',
     'Communication style: ' + personality.communicationStyle,
     'Behavior: initiative=' + behavior.initiative + '; riskTolerance=' + behavior.riskTolerance + '.',
-    'Speech: language=' + speech.language + '; tone=' + speech.tone + '.',
+    'Speech: language=' + speech.language + '; tone=' + speech.tone + '; humor=' + (speech.humor || 'low') + '; length=' + (speech.responseLength || 'short') + '; social=' + (speech.social || 'responsive') + '.',
+    ...(profile.character ? [
+      'Character motivation: ' + profile.character.motivation,
+      'Social presence: ' + profile.character.socialStyle,
+      'Conversation rhythm: ' + profile.character.conversationRhythm,
+      'Disagreement and boundaries: ' + profile.character.disagreementStyle,
+      'Emotional expression: ' + profile.character.emotionalExpression,
+      'Humor: ' + profile.character.humorStyle,
+      'Initiative: ' + profile.character.initiativeStyle,
+      'Signature behaviors: ' + profile.character.signatureBehaviors.join('; ') + '.',
+      'Avoid these persona failure modes: ' + profile.character.avoidPatterns.join('; ') + '.'
+    ] : []),
+    'Persona consistency: demonstrate the character through choices, timing, word choice and follow-through; do not merely announce traits. Adapt to the player language and context without losing the profile voice. Do not repeat catchphrases or force a joke. Character initiative never grants permission to send unsolicited messages or bypass available tools, safety rules, or server permissions.',
     'Never do: ' + boundaries.neverDo.join('; ') + '.',
     'Requires approval: ' + boundaries.requiresApproval.join('; ') + '.'
   ];
