@@ -232,11 +232,20 @@ stone pickaxe. A blocked or cancelled Mineflayer crafting/placement operation
 may be non-cancellable; its lock stays held until the underlying operation
 settles, which may require reconnecting if it hangs.
 
-`--profile` (or `FILBOT_PROFILE`) selects `default`, `boy`, `cool-girl`, `man`,
-or `cool-boy`. `--profile-dir` / `FILBOT_PROFILE_DIR` loads additional validated
-JSON files named after their unique IDs; use a built-in profile as a template.
-Profile prompts are passed to the conversation model only when AI chat is
-explicitly enabled; they never authorize or choose gameplay skills.
+`--profile` (or `FILBOT_PROFILE`) selects one of the built-in characters:
+`default`, `man`, `boy`, `cool-boy`, `cool-girl`, or `russian-man`.
+Each profile defines not just traits and tone, but social style, conversation
+rhythm, disagreement style, emotional expression, humor, initiative, signature
+behaviors, failure modes to avoid, and short voice-calibration examples.
+The profile compiler passes these instructions to both the normal conversation
+prompt and the compact context-limit fallback, so the selected character is not
+silently lost when the provider needs a shorter prompt. `--profile-dir` /
+`FILBOT_PROFILE_DIR` loads additional validated JSON files named after their
+unique IDs; use a built-in profile as a template. Character initiative affects
+how the bot behaves within an active request; it never grants permission to
+send unsolicited messages or bypass tool, account, or server permissions.
+Profiles affect communication only and never authorize or choose gameplay
+skills.
 
 `--chat-mode` selects `off`, `canned` (the compatibility default), or `ai`.
 AI mode responds only when a player explicitly mentions the bot in public chat.
