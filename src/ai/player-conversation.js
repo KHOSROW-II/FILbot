@@ -1130,21 +1130,31 @@ function createPlayerConversation({
     async submitted({ sender }) {
       if (!PLAYER_NAME.test(sender || '') || !socialContext) return false;
       const key = persistentHistory ? 'player:' + sender.toLowerCase() : null;
+      let persistenceError = null;
       if (persistentHistory) {
         const history = pendingHistory.get(key);
         pendingHistory.delete(key);
         if (history) {
-          const saved = await socialContext.saveConversationHistory(sender, history);
-          if (saved === false) {
+          try {
+            const saved = await socialContext.saveConversationHistory(sender, history);
+            if (saved === false) {
+              rememberPlayer(conversations, key, history);
+              persistenceError = new Error('Persistent conversation history was not saved; keeping it in session memory.');
+            } else {
+              conversations.delete(key);
+            }
+          } catch (error) {
             rememberPlayer(conversations, key, history);
-            throw new Error('Persistent conversation history was not saved; keeping it in session memory.');
+            persistenceError = error;
           }
-          conversations.delete(key);
         }
       }
+      // Conversation continuity is session state, so a failed durable write
+      // must not disable follow-up messages for the rest of this connection.
       if (typeof socialContext.onSubmitted === 'function') {
         await socialContext.onSubmitted({ sender });
       }
+      if (persistenceError) throw persistenceError;
       return true;
     },
     delivered({ sender, botName, message, reply }) {
