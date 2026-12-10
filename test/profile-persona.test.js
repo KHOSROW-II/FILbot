@@ -17,12 +17,14 @@ test('russian-man personality, behavioral anchors and boundaries reach the model
   assert.match(compiled.core, /Character motivation:/);
   assert.match(compiled.core, /Disagreement and boundaries:/);
   assert.match(compiled.core, /Persona consistency:/);
+  assert.match(compiled.core, /Voice calibration examples/);
   assert.match(compiled.personality, /self-assured/);
   assert.match(compiled.personality, /servile/);
   assert.match(compiled.personality, /initiative/);
   assert.match(compiled.personality, /riskTolerance/);
   assert.match(compiled.personality, /sharp, clever and non-abusive comeback/);
   assert.match(compiled.personality, /signatureBehaviors/);
+  assert.match(compiled.personality, /voiceExamples/);
 });
 
 test('every built-in profile has distinct, operational character guidance', () => {
@@ -37,6 +39,7 @@ test('every built-in profile has distinct, operational character guidance', () =
     assert.equal(validateProfile(profile).valid, true, id);
     assert.equal(profile.character.signatureBehaviors.length >= 3, true, id);
     assert.equal(profile.character.avoidPatterns.length >= 3, true, id);
+    assert.equal(profile.character.voiceExamples.length, 3, id);
     assert.ok(profile.character.motivation.length > 40, id);
     motivations.add(profile.character.motivation);
     socialStyles.add(profile.character.socialStyle);
@@ -44,6 +47,7 @@ test('every built-in profile has distinct, operational character guidance', () =
     assert.match(compiled.core, /Conversation rhythm:/, id);
     assert.match(compiled.core, /Humor:/, id);
     assert.match(compiled.core, /Initiative:/, id);
+    assert.match(compiled.core, /Voice calibration examples/, id);
     assert.match(compiled.personality, /"character":\{/u, id);
   }
   assert.equal(motivations.size, ids.length);
@@ -58,4 +62,7 @@ test('legacy custom profiles remain compatible, but incomplete character extensi
   const incomplete = registry.get('default');
   delete incomplete.character.disagreementStyle;
   assert.equal(validateProfile(incomplete).valid, false);
+  const invalidExamples = registry.get('default');
+  invalidExamples.character.voiceExamples = [{ situation: 'hello', response: '' }];
+  assert.equal(validateProfile(invalidExamples).valid, false);
 });
