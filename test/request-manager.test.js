@@ -278,6 +278,24 @@ test('request manager settles the durable TPM admission with provider-reported u
   await ledger.close();
 });
 
+test('cached prompt tokens are excluded from the rolling TPM event but retained in usage accounting', async () => {
+  let calls = 0;
+  const { manager, tokenManager } = fixture(async () => {
+    calls++;
+    return { text: 'ok', usage: { promptTokens: 80, completionTokens: 10, cachedPromptTokens: 70 } };
+  }, {
+    rateLimits: { global: { tokensPerMinute: 100 } },
+    queueTimeoutMs: 100,
+    overallTimeoutMs: 500
+  });
+  await manager.generate('ollama', request('first'));
+  await manager.generate('ollama', request('second'));
+  assert.equal(calls, 2, 'cached prompt tokens must not consume the local Groq TPM window');
+  assert.equal(tokenManager.status().aggregates.global.total, 180,
+    'daily accounting still records the full provider-reported prompt and completion tokens');
+  await manager.close();
+});
+
 test('queue timeout preserves the exact local rate-limit blocker in request history', async () => {
   const { manager } = fixture(async () => response(), {
     rateLimits: { global: { requestsPerMinute: 1 } },
