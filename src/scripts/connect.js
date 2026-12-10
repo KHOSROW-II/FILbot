@@ -2852,7 +2852,6 @@ function networkTimeoutDiagnostics() {
 
 function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   closeChatSendQueue(reason);
-  if (chatGameTools) chatGameTools.clearCommandApprovals();
   if (chatTransportMonitor) chatTransportMonitor.close();
   chatTransportMonitor = null;
   playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
