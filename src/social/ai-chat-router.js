@@ -27,7 +27,11 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
   try {
     diagnostic('chat', 'info', 'CONVERSATION_STARTED', {});
     reply = await conversation.respond({ sender: event.sender, botName, message: event.message,
-      ready: true, identityContext, context: getContext(), onOutcome: reason => { skipReason = reason; } });
+      ready: true, identityContext, context: getContext(), onOutcome: reason => { skipReason = reason; },
+      onProgress: progress => {
+        if (typeof progress !== 'string' || !progress || !isReady() || !isEnabled() || !binding.isCurrentMessage(event)) return false;
+        return send(`${event.sender}: ${progress}`);
+      } });
   } catch (error) {
     const code = error && typeof error.code === 'string' && /^[A-Z0-9_]{2,64}$/u.test(error.code)
       ? error.code : error && /^[A-Za-z][A-Za-z0-9]{0,40}$/u.test(error.name || '') ? error.name : 'UNKNOWN';
