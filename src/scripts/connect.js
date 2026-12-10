@@ -83,7 +83,7 @@ const { createSocialContext } = require('../social/social-context');
 const { createSocialInitiative } = require('../social/initiative');
 const { createEncryptedPlayerProfileStore } = require('../social/encrypted-player-profile-store');
 const { createSemanticProfileExtractor } = require('../social/semantic-profile-extractor');
-const { createIdentityResolver } = require('../social/identity');
+const { createIdentityResolver, normalizeUuid } = require('../social/identity');
 const { createPrivacyGuard } = require('../social/privacy-guard');
 const { createChatIdentityBinding } = require('../social/chat-identity-binding');
 const { routeAiChat } = require('../social/ai-chat-router');
@@ -3710,6 +3710,13 @@ function getCurrentOnlinePlayer(username) {
   return Object.values(bot.players).find(player => player && typeof player.username === 'string' &&
     player.username.toLowerCase() === username.toLowerCase()) || null;
 }
+function isAuthenticatedOwnerOnline(username) {
+  const owner = ownerAuth.snapshot().owner;
+  const player = getCurrentOnlinePlayer(username);
+  if (!owner || !player || owner.username.toLowerCase() !== player.username.toLowerCase()) return false;
+  const currentUuid = normalizeUuid(player.uuid || (player.entity && player.entity.uuid));
+  return Boolean(currentUuid && normalizeUuid(owner.uuid) === currentUuid);
+}
 function getLiveConversationContext() {
   const rawMode = bot && bot.game ? bot.game.gameMode : null;
   const names = ['survival', 'creative', 'adventure', 'spectator'];
@@ -3727,23 +3734,17 @@ const chatGameTools = createGameTools({
     // player object; system-chat messages intentionally have no session-bound
     // identityContext, and the identity resolver may not have a matching entry
     // for every server-decorated chat event.
-    const player = getCurrentOnlinePlayer(sender);
-    const ownerAuthorized = Boolean(player && ownerAuth.isOwner({ sender: player.username, uuid: player.uuid }));
+    const ownerAuthorized = isAuthenticatedOwnerOnline(sender);
     return ownerAuthorized ||
       (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase()));
   },
-  canRunCommands: ({ sender }) => {
-    const player = getCurrentOnlinePlayer(sender);
-    return Boolean(player && ownerAuth.isOwner({ sender: player.username, uuid: player.uuid }));
-  },
+  canRunCommands: ({ sender }) => isAuthenticatedOwnerOnline(sender),
   canSocialize: ({ sender }) => {
-    const player = getCurrentOnlinePlayer(sender);
-    const owner = Boolean(player && ownerAuth.isOwner({ sender: player.username, uuid: player.uuid }));
+    const owner = isAuthenticatedOwnerOnline(sender);
     return owner || (typeof sender === 'string' && agentConfig.chatControlUsers.includes(sender.toLowerCase()));
   },
   canBuild: ({ sender }) => {
-    const player = getCurrentOnlinePlayer(sender);
-    return Boolean(player && ownerAuth.isOwner({ sender: player.username, uuid: player.uuid }));
+    return isAuthenticatedOwnerOnline(sender);
   },
   sendPublicMessage: (message, callbacks = {}) => sendChat(message, callbacks.onConfirmed, callbacks.onFailure),
   sendServerCommand: command => sendChat(command),
@@ -3846,7 +3847,7 @@ const socialInitiative = createSocialInitiative({
   }),
   isInitiatorAuthorized: username => {
     const player = getCurrentOnlinePlayer(username);
-    return Boolean(player && (ownerAuth.isOwner({ sender: player.username, uuid: player.uuid }) ||
+    return Boolean(player && (isAuthenticatedOwnerOnline(player.username) ||
       agentConfig.chatControlUsers.includes(player.username.toLowerCase())));
   },
   generateOutreach: player => playerConversation.initiateContact({
