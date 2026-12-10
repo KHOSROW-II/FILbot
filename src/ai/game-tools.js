@@ -364,7 +364,7 @@ function createGameTools({
     // executors registered and can invoke them when a matching request arrives.
     const text = typeof message === 'string' ? message.normalize('NFKC').toLowerCase() : '';
     const isOwner = canRunCommands({ sender, bound });
-    if (/^\\s*\\/?[a-z][a-z0-9:_-]*(?:\\s|$)/u.test(text) && isOwner) return [COMMAND_TOOL];
+    if ((/^\\s*\\/[a-z][a-z0-9:_-]*/u.test(text) || /^(?:run|execute)\\s+(?:the\\s+)?(?:server\\s+)?command\\s*:/iu.test(text)) && isOwner) return [COMMAND_TOOL];
     if (/(?:\\b(?:friend|friends|social|talk to|meet people|make friends)\\b|دوست|آشنا شو|با پلیر|با بازیکن)/iu.test(text)) return [SOCIAL_TOOL];
     if (/(?:\\b(?:follow|come with|accompany|stop following|unfollow|look at me|face me)\\b|دنبالم|همراهم|دنبالم نیا|نگام کن|به من نگاه)/iu.test(text)) {
       if (/stop following|unfollow|دنبالم نیا|دیگه دنبالم نیا/iu.test(text)) return [CONTROL_TOOLS[1]];
