@@ -54,6 +54,23 @@ function extractExplicitServerCommand(message) {
   return command;
 }
 
+function isFriendFindingRequest(message) {
+  if (typeof message !== 'string' || message.length > MAX_INPUT_CHARS) return false;
+  const text = message.normalize('NFKC').replace(/[ي]/gu, 'ی').replace(/[ك]/gu, 'ک')
+    .replace(/[\u200c]/gu, ' ').replace(/[.!?؟،,؛]+$/gu, '').replace(/\s+/gu, ' ').trim().toLowerCase();
+  if (!text) return false;
+  const english = [
+    /^(?:(?:please|hey|now|go|go and)\s+)?(?:make|find|meet)\s+(?:me\s+)?(?:some\s+)?(?:new\s+)?friends(?:\s+(?:for me|here|on the server))?$/iu,
+    /^(?:(?:please|go|go and)\s+)?(?:meet|get to know|talk to|chat with|socialize with)\s+(?:some\s+)?(?:new\s+)?(?:other\s+)?players(?:\s+(?:for me|here|on the server|to play with))?$/iu,
+    /^(?:find|meet)\s+(?:some\s+)?people\s+to\s+play\s+with$/iu
+  ];
+  const persian = [
+    /^(?:(?:برو|لطفا|لطفاً)\s*)?(?:دوست(?:ای|های)?\s*(?:جدید\s*)?پیدا\s*کن|با\s*(?:بقیه|پلیرها|بازیکن ?ها|بازیکنان)\s*(?:دوست\s*شو|آشنا\s*شو|حرف\s*بزن|صحبت\s*کن|ارتباط\s*(?:برقرار\s*کن|بگیر)))$/u,
+    /^(?:برو\s+)?با\s+(?:بقیه|پلیرها|بازیکن ?ها|بازیکنان)\s+(?:صحبت|گفتگو|گپ)\s+کن$/u
+  ];
+  return english.some(pattern => pattern.test(text)) || persian.some(pattern => pattern.test(text));
+}
+
 // Conservative best-effort exclusion from retained history. Public chat and
 // the current provider request may still contain sensitive material; no
 // pattern list can identify every form of private data.
@@ -593,6 +610,68 @@ function createPlayerConversation({
       }
     }
 
+    if (!initiative && isFriendFindingRequest(playerMessage)) {
+      const socialToolAvailable = gameTools.some(tool =>
+        tool && tool.function && tool.function.name === 'start_social_conversation');
+      if (!socialToolAvailable || typeof executeGameTool !== 'function') {
+        return 'I cannot start social outreach because this sender is not authorized to use the Owner social tools.';
+      }
+      let outcome;
+      try {
+        outcome = await executeGameTool({
+          name: 'start_social_conversation',
+          arguments: {
+            target: 'auto',
+            message: "Hey! I'm looking to meet people on the server. Anyone up for exploring, building, or hanging out?",
+            continueOnSilence: true
+          },
+          sender, identityContext, bound, context: observed, observation: observed,
+          signal, message: playerMessage
+        });
+      } catch (error) {
+        try { onError(error, { stage: 'social_outreach' }); } catch (_) {}
+        return 'I could not start the social outreach because the local action failed.';
+      }
+
+      let reply;
+      if (outcome && outcome.status === 'queued') {
+        reply = 'I queued a friendly message to ' + outcome.target +
+          '. I will wait for a reply; if nobody responds, I will try one other eligible online player.';
+      } else if (outcome && outcome.status === 'target_unavailable') {
+        reply = 'There is no eligible online player to contact right now.';
+      } else if (outcome && outcome.status === 'cooldown') {
+        reply = 'I contacted eligible players recently, so I will not spam them. I can try again after the cooldown.';
+      } else if (outcome && outcome.status === 'not_authorized') {
+        reply = 'The application did not authorize this social action for the current sender.';
+      } else if (outcome && outcome.status === 'send_failed') {
+        reply = 'I selected a player, but the outgoing chat message could not be queued.';
+      } else {
+        const status = outcome && typeof outcome.status === 'string' ? outcome.status : 'unknown';
+        reply = 'I could not start social outreach (local status: ' + status + ').';
+      }
+
+      const repliedAt = now();
+      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
+      let history = [];
+      if (persistentHistory) {
+        try { history = await socialContext.getConversationHistory(sender); } catch (_) {}
+      } else if (bound) {
+        history = conversations.get(playerKey) || [];
+      }
+      const updated = [...history,
+        { role: 'user', content: playerMessage },
+        { role: 'assistant', content: reply }
+      ].slice(-MAX_HISTORY_MESSAGES);
+      if (persistentHistory) {
+        pendingHistory.set(playerKey,
+          (mayContainSensitive(playerMessage) || mayContainSensitive(reply)) ? [] : updated);
+      } else if (bound) {
+        if (mayContainSensitive(playerMessage) || mayContainSensitive(reply)) conversations.delete(playerKey);
+        else rememberPlayer(conversations, playerKey, updated);
+      }
+      return reply;
+    }
+
     const provider = getProvider();
     const model = getModel();
     if (typeof provider !== 'string' || !provider || typeof model !== 'string' || !model) return skip('provider_unavailable');
@@ -905,6 +984,7 @@ function createPlayerConversation({
 module.exports = {
   parsePlayerConversationReply,
   extractExplicitServerCommand,
+  isFriendFindingRequest,
   decodeAgentDecision,
   compactToolCatalog,
   isPromptExtractionRequest,
