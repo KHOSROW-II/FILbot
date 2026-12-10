@@ -1054,6 +1054,7 @@ test('direct text action plans can select any manifested game capability on the 
     } },
     getProvider: () => 'openai-compatible', getModel: () => 'test-model', getProfile: () => profile,
     getGameTools: () => [tool],
+    directToolSelection: true,
     executeGameTool: async input => { executed.push(input.name); return { status: 'started' }; }
   });
   const reply = await instance.respond({
