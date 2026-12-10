@@ -443,7 +443,7 @@ function createGameTools({
       if (/look at me|face me|نگام کن|به من نگاه/iu.test(text)) return [CONTROL_TOOLS[2]];
       return [CONTROL_TOOLS[0]];
     }
-    if (/(?:\b(?:go to|walk to|navigate to|move to)\s+(?:coordinates?|\d)|مختصات|برو به\s+\d)/iu.test(text)) {
+    if (/(?:\b(?:go to|walk to|navigate to|move to)\s+(?:coordinates?|\d)|(?:برو|حرکت کن)\s+(?:به\s+)?(?:مختصات|\d)|مختصات\s+\d)/iu.test(text)) {
       const bot = getBot();
       if (bot && bot.pathfinder && typeof bot.pathfinder.goto === 'function') return [NAVIGATE_TOOL];
     }
@@ -452,9 +452,9 @@ function createGameTools({
       if (gameMode(bot) === 'creative' && bot && bot.creative &&
           typeof bot.creative.setInventorySlot === 'function' && typeof bot.placeBlock === 'function') return [BUILD_TOOL];
     }
-    if (/(?:\b(?:where is|where's|locate|find)\s+[a-z0-9_]{1,16}\b|کجاست|موقعیت\s+\S+)/iu.test(text)) return [LOCATE_PLAYER_TOOL];
+    if (/(?:\b(?:where is|where's|locate)\s+[a-z0-9_]{1,16}\b|\bfind\s+(?!nearby\b|blocks?\b|ores?\b|logs?\b|chests?\b)[a-z0-9_]{1,16}\b|کجاست|موقعیت\s+\S+)/iu.test(text)) return [LOCATE_PLAYER_TOOL];
     if (/(?:\b(?:find|locate|search for)\s+(?:nearby\s+)?(?:blocks?|ores?|logs?|chests?)\b|بلوک پیدا کن|سنگ معدن پیدا کن|چوب پیدا کن)/iu.test(text)) return [FIND_BLOCKS_TOOL];
-    if (/(?:\b(?:who|players|online|roster|rank|ranks|list players)\b|پلیر|بازیکن|رنک|رتبه|آنلاین|لیست افراد)/iu.test(text)) return [READ_TOOLS[2]];
+    if (/(?:\b(?:players|online|roster|rank|ranks|list players|who is online|who's online)\b|پلیر|بازیکن|رنک|رتبه|آنلاین|لیست افراد)/iu.test(text)) return [READ_TOOLS[2]];
     if (/(?:\b(?:where|location|position|inventory|health|food|status|look around|nearby|what do you see)\b|کجایی|موقعیت|مختصات|اینونتوری|موجودی|سلامتی|اطراف|وضعیت)/iu.test(text)) return [READ_TOOLS[0]];
     return [];
   }
