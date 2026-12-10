@@ -461,7 +461,7 @@ test('Creative build tool runs under a shared inventory lock', async () => {
   const navigationTargets = [];
   const tools = createGameTools({
     getBot: () => bot, isReady: () => true, canBuild: () => true,
-    navigateTo: async target => { navigationTargets.push(target); bot.entity.position = makeVector(target.x + 0.5, target.y, target.z + 0.5); return { status: 'reached' }; },
+    navigateTo: async target => { navigationTargets.push(target); return { status: 'reached' }; },
     withBuildLock: async operation => { locked++; return operation(); },
     getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
   });
@@ -495,7 +495,7 @@ test('Creative build tool places and verifies a bounded block without replacing 
   const navigationTargets = [];
   const tools = createGameTools({
     getBot: () => bot, isReady: () => true, canBuild: ({ sender }) => sender === 'Alice',
-    navigateTo: async target => { navigationTargets.push(target); return { status: 'reached' }; },
+    navigateTo: async target => { navigationTargets.push(target); bot.entity.position = makeVector(target.x + 0.5, target.y, target.z + 0.5); return { status: 'reached' }; },
     getFollowTarget: () => null, followPlayer: () => {}, stopMovement: () => {}
   });
   assert.ok(tools.definitions({ sender: 'Alice' }).some(tool => tool.function.name === 'build_blocks'));
