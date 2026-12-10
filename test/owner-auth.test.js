@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createOwnerAuth, extractPlayerChatBody, extractMentionedOwnerAuthBody } = require('../src/auth/owner-auth');
+const { createOwnerAuth, shouldAcceptOwnerOnlyChat, extractPlayerChatBody, extractMentionedOwnerAuthBody } = require('../src/auth/owner-auth');
 
 const uuid = '123e4567-e89b-12d3-a456-426614174000';
 
@@ -86,4 +86,27 @@ test('failed code generation does not invalidate the current code or owner', () 
   assert.throws(() => auth.regenerate(), /six digits/);
   assert.equal(auth.snapshot().code, '444444');
   assert.equal(auth.snapshot().status, 'Active');
+});
+
+
+test('owner-only chat ignores every player except the currently authenticated online Owner', () => {
+  const isOwnerOnline = name => typeof name === 'string' && name.toLowerCase() === 'khosrow';
+  assert.equal(shouldAcceptOwnerOnlyChat({
+    ownerOnly: false, isPlayerMessage: true, sender: 'Other', isAuthenticatedOwnerOnline: isOwnerOnline
+  }), true);
+  assert.equal(shouldAcceptOwnerOnlyChat({
+    ownerOnly: true, isPlayerMessage: false, sender: null, isAuthenticatedOwnerOnline: isOwnerOnline
+  }), true, 'server/system events are not player chat');
+  assert.equal(shouldAcceptOwnerOnlyChat({
+    ownerOnly: true, isPlayerMessage: true, sender: 'Khosrow', isAuthenticatedOwnerOnline: isOwnerOnline
+  }), true);
+  assert.equal(shouldAcceptOwnerOnlyChat({
+    ownerOnly: true, isPlayerMessage: true, sender: 'Other', isAuthenticatedOwnerOnline: isOwnerOnline
+  }), false);
+  assert.equal(shouldAcceptOwnerOnlyChat({
+    ownerOnly: true, isPlayerMessage: true, sender: null, isAuthenticatedOwnerOnline: isOwnerOnline
+  }), false, 'unresolved player identity must be rejected');
+  assert.equal(shouldAcceptOwnerOnlyChat({
+    ownerOnly: true, isPlayerMessage: true, sender: 'Khosrow', isAuthenticatedOwnerOnline: () => { throw new Error('lookup failed'); }
+  }), false, 'authentication lookup failures must fail closed');
 });
