@@ -75,7 +75,9 @@ function classifyMessage(raw, profile = createServerProfile('unknown', 25565)) {
   }
   const romanizedLoginSuccess =
     /\b(?:shoma\s+)?(?:(?:ba|be)\s+)?movaf(?:agh|aq)(?:iyat|iat|at)?\s+(?:(?:be|dar)\s+)?(?:login|log\s*in|vorood|vorud|vared)\b.{0,48}\b(?:shod(?:id)?|anjam\s+shod|kard(?:id)?|shode(?:id)?)\b/i.test(text) ||
-    /\b(?:login|log\s*in|vorood|vorud|vared)\b.{0,48}\bmovaf(?:agh|aq)(?:iyat|iat|at)?\b.{0,32}\b(?:shod(?:id)?|anjam\s+shod|kard(?:id)?|shode(?:id)?)\b/i.test(text);
+    /\b(?:login|log\s*in|vorood|vorud|vared)\b.{0,48}\bmovaf(?:agh|aq)(?:iyat|iat|at)?\b.{0,32}\b(?:shod(?:id)?|anjam\s+shod|kard(?:id)?|shode(?:id)?)\b/i.test(text) ||
+    /\b(?:shoma\s+)?(?:(?:be|dar)\s+)?(?:server\s+)?(?:login|log\s*in|vorood|vorud|vared)\s+(?:shod(?:id)?|kard(?:id)?|anjam\s+shod)\b/i.test(text) ||
+    /\b(?:you(?:\s+have)?\s+logged\s*in|logged\s*in\s+successfully)\b/i.test(text);
   if (/\b(successfully\s+logged\s*in|login\s+successful|you\s+are\s+now\s+logged\s*in)\b|ورود\s*موفق/i.test(text) || romanizedLoginSuccess) {
     return { type: 'login_success', confidence: romanizedLoginSuccess ? 'medium' : 'high' };
   }
