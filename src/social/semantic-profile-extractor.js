@@ -1,6 +1,7 @@
 'use strict';
 
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
+const { hasPrivateProfileDisclosure } = require('./encrypted-player-profile-store');
 const CATEGORIES = new Set([
   'interest', 'project', 'preference', 'language', 'experience',
   'psychology_self', 'psychology_inferred', 'social_behavior',
@@ -19,7 +20,8 @@ const PRIVATE_MESSAGE = /[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\+?\d[\s().-]*){7,}|\bmy
 
 function isSafeExtractionMessage(value) {
   return typeof value === 'string' && !NEVER_INFER.test(value) &&
-    !NEVER_INFER_FA.test(value) && !PRIVATE_MESSAGE.test(value);
+    !NEVER_INFER_FA.test(value) && !PRIVATE_MESSAGE.test(value) &&
+    !hasPrivateProfileDisclosure(value);
 }
 const PROTECTED_OR_MEDICAL = /\b(?:diagnos(?:is|ed)|disorder|depression|anxiety disorder|adhd|autism|medical condition|religion|religious affiliation|political party|political belief|sexual orientation)\b/iu;
 
