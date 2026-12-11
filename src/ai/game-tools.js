@@ -536,7 +536,10 @@ function createGameTools({
     // patterns only expose local tools relevant to the current natural-language intent.
     const text = typeof message === 'string' ? message.normalize('NFKC').toLowerCase() : '';
     const isOwner = canRunCommands({ sender, bound });
-    const canAccessTool = name => toolAccessAllowed(name, sender, bound);
+    const canAccessTool = name => {
+      try { return canUseTool({ name, sender, bound, isOwner }) === true; }
+      catch (_) { return false; }
+    };
     const tpaCommand = /(?:^|[\s"'])\/{1,2}tpa\s+@?([a-z0-9_]{1,16})(?=$|[\s"'])/iu.exec(text);
     const directTpa = /(?:\b(?:send|make|request|issue)\b.{0,55}\b(?:tpa|teleport\s+request)\b.{0,55}\b(?:to me|to myself|for me|to you)\b|\b(?:tpa|teleport)\s+request\b.{0,55}\b(?:to me|for me)\b|درخواست\s*(?:تی\s*پی|تلپورت).{0,45}(?:به\s*من|برام)|(?:تی\s*پی|tpa)\s*(?:بده|بفرست).{0,35}(?:من|خودم))/iu.test(text) ||
       Boolean(tpaCommand && typeof sender === 'string' && tpaCommand[1].toLowerCase() === sender.toLowerCase());
@@ -554,9 +557,8 @@ function createGameTools({
       /\b(?:accept|approve)\s+(?:(?:my|the|this)\s+)?(?:tpa|teleport(?:ation)?)\s+requests?\b/iu.test(text) ||
       /(?:دستور|کامند).{0,80}(?:اجرا|بزن|ارسال|امتحان|استفاده)|(?:اجرا|بزن|ارسال|امتحان|استفاده).{0,80}(?:دستور|کامند)/u.test(text)
     );
-    // Owners often describe the desired server-side change without saying "command".
-    // Expose the command tool for these action verbs so the model can translate intent
-    // into a command; never expose it to non-owners.
+    // Owners or players permitted by the configured tool access mode can describe
+    // the desired server-side change without saying "command".
     const naturalServerAction = !commandDiscussion && (
       /\b(?:teleport|tp|summon|spawn|warp|home|fly|gamemode|game\s*mode|weather|time|difficulty|effect|enchant|kick|ban|mute|unmute|whitelist|op|deop|restart|heal|feed)\b/iu.test(text) ||
       /\b(?:set|change|switch|toggle|enable|disable|clear|grant)\b.{0,48}\b(?:gamemode|game\s*mode|mode|difficulty|weather|time|spawn|home|fly|effect|enchant|permission|operator|op|inventory|creative|survival|adventure|spectator)\b/iu.test(text) ||
