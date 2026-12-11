@@ -197,21 +197,23 @@ function applyLifecycleEvent(account, session, event, profile) {
   return { account, session };
 }
 
-function markCommandSent(account, session, action, password, registerArguments = 1, commands = {}) {
+function markCommandSent(account, session, action, password, registerArguments = 1, commands = {}, passwordOverride = null) {
   if (session.antibotPaused || session.inFlightCommand) return null;
   if (action === 'register') {
-    if ((!commands.force && (account.accountStatus === 'registered' || account.accountStatus === 'credential_missing')) || !password) return null;
-    account.password = password;
+    const effectivePassword = passwordOverride || account.password || password;
+    if ((!commands.force && (account.accountStatus === 'registered' || account.accountStatus === 'credential_missing')) || !effectivePassword) return null;
+    account.password = effectivePassword;
     account.accountStatus = 'registration_pending';
     session.inFlightCommand = 'register';
     session.status = 'authenticating';
-    return { commandType: 'register', command: '/' + String(commands.register || 'register').replaceAll('/', '') + ' ' + Array(registerArguments).fill(password).join(' ') };
+    return { commandType: 'register', command: '/' + String(commands.register || 'register').replaceAll('/', '') + ' ' + Array(registerArguments).fill(effectivePassword).join(' ') };
   }
   if (action === 'login') {
-    if (!account.password) return null;
+    const effectivePassword = passwordOverride || account.password;
+    if (!effectivePassword) return null;
     session.inFlightCommand = 'login';
     session.status = 'authenticating';
-    return { commandType: 'login', command: '/' + String(commands.login || 'login').replaceAll('/', '') + ' ' + account.password };
+    return { commandType: 'login', command: '/' + String(commands.login || 'login').replaceAll('/', '') + ' ' + effectivePassword };
   }
   return null;
 }

@@ -383,3 +383,10 @@ The dashboard provides `ai test` for a real, token-accounted inference check, `a
 Limitations: rate windows and circuit-breaker state reset on restart; only per-minute request/token windows are implemented; no monetary pricing calculation exists; only 429 with Retry-After is retried; usage estimates are byte-based rather than an exact model tokenizer; strict mode caps estimated reservations, not guaranteed final provider billing; ledger history currently has no automatic retention policy. Player-linked persistent memory and proactive social features remain disabled.
 
 The merged implementation still requires CI verification and local/server smoke testing. No live Minecraft or real-provider validation is claimed. See [AI request management](docs/AI-REQUEST-MANAGEMENT.md) for configuration and [AI post-integration roadmap](docs/AI-POST-INTEGRATION-ROADMAP.md) for the next Agent assignment and remaining work.
+
+
+### Authentication password override, post-login commands, and emergency locks
+
+- `--auth-password PASSWORD` overrides the forced-auth password for this run and is rejected unless both `--auto-auth` and `--force-auth login|register` are present. FILbot does not print the password. Command-line arguments may still be visible to process inspectors on the host, so restrict host access.
+- `--post-login-commands 'command1;command2'` queues up to 20 commands after explicit server confirmation of login or registration. `--post-login-delay SEC` sets the initial delay (default 5), and `--post-login-interval SEC` sets spacing (default 3). Actual spacing is never faster than the configured outgoing chat queue interval. If the server never confirms authentication, the queue does not run.
+- `force-lock status` shows lock state. `force-lock chat|movement|ai|commands|actions|all` locks a subsystem; `force-lock unlock <section|all>` unlocks it. Locks are in-memory and reset on restart.

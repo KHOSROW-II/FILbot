@@ -149,6 +149,14 @@ const spaces = process.argv[6] || '0';
 const autoAuthAttempts = Number.parseInt(process.argv[7] || '0', 10);
 const autoAuth = Number.isInteger(autoAuthAttempts) && autoAuthAttempts > 0;
 const forceAuthMode = String(process.argv[8] || '').toLowerCase();
+const authPasswordOverride = String(process.env.FILBOT_AUTH_PASSWORD || '');
+const postLoginCommands = String(process.env.FILBOT_POST_LOGIN_COMMANDS || '').split(';').map(value => value.trim()).filter(Boolean);
+const postLoginDelayMs = Math.round(Number(process.env.FILBOT_POST_LOGIN_DELAY || 5) * 1000);
+const postLoginIntervalMs = Math.round(Number(process.env.FILBOT_POST_LOGIN_INTERVAL || 3) * 1000);
+if (authPasswordOverride && (!autoAuth || !forceAuthMode)) { console.error('--auth-password requires both --auto-auth and --force-auth.'); process.exit(2); }
+if (authPasswordOverride && Buffer.byteLength(authPasswordOverride, 'utf8') > 256) { console.error('--auth-password must not exceed 256 bytes.'); process.exit(2); }
+if (postLoginCommands.length > 20 || postLoginCommands.some(command => command.length > 256 || /[\r\n\u0000-\u001f]/u.test(command))) { console.error('--post-login-commands accepts up to 20 commands, each 1–256 printable characters.'); process.exit(2); }
+if (!Number.isFinite(postLoginDelayMs) || postLoginDelayMs < 0 || postLoginDelayMs > 3600000 || !Number.isFinite(postLoginIntervalMs) || postLoginIntervalMs < 100 || postLoginIntervalMs > 3600000) { console.error('Invalid post-login timing.'); process.exit(2); }
 if (forceAuthMode && !['login', 'register'].includes(forceAuthMode)) {
   console.error('Invalid force-auth mode. Use login or register.');
   process.exit(2);
@@ -258,6 +266,10 @@ let shuttingDown = false;
 let statusTimer = null;
 let forceAuthTimer = null;
 let forceAuthTriggered = false;
+let postLoginTimers = [];
+let postLoginScheduled = false;
+const emergencyLocks = { chat: false, movement: false, ai: false, commands: false, actions: false };
+let aiWasPausedBeforeEmergencyLock = false;
 let movement = null;
 let followTimer = null;
 let followUsername = null;
@@ -382,8 +394,8 @@ function makeRandomPassword() {
 function performAuthAction(action, force = false) {
   if (!autoAuth || !bot || shuttingDown || authSession.antibotPaused) return;
   const record = getAuthRecord();
-  const password = action === 'register' ? (record.password || makeRandomPassword()) : record.password;
-  const commandInfo = authEngine.markCommandSent(record, authSession, action, password, Math.min(10, Math.max(1, autoAuthAttempts)), { login: loginCommand, register: registerCommand, force });
+  const password = action === 'register' ? (authPasswordOverride || record.password || makeRandomPassword()) : (authPasswordOverride || record.password);
+  const commandInfo = authEngine.markCommandSent(record, authSession, action, password, Math.min(10, Math.max(1, autoAuthAttempts)), { login: loginCommand, register: registerCommand, force }, authPasswordOverride || null);
   if (!commandInfo) return;
   persistAuthState(); // Persist pending/in-flight state before enqueueing.
   let failureHandled = false;
@@ -403,6 +415,32 @@ function performAuthAction(action, force = false) {
   }
   diagnostic('authentication', 'info', 'AUTH_COMMAND_QUEUED', {}, { sessionId: connectionSessionId });
   log('AUTH', action === 'login' ? 'Login command queued; waiting for explicit server confirmation.' : 'Registration command queued once; waiting for explicit server confirmation.');
+}
+
+function schedulePostLoginCommands() {
+  if (postLoginScheduled || !postLoginCommands.length) return;
+  postLoginScheduled = true;
+  const queueSpacingMs = chatSendQueue && chatSendQueue.status
+    ? chatSendQueue.status().intervalMs : 3500;
+  const effectiveIntervalMs = Math.max(postLoginIntervalMs, queueSpacingMs);
+  log('AUTH', 'Scheduling ' + postLoginCommands.length + ' post-login command(s): first in ' + (postLoginDelayMs / 1000) + 's, then every ' + (effectiveIntervalMs / 1000) + 's (chat queue minimum).');
+  postLoginCommands.forEach((command, index) => {
+    const timer = setTimeout(() => {
+      if (!ready || !bot || shuttingDown || emergencyLocks.commands || emergencyLocks.chat) {
+        log('WARN', 'Post-login command ' + (index + 1) + ' skipped because the bot is offline or locked.');
+        return;
+      }
+      sendChat(command.startsWith('/') ? command : '/' + command);
+      log('AUTH', 'Post-login command ' + (index + 1) + '/' + postLoginCommands.length + ' queued.');
+    }, postLoginDelayMs + index * effectiveIntervalMs);
+    postLoginTimers.push(timer);
+    if (timer.unref) timer.unref();
+  });
+}
+function clearPostLoginCommands() {
+  for (const timer of postLoginTimers) clearTimeout(timer);
+  postLoginTimers = [];
+  postLoginScheduled = false;
 }
 
 function handleAuthMessage(rawMessage) {
@@ -426,8 +464,8 @@ function handleAuthMessage(rawMessage) {
   } else if (result.action === 'register') {
     log('AUTH', 'Explicit register-required evidence received.');
     performAuthAction('register');
-  } else if (evidence.type === 'login_success') { diagnostic('authentication', 'info', 'AUTH_CONFIRMED', {}, { sessionId: connectionSessionId }); log('AUTH', 'Server explicitly confirmed successful login.'); }
-  else if (evidence.type === 'register_success') { diagnostic('authentication', 'info', 'AUTH_CONFIRMED', {}, { sessionId: connectionSessionId }); log('AUTH', 'Server explicitly confirmed successful registration.'); }
+  } else if (evidence.type === 'login_success') { diagnostic('authentication', 'info', 'AUTH_CONFIRMED', {}, { sessionId: connectionSessionId }); log('AUTH', 'Server explicitly confirmed successful login.'); schedulePostLoginCommands(); }
+  else if (evidence.type === 'register_success') { diagnostic('authentication', 'info', 'AUTH_CONFIRMED', {}, { sessionId: connectionSessionId }); log('AUTH', 'Server explicitly confirmed successful registration.'); schedulePostLoginCommands(); }
   else if (evidence.type === 'trusted_transfer_success') log('AUTH', 'A manually configured trusted server marker confirmed registration.');
   persistAuthState();
 }
@@ -601,7 +639,7 @@ function scheduleForcedAuth() {
       return;
     }
     const record = getAuthRecord();
-    if (forceAuthMode === 'login' && !record.password) {
+    if (forceAuthMode === 'login' && !authPasswordOverride && !record.password) {
       log('ERROR', 'Force login requested, but no saved password exists for this account.');
       return;
     }
@@ -1330,6 +1368,7 @@ function stopMovement(reason = 'follow_stopped', options = {}) {
 }
 
 function setMovement(control) {
+  if (emergencyLocks.movement) { log('WARN', 'Movement is emergency-locked. Use force-lock unlock movement.'); return; }
   if (!ready || !bot) {
     log('WARN', 'Bot is not connected yet.');
     return;
@@ -1804,6 +1843,7 @@ function handleFollowServerCorrection() {
 }
 
 async function navigateToCoordinate({ x, y, z, signal = null } = {}) {
+  if (emergencyLocks.movement) return { status: 'blocked', reason: 'emergency_movement_lock' };
   if (!ready || !bot || !bot.entity || !isMovementReady() ||
       !bot.pathfinder || typeof bot.pathfinder.goto !== 'function' ||
       !followMovements || !bot._client || bot._client.state !== 'play') {
@@ -1880,6 +1920,7 @@ async function navigateToCoordinate({ x, y, z, signal = null } = {}) {
 }
 
 function followPlayer(playerName) {
+  if (emergencyLocks.movement) return log('WARN', 'Movement is emergency-locked. Use force-lock unlock movement.');
   if (!ready || !bot) return log('WARN', 'Bot is not connected yet.');
   if (!isValidPlayerName(playerName)) return log('WARN', 'Usage: .follow <valid Minecraft player name>');
   const player = bot.players && bot.players[playerName];
@@ -2267,6 +2308,7 @@ function followPlayer(playerName) {
 }
 
 async function addCreativeItem(itemName, countText, slotText) {
+  if (emergencyLocks.actions) return log('WARN', 'World/inventory actions are emergency-locked.');
   if (!ready || !bot) return log('WARN', 'Bot is not connected yet.');
   if (!bot.game || !(String(bot.game.gameMode || '').toLowerCase() === 'creative' || bot.game.gameMode === 1)) {
     return log('WARN', 'The .item command works only when the bot is in Creative mode.');
@@ -2290,7 +2332,15 @@ async function addCreativeItem(itemName, countText, slotText) {
   }
 }
 
+function redactSensitiveChat(message) {
+  const value = String(message || '');
+  const commandName = value.trim().replace(/^\/+/, '').split(/\s+/, 1)[0].toLowerCase();
+  if ([loginCommand.toLowerCase(), registerCommand.toLowerCase()].includes(commandName)) return '/' + commandName + ' [PASSWORD REDACTED]';
+  return value;
+}
+
 function sendChat(message, onConfirmed = null, onFailure = null, onSubmitted = null) {
+  if (emergencyLocks.chat) { log('WARN', 'Chat is emergency-locked; outgoing chat/commands are blocked.'); return false; }
   if (!ready || !bot || shuttingDown) { log('WARN', 'Cannot send chat: bot is not connected.'); return false; }
   if (typeof message !== 'string' || !message) return false;
   const queued = Boolean(chatSendQueue && chatSendQueue.enqueue(message, { onConfirmed, onFailure, onSubmitted }));
@@ -2305,11 +2355,12 @@ function sendChat(message, onConfirmed = null, onFailure = null, onSubmitted = n
   diagnostic('chat', 'info', 'CHAT_OUTBOX_QUEUED', {
     category: message.startsWith('/') ? 'operator' : 'public', messageLength: message.length, queueDepth: status.queued
   }, { sessionId: connectionSessionId });
-  log('OUT', `Chat queued for Mineflayer bot.chat(): ${message} (pending: ${status.queued})`);
+  log('OUT', `Chat queued for Mineflayer bot.chat(): ${redactSensitiveChat(message)} (pending: ${status.queued})`);
   return true;
 }
 
 function sendServerCommand(command, { sender } = {}) {
+  if (emergencyLocks.commands) return false;
   if (typeof command !== 'string' || !command) return false;
   if (!/^\/{1,2}tpaccept(?:\s|$)/iu.test(command)) {
     return sendChat(command) ? { status: 'queued', delivery: 'unconfirmed' } : false;
@@ -2434,6 +2485,8 @@ function showHelp() {
     '  --owner-only          Ignore player chat/actions unless the sender authenticated as Owner',
     '  .move <direction>     Toggle forward/back/left/right/jump/sprint/sneak',
     '  stop                  Stop all movement',
+    '  force-lock status|chat|movement|ai|commands|actions|all',
+    '  force-lock unlock <section|all>  Release an emergency lock',
     '  .players              Print players and positions (or not in view)',
     '  .entities             Print nearby mobs, players and other entities',
     '  .follow <player>      Follow using fast A* routes, sprint, Creative flight and last-known trail recovery',
@@ -2577,11 +2630,13 @@ async function executeCommand(raw) {
   }
 
   if (command === 'chat') {
+    if (emergencyLocks.chat) return log('WARN', 'Chat is emergency-locked.');
     if (!rest) return log('WARN', 'Usage: chat <message>');
     return sendChat(rest);
   }
 
   if (command === 'cmd' || command === '/cmd') {
+    if (emergencyLocks.commands) return log('WARN', 'Server commands are emergency-locked.');
     if (!rest) return log('WARN', 'Usage: cmd <server command>');
     return sendCommand(rest);
   }
@@ -2631,6 +2686,7 @@ async function executeCommand(raw) {
     } catch (error) { return log('WARN', error.message); }
   }
   if (command === 'ai' || command === '.ai') {
+    if (emergencyLocks.ai && !/^\s*(status|requests|usage|history|limits)\b/u.test(rest)) return log('WARN', 'AI controls are emergency-locked. Use force-lock unlock ai.');
     const [sub = 'status', value] = rest.split(/\s+/);
     if (sub === 'identity') {
       if (value && value !== 'status') return log('WARN', 'Usage: ai identity status');
@@ -2779,6 +2835,31 @@ async function executeCommand(raw) {
     return log('WARN', 'Usage: ai status|models|test|provider [ollama]|reload|requests|usage|history|limits|pause|resume|cancel ID|chat [status|off|canned|ai|clear]');
   }
 
+  if (command === 'force-lock' || command === '.force-lock') {
+    const parts = rest.toLowerCase().split(/\s+/).filter(Boolean);
+    const section = parts[0] || 'status';
+    const sections = ['chat', 'movement', 'ai', 'commands', 'actions', 'all'];
+    if (section === 'status') return log('LOCK', 'Emergency locks: ' + JSON.stringify(emergencyLocks));
+    if (section === 'unlock') {
+      const target = parts[1];
+      if (!sections.includes(target)) return log('WARN', 'Usage: force-lock unlock <chat|movement|ai|commands|actions|all>');
+      for (const key of target === 'all' ? sections.slice(0, 5) : [target]) emergencyLocks[key] = false;
+      if ((target === 'ai' || target === 'all') && !aiWasPausedBeforeEmergencyLock && !emergencyLocks.movement && !emergencyLocks.actions) { if (aiManagementAvailable()) aiRequestManager.resume(); aiPauseState.resumeFromAi(agent); }
+      if (target === 'ai' || target === 'all') aiWasPausedBeforeEmergencyLock = false;
+      if (target === 'movement' || target === 'all') ambientMotionRequested = true;
+      log('LOCK', 'Emergency lock released: ' + target + '.');
+      return;
+    }
+    if (!sections.includes(section)) return log('WARN', 'Usage: force-lock [status|chat|movement|ai|commands|actions|all|unlock SECTION]');
+    if ((section === 'ai' || section === 'all') && !emergencyLocks.ai) aiWasPausedBeforeEmergencyLock = Boolean(aiRequestManager.status().paused);
+    for (const key of section === 'all' ? sections.slice(0, 5) : [section]) emergencyLocks[key] = true;
+    if (emergencyLocks.movement) { aiPauseState.pauseManually(agent); stopMovement('emergency_force_lock'); stopGtuiBridge('Emergency movement lock'); ambientMotionRequested = false; if (ambientMotion) { ambientMotion.close(); ambientMotion = null; } }
+    if (emergencyLocks.actions) aiPauseState.pauseManually(agent);
+    if (emergencyLocks.ai) { aiRequestManager.pause(); playerConversation.cancelPending(); aiPauseState.pauseForAi(agent); }
+    log('LOCK', 'EMERGENCY LOCK ENABLED: ' + section + '. State: ' + JSON.stringify(emergencyLocks));
+    return;
+  }
+
   if (command === 'stop') {
     aiPauseState.pauseManually(agent);
     stopMovement();
@@ -2889,6 +2970,7 @@ async function shutdown() {
   try { eventLoopDelay.disable(); } catch (_) {}
   if (forceAuthTimer) clearTimeout(forceAuthTimer);
   forceAuthTimer = null;
+  clearPostLoginCommands();
   if (followTimer) clearInterval(followTimer);
   followTimer = null;
   if (movementTickEndCleanup) movementTickEndCleanup();
@@ -3326,7 +3408,7 @@ function connect() {
         category: message.startsWith('/') ? 'operator' : 'public', messageLength: message.length,
         protocolPacketWritten: true
       }, { sessionId: connectionSessionId });
-      log('OUT', `Submitted through Mineflayer bot.chat() and wrote a chat protocol packet: ${message}`);
+      log('OUT', `Submitted through Mineflayer bot.chat() and wrote a chat protocol packet: ${redactSensitiveChat(message)}`);
     },
     onEvent(event, details) {
       if (event === 'rejected' || event === 'dropped') kickAnalyzer.record('outbox_failure');
@@ -3462,7 +3544,12 @@ function connect() {
     authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'spawn', dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
     observePlayerPopulation(true);
     persistAuthState();
-    if (!sonarVerifying) scheduleForcedAuth();
+    if (!sonarVerifying) {
+      scheduleForcedAuth();
+      // Without automatic authentication enabled, spawn is the first available
+      // indication that the session has entered the world and can accept commands.
+      if (!autoAuth) schedulePostLoginCommands();
+    }
     log('INFO', 'Spawn observed. Spawn alone does not establish account registration or authentication.');
     const restoreFollowTarget = sonarVerifying ? null : followIntent.getTarget();
     if (restoreFollowTarget) {
@@ -3608,7 +3695,7 @@ function connect() {
     // TPA requests are explicit player-originated interactions, not raw owner commands.
     handleIncomingTpaRequest(messageText);
 
-    if (agentConfig.chatMode !== 'ai') return;
+    if (agentConfig.chatMode !== 'ai' || emergencyLocks.ai) return;
     traced(() => {
       const { event, reason } = preResolvedIncoming || chatIdentityBinding.consumeIncoming({ message, position, senderUuid: sender, verified });
       if (event) kickAnalyzer.record('incoming_addressed_message');
@@ -4073,7 +4160,7 @@ const chatGameTools = createGameTools({
   // Ordinary in-game capabilities are available to every identified player.
   // Owner authentication is reserved for run_server_command inside its executor.
   canSocialize: () => true,
-  canBuild: () => true,
+  canBuild: () => !emergencyLocks.actions,
   navigateTo: navigateToCoordinate,
   sendPublicMessage: (message, callbacks = {}) => sendChat(message, callbacks.onConfirmed, callbacks.onFailure, callbacks.onSubmitted),
   sendServerCommand: (command, metadata) => sendServerCommand(command, metadata),
@@ -4168,7 +4255,7 @@ const socialInitiative = createSocialInitiative({
   memory: socialMemory,
   social: socialContext,
   getMode: () => agentConfig.socialMode,
-  isAvailable: player => Boolean(ready && !shuttingDown && getCurrentOnlinePlayer(player) &&
+  isAvailable: player => Boolean(!emergencyLocks.ai && ready && !shuttingDown && getCurrentOnlinePlayer(player) &&
     agentConfig.chatMode === 'ai' && aiGenerationAvailable()),
   generate: player => playerConversation.initiate({
     sender: player, botName: bot && bot.username, ready: Boolean(ready && !shuttingDown),

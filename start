@@ -23,6 +23,10 @@ Options:
   --auto-auth [N]   Auto-login/register; N password arguments on registration (default: 2)
   --auto-login [N]  Alias for --auto-auth
   --force-auth MODE Force /login or /register 5 seconds after first spawn; requires --auto-auth
+  --auth-password PASS  One-run auth password; requires both --auto-auth and --force-auth
+  --post-login-commands LIST  Semicolon-separated commands after confirmed login/register
+  --post-login-delay SEC  Delay before first command (default: 5)
+  --post-login-interval SEC  Seconds between commands (default: 3)
   --check           Check runtime dependencies and Minecraft data
   --diagnose        Check DNS and TCP reachability only (also allowlist-gated)
   --agent MODE      default, llm, hybrid, or assisted (default: default)
@@ -77,6 +81,10 @@ MC_VERSION="1.20.4"
 SPACES="0"
 AUTO_AUTH="0"
 FORCE_AUTH=""
+AUTH_PASSWORD=""
+POST_LOGIN_COMMANDS=""
+POST_LOGIN_DELAY="5"
+POST_LOGIN_INTERVAL="3"
 MODE="run"
 AGENT_ARGS=()
 
@@ -99,6 +107,18 @@ else
       --force-auth)
         (($# >= 2)) || { echo "Missing value for --force-auth (login|register)" >&2; exit 2; }
         FORCE_AUTH="$2"; shift 2 ;;
+      --auth-password)
+        (($# >= 2)) || { echo "Missing value for --auth-password" >&2; exit 2; }
+        AUTH_PASSWORD="$2"; shift 2 ;;
+      --post-login-commands)
+        (($# >= 2)) || { echo "Missing value for --post-login-commands" >&2; exit 2; }
+        POST_LOGIN_COMMANDS="$2"; shift 2 ;;
+      --post-login-delay)
+        (($# >= 2)) || { echo "Missing value for --post-login-delay" >&2; exit 2; }
+        POST_LOGIN_DELAY="$2"; shift 2 ;;
+      --post-login-interval)
+        (($# >= 2)) || { echo "Missing value for --post-login-interval" >&2; exit 2; }
+        POST_LOGIN_INTERVAL="$2"; shift 2 ;;
       --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-input-cooldown|--chat-max-requests-per-minute|--chat-max-concurrent-requests|--chat-mode|--social-identity-policy|--chat-control-users|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--ai-queue-timeout|--ai-turn-timeout|--ai-reasoning-effort|--ai-max-queued|--ai-max-active|--ai-max-per-model|--ai-max-per-category|--ai-chat-max-output-tokens|--ai-tool-max-output-tokens|--ai-model-limits|--ai-rate-limits|--ai-budget-mode|--ai-usage-dir|--decision-interval)
         (($# >= 2)) && [[ "$2" != --* ]] || { echo "Missing value for $1" >&2; exit 2; }
         AGENT_ARGS+=("$1" "$2"); shift 2 ;;
@@ -136,6 +156,13 @@ if [[ -n "$FORCE_AUTH" && "$FORCE_AUTH" != "login" && "$FORCE_AUTH" != "register
 fi
 if [[ -n "$FORCE_AUTH" && "$AUTO_AUTH" == "0" ]]; then
   echo "--force-auth requires --auto-auth." >&2; exit 2
+fi
+if [[ -n "$AUTH_PASSWORD" && ( "$AUTO_AUTH" == "0" || -z "$FORCE_AUTH" ) ]]; then
+  echo "--auth-password requires both --auto-auth and --force-auth." >&2; exit 2
+fi
+if [[ -n "$POST_LOGIN_COMMANDS" ]]; then
+  [[ "$POST_LOGIN_DELAY" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v n="$POST_LOGIN_DELAY" 'BEGIN { exit !(n >= 0 && n <= 3600) }' || { echo "--post-login-delay must be 0–3600 seconds." >&2; exit 2; }
+  [[ "$POST_LOGIN_INTERVAL" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v n="$POST_LOGIN_INTERVAL" 'BEGIN { exit !(n >= 0.1 && n <= 3600) }' || { echo "--post-login-interval must be 0.1–3600 seconds." >&2; exit 2; }
 fi
 
 if [[ "$AUTO_AUTH" =~ [^0-9] ]] || (( AUTO_AUTH < 0 || AUTO_AUTH > 10 )); then
@@ -227,6 +254,10 @@ fi
 # Keep Node warnings out of Blessed's terminal stream while retaining them on disk.
 mkdir -p logs
 set +e
+export FILBOT_AUTH_PASSWORD="$AUTH_PASSWORD"
+export FILBOT_POST_LOGIN_COMMANDS="$POST_LOGIN_COMMANDS"
+export FILBOT_POST_LOGIN_DELAY="$POST_LOGIN_DELAY"
+export FILBOT_POST_LOGIN_INTERVAL="$POST_LOGIN_INTERVAL"
 node --redirect-warnings=logs/node-warnings.log src/scripts/connect.js "$HOST" "$PORT" "$USERNAME" "$MC_VERSION" "$SPACES" "$AUTO_AUTH" "$FORCE_AUTH" "${AGENT_ARGS[@]}"
 STATUS=$?
 set -e
