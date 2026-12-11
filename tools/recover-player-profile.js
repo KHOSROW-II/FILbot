@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { constants } = require('node:fs');
 const { hasHighRiskProfileSecret } = require('../src/social/encrypted-player-profile-store');
+const { extractPublicPlayerMessage } = require('../src/social/public-chat-profile');
 
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -58,8 +59,11 @@ function parseOfflineRows(text, { player, server, maxMessages = 48 } = {}) {
       continue;
     }
     const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN;
-    const message = typeof row.message === 'string'
+    const rawMessage = typeof row.message === 'string'
       ? row.message.normalize('NFKC').replace(/[\x00-\x1f\x7f]/gu, ' ').replace(/\s+/gu, ' ').trim()
+      : '';
+    const message = rawMessage
+      ? extractPublicPlayerMessage({ fallbackText: rawMessage, player }) || rawMessage
       : '';
     if (!Number.isSafeInteger(at) || at < 0 || !message || message.length > MAX_MESSAGE_CHARS) {
       malformed++;
