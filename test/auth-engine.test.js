@@ -190,3 +190,36 @@ test('per-run password override is used and persisted for forced registration', 
   assert.equal(command.command, '/register one-run-pass one-run-pass');
   assert.equal(account.password, 'one-run-pass');
 });
+
+
+test('romanized Persian GameUP login confirmations are recognized', () => {
+  for (const message of [
+    'Shoma ba movafaghiat login shodid',
+    'Login ba movafaghiat anjam shod',
+    'Shoma ba movafaghiat vorood shodid',
+    'Ba movafaghiat vared shodid'
+  ]) {
+    const evidence = classifyMessage(message);
+    assert.equal(evidence.type, 'login_success', message);
+    assert.equal(evidence.confidence, 'medium', message);
+  }
+});
+
+test('romanized Persian registration confirmation does not imply login', () => {
+  const evidence = classifyMessage('Sabt nam ba movafaghiat anjam shod');
+  assert.equal(evidence.type, 'register_success');
+  const account = { accountStatus: 'registration_pending', password: 'secret' };
+  const session = createSession();
+  applyMessageEvidence(account, session, evidence, { autoAuth: true });
+  assert.equal(session.status, 'auth_required');
+});
+
+test('romanized words without an explicit login success are not authenticated', () => {
+  for (const message of [
+    'Movafaghiat shoma dar server',
+    'Login ra anjam dahid',
+    'Shoma lotfan login konid'
+  ]) {
+    assert.notEqual(classifyMessage(message).type, 'login_success', message);
+  }
+});
