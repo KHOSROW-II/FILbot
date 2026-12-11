@@ -101,6 +101,7 @@ function decryptProfileBytes(bytes, player, server, key) {
       if (!validateProfile(profile, player)) throw fail('PROFILE_CORRUPT', 'Decrypted player-profile schema is invalid.');
       if (!Array.isArray(profile.recentMessages)) profile.recentMessages = [];
       if (!Array.isArray(profile.semanticFacts)) profile.semanticFacts = [];
+      syncProfileDerivedFields(profile);
       return profile;
     } catch (error) {
       if (error.code === 'PROFILE_CORRUPT') throw error;
@@ -154,6 +155,57 @@ function appendDatedText(array, text, time, source, max) {
   if (index >= 0) array.splice(index, 1);
   array.push({ at: time, source, text });
   while (array.length > max) array.shift();
+}
+
+function syncProfileDerivedFields(profile) {
+  if (!profile || !Array.isArray(profile.semanticFacts)) return;
+  if (!profile.psychology || typeof profile.psychology !== 'object') profile.psychology = { selfDescriptions: [], inferredTraits: [] };
+  if (!Array.isArray(profile.psychology.selfDescriptions)) profile.psychology.selfDescriptions = [];
+  if (!Array.isArray(profile.psychology.inferredTraits)) profile.psychology.inferredTraits = [];
+  if (!profile.mood || typeof profile.mood !== 'object') profile.mood = { selfReports: [] };
+  if (!Array.isArray(profile.mood.selfReports)) profile.mood.selfReports = [];
+  if (!Array.isArray(profile.personalMemories)) profile.personalMemories = [];
+  if (!profile.physical || typeof profile.physical !== 'object') profile.physical = { phoneNumbers: [], addresses: [], emails: [], other: [] };
+  for (const key of ['phoneNumbers', 'addresses', 'emails', 'other']) {
+    if (!Array.isArray(profile.physical[key])) profile.physical[key] = [];
+  }
+  if (!profile.socialBehavior || typeof profile.socialBehavior !== 'object') return;
+  if (!Array.isArray(profile.socialBehavior.patterns)) profile.socialBehavior.patterns = [];
+
+  for (const fact of profile.semanticFacts) {
+    if (!fact || typeof fact.value !== 'string' || !isProfileTimestamp(fact.at)) continue;
+    switch (fact.category) {
+      case 'psychology_self':
+        appendDatedText(profile.psychology.selfDescriptions, fact.value, fact.at, 'self_report', 16);
+        break;
+      case 'psychology_inferred':
+        appendDatedText(profile.psychology.inferredTraits, fact.value, fact.at, 'observed_interaction', 16);
+        break;
+      case 'social_behavior':
+        appendDatedText(profile.socialBehavior.patterns, fact.value, fact.at, 'observed_interaction', 32);
+        break;
+      case 'mood':
+        appendDatedText(profile.mood.selfReports, fact.value, fact.at, 'self_report', 16);
+        break;
+      case 'personal_memory':
+        appendDatedText(profile.personalMemories, fact.value, fact.at, 'self_report', 32);
+        break;
+      case 'physical_phone':
+        appendBounded(profile.physical.phoneNumbers, fact.value, 8);
+        break;
+      case 'physical_address':
+        appendBounded(profile.physical.addresses, fact.value, 8);
+        break;
+      case 'physical_email':
+        appendBounded(profile.physical.emails, fact.value, 8);
+        break;
+      case 'physical_attribute':
+        appendBounded(profile.physical.other, fact.value, 12);
+        break;
+      default:
+        break;
+    }
+  }
 }
 
 const SENSITIVE_EN = /\b(?:password|passphrase|passcode|one[- ]time (?:password|code)|security code|pin code|api[ _-]?key|private key|recovery phrase|seed phrase|token|secret|credential|credit[ _-]?card|cvv|cvc|bank(?: account)?|routing number|iban|swift code|social security|ssn|passport|national id|wallet seed)\b/iu;
@@ -309,11 +361,11 @@ function createEmptyProfile(player, now) {
   return {
     version: 1, player, createdAt: now, updatedAt: now,
     recentMessages: [], semanticFacts: [],
-    psychology: { selfDescriptions: [] }, mood: { selfReports: [] }, personalMemories: [],
+    psychology: { selfDescriptions: [], inferredTraits: [] }, mood: { selfReports: [] }, personalMemories: [],
     physical: { phoneNumbers: [], addresses: [], emails: [], other: [] },
     socialBehavior: {
       publicMessages: 0, directBotMessages: 0, botReplies: 0, botConversations: 0,
-      followups: 0, warmSignals: 0, returnVisits: 0, publicDays: [], botDays: [],
+      followups: 0, warmSignals: 0, returnVisits: 0, publicDays: [], botDays: [], patterns: [],
       conversationPartners: [], firstSeenAt: now, lastSeenAt: now,
       lastPublicMessageAt: null, lastBotInteractionAt: null, lastJoinAt: null
     }
@@ -333,7 +385,8 @@ function validateProfile(profile, player) {
       isProfileTimestamp(item.at) && ['self_report', 'observed_interaction', 'operator'].includes(item.source) &&
       Boolean(cleanText(item.text, maxLength));
   });
-  if (!p || Object.keys(p).sort().join(',') !== 'selfDescriptions' || !list(p.selfDescriptions, 16)) return false;
+  if (!p || !['selfDescriptions', 'inferredTraits,selfDescriptions'].includes(Object.keys(p).sort().join(',')) ||
+      !list(p.selfDescriptions, 16) || (p.inferredTraits !== undefined && !list(p.inferredTraits, 16))) return false;
   if (!m || Object.keys(m).sort().join(',') !== 'selfReports' || !list(m.selfReports, 16)) return false;
   if (profile.recentMessages !== undefined && (!Array.isArray(profile.recentMessages) || profile.recentMessages.length > 32 ||
       !profile.recentMessages.every(item => item && Object.keys(item).sort().join(',') === 'at,mentions,text' &&
@@ -353,7 +406,12 @@ function validateProfile(profile, player) {
       !list(phy.phoneNumbers, 8, 64) || !list(phy.addresses, 8, 180) ||
       !list(phy.emails, 8, 120) || !list(phy.other, 12, 180)) return false;
   const numeric = ['publicMessages', 'directBotMessages', 'botReplies', 'botConversations', 'followups', 'warmSignals', 'returnVisits'];
-  if (!s || Object.keys(s).sort().join(',') !== 'botConversations,botDays,botReplies,conversationPartners,directBotMessages,firstSeenAt,followups,lastBotInteractionAt,lastJoinAt,lastPublicMessageAt,lastSeenAt,publicDays,publicMessages,returnVisits,warmSignals' ||
+  const socialKeys = Object.keys(s || {}).sort().join(',');
+  if (!s || ![
+      'botConversations,botDays,botReplies,conversationPartners,directBotMessages,firstSeenAt,followups,lastBotInteractionAt,lastJoinAt,lastPublicMessageAt,lastSeenAt,publicDays,publicMessages,returnVisits,warmSignals',
+      'botConversations,botDays,botReplies,conversationPartners,directBotMessages,firstSeenAt,followups,lastBotInteractionAt,lastJoinAt,lastPublicMessageAt,lastSeenAt,patterns,publicDays,publicMessages,returnVisits,warmSignals'
+    ].includes(socialKeys) ||
+      (s.patterns !== undefined && !list(s.patterns, 32)) ||
       numeric.some(key => !Number.isSafeInteger(s[key]) || s[key] < 0 || s[key] > 10000000) ||
       !Array.isArray(s.publicDays) || s.publicDays.length > 60 || !s.publicDays.every(isValidDayKey) ||
       !Array.isArray(s.botDays) || s.botDays.length > 60 || !s.botDays.every(isValidDayKey) ||
@@ -711,6 +769,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
           saved++;
         }
       }
+      syncProfileDerivedFields(profile);
       if (!saved && !updated) return { saved: 0, updated: 0, total: profile.semanticFacts.length };
       return { saved, updated, total: profile.semanticFacts.length };
     });
