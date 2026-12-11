@@ -89,6 +89,10 @@ test('decrypt tool rejects arbitrary player selectors and missing keys', async t
   }), /valid Minecraft player/);
   await assert.rejects(runDeveloperTool({
     name: 'decrypt-player-profiles', arguments: { player: 'Alice' },
+    root: fixture.root, host: HOST, port: PORT, env: KEYS
+  }), /Confirm.*private player data/i);
+  await assert.rejects(runDeveloperTool({
+    name: 'decrypt-player-profiles', arguments: { player: 'Alice', confirmSensitive: true },
     root: fixture.root, host: HOST, port: PORT, env: {}
-  }), /profile|key/i);
+  }), /profile encryption keys/i);
 });
