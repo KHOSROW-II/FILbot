@@ -143,6 +143,21 @@ test('recognized personal disclosures remain encrypted and never enter the seman
   assert.ok(profile.personalMemories.some(item => /Tehran/i.test(item.text)));
 });
 
+test('profile validation accepts real calendar days and rejects impossible day keys', async t => {
+  const f = await fixture(t);
+  await f.store.recordJoin('Calendar');
+  const profile = await f.store.get('Calendar');
+  assert.equal(validateProfile(profile, 'calendar'), true);
+  profile.socialBehavior.publicDays = ['2026-12-11'];
+  assert.equal(validateProfile(profile, 'calendar'), true);
+  profile.socialBehavior.publicDays = ['2026-02-31'];
+  assert.equal(validateProfile(profile, 'calendar'), false);
+  profile.socialBehavior.publicDays = ['2026/12/11'];
+  assert.equal(validateProfile(profile, 'calendar'), false);
+  profile.socialBehavior.publicDays = ['2026-12-11', '2026-12-10', '2026-12-11'];
+  assert.equal(validateProfile(profile, 'calendar'), true);
+});
+
 test('profile timestamps match the supported YYYY-MM-DD date-key range', async t => {
   const f = await fixture(t);
   f.advance(253402300799999 - f.now());
