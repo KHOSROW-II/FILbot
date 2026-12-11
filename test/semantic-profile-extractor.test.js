@@ -142,6 +142,71 @@ test('legacy private messages are filtered before the provider request and playe
   await extractor.close();
 });
 
+test('legacy interest facts and their quotes are re-filtered before being sent back to the provider', async () => {
+  const calls = [];
+  const time = 1700000000000;
+  const profile = {
+    recentMessages: [{ at: time, text: 'I enjoy building redstone farms.', mentions: [] }],
+    semanticFacts: [
+      { category: 'interest', value: 'Enjoys redstone farms', confidence: 'strong',
+        evidence: ['I enjoy building redstone farms.', 'My home address is 12 Private Street.'], expiresAt: null },
+      { category: 'interest', value: 'My phone number is 555-123-4567', confidence: 'strong',
+        evidence: ['My phone number is 555-123-4567.'], expiresAt: null },
+      { category: 'personal_memory', value: 'Lives in Berlin', confidence: 'explicit',
+        evidence: ['I live in Berlin.'], expiresAt: null }
+    ]
+  };
+  const extractor = createSemanticProfileExtractor({
+    requestManager: { async generate(provider, request) {
+      calls.push({ provider, request });
+      return { text: '{"version":1,"items":[]}' };
+    } },
+    getProvider: () => 'mock', getModel: () => 'test',
+    profileStore: { async get() { return profile; }, async recordSemanticFacts() { return { saved: 0 }; } },
+    isAvailable: () => true, now: () => time, debounceMs: 100, perPlayerIntervalMs: 1000
+  });
+  await extractor.runNow('Alice');
+  const payload = JSON.parse(calls[0].request.messages[1].content);
+  assert.deepEqual(payload.previousProfileFacts, [{
+    category: 'interest', value: 'Enjoys redstone farms', confidence: 'strong',
+    evidence: ['I enjoy building redstone farms.']
+  }]);
+  assert.doesNotMatch(calls[0].request.messages[1].content, /Private Street|555-123-4567|Lives in Berlin/);
+  await extractor.close();
+});
+
+test('semantic extractor does not evict active requests when its player-state capacity is full', async () => {
+  const resolvers = [];
+  let calls = 0;
+  const time = 1700000000000;
+  const extractor = createSemanticProfileExtractor({
+    requestManager: { generate: async () => {
+      calls++;
+      return await new Promise(resolve => resolvers.push(resolve));
+    } },
+    getProvider: () => 'mock', getModel: () => 'test',
+    profileStore: {
+      async get(player) {
+        return { recentMessages: [{ at: time, text: 'I enjoy redstone farms.', mentions: [] }], semanticFacts: [] };
+      },
+      async recordSemanticFacts() { return { saved: 0 }; }
+    },
+    isAvailable: () => true, now: () => time, debounceMs: 100,
+    perPlayerIntervalMs: 1000, maxPlayers: 8
+  });
+  const active = [];
+  for (let index = 1; index <= 8; index++) active.push(extractor.runNow('Player' + index));
+  const deadline = Date.now() + 3000;
+  while (calls < 8 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(calls, 8);
+  assert.equal(await extractor.runNow('Player9'), false);
+  assert.equal(calls, 8, 'the ninth player is rejected while all state slots are running');
+  for (const resolve of resolvers) resolve({ text: '{"version":1,"items":[]}' });
+  await Promise.all(active);
+  assert.equal(extractor.status().completed, 8);
+  await extractor.close();
+});
+
 test('semantic extractor does not persist unsupported or unverified model output', async () => {
   let writes = 0;
   const profile = { recentMessages: [{ at: 1, text: 'I like building farms.', mentions: [] }], semanticFacts: [] };
@@ -194,13 +259,15 @@ test('legacy private facts are never accepted as reusable semantic evidence', ()
   const current = [{ at: 9000, text: 'I enjoy building farms.' }];
   const raw = JSON.stringify({ version: 1, items: [{ category: 'interest', value: 'Enjoys farms',
     confidence: 'strong', evidence: ['I was born in Shiraz.', 'I enjoy building farms.'] }] });
-  assert.deepEqual(parseSemanticProfileResponse(raw, current, () => 10000, prior), []);
+  const result = parseSemanticProfileResponse(raw, current, () => 10000, prior);
+  assert.equal(result.length, 1);
+  assert.deepEqual(result[0].evidence, ['I enjoy building farms.']);
 });
 
 test('historical evidence cannot be reused across unrelated profile categories', () => {
   const prior = [{
-    category: 'interest',
-    value: 'Likes helping',
+    category: 'project',
+    value: 'Previously discussed a player help guide',
     confidence: 'strong',
     evidence: ['I helped two new players learn the commands last week.']
   }];
