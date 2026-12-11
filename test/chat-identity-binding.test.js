@@ -291,6 +291,9 @@ test('resolves vanilla translated system-chat relays for unmentioned public prof
   const identity = h.binding.resolveIncomingSender({ message, position: 'system' });
   assert.equal(identity.username, 'Alice');
   assert.equal(identity.uuid, ALICE);
+  const routed = h.binding.consumeIncoming({ message, position: 'system' });
+  assert.equal(routed.event.sender, 'Alice');
+  assert.equal(routed.event.message, '@FILbot hello everyone without mentioning FILbot');
 });
 
 test('resolves a decorated system-chat sender only through a unique current roster match', () => {
