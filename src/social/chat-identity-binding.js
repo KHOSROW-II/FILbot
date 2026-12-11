@@ -184,13 +184,32 @@ function createChatIdentityBinding({ resolver, getPlayers, getBotName, isConvers
     if (!['chat', 'system'].includes(position)) return reject('unsupported_position');
     // Keep the existing player-packet parser and all its server-format support.
     if (position === 'chat') {
-      if (typeof message.translate === 'string' && /^(?:commands\.message|chat\.type\.team)/u.test(message.translate)) return reject('unsupported_chat_type');
+      if (typeof message.translate === 'string' && /^(?:commands\\.message|chat\\.type\\.team)/u.test(message.translate)) return reject('unsupported_chat_type');
       if (verified === false || ![true, null, undefined].includes(verified)) return reject('invalid_signature');
-      if (!normalizeUuid(senderUuid)) return reject('invalid_packet_uuid');
+      const uuid = normalizeUuid(senderUuid);
+      if (!uuid) return reject('invalid_packet_uuid');
       const players = getPlayers();
-      const identity = resolver.resolveUuid(senderUuid, players);
+      const identity = resolver.resolveUuid(uuid, players);
       if (!identity) return reject('sender_not_found');
       const botName = getBotName();
+      if (!PLAYER.test(botName || '')) return reject('bot_not_ready');
+      let formattedText = '';
+      try { formattedText = typeof message === 'string' ? message : message.toString(); } catch (_) {}
+      if (!formattedText || formattedText === '[object Object]') return reject('body_unavailable');
+      // Append a synthetic marker solely to reuse the strict header/body parser.
+      // The marker is added after UUID binding and is never used as identity proof.
+      const body = extractAddressedMessage(formattedText + ' @' + botName, identity.username, botName);
+      if (!body) return reject('body_unavailable');
+      const identityContext = resolver.issue(identity, verified === true ? 'verified' : 'unsigned_or_unknown');
+      const event = { sender: identity.username, message: '@' + botName + ' ' + body,
+        body, translation: 'player_chat', identityContext };
+      if (event.message.length > 256) return reject('body_unavailable');
+      event.senderUuid = identity.uuid; event.source = 'player_chat_packet';
+      event.identityResolution = 'protocol_uuid';
+      eventRefs.set(event, { player: players[identity.username], sessionKey: identity.sessionKey });
+      return { event, reason: null };
+    }
+    const botName = getBotName();
       if (!PLAYER.test(botName || '')) return reject('bot_not_ready');
       let event = consumeMessage({ message, position, senderUuid, verified });
       if (!event) {
@@ -253,16 +272,13 @@ function createChatIdentityBinding({ resolver, getPlayers, getBotName, isConvers
     if (!identity || identity.username !== player.username) return reject('ambiguous_sender');
     source = 'system_chat_roster_resolved';
     if (!player || identity.username.toLowerCase() === botName.toLowerCase()) return reject('self_message');
-    let activeFollowup = false;
-    if (!hasMention) { try { activeFollowup = isConversationActive(identity.username) === true; } catch (_) {} }
-    if (!hasMention && !activeFollowup) return reject('mention_missing');
     let body = header ? text.slice(header[0].length) : text;
     if (!leadingMention) {
       const hit = mention.exec(body);
       if (hit) {
         const start = hit.index + hit[1].length;
         body = (body.slice(0, start) + ' ' + body.slice(start + hit[2].length));
-      } else if (!activeFollowup) return reject('mention_missing');
+      }
     }
     body = body.replace(/^[\s:：<>\[\](){}»›|!?.,\-–—•·]+/u, '').replace(/\s+/gu, ' ').trim();
     if (!body || body.length > 240) return reject('body_unavailable');
