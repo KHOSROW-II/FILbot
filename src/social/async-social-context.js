@@ -188,7 +188,7 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
         if (stored) {
           const recentCutoff = now() - 7 * 86400000;
           const requestText = normalize(message);
-          const explicitlyRecalls = /(?:what(?: is|'s) my|show me my|tell me my|remind me of my|repeat my|do you remember my|what (?:phone|mobile|address|email) (?:did i give|did i tell)|(?:شماره تلفنم|شماره موبایلم|آدرسم|ایمیلم).{0,24}(?:چی بود|چه بود|یادت هست|بهت دادم|بهت گفتم))/iu.test(requestText);
+          const explicitlyRecalls = /(?:what(?: is| was|'s) my|show me my|tell me my|remind me of my|repeat my|do you remember my|what (?:phone|mobile|address|email) (?:did i give|did i tell)|(?:شماره تلفنم|شماره موبایلم|آدرسم|ایمیلم).{0,24}(?:چی بود|چه بود|یادت هست|بهت دادم|بهت گفتم))/iu.test(requestText);
           const requestedPhysical = {};
           const requestedAttributeLabels = new Set();
           const attributeIntents = [
@@ -234,7 +234,7 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
                 (item.category === 'physical_address' && Object.hasOwn(requestedPhysical, 'addresses')) ||
                 (item.category === 'physical_email' && Object.hasOwn(requestedPhysical, 'emails')) ||
                 (item.category === 'physical_attribute' && [...requestedAttributeLabels].some(label =>
-                  new RegExp('(?:^|\\\\b)' + label + '(?:\\\\b|$)', 'iu').test(item.value))))
+                  new RegExp('(^|[^a-z])' + label + '($|[^a-z])', 'iu').test(item.value))))
               .slice(-20)
               .map(item => ({ category: item.category, value: item.value, confidence: item.confidence, evidence: item.evidence })),
             socialBehavior: {
