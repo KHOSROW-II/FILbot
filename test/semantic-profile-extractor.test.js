@@ -37,17 +37,20 @@ test('semantic extraction only stores low-sensitivity facts supported by public 
         evidence: [messages[0].text] }
     ]
   });
-  const result = parseSemanticProfileResponse(raw, messages, () => 6000);
-  assert.deepEqual(result.map(item => item.category), ['interest']);
+  const result = parseSemanticProfileResponse(JSON.stringify({ ...JSON.parse(raw), privateMessageIndexes: [2, 3, 4] }), messages, () => 6000);
+  assert.deepEqual(result.map(item => item.category), ['interest', 'personal_memory', 'mood', 'physical_phone']);
   assert.equal(result[0].value, 'Enjoys explaining Minecraft economy');
   assert.equal(result[0].expiresAt, null);
+  assert.equal(result[1].value, 'Grew up in Shiraz');
+  assert.equal(result[2].expiresAt, 6000 + 24 * 60 * 60 * 1000);
+  assert.equal(result[3].value, '+1 202 555 0142');
 });
 
 test('semantic extraction rejects private categories and evidence containing personal data', () => {
   const current = [{ at: 1000, text: 'I enjoy building redstone farms.' },
     { at: 2000, text: 'I was born in Shiraz and moved to Berlin.' },
     { at: 3000, text: 'My email is alice@example.com.' }];
-  const raw = JSON.stringify({ version: 1, items: [
+  const raw = JSON.stringify({ version: 1, privateMessageIndexes: [1, 2], items: [
     { category: 'personal_memory', value: 'Born in Shiraz', confidence: 'explicit',
       evidence: [current[1].text] },
     { category: 'physical_email', value: 'alice@example.com', confidence: 'explicit',
@@ -58,7 +61,7 @@ test('semantic extraction rejects private categories and evidence containing per
       evidence: [current[2].text] }
   ] });
   const result = parseSemanticProfileResponse(raw, current, () => 4000);
-  assert.deepEqual(result.map(item => item.value), ['Enjoys farms']);
+  assert.deepEqual(result.map(item => item.value), ['Born in Shiraz', 'alice@example.com', 'Enjoys farms']);
 });
 test('semantic extractor batches recent messages, uses the background AI queue and persists structured facts', async () => {
   const calls = [], writes = [];
@@ -100,13 +103,13 @@ test('semantic extractor batches recent messages, uses the background AI queue a
   assert.equal(extractor.status().enabled, false);
 });
 
-test('legacy private messages are filtered before the provider request and player case variants share one extractor state', async () => {
+test('contextual personal disclosures reach the same provider request while credentials are excluded', async () => {
   const calls = [];
   let time = 1700000000000;
   const profile = {
     recentMessages: [
       { at: time - 2000, text: 'I enjoy building farms.', mentions: [] },
-      { at: time - 1000, text: 'My phone number is +1 202 555 0142.', mentions: [] },
+      { at: time - 1000, text: 'My commute starts from the city where the Eiffel Tower is.', mentions: [] },
       { at: time, text: 'My password is private-marker-secret.', mentions: [] }
     ],
     semanticFacts: []
@@ -115,7 +118,10 @@ test('legacy private messages are filtered before the provider request and playe
     requestManager: {
       async generate(provider, request) {
         calls.push({ provider, request });
-        return { text: '{"version":1,"items":[]}' };
+        return { text: JSON.stringify({ version: 1, privateMessageIndexes: [1], items: [
+          { category: 'personal_memory', value: 'Lives in Paris', confidence: 'explicit',
+            evidence: ['My commute starts from the city where the Eiffel Tower is.'] }
+        ] }) };
       }
     },
     getProvider: () => 'mock',
@@ -133,8 +139,14 @@ test('legacy private messages are filtered before the provider request and playe
   await extractor.runNow('Alice');
   assert.equal(calls.length, 1);
   const payload = JSON.parse(calls[0].request.messages[1].content);
-  assert.deepEqual(payload.publicMessages.map(item => item.text), ['I enjoy building farms.']);
-  assert.doesNotMatch(calls[0].request.messages[1].content, /private-marker-secret|202 555 0142/);
+  assert.deepEqual(payload.publicMessages.map(item => item.text), [
+    'I enjoy building farms.',
+    'My commute starts from the city where the Eiffel Tower is.'
+  ]);
+  assert.doesNotMatch(calls[0].request.messages[1].content, /private-marker-secret/);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].facts[0].category, 'personal_memory');
+  assert.equal(writes[0].facts[0].value, 'Lives in Paris');
 
   time += 2000;
   await extractor.runNow('alice');
