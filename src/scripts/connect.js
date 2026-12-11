@@ -211,13 +211,15 @@ try {
   if (webDashboardEnabled && !loopbackDashboard && !webDashboardPassword) throw new Error('Set FILBOT_WEB_DASHBOARD_PASSWORD (at least 16 bytes) before exposing the dashboard beyond loopback');
   const ambientMinIntervalMs = readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_MIN_INTERVAL_MS', 20000, 5000, 3600000);
   const ambientMaxIntervalMs = readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_MAX_INTERVAL_MS', 40000, ambientMinIntervalMs, 3600000);
-  const ambientMinStepMs = readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_MIN_STEP_MS', 300, 100, 1500);
-  const ambientMaxStepMs = readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_MAX_STEP_MS', 750, ambientMinStepMs, 3000);
+  const ambientMinStepMs = readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_MIN_STEP_MS', 800, 100, 1500);
+  const ambientMaxStepMs = readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_MAX_STEP_MS', 1600, ambientMinStepMs, 3000);
+  const ambientMaxRadiusBlocks = readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_RADIUS_BLOCKS', 5, 1, 16);
   ambientMotionOptions = {
     minIntervalMs: ambientMinIntervalMs,
     maxIntervalMs: ambientMaxIntervalMs,
     minStepMs: ambientMinStepMs,
     maxStepMs: ambientMaxStepMs,
+    maxRadiusBlocks: ambientMaxRadiusBlocks,
     lookDurationMs: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_LOOK_MS', 500, 200, 2000),
     maxLookYaw: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_LOOK_YAW', 0.42, 0.05, 0.8),
     maxLookPitch: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_LOOK_PITCH', 0.16, 0.02, 0.35)
@@ -3684,10 +3686,11 @@ function connect() {
           (gtuiBridge && gtuiBridge.controlTimers && gtuiBridge.controlTimers.size > 0) ||
           (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving())),
         isInterrupted: () => Boolean(!ready || shuttingDown || followUsername || movement ||
-          (gtuiBridge && gtuiBridge.controlTimers && gtuiBridge.controlTimers.size > 0)),
+          (gtuiBridge && gtuiBridge.controlTimers && gtuiBridge.controlTimers.size > 0) ||
+          (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving())),
         onState: event => diagnostic('movement', 'info', 'AMBIENT_MOTION_STATE', event, { sessionId: connectionSessionId })
       });
-      log('INFO', 'Optional vanilla idle movement controller ready (' + (ambientMotionRequested ? 'enabled' : 'disabled') + '): one short look or movement input after a randomized ' + (ambientMotionOptions.minIntervalMs / 1000) + '–' + (ambientMotionOptions.maxIntervalMs / 1000) + ' second interval; uses Mineflayer controls and normal physics.');
+      log('INFO', 'Optional vanilla ambient roaming ready (' + (ambientMotionRequested ? 'enabled' : 'disabled') + '): visible head turns plus short vanilla walking bursts, limited to a ' + ambientMotionOptions.maxRadiusBlocks + '-block radius around the enable point; random intervals ' + (ambientMotionOptions.minIntervalMs / 1000) + '–' + (ambientMotionOptions.maxIntervalMs / 1000) + ' seconds.');
     }
     authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'spawn', dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
     observePlayerPopulation(true);
