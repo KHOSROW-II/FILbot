@@ -124,6 +124,7 @@ const {
 } = require('../behavior/follow-recovery');
 const { FollowTrailTracker, createTrailWaypointProgress, DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS } = require('../behavior/follow-trail');
 const { flattenChatComponentText } = require('../behavior/chat-component-text');
+const { extractPublicPlayerMessage } = require('../social/public-chat-profile');
 const { parseIncomingTpaRequest, parseTpaAcceptFeedback, shouldAcceptIncomingTpa } = require('../behavior/tpa-requests');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine, terminalWidth } = require('../terminal/text-layout');
@@ -3832,14 +3833,10 @@ function connect() {
       incomingIdentity && incomingIdentity.username &&
       incomingIdentity.username.toLowerCase() !== String(connectionBot.username || '').toLowerCase();
     if (isResolvedPublicPlayerMessage) {
-      const component = message && typeof message === 'object' && message.json ? message.json : message;
-      let profileMessage = flattenChatComponentText(component);
-      if (!profileMessage || profileMessage === '[object Object]') profileMessage = messageText;
-      profileMessage = profileMessage.replace(/§[0-9a-fk-orx]/giu, '').replace(/[\r\n\t]+/gu, ' ').replace(/\s+/gu, ' ').trim();
       const playerName = incomingIdentity.username;
-      const header = new RegExp('^(?:\\[[^\\]\\r\\n]{1,48}\\]\\s*){0,3}(?:<' + playerName +
-        '>\\s*|' + playerName + '\\s*[:：»›|?\\-–—>]+\\s*)', 'iu');
-      profileMessage = profileMessage.replace(header, '').trim();
+      const profileMessage = extractPublicPlayerMessage({
+        message, fallbackText: messageText, player: playerName
+      });
       if (profileMessage && profileMessage.length <= 256) {
         if (chatGameTools && typeof chatGameTools.notePublicMessage === 'function') {
           chatGameTools.notePublicMessage(playerName, profileMessage);
@@ -4112,7 +4109,7 @@ function connect() {
     if (sonarReconnectPending && !shuttingDown && !scheduleOffline && !operatorDisconnected) {
       sonarReconnectPending = false;
       setTimeout(() => {
-        if (reconnectController && !reconnectController.pending && !shuttingDown && !scheduleOffline) {
+        if (reconnectController && !reconnectController.pending && !shuttingDown && !scheduleOffline && !operatorDisconnected) {
           reconnectController.request();
         }
       }, 50);
