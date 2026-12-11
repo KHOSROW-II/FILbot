@@ -35,14 +35,14 @@ function createUsageLedger({ directory, queueLimit = 64, queueBytes = 128 * 1024
       handle = await fsp.open(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     } catch (error) {
       if (error && error.code === 'ENOENT') return null;
-      throw fail('AI_LEDGER_INVALID', label + ' cannot be opened safely');
+      throw fail('AI_LEDGER_FILE_UNSAFE', label + ' cannot be opened safely');
     }
     try {
       const before = await handle.stat();
-      if (!before.isFile() || before.nlink !== 1) throw fail('AI_LEDGER_INVALID', label + ' is not a private regular file');
+      if (!before.isFile() || before.nlink !== 1) throw fail('AI_LEDGER_FILE_UNSAFE', label + ' is not a private regular file');
       if ((before.mode & 0o077) !== 0) {
         try { await handle.chmod(0o600); } catch (_) {
-          throw fail('AI_LEDGER_INVALID', label + ' permissions require manual repair');
+          throw fail('AI_LEDGER_FILE_PERMISSIONS', label + ' permissions require manual repair');
         }
         permissionsTightened = true;
         await syncDir();
@@ -51,12 +51,12 @@ function createUsageLedger({ directory, queueLimit = 64, queueBytes = 128 * 1024
       const linked = await fsp.lstat(target).catch(() => null);
       if (!linked || linked.isSymbolicLink() || !linked.isFile() || linked.nlink !== 1 ||
           linked.dev !== after.dev || linked.ino !== after.ino || (after.mode & 0o077) !== 0) {
-        throw fail('AI_LEDGER_INVALID', label + ' changed while permissions were verified');
+        throw fail('AI_LEDGER_FILE_REPLACED', label + ' changed while permissions were verified');
       }
       return after;
     } catch (error) {
       if (error && typeof error.code === 'string' && error.code.startsWith('AI_LEDGER_')) throw error;
-      throw fail('AI_LEDGER_INVALID', label + ' could not be verified safely');
+      throw fail('AI_LEDGER_FILE_UNSAFE', label + ' could not be verified safely');
     } finally {
       await handle.close();
     }
@@ -246,25 +246,25 @@ function createUsageLedger({ directory, queueLimit = 64, queueBytes = 128 * 1024
         }
         stat = await securePrivateFile(filename, 'Usage ledger file');
         if (!stat) {
-          if (sidecars.length) throw fail('AI_LEDGER_INVALID', 'SQLite sidecars exist without the main usage ledger; manual inspection is required');
+          if (sidecars.length) throw fail('AI_LEDGER_SIDECAR_WITHOUT_FILE', 'SQLite sidecars exist without the main usage ledger; manual inspection is required');
           await createEmptyLedgerFile();
           create = true;
         } else if (stat.size === 0) {
           // A zero-byte file can be left behind if the process is killed after
           // creating the file but before SQLite initializes its schema. It is
           // safe to quarantine only when no journal/WAL/SHM could contain data.
-          if (sidecars.length) throw fail('AI_LEDGER_INVALID', 'Empty usage ledger has SQLite sidecars; manual inspection is required');
+          if (sidecars.length) throw fail('AI_LEDGER_EMPTY_WITH_SIDECARS', 'Empty usage ledger has SQLite sidecars; manual inspection is required');
           const quarantineName = filename + '.empty-' + Date.now() + '-' + token.slice(0, 12);
           const latest = await securePrivateFile(filename, 'Usage ledger file');
           if (!latest || latest.dev !== stat.dev || latest.ino !== stat.ino || latest.size !== 0) {
-            throw fail('AI_LEDGER_INVALID', 'Empty usage ledger changed before quarantine');
+            throw fail('AI_LEDGER_FILE_REPLACED', 'Empty usage ledger changed before quarantine');
           }
           await fsp.rename(filename, quarantineName);
           await syncDir();
           const quarantined = await fsp.lstat(quarantineName);
           if (!quarantined.isFile() || quarantined.isSymbolicLink() || quarantined.nlink !== 1 ||
               quarantined.size !== 0 || (quarantined.mode & 0o077)) {
-            throw fail('AI_LEDGER_INVALID', 'Empty usage ledger quarantine could not be verified');
+            throw fail('AI_LEDGER_EMPTY_RECOVERY_FAILED', 'Empty usage ledger quarantine could not be verified');
           }
           await createEmptyLedgerFile();
           stat = await fsp.lstat(filename);
