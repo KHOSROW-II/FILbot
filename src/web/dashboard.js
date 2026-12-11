@@ -375,7 +375,7 @@ async function runDeveloperTool(event){
  const args=developerToolArguments(tool);
  if(tool.fields.some(field=>field.required&&(field.type==="checkbox"?!args[field.name]:!String(args[field.name]||"").trim()))){toast("Complete the required fields first");return}
  if(tool.id==="decrypt-player-profiles"&&!/^[A-Za-z0-9_]{1,16}$/.test(args.player)){toast("Enter a valid Minecraft username");return}
- developerToolSubmitting=true;$("developerToolRun").disabled=true;$("developerToolResultState").textContent="Running…";$("developerToolResult").textContent="The utility is running. Please keep this page open.";
+ developerToolSubmitting=true;lastDeveloperToolResult=null;$("developerToolCopy").disabled=true;$("developerToolDownload").disabled=true;$("developerToolRun").disabled=true;$("developerToolResultState").textContent="Running…";$("developerToolResult").textContent="The utility is running. Please keep this page open.";
  try{
   const response=await api("/api/developer-tools/execute",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:tool.id,arguments:args})});
   const data=await response.json();lastDeveloperToolResult=data.result;
