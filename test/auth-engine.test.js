@@ -173,3 +173,20 @@ test('registered account is never auto-registered by a register-looking prompt',
   assert.equal(result.action, null);
   assert.equal(account.accountStatus, 'registered');
 });
+
+
+test('per-run password override takes precedence for login without replacing saved credentials', () => {
+  const account = { accountStatus: 'registered', password: 'saved-pass' };
+  const session = createSession();
+  const command = markCommandSent(account, session, 'login', account.password, 1, {}, 'one-run-pass');
+  assert.equal(command.command, '/login one-run-pass');
+  assert.equal(account.password, 'saved-pass');
+});
+
+test('per-run password override is used and persisted for forced registration', () => {
+  const account = { accountStatus: 'registered', password: 'saved-pass' };
+  const session = createSession();
+  const command = markCommandSent(account, session, 'register', account.password, 2, { force: true }, 'one-run-pass');
+  assert.equal(command.command, '/register one-run-pass one-run-pass');
+  assert.equal(account.password, 'one-run-pass');
+});
