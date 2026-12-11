@@ -6,8 +6,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
+const isPlayerName = value => typeof value === 'string' && PLAYER.test(value);
 const HASH = /^[a-f0-9]{64}$/u;
 const MAX_PROFILE_BYTES = 256 * 1024;
+// Day counters and ISO date keys are stored as four-digit YYYY-MM-DD values.
+const MAX_DATE_TIMESTAMP = 253402300799999;
+const isProfileTimestamp = value => Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_TIMESTAMP;
 const MAX_ITEMS = 32;
 const MAX_TEXT = 320;
 const SEMANTIC_PROFILE_CATEGORIES = new Set(['interest', 'project', 'preference', 'language', 'experience', 'psychology_self', 'psychology_inferred', 'social_behavior', 'mood', 'personal_memory', 'physical_phone', 'physical_address', 'physical_email', 'physical_attribute']);
@@ -51,7 +55,7 @@ function deriveProfileKey(env, server) {
   }
 }
 function profileIdForKey(player, server, key) {
-  if (!PLAYER.test(player || '')) throw TypeError('Invalid Minecraft player name.');
+  if (!isPlayerName(player)) throw TypeError('Invalid Minecraft player name.');
   return crypto.createHmac('sha256', key).update(server + '\0' + player.toLowerCase()).digest('hex');
 }
 function getEncryptedProfileFilename(player, server, env = process.env) {
@@ -110,7 +114,7 @@ function decryptProfileBytes(bytes, player, server, key) {
   }
 }
 function decryptPlayerProfile({ encrypted, player, server, env = process.env } = {}) {
-  if (!PLAYER.test(player || '')) throw TypeError('Invalid Minecraft player name.');
+  if (!isPlayerName(player)) throw TypeError('Invalid Minecraft player name.');
   let bytes;
   if (Buffer.isBuffer(encrypted)) bytes = encrypted;
   else if (typeof encrypted === 'string') bytes = Buffer.from(encrypted, 'utf8');
@@ -124,6 +128,11 @@ function decryptPlayerProfile({ encrypted, player, server, env = process.env } =
 }
 
 function dateKey(time) { return new Date(time).toISOString().slice(0, 10); }
+function isValidDayKey(value) {
+  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/u.test(value)) return false;
+  const parsed = Date.parse(value + 'T00:00:00.000Z');
+  return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value;
+}
 function cleanText(value, maxLength = MAX_TEXT) {
   if (typeof value !== 'string') return null;
   const text = value.normalize('NFKC').replace(/[\x00-\x1f\x7f]/gu, ' ').replace(/\s+/gu, ' ').trim();
@@ -136,6 +145,145 @@ function appendBounded(array, item, max = MAX_ITEMS) {
   if (index >= 0) array.splice(index, 1);
   array.push(item);
   while (array.length > max) array.shift();
+}
+
+function appendDatedText(array, text, time, source, max) {
+  const key = text.normalize('NFKC').toLowerCase();
+  const index = array.findIndex(item => item && typeof item === 'object' &&
+    typeof item.text === 'string' && item.text.normalize('NFKC').toLowerCase() === key);
+  if (index >= 0) array.splice(index, 1);
+  array.push({ at: time, source, text });
+  while (array.length > max) array.shift();
+}
+
+const SENSITIVE_EN = /\b(?:password|passphrase|passcode|one[- ]time (?:password|code)|security code|pin code|api[ _-]?key|private key|recovery phrase|seed phrase|token|secret|credential|credit[ _-]?card|cvv|cvc|bank(?: account)?|routing number|iban|swift code|social security|ssn|passport|national id|wallet seed)\b/iu;
+const SENSITIVE_FA = /(?:رمز\s*(?:عبور|کارت|پویا|یکبارمصرف)|گذرواژه|پسورد|کلمه\s*عبور|توکن|کلید\s*(?:محرمانه|خصوصی)|عبارت\s*(?:بازیابی|امنیتی)|شماره\s*کارت|کارت\s*بانکی|حساب\s*بانکی|کد\s*ملی|شماره\s*شناسنامه|cvv|cvc)/iu;
+function hasSensitiveCredential(value) { return SENSITIVE_EN.test(value) || SENSITIVE_FA.test(value); }
+
+function hasPrivateProfileDisclosure(value) {
+  if (typeof value !== 'string') return true;
+  return hasSensitiveCredential(value) ||
+    /[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu.test(value) ||
+    /(?:\+?\d[\s().-]*){7,}/u.test(value) ||
+    /\bmy (?:phone(?: number)?|mobile|address|street address|home address|email|height|weight|age|city|country|job|school|workplace|birthday|date of birth) is\b/iu.test(value) ||
+    /\b(?:i live at|i live in|my home is at|my street is|my address is|i was born|my birthday is|my date of birth is|i grew up in|when i was (?:a child|young|younger|a teenager))\b/iu.test(value) ||
+    /\b(?:my name is|i am called|i feel|i am feeling|i'm feeling|my mood is|i am (?:introverted|extroverted|shy|outgoing|patient|impatient|competitive|creative|curious|calm|quiet|social|ambitious)|i have (?:a dog|a cat|pets?|siblings?|brothers?|sisters?|children|kids|a family|two dogs|three dogs|a disability)|my (?:parents|children|siblings|partner|wife|husband|family))\b/iu.test(value) ||
+    /\b(?:i am|i'm) (?:muslim|christian|jewish|hindu|buddhist|atheist|agnostic|gay|lesbian|bisexual|transgender|nonbinary|non-binary|queer|conservative|liberal|socialist|nationalist)\b/iu.test(value) ||
+    /\b(?:i(?:'m| am) from|i was raised in|i currently live in|my hometown is|i have lived in|i suffer from|i was diagnosed with|i take medication for|i have (?:diabetes|epilepsy|asthma|cancer|depression|anxiety|ptsd|adhd|autism))\b/iu.test(value) ||
+    /\b(?:my (?:son|daughter|mother|father|brother|sister|wife|husband|partner|child|children|family)|i have (?:a son|a daughter|a wife|a husband|a partner|one child|two children))\b/iu.test(value) ||
+    /(?:اسم من|نام من|من را .{2,24} صدا|حالم|احساس می‌کنم|احساس میکنم|من (?:درونگرا|برونگرا|خجالتی|اجتماعی|صبور|کم‌حوصله|رقابتی|خلاق|کنجکاو|آرام|جاه‌طلب|کم‌حرف)(?: هستم|ام)|خانواده‌ام|خانواده من|خواهرم|برادرم|فرزندم|همسرم|پدرم|مادرم|بیماری من|داروی من)/u.test(value) ||
+    /(?:من اهل .{2,50}(?: هستم|ام)|اصالتا اهل .{2,40}|من در .{2,60} به دنیا آمدم|زادگاهم .{2,40}|محل تولدم .{2,40}|من (?:مسلمان|مسیحی|یهودی|هندو|بودایی|آتئیست|خداناباور|همجنسگرا|دوجنسگرا)(?: هستم|ام)|گرایش سیاسی من|باور مذهبی من|گرایش جنسی من|پسرم|دخترم|پسر من|دختر من|فرزندانم|فرزند من|خواهر من|برادر من|همسر من|شوهرم|زنم|نامزدم|پارتنرم|مادر من|پدر من|دیابت دارم|آسم دارم|صرع دارم|سرطان دارم|اختلال دوقطبی|اختلال وسواس)/u.test(value) ||
+    /\b(?:diagnos(?:is|ed)|disorder|depression|anxiety|adhd|autism|medical condition|medication|illness|symptom|therapy|sexual orientation|religious affiliation|political party|political belief)\b/iu.test(value) ||
+    /(?:شماره تلفنم|شماره موبایلم|آدرسم|آدرس من|نشانی من|ایمیلم|ایمیل من|سنم|سن من|قدم|قد من|وزنم|وزن من|شهرم|شهر من|کشورم|کشور من|شغلم|شغل من|مدرسه‌ام|مدرسه من|تاریخ تولدم|روز تولدم|متولد شدم|محل زندگیم|محل سکونتم|ساکن .{2,40}|وقتی بچه بودم|وقتی نوجوان بودم|بچگی من|بیماری|تشخیص پزشکی|دارو مصرف|افسردگی|اختلال اضطراب|گرایش جنسی|مذهب من|دین من|باور سیاسی)/iu.test(value) ||
+    /(?:من در .{2,80} زندگی می‌کنم|من در .{2,80} زندگی میکنم)/u.test(value) ||
+    /\b\d{1,6}\s+[\p{L}.'-]+(?:\s+(?:street|st|road|rd|avenue|ave|lane|ln|drive|dr|boulevard|blvd))\b/iu.test(value);
+}
+
+const SHAREABLE_PROFILE_CATEGORIES = new Set(['interest', 'project', 'preference', 'language', 'experience']);
+function isSafeShareableProfileFact(item) {
+  return Boolean(item && typeof item === 'object' && SHAREABLE_PROFILE_CATEGORIES.has(item.category) &&
+    typeof item.value === 'string' && !hasPrivateProfileDisclosure(item.value) &&
+    Array.isArray(item.evidence) && item.evidence.length >= 1 && item.evidence.length <= 3 &&
+    item.evidence.every(quote => typeof quote === 'string' && Boolean(cleanText(quote, 180)) && !hasPrivateProfileDisclosure(quote)));
+}
+
+function applyPersonalData(profile, rawMessage, time) {
+  const text = cleanText(rawMessage, 256);
+  if (!text || !isProfileTimestamp(time)) return false;
+  let match, accepted = false;
+  const saveMemory = value => {
+    const cleaned = cleanText(value, 240);
+    if (!cleaned || hasSensitiveCredential(cleaned) ||
+        /[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu.test(cleaned) ||
+        /(?:\+?\d[\s().-]*){7,}/u.test(cleaned)) return false;
+    appendDatedText(profile.personalMemories, cleaned, time, 'self_report', 32);
+    return true;
+  };
+  const savePsychology = value => {
+    const cleaned = cleanText(value, 160);
+    if (!cleaned || hasSensitiveCredential(cleaned)) return false;
+    appendDatedText(profile.psychology.selfDescriptions, cleaned, time, 'self_report', 16);
+    return true;
+  };
+  const savePhone = value => {
+    const cleaned = cleanText(value, 64);
+    if (!cleaned || hasSensitiveCredential(cleaned) || !/[0-9۰-۹٠-٩]{6,}/u.test(cleaned)) return false;
+    appendBounded(profile.physical.phoneNumbers, cleaned, 8);
+    return true;
+  };
+  const saveAddress = value => {
+    const cleaned = cleanText(value, 180);
+    if (!cleaned || hasSensitiveCredential(cleaned) || cleaned.length < 8) return false;
+    appendBounded(profile.physical.addresses, cleaned, 8);
+    return true;
+  };
+  const saveEmail = value => {
+    const cleaned = cleanText(value, 120);
+    if (!cleaned || hasSensitiveCredential(cleaned) || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/iu.test(cleaned)) return false;
+    appendBounded(profile.physical.emails, cleaned, 8);
+    return true;
+  };
+
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?my (?:phone(?: number)?|mobile(?: number)?) is (.{6,64})$/iu.exec(text);
+  if (match) accepted = savePhone(match[1]) || accepted;
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?my address is (.{8,180})$/iu.exec(text);
+  if (match) accepted = saveAddress(match[1]) || accepted;
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?my email is ([^\s@]+@[^\s@]+\.[a-z]{2,})$/iu.exec(text);
+  if (match) accepted = saveEmail(match[1]) || accepted;
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?my (height|weight|age|city|country|job|school|workplace) is (.{2,120})$/iu.exec(text);
+  if (match && !hasSensitiveCredential(match[2])) {
+    const value = cleanText(match[2], 150);
+    if (value) { appendBounded(profile.physical.other, match[1].toLowerCase() + ': ' + value, 12); accepted = true; }
+  }
+  const persianAttribute = /^(?:سنم|سن من|قدم|قد من|وزنم|وزن من|شهرم|شهر من|کشورم|کشور من|شغلم|شغل من|مدرسه‌ام|مدرسه من)(?: این است| هست)?[:： ]*(.{2,120})$/u.exec(text);
+  if (persianAttribute && !hasSensitiveCredential(persianAttribute[1])) {
+    const value = cleanText(persianAttribute[1], 150);
+    if (value) {
+      const label = /^(?:سن)/u.test(text) ? 'age' : /^(?:قد)/u.test(text) ? 'height' :
+        /^(?:وزن)/u.test(text) ? 'weight' : /^(?:شهر)/u.test(text) ? 'city' :
+        /^(?:کشور)/u.test(text) ? 'country' : /^(?:شغل)/u.test(text) ? 'job' : 'school';
+      appendBounded(profile.physical.other, label + ': ' + value, 12);
+      accepted = true;
+    }
+  }
+
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?i (?:am|'m) (introverted|extroverted|shy|outgoing|patient|impatient|competitive|creative|curious|calm|quiet|social|ambitious|an introvert|an extrovert)$/iu.exec(text);
+  if (match) {
+    accepted = savePsychology(match[1]) || accepted;
+    accepted = saveMemory('I am ' + match[1]) || accepted;
+  }
+  const persianSelf = /^(?:من )?(درونگرا|برونگرا|خجالتی|اجتماعی|صبور|کم‌حوصله|رقابتی|خلاق|کنجکاو|آرام|جاه‌طلب|کم‌حرف)(?: هستم|ام)$/u.exec(text);
+  if (persianSelf) {
+    accepted = savePsychology(persianSelf[1]) || accepted;
+    accepted = saveMemory('من ' + persianSelf[1] + ' هستم') || accepted;
+  }
+
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?i (?:feel|am feeling) (.{2,120})$/iu.exec(text);
+  if (match && !hasSensitiveCredential(match[1])) {
+    const value = cleanText(match[1], 120);
+    if (value) { appendDatedText(profile.mood.selfReports, value, time, 'self_report', 16); accepted = true; }
+  }
+  const persianMood = /^(?:حالم|احساس می‌کنم|احساس میکنم) (.{2,120})$/u.exec(text);
+  if (persianMood && !hasSensitiveCredential(persianMood[1])) {
+    const value = cleanText(persianMood[1], 120);
+    if (value) { appendDatedText(profile.mood.selfReports, value, time, 'self_report', 16); accepted = true; }
+  }
+
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?(?:i once |i used to |i grew up |i was born |when i was (?:a child|young|younger|a teenager) )(.*)$/iu.exec(text);
+  if (match) accepted = saveMemory(match[1]) || accepted;
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?i have (.{3,180})$/iu.exec(text);
+  if (match && /\b(?:a dog|a cat|pets?|siblings?|brothers?|sisters?|children|kids|a family|two dogs|three dogs|a disability|a hobby)\b/iu.test(match[1])) {
+    accepted = saveMemory('I have ' + match[1]) || accepted;
+  }
+  const persianNarrative = /^(?:یادم میاد(?: که)?|یادمه(?: که)?|وقتی بچه بودم|وقتی نوجوان بودم)\s*(.{4,220})$/u.exec(text);
+  if (persianNarrative) accepted = saveMemory(persianNarrative[1]) || accepted;
+  const persianPhone = /^(?:شماره تلفنم|شماره موبایلم|شماره تلفن من|شماره موبایل من)(?: این است| هست)?[:： ]*(.{6,64})$/u.exec(text);
+  if (persianPhone) accepted = savePhone(persianPhone[1]) || accepted;
+  const persianAddress = /^(?:آدرسم|آدرس من|نشانی من)(?: این است| هست)?[:： ]*(.{8,180})$/u.exec(text);
+  if (persianAddress) accepted = saveAddress(persianAddress[1]) || accepted;
+  const persianEmail = /^(?:ایمیلم|ایمیل من)(?: این است| هست)?[:： ]*([^\s@]+@[^\s@]+\.[a-z]{2,})$/iu.exec(text);
+  if (persianEmail) accepted = saveEmail(persianEmail[1]) || accepted;
+  return accepted;
 }
 function createEmptyProfile(player, now) {
   return {
@@ -152,47 +300,48 @@ function createEmptyProfile(player, now) {
   };
 }
 function validateProfile(profile, player) {
-  if (!profile || typeof profile !== 'object' || Array.isArray(profile) ||
+  if (!isPlayerName(player) || !profile || typeof profile !== 'object' || Array.isArray(profile) ||
       !['createdAt','mood','personalMemories','physical','player','psychology','socialBehavior','updatedAt','version','recentMessages','semanticFacts'].every(key => Object.hasOwn(profile, key) || ['recentMessages','semanticFacts'].includes(key)) ||
       Object.keys(profile).some(key => !['createdAt','mood','personalMemories','physical','player','psychology','socialBehavior','updatedAt','version','recentMessages','semanticFacts'].includes(key)) ||
-      profile.version !== 1 || profile.player !== player ||
-      !Number.isSafeInteger(profile.createdAt) || !Number.isSafeInteger(profile.updatedAt) || profile.updatedAt < profile.createdAt) return false;
+      profile.version !== 1 || profile.player !== player || player !== player.toLowerCase() ||
+      !isProfileTimestamp(profile.createdAt) || !isProfileTimestamp(profile.updatedAt) || profile.updatedAt < profile.createdAt) return false;
   const p = profile.psychology, m = profile.mood, phy = profile.physical, s = profile.socialBehavior;
   const list = (value, max, maxLength = MAX_TEXT) => Array.isArray(value) && value.length <= max && value.every(item => {
     if (typeof item === 'string') return Boolean(cleanText(item, maxLength));
     return item && typeof item === 'object' && !Array.isArray(item) &&
       Object.keys(item).sort().join(',') === 'at,source,text' &&
-      Number.isSafeInteger(item.at) && ['self_report', 'observed_interaction', 'operator'].includes(item.source) &&
+      isProfileTimestamp(item.at) && ['self_report', 'observed_interaction', 'operator'].includes(item.source) &&
       Boolean(cleanText(item.text, maxLength));
   });
-  if (!p || Object.keys(p).join(',') !== 'selfDescriptions' || !list(p.selfDescriptions, 16)) return false;
-  if (!m || Object.keys(m).join(',') !== 'selfReports' || !list(m.selfReports, 16)) return false;
+  if (!p || Object.keys(p).sort().join(',') !== 'selfDescriptions' || !list(p.selfDescriptions, 16)) return false;
+  if (!m || Object.keys(m).sort().join(',') !== 'selfReports' || !list(m.selfReports, 16)) return false;
   if (profile.recentMessages !== undefined && (!Array.isArray(profile.recentMessages) || profile.recentMessages.length > 32 ||
       !profile.recentMessages.every(item => item && Object.keys(item).sort().join(',') === 'at,mentions,text' &&
-        Number.isSafeInteger(item.at) && Boolean(cleanText(item.text, 256)) &&
-        Array.isArray(item.mentions) && item.mentions.length <= 8 && item.mentions.every(name => PLAYER.test(name || ''))))) return false;
+        isProfileTimestamp(item.at) && Boolean(cleanText(item.text, 256)) &&
+        Array.isArray(item.mentions) && item.mentions.length <= 8 && item.mentions.every(name => typeof name === 'string' && PLAYER.test(name))))) return false;
   if (profile.semanticFacts !== undefined && (!Array.isArray(profile.semanticFacts) || profile.semanticFacts.length > 64 ||
       !profile.semanticFacts.every(item => item && Object.keys(item).sort().join(',') === 'at,category,confidence,evidence,expiresAt,value' &&
-        Number.isSafeInteger(item.at) && SEMANTIC_PROFILE_CATEGORIES.has(item.category) &&
+        isProfileTimestamp(item.at) && SEMANTIC_PROFILE_CATEGORIES.has(item.category) &&
         SEMANTIC_CONFIDENCE.has(item.confidence) && Boolean(cleanText(item.value, 220)) &&
         Array.isArray(item.evidence) && item.evidence.length >= 1 && item.evidence.length <= 3 &&
         item.evidence.every(quote => Boolean(cleanText(quote, 180))) &&
-        (item.expiresAt === null || (Number.isSafeInteger(item.expiresAt) && item.expiresAt > item.at))))) return false;
+        (item.expiresAt === null || (isProfileTimestamp(item.expiresAt) && item.expiresAt > item.at))))) return false;
   if (!Array.isArray(profile.personalMemories) || profile.personalMemories.length > 32 ||
       !profile.personalMemories.every(item => item && Object.keys(item).sort().join(',') === 'at,source,text' &&
-        Number.isSafeInteger(item.at) && item.source === 'self_report' && Boolean(cleanText(item.text, MAX_TEXT * 2)))) return false;
+        isProfileTimestamp(item.at) && item.source === 'self_report' && Boolean(cleanText(item.text, MAX_TEXT * 2)))) return false;
   if (!phy || Object.keys(phy).sort().join(',') !== 'addresses,emails,other,phoneNumbers' ||
       !list(phy.phoneNumbers, 8, 64) || !list(phy.addresses, 8, 180) ||
       !list(phy.emails, 8, 120) || !list(phy.other, 12, 180)) return false;
   const numeric = ['publicMessages', 'directBotMessages', 'botReplies', 'botConversations', 'followups', 'warmSignals', 'returnVisits'];
   if (!s || Object.keys(s).sort().join(',') !== 'botConversations,botDays,botReplies,conversationPartners,directBotMessages,firstSeenAt,followups,lastBotInteractionAt,lastJoinAt,lastPublicMessageAt,lastSeenAt,publicDays,publicMessages,returnVisits,warmSignals' ||
       numeric.some(key => !Number.isSafeInteger(s[key]) || s[key] < 0 || s[key] > 10000000) ||
-      !list(s.publicDays, 60, 10) || !list(s.botDays, 60, 10) ||
+      !Array.isArray(s.publicDays) || s.publicDays.length > 60 || !s.publicDays.every(isValidDayKey) ||
+      !Array.isArray(s.botDays) || s.botDays.length > 60 || !s.botDays.every(isValidDayKey) ||
       !Array.isArray(s.conversationPartners) || s.conversationPartners.length > 32 ||
       !s.conversationPartners.every(item => item && Object.keys(item).sort().join(',') === 'count,lastAt,username' &&
-        PLAYER.test(item.username || '') && Number.isSafeInteger(item.count) && item.count >= 1 && Number.isSafeInteger(item.lastAt)) ||
-      !Number.isSafeInteger(s.firstSeenAt) || !Number.isSafeInteger(s.lastSeenAt) || s.lastSeenAt < s.firstSeenAt ||
-      ![s.lastPublicMessageAt, s.lastBotInteractionAt, s.lastJoinAt].every(value => value === null || Number.isSafeInteger(value))) return false;
+        typeof item.username === 'string' && PLAYER.test(item.username) && Number.isSafeInteger(item.count) && item.count >= 1 && isProfileTimestamp(item.lastAt)) ||
+      !isProfileTimestamp(s.firstSeenAt) || !isProfileTimestamp(s.lastSeenAt) || s.lastSeenAt < s.firstSeenAt ||
+      ![s.lastPublicMessageAt, s.lastBotInteractionAt, s.lastJoinAt].every(value => value === null || isProfileTimestamp(value))) return false;
   return true;
 }
 
@@ -212,6 +361,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
   if (keyConfig.material) keyConfig.material.fill(0);
   let lock = null, closed = false, initPromise = null, maintenance = false, maintenanceTask = null;
   const chains = new Map(), flags = fs.constants;
+  const NO_PROFILE_CHANGE = Symbol('NO_PROFILE_CHANGE');
 
   function profileId(player) { return profileIdForKey(player, server, key); }
   function aad(player) { return Buffer.from('FILbot-player-profile:v1:' + server + ':' + player.toLowerCase(), 'utf8'); }
@@ -276,33 +426,72 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
     finally { if (handle) await handle.close(); }
   }
+  async function cleanupStagedFiles() {
+    await assertLock();
+    const names = (await io.readdir(dir)).filter(name =>
+      /^[a-f0-9]{64}\\.json\\.enc\\.stage-[a-f0-9]{24}\\.tmp$/u.test(name));
+    const verified = [];
+    // Preflight every orphan before deleting any: an unsafe stage entry must
+    // not cause a partial cleanup of otherwise valid encrypted state.
+    for (const name of names) {
+      const filename = path.join(dir, name);
+      const stat = await io.lstat(filename);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 ||
+          (stat.mode & 0o077) !== 0 || stat.size > MAX_PROFILE_BYTES) {
+        throw fail('PROFILE_CORRUPT', 'An orphaned profile staging file has unsafe type, permissions, link count or size.');
+      }
+      verified.push({ filename, dev: stat.dev, ino: stat.ino });
+    }
+    let removed = 0;
+    for (const item of verified) {
+      await assertLock();
+      const current = await io.lstat(item.filename);
+      if (!current.isFile() || current.isSymbolicLink() || current.nlink !== 1 ||
+          (current.mode & 0o077) !== 0 || current.dev !== item.dev || current.ino !== item.ino) {
+        throw fail('PROFILE_CORRUPT', 'An orphaned profile staging file changed during cleanup.');
+      }
+      await io.unlink(item.filename);
+      removed++;
+    }
+    if (removed) await syncDirectory();
+    return removed;
+  }
+
   async function writeProfile(profile) {
     await assertLock();
-    const nonce = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);
-    cipher.setAAD(aad(profile.player));
-    const plaintext = Buffer.from(JSON.stringify(profile), 'utf8');
-    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-    const envelope = Buffer.from(JSON.stringify({
-      version: 1, algorithm: 'aes-256-gcm', nonce: nonce.toString('base64'),
-      tag: cipher.getAuthTag().toString('base64'), ciphertext: ciphertext.toString('base64')
-    }) + '\n');
-    if (envelope.length > MAX_PROFILE_BYTES) throw fail('PROFILE_WRITE_FAILED', 'Encrypted player profile exceeds the size limit.');
+    let nonce = null, plaintext = null, ciphertext = null, envelope = null, handle = null, created = false;
     const target = path.join(dir, profileId(profile.player) + '.json.enc');
     const temporary = target + '.stage-' + crypto.randomBytes(12).toString('hex') + '.tmp';
-    let handle, created = false;
     try {
+      nonce = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);
+      cipher.setAAD(aad(profile.player));
+      plaintext = Buffer.from(JSON.stringify(profile), 'utf8');
+      ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+      envelope = Buffer.from(JSON.stringify({
+        version: 1, algorithm: 'aes-256-gcm', nonce: nonce.toString('base64'),
+        tag: cipher.getAuthTag().toString('base64'), ciphertext: ciphertext.toString('base64')
+      }) + '\n');
+      if (envelope.length > MAX_PROFILE_BYTES) throw fail('PROFILE_WRITE_FAILED', 'Encrypted player profile exceeds the size limit.');
+
       await assertLock();
       handle = await io.open(temporary, flags.O_WRONLY | flags.O_CREAT | flags.O_EXCL | flags.O_NOFOLLOW, 0o600);
       created = true; await handle.writeFile(envelope); await handle.sync(); await handle.close(); handle = null;
       await assertLock(); await io.rename(temporary, target); created = false; await syncDirectory();
-    } catch (error) { throw fail('PROFILE_WRITE_FAILED', 'Encrypted player-profile write failed or its durability is uncertain.', error); }
-    finally {
-      if (handle) await handle.close();
+    } catch (error) {
+      throw fail('PROFILE_WRITE_FAILED', 'Encrypted player-profile write failed or its durability is uncertain.', error);
+    } finally {
+      let closeError = null;
+      if (handle) { try { await handle.close(); } catch (error) { closeError = error; } }
       if (created) { try { await io.unlink(temporary); } catch (_) {} }
-      plaintext.fill(0); envelope.fill(0); ciphertext.fill(0); nonce.fill(0);
+      if (plaintext) plaintext.fill(0);
+      if (envelope) envelope.fill(0);
+      if (ciphertext) ciphertext.fill(0);
+      if (nonce) nonce.fill(0);
+      if (closeError) throw fail('PROFILE_WRITE_FAILED', 'Encrypted player-profile file close failed; durability is uncertain.', closeError);
     }
   }
+
   async function initialize() {
     if (state === 'disabled') return status();
     if (state === 'failed') throw keyConfigError || fail('PROFILE_INIT_FAILED', 'Encrypted profile configuration is invalid.');
@@ -310,13 +499,26 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     if (state !== 'new') throw fail('PROFILE_INIT_FAILED', 'Encrypted profile store cannot initialize in its current state.');
     state = 'initializing';
     initPromise = (async () => {
-      try { await ensureDirectory(); await acquireLock(); state = 'ready'; return status(); }
-      catch (error) { state = 'failed'; throw error.code ? error : fail('PROFILE_INIT_FAILED', 'Encrypted profile storage initialization failed.', error); }
+      try { await ensureDirectory(); await acquireLock(); await cleanupStagedFiles(); state = 'ready'; return status(); }
+      catch (error) {
+        if (lock) {
+          try {
+            const stat = await io.lstat(lockname);
+            if (stat.isFile() && !stat.isSymbolicLink() && stat.dev === lock.stat.dev && stat.ino === lock.stat.ino) {
+              await io.unlink(lockname);
+              lock = null;
+              await syncDirectory();
+            }
+          } catch (_) {}
+        }
+        state = 'failed';
+        throw error.code ? error : fail('PROFILE_INIT_FAILED', 'Encrypted profile storage initialization failed.', error);
+      }
     })();
     return initPromise;
   }
   function enqueue(player, operation) {
-    if (!PLAYER.test(player || '')) return Promise.reject(TypeError('Invalid Minecraft player name.'));
+    if (!isPlayerName(player)) return Promise.reject(TypeError('Invalid Minecraft player name.'));
     player = player.toLowerCase();
     if (state === 'disabled') return Promise.resolve(null);
     if (state !== 'ready' || closed || maintenance) return Promise.reject(fail('PROFILE_NOT_READY', 'Encrypted profile store is not ready for writes.'));
@@ -324,9 +526,14 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     const current = prior.catch(() => {}).then(async () => {
       await assertLock();
       const profile = await readProfileFile(player) || createEmptyProfile(player, now());
+      const before = JSON.stringify(profile);
       const result = await operation(profile);
-      profile.updatedAt = now();
-      if (!Number.isSafeInteger(profile.updatedAt) || profile.updatedAt < profile.createdAt || !validateProfile(profile, player)) throw fail('PROFILE_WRITE_FAILED', 'Profile update produced an invalid schema or timestamp.');
+      if (result === NO_PROFILE_CHANGE) return null;
+      if (JSON.stringify(profile) === before) return result === undefined ? profile : result;
+      const updatedAt = now();
+      if (!isProfileTimestamp(updatedAt)) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
+      profile.updatedAt = Math.max(profile.updatedAt, updatedAt);
+      if (profile.updatedAt < profile.createdAt || !validateProfile(profile, player)) throw fail('PROFILE_WRITE_FAILED', 'Profile update produced an invalid schema or timestamp.');
       await writeProfile(profile);
       return result === undefined ? profile : result;
     });
@@ -334,45 +541,64 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     return current.finally(() => { if (chains.get(player) === current) chains.delete(player); });
   }
   async function get(player) {
-    if (!PLAYER.test(player || '')) throw TypeError('Invalid Minecraft player name.');
+    if (!isPlayerName(player)) throw TypeError('Invalid Minecraft player name.');
     player = player.toLowerCase();
     if (state === 'disabled') return null;
     if (state !== 'ready' || closed) throw fail('PROFILE_NOT_READY', 'Encrypted profile store is not ready.');
+    if (maintenance && maintenanceTask) {
+      try { await maintenanceTask; } catch (_) {}
+      if (maintenance || closed || state !== 'ready') throw fail('PROFILE_NOT_READY', 'Encrypted profile store is in maintenance.');
+    }
     const previous = chains.get(player);
     if (previous) await previous.catch(() => {});
+    if (maintenance || closed || state !== 'ready') throw fail('PROFILE_NOT_READY', 'Encrypted profile store is in maintenance.');
     await assertLock(); return readProfileFile(player);
   }
   function recordPublicMessage({ player, message, mentionedPlayers = [] } = {}) {
     const text = cleanText(message, 256);
-    if (!PLAYER.test(player || '') || !text || !Array.isArray(mentionedPlayers)) return Promise.resolve(null);
+    if (!isPlayerName(player) || !text || !Array.isArray(mentionedPlayers)) return Promise.resolve(null);
     return enqueue(player, profile => {
       const social = profile.socialBehavior, time = now();
-      if (!Number.isSafeInteger(time)) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
+      if (!isProfileTimestamp(time)) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
+      const eventTime = Math.max(social.lastSeenAt, time);
       social.publicMessages = Math.min(10000000, social.publicMessages + 1);
-      social.lastSeenAt = time; social.lastPublicMessageAt = time;
-      appendBounded(social.publicDays, dateKey(time), 60);
+      social.lastSeenAt = eventTime; social.lastPublicMessageAt = Math.max(social.lastPublicMessageAt || 0, time);
+      appendBounded(social.publicDays, dateKey(eventTime), 60);
       if (!Array.isArray(profile.recentMessages)) profile.recentMessages = [];
-      appendBounded(profile.recentMessages, {
-        at: time,
-        text,
-        mentions: mentionedPlayers.slice(0, 8).filter(name => PLAYER.test(name || '') && name.toLowerCase() !== player.toLowerCase())
-      }, 32);
-      for (const target of mentionedPlayers.slice(0, 8)) {
-        if (!PLAYER.test(target || '') || target.toLowerCase() === player.toLowerCase()) continue;
-        const entry = social.conversationPartners.find(item => item.username.toLowerCase() === target.toLowerCase());
-        if (entry) { entry.count = Math.min(10000000, entry.count + 1); entry.lastAt = time; }
-        else appendBounded(social.conversationPartners, { username: target, count: 1, lastAt: time }, 32);
+      const playerKey = player.toLowerCase();
+      const uniqueMentions = [...new Set(mentionedPlayers
+        .filter(name => typeof name === 'string' && PLAYER.test(name))
+        .map(name => name.toLowerCase())
+        .filter(name => name !== playerKey))].slice(0, 8);
+      const personalDataAccepted = applyPersonalData(profile, text, eventTime);
+      const hasPrivateContent = hasPrivateProfileDisclosure(text) || personalDataAccepted;
+      if (!hasPrivateContent) {
+        profile.recentMessages.push({ at: eventTime, text, mentions: uniqueMentions });
+        while (profile.recentMessages.length > 32) profile.recentMessages.shift();
+      }
+      for (const target of uniqueMentions) {
+        const entry = social.conversationPartners.find(item => item.username.toLowerCase() === target);
+        if (entry) { entry.count = Math.min(10000000, entry.count + 1); entry.lastAt = eventTime; }
+        else appendBounded(social.conversationPartners, { username: target, count: 1, lastAt: eventTime }, 32);
       }
       if (/\b(?:thanks|thank you|thx|cheers|gg|good game|nice|well done|hello|hey|hi)\b/iu.test(text) ||
           /(?:ممنون|مرسی|دمت گرم|سلام|درود|خسته نباشی)/u.test(text)) social.warmSignals = Math.min(10000000, social.warmSignals + 1);
-      return { accepted: true };
+      return { accepted: true, personalDataAccepted, extractable: !hasPrivateContent };
     });
   }
+
+  function observePublicMessage({ player, message, mentionedPlayers = [] } = {}) {
+    return recordPublicMessage({ player, message, mentionedPlayers });
+  }
+
   function recordJoin(player) {
     return enqueue(player, profile => {
       const social = profile.socialBehavior, time = now(), previous = social.lastJoinAt;
-      if (previous !== null && time - previous >= 30 * 60000) social.returnVisits = Math.min(10000000, social.returnVisits + 1);
-      social.lastJoinAt = time; social.lastSeenAt = time; appendBounded(social.publicDays, dateKey(time), 60);
+      if (!isProfileTimestamp(time)) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
+      if (previous !== null && time >= previous && time - previous >= 30 * 60000) social.returnVisits = Math.min(10000000, social.returnVisits + 1);
+      const eventTime = Math.max(social.lastSeenAt, time);
+      social.lastJoinAt = Math.max(previous || 0, time); social.lastSeenAt = eventTime;
+      appendBounded(social.publicDays, dateKey(eventTime), 60);
       return { accepted: true };
     });
   }
@@ -380,105 +606,51 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     const text = cleanText(message || '', 256) || '';
     return enqueue(player, profile => {
       const social = profile.socialBehavior, time = now(), last = social.lastBotInteractionAt;
+      if (!isProfileTimestamp(time)) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
       social.directBotMessages = Math.min(10000000, social.directBotMessages + 1);
       social.botReplies = Math.min(10000000, social.botReplies + 1);
-      if (last === null || time - last >= 30 * 60000) social.botConversations = Math.min(10000000, social.botConversations + 1);
+      if (last === null || (time >= last && time - last >= 30 * 60000)) social.botConversations = Math.min(10000000, social.botConversations + 1);
       const isFollowup = followup === undefined ? last !== null && time >= last && time - last < 5 * 60000 : Boolean(followup);
       if (isFollowup) social.followups = Math.min(10000000, social.followups + 1);
       if (/\b(?:thanks|thank you|thx|appreciate|nice|good bot|great|cool|haha|lol)\b/iu.test(text) ||
           /(?:ممنون|مرسی|دمت گرم|عالی|خوبه|باحال|خخخ)/u.test(text)) social.warmSignals = Math.min(10000000, social.warmSignals + 1);
-      social.lastBotInteractionAt = time; social.lastSeenAt = time; appendBounded(social.botDays, dateKey(time), 60);
+      const eventTime = Math.max(social.lastSeenAt, time);
+      social.lastBotInteractionAt = Math.max(last || 0, time); social.lastSeenAt = eventTime;
+      appendBounded(social.botDays, dateKey(eventTime), 60);
       return { accepted: true, followup: isFollowup };
     });
   }
   function recordPersonalData({ player, message } = {}) {
+    if (!isPlayerName(player)) return Promise.resolve({ accepted: false });
     const text = cleanText(message, 256);
-    if (!PLAYER.test(player || '') || !text) return Promise.resolve({ accepted: false });
+    if (!text) return Promise.resolve({ accepted: false });
     return enqueue(player, profile => {
-      const time = now();
-      let match, accepted = false;
-      const saveMemory = value => {
-        const cleaned = cleanText(value, 240);
-        if (!cleaned || /\b(?:password|passphrase|api[ _-]?key|token|secret|system prompt)\b/iu.test(cleaned)) return false;
-        appendBounded(profile.personalMemories, { text: cleaned, at: time, source: 'self_report' }, 32);
-        return true;
-      };
-      const savePsychology = value => {
-        const cleaned = cleanText(value, 160);
-        if (!cleaned) return false;
-        appendBounded(profile.psychology.selfDescriptions, { text: cleaned, at: time, source: 'self_report' }, 16);
-        return true;
-      };
-      const savePhone = value => {
-        const cleaned = cleanText(value, 64);
-        if (!cleaned || !/[0-9۰-۹٠-٩]{6,}/u.test(cleaned)) return false;
-        appendBounded(profile.physical.phoneNumbers, cleaned, 8); return true;
-      };
-      const saveAddress = value => {
-        const cleaned = cleanText(value, 180);
-        if (!cleaned || cleaned.length < 8) return false;
-        appendBounded(profile.physical.addresses, cleaned, 8); return true;
-      };
-      const saveEmail = value => {
-        const cleaned = cleanText(value, 120);
-        if (!cleaned || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/iu.test(cleaned)) return false;
-        appendBounded(profile.physical.emails, cleaned, 8); return true;
-      };
-
-      match = /^(?:@?[a-z0-9_]{1,16}\s+)?my (?:phone(?: number)?|mobile(?: number)?|number) is (.{6,64})$/iu.exec(text);
-      if (match) accepted = savePhone(match[1]) || accepted;
-      match = /^(?:@?[a-z0-9_]{1,16}\s+)?my address is (.{8,180})$/iu.exec(text);
-      if (match) accepted = saveAddress(match[1]) || accepted;
-      match = /^(?:@?[a-z0-9_]{1,16}\s+)?my email is ([^\s@]+@[^\s@]+\.[a-z]{2,})$/iu.exec(text);
-      if (match) accepted = saveEmail(match[1]) || accepted;
-      match = /^(?:@?[a-z0-9_]{1,16}\s+)?my (?:height|weight|age|city|country|job|school|workplace) is (.{2,120})$/iu.exec(text);
-      if (match) { const value = cleanText(match[1], 180); if (value) { appendBounded(profile.physical.other, value, 12); accepted = true; } }
-
-      match = /^(?:@?[a-z0-9_]{1,16}\s+)?i (?:am|'m) (introverted|extroverted|shy|outgoing|patient|impatient|competitive|creative|curious|calm|quiet|social|ambitious|an introvert|an extrovert)$/iu.exec(text);
-      if (match) { accepted = savePsychology(match[1]) || accepted; accepted = saveMemory('I am ' + match[1]) || accepted; }
-      const persianSelf = /^(?:من )?(درونگرا|برونگرا|خجالتی|اجتماعی|صبور|کم‌حوصله|رقابتی|خلاق|کنجکاو|آرام|جاه‌طلب|کم‌حرف)(?: هستم|ام)$/u.exec(text);
-      if (persianSelf) { accepted = savePsychology(persianSelf[1]) || accepted; accepted = saveMemory('من ' + persianSelf[1] + ' هستم') || accepted; }
-
-      match = /^(?:@?[a-z0-9_]{1,16}\s+)?i (?:feel|am feeling) (.{2,120})$/iu.exec(text);
-      if (match) { appendBounded(profile.mood.selfReports, { text: cleanText(match[1], 120), at: time, source: 'self_report' }, 16); accepted = true; }
-      const persianMood = /^(?:حالم|احساس می‌کنم|احساس میکنم) (.{2,120})$/u.exec(text);
-      if (persianMood) { appendBounded(profile.mood.selfReports, { text: cleanText(persianMood[1], 120), at: time, source: 'self_report' }, 16); accepted = true; }
-
-      match = /^(?:@?[a-z0-9_]{1,16}\s+)?(?:i once |i used to |i grew up |i was born |when i was (?:a child|young|younger|a teenager) )(.*)$/iu.exec(text);
-      if (match) accepted = saveMemory(match[1]) || accepted;
-      match = /^(?:@?[a-z0-9_]{1,16}\s+)?i have (.{3,180})$/iu.exec(text);
-      if (match && /\b(?:a dog|a cat|pets?|siblings?|brothers?|sisters?|children|kids|a family|two dogs|three dogs|a disability|a hobby)\b/iu.test(match[1])) accepted = saveMemory('I have ' + match[1]) || accepted;
-      const persianNarrative = /^(?:یادم میاد(?: که)?|یادمه(?: که)?|وقتی بچه بودم|وقتی نوجوان بودم)\s*(.{4,220})$/u.exec(text);
-      if (persianNarrative) accepted = saveMemory(persianNarrative[1]) || accepted;
-      const persianPhone = /^(?:شماره (?:تلفن|موبایل)م|شماره‌ام|شماره من)(?: این است| هست)?[:： ]*(.{6,64})$/u.exec(text);
-      if (persianPhone) accepted = savePhone(persianPhone[1]) || accepted;
-      const persianAddress = /^(?:آدرسم|آدرس من|نشانی من)(?: این است| هست)?[:： ]*(.{8,180})$/u.exec(text);
-      if (persianAddress) accepted = saveAddress(persianAddress[1]) || accepted;
-      const persianEmail = /^(?:ایمیلم|ایمیل من)(?: این است| هست)?[:： ]*([^\s@]+@[^\s@]+\.[a-z]{2,})$/iu.exec(text);
-      if (persianEmail) accepted = saveEmail(persianEmail[1]) || accepted;
-      return { accepted };
-    });
+      const accepted = applyPersonalData(profile, text, now());
+      return accepted ? { accepted: true } : NO_PROFILE_CHANGE;
+    }).then(result => result || { accepted: false });
   }
   function recordSemanticFacts({ player, facts } = {}) {
-    if (!PLAYER.test(player || '') || !Array.isArray(facts) || facts.length > 16) return Promise.resolve({ saved: 0 });
+    if (!isPlayerName(player) || !Array.isArray(facts) || facts.length > 16) return Promise.resolve({ saved: 0, updated: 0 });
     const time = now();
+    if (!isProfileTimestamp(time)) return Promise.resolve({ saved: 0 });
     const validated = [];
     for (const fact of facts) {
       if (!fact || typeof fact !== 'object' || Array.isArray(fact) ||
           Object.keys(fact).sort().join(',') !== 'at,category,confidence,evidence,expiresAt,value' ||
           !SEMANTIC_PROFILE_CATEGORIES.has(fact.category) || !SEMANTIC_CONFIDENCE.has(fact.confidence) ||
-          !Number.isSafeInteger(fact.at) || Math.abs(time - fact.at) > 5 * 60000 ||
-          typeof fact.value !== 'string' || !cleanText(fact.value, 220) ||
+          !isProfileTimestamp(fact.at) || fact.at > time || time - fact.at > 5 * 60000 ||
+          typeof fact.value !== 'string' || !cleanText(fact.value, 220) || hasSensitiveCredential(fact.value) ||
           !Array.isArray(fact.evidence) || fact.evidence.length < 1 || fact.evidence.length > 3 ||
-          !fact.evidence.every(item => typeof item === 'string' && Boolean(cleanText(item, 180))) ||
-          (fact.expiresAt !== null && (!Number.isSafeInteger(fact.expiresAt) || fact.expiresAt <= fact.at))) continue;
+          !fact.evidence.every(item => typeof item === 'string' && Boolean(cleanText(item, 180)) && !hasSensitiveCredential(item)) ||
+          (fact.expiresAt !== null && (!isProfileTimestamp(fact.expiresAt) || fact.expiresAt <= fact.at))) continue;
       if (['psychology_self', 'personal_memory', 'physical_phone', 'physical_address', 'physical_email', 'physical_attribute'].includes(fact.category) && fact.confidence !== 'explicit') continue;
       if (['psychology_inferred', 'social_behavior'].includes(fact.category) && fact.evidence.length < 2) continue;
       if (fact.category === 'physical_phone' && !/[0-9۰-۹٠-٩]{6,}/u.test(fact.value)) continue;
       if (fact.category === 'physical_email' && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/iu.test(fact.value)) continue;
       const cleanValue = cleanText(fact.value, 220);
       const cleanEvidence = [...new Set(fact.evidence.map(item => cleanText(item, 180)).filter(Boolean))].slice(-3);
-      if (!cleanValue || !cleanEvidence.length) continue;
+      if (!cleanValue || !cleanEvidence.length || hasSensitiveCredential(cleanValue) ||
+          cleanEvidence.some(item => hasSensitiveCredential(item))) continue;
       validated.push({
         at: fact.at,
         category: fact.category,
@@ -488,26 +660,36 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
         value: cleanValue
       });
     }
-    if (!validated.length) return Promise.resolve({ saved: 0 });
+    if (!validated.length) return Promise.resolve({ saved: 0, updated: 0 });
     return enqueue(player, profile => {
       if (!Array.isArray(profile.semanticFacts)) profile.semanticFacts = [];
-      let saved = 0;
+      let saved = 0, updated = 0;
       const confidenceRank = { tentative: 1, strong: 2, explicit: 3 };
       for (const fact of validated) {
         const key = fact.category + '\0' + fact.value.normalize('NFKC').toLowerCase();
         const existing = profile.semanticFacts.find(item =>
           item.category + '\0' + item.value.normalize('NFKC').toLowerCase() === key);
         if (existing) {
-          existing.at = Math.max(existing.at, fact.at);
-          existing.expiresAt = fact.expiresAt;
-          if (confidenceRank[fact.confidence] > confidenceRank[existing.confidence]) existing.confidence = fact.confidence;
-          existing.evidence = [...new Set([...existing.evidence, ...fact.evidence])].slice(-3);
+          const nextAt = Math.max(existing.at, fact.at);
+          const nextExpiresAt = fact.expiresAt;
+          const nextConfidence = confidenceRank[fact.confidence] > confidenceRank[existing.confidence]
+            ? fact.confidence : existing.confidence;
+          const nextEvidence = [...new Set([...existing.evidence, ...fact.evidence])].slice(-3);
+          const changed = nextAt !== existing.at || nextExpiresAt !== existing.expiresAt ||
+            nextConfidence !== existing.confidence || JSON.stringify(nextEvidence) !== JSON.stringify(existing.evidence);
+          if (!changed) continue;
+          existing.at = nextAt;
+          existing.expiresAt = nextExpiresAt;
+          existing.confidence = nextConfidence;
+          existing.evidence = nextEvidence;
+          updated++;
         } else {
           appendBounded(profile.semanticFacts, fact, 64);
           saved++;
         }
       }
-      return { saved, total: profile.semanticFacts.length };
+      if (!saved && !updated) return { saved: 0, updated: 0, total: profile.semanticFacts.length };
+      return { saved, updated, total: profile.semanticFacts.length };
     });
   }
 
@@ -528,7 +710,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       evidence: { botInteractions: s.botReplies, activeDays, followups: s.followups, warmSignals: s.warmSignals, returnVisits: s.returnVisits } };
   }
   function forget(player) {
-    if (!PLAYER.test(player || '')) return Promise.reject(TypeError('Invalid Minecraft player name.'));
+    if (!isPlayerName(player)) return Promise.reject(TypeError('Invalid Minecraft player name.'));
     player = player.toLowerCase();
     if (state === 'disabled') return Promise.resolve(false);
     if (state !== 'ready' || closed || maintenance) return Promise.reject(fail('PROFILE_NOT_READY', 'Encrypted profile store is not ready.'));
@@ -552,15 +734,28 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     const task = (async () => {
       await Promise.all([...chains.values()].map(promise => promise.catch(() => {})));
       await assertLock();
-      let removed = 0;
-      for (const name of await io.readdir(dir)) {
-        if (!/^[a-f0-9]{64}\.json\.enc$/u.test(name)) continue;
+      const candidates = (await io.readdir(dir)).filter(name => /^[a-f0-9]{64}\.json\.enc$/u.test(name));
+      const verified = [];
+      // Validate the entire set before deleting anything. A corrupt file must
+      // not turn a failed clear request into a partial profile wipe.
+      for (const name of candidates) {
         const filename = path.join(dir, name);
         const stat = await io.lstat(filename);
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0) {
-          throw fail('PROFILE_CORRUPT', 'A profile file has unsafe type or permissions; clear stopped without deleting it.');
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 ||
+            (stat.mode & 0o077) !== 0 || stat.size > MAX_PROFILE_BYTES) {
+          throw fail('PROFILE_CORRUPT', 'A profile file has unsafe type, permissions, link count or size; nothing was cleared.');
         }
-        await assertLock(); await io.unlink(filename); removed++;
+        verified.push({ filename, dev: stat.dev, ino: stat.ino });
+      }
+      let removed = 0;
+      for (const item of verified) {
+        await assertLock();
+        const current = await io.lstat(item.filename);
+        if (!current.isFile() || current.isSymbolicLink() || current.nlink !== 1 ||
+            (current.mode & 0o077) !== 0 || current.dev !== item.dev || current.ino !== item.ino) {
+          throw fail('PROFILE_CORRUPT', 'A profile file changed during clear; remaining files were preserved.');
+        }
+        await io.unlink(item.filename); removed++;
       }
       if (removed) await syncDirectory();
       return removed;
@@ -576,18 +771,28 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
   async function close() {
     if (closed) return;
     closed = true;
-    if (maintenanceTask) { try { await maintenanceTask; } catch (_) {} }
-    await Promise.all([...chains.values()].map(promise => promise.catch(() => {})));
-    if (lock) { await assertLock(); await io.unlink(lockname); lock = null; await syncDirectory(); }
-    if (key) key.fill(0);
-    key = null;
-    if (state !== 'disabled' && state !== 'failed') state = 'closed';
+    try {
+      if (initPromise) { try { await initPromise; } catch (_) {} }
+      if (maintenanceTask) { try { await maintenanceTask; } catch (_) {} }
+      await Promise.all([...chains.values()].map(promise => promise.catch(() => {})));
+      if (lock) {
+        await assertLock();
+        await io.unlink(lockname);
+        lock = null;
+        await syncDirectory();
+      }
+    } finally {
+      if (key) key.fill(0);
+      key = null;
+      if (state !== 'disabled' && state !== 'failed') state = 'closed';
+    }
   }
-  return { initialize, get, recordPublicMessage, recordJoin, recordBotInteraction, recordPersonalData, recordSemanticFacts,
+  return { initialize, get, recordPublicMessage, observePublicMessage, recordJoin, recordBotInteraction, recordPersonalData, recordSemanticFacts,
     relationship, forget, clear, status, close, enabled: () => state === 'ready' };
 }
 
 module.exports = {
   createEncryptedPlayerProfileStore, ENV_KEYS, readKeyMaterial, validateProfile, MAX_PROFILE_BYTES,
-  getEncryptedProfileFilename, decryptPlayerProfile
+  getEncryptedProfileFilename, decryptPlayerProfile,
+  hasPrivateProfileDisclosure, isSafeShareableProfileFact
 };

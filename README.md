@@ -395,6 +395,16 @@ The merged implementation still requires CI verification and local/server smoke 
 - `force-lock status` shows lock state. `force-lock chat|movement|ai|commands|actions|all` locks a subsystem; `force-lock unlock <section|all>` unlocks it. Locks are in-memory and reset on restart.
 
 
+### Dashboard tool controls
+
+The authenticated dashboard's **Tools** page can enable or disable each
+Mineflayer capability independently. Use the per-tool switch to disable one
+capability, or **Enable all** / **Disable all** for a global runtime change.
+Disabled tools are removed from the AI's available-action list and direct
+dashboard execution is rejected as well. The controls apply to the current
+FILbot process only; after a restart every tool returns to the default
+enabled state. Existing Owner authentication and emergency locks still apply.
+
 ### Conversation language and cool-girl profile
 
 Persian (Farsi) is supported for both understanding and replies. The conversation layer follows the language used in the current message, and an explicit request such as “speak Persian” or “فارسی حرف بزن” keeps that preference for the player's current conversation. Asking to use the same language as the player returns to automatic language matching. The preference is session/conversation state and resets when the conversation is cleared or the bot restarts.

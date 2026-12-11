@@ -1,6 +1,7 @@
 'use strict';
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
 const { CATEGORIES } = require('./memory-store');
+const { isSafeShareableProfileFact } = require('./encrypted-player-profile-store');
 const LANGUAGES = new Set(['english', 'persian', 'swedish', 'spanish', 'french', 'german']);
 const STYLES = new Set(['concise', 'detailed', 'simple', 'technical', 'casual', 'formal', 'humorous', 'direct']);
 const MEMORY_PROPOSAL_CATEGORIES = new Set(['player_project', 'player_interest', 'player_language', 'player_communication_style']);
@@ -131,11 +132,21 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
   async function observePublicMessage({ sender, message, mentionedPlayers = [] } = {}) {
     if (!profileStore || !PLAYER.test(sender || '') || typeof message !== 'string' || !await waitUntilProfileReady()) return false;
     try {
-      await profileStore.recordPublicMessage({ player: sender, message, mentionedPlayers });
-      await profileStore.recordPersonalData({ player: sender, message });
-      if (semanticExtractor) semanticExtractor.observe(sender);
+      let observation = null;
+      if (typeof profileStore.observePublicMessage === 'function') {
+        observation = await profileStore.observePublicMessage({ player: sender, message, mentionedPlayers });
+      } else {
+        observation = await profileStore.recordPublicMessage({ player: sender, message, mentionedPlayers });
+        if (typeof profileStore.recordPersonalData === 'function') {
+          await profileStore.recordPersonalData({ player: sender, message });
+        }
+      }
+      if (semanticExtractor && (!observation || observation.extractable !== false)) semanticExtractor.observe(sender);
       return true;
-    } catch (_) { try { onError(); } catch (_) {} return false; }
+    } catch (error) {
+      try { onError(error, { operation: 'profile_observation' }); } catch (_) {}
+      return false;
+    }
   }
   async function recordJoin(player) {
     if (!profileStore || !PLAYER.test(player || '') || !await waitUntilProfileReady()) return false;
@@ -176,23 +187,18 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
       try {
         const stored = await profileStore.get(sender);
         if (stored) {
-          const recentCutoff = now() - 7 * 86400000;
-          const includePhysical = /(?:phone|number|address|email|contact|شماره|تلفن|آدرس|ایمیل)/iu.test(message);
+          // A server roster UUID binds a message to this session, not to an
+          // authenticated Mojang account. Share only allowlisted, sanitized facts.
           playerProfile = {
-            psychology: stored.psychology.selfDescriptions.slice(-8).map(item => typeof item === 'string' ? item : item.text),
-            recentMood: stored.mood.selfReports.filter(item => item.at >= recentCutoff).slice(-4).map(item => item.text),
-            personalMemories: stored.personalMemories.slice(-8).map(item => item.text),
             semanticFacts: (Array.isArray(stored.semanticFacts) ? stored.semanticFacts : [])
+              .filter(isSafeShareableProfileFact)
               .filter(item => item.expiresAt === null || item.expiresAt > now())
-              .filter(item => includePhysical || !item.category.startsWith('physical_'))
-              .slice(-20)
-              .map(item => ({ category: item.category, value: item.value, confidence: item.confidence, evidence: item.evidence })),
+              .slice(-12)
+              .map(item => ({ category: item.category, value: item.value, confidence: item.confidence })),
             socialBehavior: {
               publicMessages: stored.socialBehavior.publicMessages,
-              conversationPartners: stored.socialBehavior.conversationPartners.slice(-8).map(item => item.username),
               relationship: rel
-            },
-            ...(includePhysical ? { physical: stored.physical } : {})
+            }
           };
         }
       } catch (_) { try { onError(); } catch (_) {} }
