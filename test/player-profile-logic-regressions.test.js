@@ -210,6 +210,31 @@ test('generic number and payment-card disclosures are not misclassified as phone
   assert.equal(profile.personalMemories.length, 0);
 });
 
+test('startup removes safe orphaned staging files and refuses unsafe ones', async t => {
+  const f = await fixture(t);
+  await f.store.close();
+
+  const safeName = 'a'.repeat(64) + '.json.enc.stage-' + 'b'.repeat(24) + '.tmp';
+  const safePath = path.join(f.profileDirectory, safeName);
+  await fs.writeFile(safePath, '{"encrypted":"orphan"}', { mode: 0o600 });
+  const restarted = createEncryptedPlayerProfileStore({
+    directory: f.directory, server: f.server, env: KEYS, now: () => Date.UTC(2026, 0, 1)
+  });
+  await restarted.initialize();
+  await assert.rejects(fs.access(safePath), { code: 'ENOENT' });
+  await restarted.close();
+
+  const unsafeName = 'c'.repeat(64) + '.json.enc.stage-' + 'd'.repeat(24) + '.tmp';
+  const unsafePath = path.join(f.profileDirectory, unsafeName);
+  await fs.writeFile(unsafePath, '{"unsafe":true}', { mode: 0o644 });
+  const unsafeRestart = createEncryptedPlayerProfileStore({
+    directory: f.directory, server: f.server, env: KEYS, now: () => Date.UTC(2026, 0, 1)
+  });
+  await assert.rejects(unsafeRestart.initialize(), { code: 'PROFILE_CORRUPT' });
+  await assert.doesNotReject(fs.access(unsafePath));
+  await unsafeRestart.close();
+});
+
 test('clear validates the complete profile set before deleting any encrypted file', async t => {
   const f = await fixture(t);
   await f.store.recordJoin('Alice');
