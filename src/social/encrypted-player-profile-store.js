@@ -631,10 +631,18 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
         const existing = profile.semanticFacts.find(item =>
           item.category + '\0' + item.value.normalize('NFKC').toLowerCase() === key);
         if (existing) {
-          existing.at = Math.max(existing.at, fact.at);
-          existing.expiresAt = fact.expiresAt;
-          if (confidenceRank[fact.confidence] > confidenceRank[existing.confidence]) existing.confidence = fact.confidence;
-          existing.evidence = [...new Set([...existing.evidence, ...fact.evidence])].slice(-3);
+          const nextAt = Math.max(existing.at, fact.at);
+          const nextExpiresAt = fact.expiresAt;
+          const nextConfidence = confidenceRank[fact.confidence] > confidenceRank[existing.confidence]
+            ? fact.confidence : existing.confidence;
+          const nextEvidence = [...new Set([...existing.evidence, ...fact.evidence])].slice(-3);
+          const changed = nextAt !== existing.at || nextExpiresAt !== existing.expiresAt ||
+            nextConfidence !== existing.confidence || JSON.stringify(nextEvidence) !== JSON.stringify(existing.evidence);
+          if (!changed) continue;
+          existing.at = nextAt;
+          existing.expiresAt = nextExpiresAt;
+          existing.confidence = nextConfidence;
+          existing.evidence = nextEvidence;
           updated++;
         } else {
           appendBounded(profile.semanticFacts, fact, 64);
