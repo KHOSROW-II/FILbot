@@ -9,7 +9,8 @@ const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
 const isPlayerName = value => typeof value === 'string' && PLAYER.test(value);
 const HASH = /^[a-f0-9]{64}$/u;
 const MAX_PROFILE_BYTES = 256 * 1024;
-const MAX_DATE_TIMESTAMP = 8.64e15;
+// Day counters and ISO date keys are stored as four-digit YYYY-MM-DD values.
+const MAX_DATE_TIMESTAMP = 253402300799999;
 const isProfileTimestamp = value => Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_TIMESTAMP;
 const MAX_ITEMS = 32;
 const MAX_TEXT = 320;
@@ -127,6 +128,11 @@ function decryptPlayerProfile({ encrypted, player, server, env = process.env } =
 }
 
 function dateKey(time) { return new Date(time).toISOString().slice(0, 10); }
+function isValidDayKey(value) {
+  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/u.test(value)) return false;
+  const parsed = Date.parse(value + 'T00:00:00.000Z');
+  return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value;
+}
 function cleanText(value, maxLength = MAX_TEXT) {
   if (typeof value !== 'string') return null;
   const text = value.normalize('NFKC').replace(/[\x00-\x1f\x7f]/gu, ' ').replace(/\s+/gu, ' ').trim();
@@ -280,7 +286,7 @@ function createEmptyProfile(player, now) {
   };
 }
 function validateProfile(profile, player) {
-  if (!profile || typeof profile !== 'object' || Array.isArray(profile) ||
+  if (!isPlayerName(player) || !profile || typeof profile !== 'object' || Array.isArray(profile) ||
       !['createdAt','mood','personalMemories','physical','player','psychology','socialBehavior','updatedAt','version','recentMessages','semanticFacts'].every(key => Object.hasOwn(profile, key) || ['recentMessages','semanticFacts'].includes(key)) ||
       Object.keys(profile).some(key => !['createdAt','mood','personalMemories','physical','player','psychology','socialBehavior','updatedAt','version','recentMessages','semanticFacts'].includes(key)) ||
       profile.version !== 1 || profile.player !== player || player !== player.toLowerCase() ||
@@ -305,7 +311,7 @@ function validateProfile(profile, player) {
         SEMANTIC_CONFIDENCE.has(item.confidence) && Boolean(cleanText(item.value, 220)) &&
         Array.isArray(item.evidence) && item.evidence.length >= 1 && item.evidence.length <= 3 &&
         item.evidence.every(quote => Boolean(cleanText(quote, 180))) &&
-        (item.expiresAt === null || (Number.isSafeInteger(item.expiresAt) && item.expiresAt > item.at))))) return false;
+        (item.expiresAt === null || (isProfileTimestamp(item.expiresAt) && item.expiresAt > item.at))))) return false;
   if (!Array.isArray(profile.personalMemories) || profile.personalMemories.length > 32 ||
       !profile.personalMemories.every(item => item && Object.keys(item).sort().join(',') === 'at,source,text' &&
         isProfileTimestamp(item.at) && item.source === 'self_report' && Boolean(cleanText(item.text, MAX_TEXT * 2)))) return false;
@@ -315,7 +321,8 @@ function validateProfile(profile, player) {
   const numeric = ['publicMessages', 'directBotMessages', 'botReplies', 'botConversations', 'followups', 'warmSignals', 'returnVisits'];
   if (!s || Object.keys(s).sort().join(',') !== 'botConversations,botDays,botReplies,conversationPartners,directBotMessages,firstSeenAt,followups,lastBotInteractionAt,lastJoinAt,lastPublicMessageAt,lastSeenAt,publicDays,publicMessages,returnVisits,warmSignals' ||
       numeric.some(key => !Number.isSafeInteger(s[key]) || s[key] < 0 || s[key] > 10000000) ||
-      !list(s.publicDays, 60, 10) || !list(s.botDays, 60, 10) ||
+      !Array.isArray(s.publicDays) || s.publicDays.length > 60 || !s.publicDays.every(isValidDayKey) ||
+      !Array.isArray(s.botDays) || s.botDays.length > 60 || !s.botDays.every(isValidDayKey) ||
       !Array.isArray(s.conversationPartners) || s.conversationPartners.length > 32 ||
       !s.conversationPartners.every(item => item && Object.keys(item).sort().join(',') === 'count,lastAt,username' &&
         typeof item.username === 'string' && PLAYER.test(item.username) && Number.isSafeInteger(item.count) && item.count >= 1 && isProfileTimestamp(item.lastAt)) ||
@@ -504,25 +511,26 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     return enqueue(player, profile => {
       const social = profile.socialBehavior, time = now();
       if (!isProfileTimestamp(time)) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
+      const eventTime = Math.max(social.lastSeenAt, time);
       social.publicMessages = Math.min(10000000, social.publicMessages + 1);
-      social.lastSeenAt = Math.max(social.lastSeenAt, time); social.lastPublicMessageAt = Math.max(social.lastPublicMessageAt || 0, time);
-      appendBounded(social.publicDays, dateKey(time), 60);
+      social.lastSeenAt = eventTime; social.lastPublicMessageAt = Math.max(social.lastPublicMessageAt || 0, time);
+      appendBounded(social.publicDays, dateKey(eventTime), 60);
       if (!Array.isArray(profile.recentMessages)) profile.recentMessages = [];
       const playerKey = player.toLowerCase();
       const uniqueMentions = [...new Set(mentionedPlayers
         .filter(name => typeof name === 'string' && PLAYER.test(name))
         .map(name => name.toLowerCase())
         .filter(name => name !== playerKey))].slice(0, 8);
-      const personalDataAccepted = applyPersonalData(profile, text, time);
+      const personalDataAccepted = applyPersonalData(profile, text, eventTime);
       const hasPrivateContent = hasPrivateProfileDisclosure(text) || personalDataAccepted;
       if (!hasPrivateContent) {
-        profile.recentMessages.push({ at: time, text, mentions: uniqueMentions });
+        profile.recentMessages.push({ at: eventTime, text, mentions: uniqueMentions });
         while (profile.recentMessages.length > 32) profile.recentMessages.shift();
       }
       for (const target of uniqueMentions) {
         const entry = social.conversationPartners.find(item => item.username.toLowerCase() === target);
-        if (entry) { entry.count = Math.min(10000000, entry.count + 1); entry.lastAt = time; }
-        else appendBounded(social.conversationPartners, { username: target, count: 1, lastAt: time }, 32);
+        if (entry) { entry.count = Math.min(10000000, entry.count + 1); entry.lastAt = eventTime; }
+        else appendBounded(social.conversationPartners, { username: target, count: 1, lastAt: eventTime }, 32);
       }
       if (/\b(?:thanks|thank you|thx|cheers|gg|good game|nice|well done|hello|hey|hi)\b/iu.test(text) ||
           /(?:ممنون|مرسی|دمت گرم|سلام|درود|خسته نباشی)/u.test(text)) social.warmSignals = Math.min(10000000, social.warmSignals + 1);
@@ -539,7 +547,9 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       const social = profile.socialBehavior, time = now(), previous = social.lastJoinAt;
       if (!isProfileTimestamp(time)) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
       if (previous !== null && time >= previous && time - previous >= 30 * 60000) social.returnVisits = Math.min(10000000, social.returnVisits + 1);
-      social.lastJoinAt = Math.max(previous || 0, time); social.lastSeenAt = Math.max(social.lastSeenAt, time); appendBounded(social.publicDays, dateKey(time), 60);
+      const eventTime = Math.max(social.lastSeenAt, time);
+      social.lastJoinAt = Math.max(previous || 0, time); social.lastSeenAt = eventTime;
+      appendBounded(social.publicDays, dateKey(eventTime), 60);
       return { accepted: true };
     });
   }
@@ -555,7 +565,9 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       if (isFollowup) social.followups = Math.min(10000000, social.followups + 1);
       if (/\b(?:thanks|thank you|thx|appreciate|nice|good bot|great|cool|haha|lol)\b/iu.test(text) ||
           /(?:ممنون|مرسی|دمت گرم|عالی|خوبه|باحال|خخخ)/u.test(text)) social.warmSignals = Math.min(10000000, social.warmSignals + 1);
-      social.lastBotInteractionAt = Math.max(last || 0, time); social.lastSeenAt = Math.max(social.lastSeenAt, time); appendBounded(social.botDays, dateKey(time), 60);
+      const eventTime = Math.max(social.lastSeenAt, time);
+      social.lastBotInteractionAt = Math.max(last || 0, time); social.lastSeenAt = eventTime;
+      appendBounded(social.botDays, dateKey(eventTime), 60);
       return { accepted: true, followup: isFollowup };
     });
   }
