@@ -106,7 +106,7 @@ const COMMAND_TOOL = Object.freeze({
   type: 'function',
   function: {
     name: 'run_server_command',
-    description: 'Execute one Minecraft server command as this bot player, not as console. Use whenever the authenticated owner clearly asks for an action or supplies a command. Send the command directly using the bot account’s normal player permissions. Do not query tab completion or server_command_suggestions first; a missing or empty suggestions list never blocks execution. Never claim permission is missing unless the application returns not_authorized or the Minecraft server explicitly rejects the command.',
+    description: 'Execute one Minecraft server command as this bot player, not as console, when the requesting player clearly asks for one. The runtime Owner-only/Public access policy decides who may use this tool. Send the command with the bot account’s normal server permissions. Do not query tab completion or server_command_suggestions first; a missing or empty suggestions list never blocks execution. Never claim permission is missing unless the application returns not_authorized or the Minecraft server explicitly rejects the command.',
     parameters: {
       type: 'object',
       properties: {
