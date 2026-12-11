@@ -1,6 +1,7 @@
 'use strict';
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
 const { CATEGORIES } = require('./memory-store');
+const { isSafeShareableProfileFact } = require('./encrypted-player-profile-store');
 const LANGUAGES = new Set(['english', 'persian', 'swedish', 'spanish', 'french', 'german']);
 const STYLES = new Set(['concise', 'detailed', 'simple', 'technical', 'casual', 'formal', 'humorous', 'direct']);
 const MEMORY_PROPOSAL_CATEGORIES = new Set(['player_project', 'player_interest', 'player_language', 'player_communication_style']);
@@ -186,15 +187,12 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
       try {
         const stored = await profileStore.get(sender);
         if (stored) {
-          const SHAREABLE_PROFILE_CATEGORIES = new Set(['interest', 'project', 'preference', 'language', 'experience']);
           // A server roster UUID binds a message to this session, not to an
-          // authenticated Mojang account. Do not send biographical, medical,
-          // psychological, mood, contact, location, or other physical details
-          // from durable profiles into public chat context.
+          // authenticated Mojang account. Share only allowlisted, sanitized facts.
           playerProfile = {
             semanticFacts: (Array.isArray(stored.semanticFacts) ? stored.semanticFacts : [])
-              .filter(item => item && SHAREABLE_PROFILE_CATEGORIES.has(item.category) &&
-                (item.expiresAt === null || item.expiresAt > now()))
+              .filter(isSafeShareableProfileFact)
+              .filter(item => item.expiresAt === null || item.expiresAt > now())
               .slice(-12)
               .map(item => ({ category: item.category, value: item.value, confidence: item.confidence })),
             socialBehavior: {
