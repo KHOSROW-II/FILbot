@@ -263,13 +263,19 @@ rather than partially clearing a set it cannot validate.
 Profiles contain bounded social counters and message history, explicitly
 recognized self-disclosures, and validated semantic facts. Repeated public
 messages remain separate events, while repeated personal facts update their
-existing entry rather than growing duplicates. Known credentials, payment
-details, direct contact information, addresses and physical attributes are
-excluded from the semantic-extraction message buffer. The public AI context is
-limited to low-sensitivity profile facts such as interests, projects,
-preferences, languages and experience. Biographical memories, psychology,
-mood, contact details, addresses and other physical attributes are not passed
-from the encrypted profile into public chat context.
+existing entry rather than growing duplicates. Known credentials, authentication secrets and payment-card numbers are
+excluded from the semantic-extraction message buffer. Other personal
+disclosures are included in the existing bounded background extraction request
+so the configured model can classify indirect/contextual references. The same
+request returns private message indexes and explicitly self-disclosed private
+facts; no separate classifier request is made. Private facts are stored only
+inside the encrypted profile. The public conversation context remains limited
+to low-sensitivity facts such as interests, projects, preferences, languages
+and experience; biographical memories, psychology, mood, contact details,
+addresses and physical attributes are not copied from the encrypted profile
+into ordinary chat context. Extraction is debounced per player, capped at one
+request per player per interval and globally rate-limited, with only the latest
+12 eligible messages sent per extraction.
 
 This separation is a privacy boundary, not account authentication. The profile
 key is still based on the server scope and username; the current server roster
