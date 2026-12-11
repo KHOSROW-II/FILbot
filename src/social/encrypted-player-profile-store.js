@@ -501,8 +501,11 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       const hasPrivateContent = hasSensitiveCredential(text) ||
         /[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu.test(text) ||
         /(?:\+?\d[\s().-]*){7,}/u.test(text) ||
-        /\bmy (?:phone(?: number)?|mobile(?: number)?|address|email) is\b/iu.test(text) ||
-        /(?:شماره تلفنم|شماره موبایلم|آدرسم|آدرس من|نشانی من|ایمیلم|ایمیل من)/u.test(text);
+        /\bmy (?:phone(?: number)?|mobile|address|street address|home address|email|height|weight|age|city|country|job|school|workplace) is\b/iu.test(text) ||
+        /\b(?:i live at|my home is at|my street is|my address is)\b/iu.test(text) ||
+        /\b\d{1,6}\s+[\p{L}.'-]+(?:\s+(?:street|st|road|rd|avenue|ave|lane|ln|drive|dr|boulevard|blvd))\b/iu.test(text) ||
+        /(?:شماره تلفنم|شماره موبایلم|آدرسم|آدرس من|نشانی من|ایمیلم|ایمیل من|سنم|سن من|قدم|قد من|وزنم|وزن من|شهرم|شهر من|کشورم|کشور من|شغلم|شغل من|مدرسه‌ام|مدرسه من)/u.test(text) ||
+        /(?:من در .{2,80} زندگی می‌کنم|من در .{2,80} زندگی میکنم)/u.test(text);
       if (!hasPrivateContent) {
         profile.recentMessages.push({ at: time, text, mentions: uniqueMentions });
         while (profile.recentMessages.length > 32) profile.recentMessages.shift();
