@@ -482,7 +482,7 @@ function handleAuthMessage(rawMessage) {
   const result = authEngine.applyMessageEvidence(getAuthRecord(), authSession, evidence, { autoAuth: autoAuth && !forceAuthMode });
   if (result.action === 'pause') {
     kickAnalyzer.record('antibot_challenge');
-    aiPauseState.pauseManually(agent);
+    playerAnalyzerFocus.preserveAgentPause(); aiPauseState.pauseManually(agent);
     authProfile.antibot.challengeObserved = true;
     authProfile.antibot.automationPaused = true;
     log('WARN', 'AntiBot challenge detected. Authentication automation is paused; no challenge interaction will be attempted.');
@@ -3066,15 +3066,15 @@ async function executeCommand(raw) {
     if (!sections.includes(section)) return log('WARN', 'Usage: force-lock [status|chat|movement|ai|commands|actions|all|unlock SECTION]');
     if ((section === 'ai' || section === 'all') && !emergencyLocks.ai) aiWasPausedBeforeEmergencyLock = Boolean(aiRequestManager.status().paused);
     for (const key of section === 'all' ? sections.slice(0, 5) : [section]) emergencyLocks[key] = true;
-    if (emergencyLocks.movement) { aiPauseState.pauseManually(agent); stopMovement('emergency_force_lock'); stopGtuiBridge('Emergency movement lock'); ambientMotionRequested = false; if (ambientMotion) { ambientMotion.close(); ambientMotion = null; } }
-    if (emergencyLocks.actions) aiPauseState.pauseManually(agent);
+    if (emergencyLocks.movement) { playerAnalyzerFocus.preserveAgentPause(); aiPauseState.pauseManually(agent); stopMovement('emergency_force_lock'); stopGtuiBridge('Emergency movement lock'); ambientMotionRequested = false; if (ambientMotion) { ambientMotion.close(); ambientMotion = null; } }
+    if (emergencyLocks.actions) playerAnalyzerFocus.preserveAgentPause(); aiPauseState.pauseManually(agent);
     if (emergencyLocks.ai) { aiRequestManager.pause(); playerConversation.cancelPending(); aiPauseState.pauseForAi(agent); }
     log('LOCK', 'EMERGENCY LOCK ENABLED: ' + section + '. State: ' + JSON.stringify(emergencyLocks));
     return;
   }
 
   if (command === 'stop') {
-    aiPauseState.pauseManually(agent);
+    playerAnalyzerFocus.preserveAgentPause(); aiPauseState.pauseManually(agent);
     stopMovement();
     log('INFO', 'All movement controls released.');
     return;
@@ -3082,14 +3082,14 @@ async function executeCommand(raw) {
 
   if (command === '.move') {
     if (!rest) return log('WARN', 'Usage: .move <forward|back|left|right|jump|sprint|sneak>');
-    aiPauseState.pauseManually(agent);
+    playerAnalyzerFocus.preserveAgentPause(); aiPauseState.pauseManually(agent);
     return setMovement(rest.split(/\s+/)[0]);
   }
 
   if (command === '.players') return showPlayers();
   if (command === '.entities') return showEntities();
-  if (command === '.follow') { aiPauseState.pauseManually(agent); return followPlayer(rest.split(/\s+/)[0]); }
-  if (command === '.unfollow') { aiPauseState.pauseManually(agent); stopMovement(); log('INFO', 'Follow stopped.'); return; }
+  if (command === '.follow') { playerAnalyzerFocus.preserveAgentPause(); aiPauseState.pauseManually(agent); return followPlayer(rest.split(/\s+/)[0]); }
+  if (command === '.unfollow') { playerAnalyzerFocus.preserveAgentPause(); aiPauseState.pauseManually(agent); stopMovement(); log('INFO', 'Follow stopped.'); return; }
   if (command === '.item') {
     if (agent && agent.inventoryBusy && agent.inventoryBusy()) return log('WARN', 'Inventory is busy with a crafting operation.');
     const parts = rest.split(/\s+/).filter(Boolean);
@@ -3123,7 +3123,7 @@ function startGtuiBridge() {
     canMove: isMovementReady,
     onLog: message => log('GTUI', message),
     onViewerConnected: () => {
-      aiPauseState.pauseManually(agent);
+      playerAnalyzerFocus.preserveAgentPause(); aiPauseState.pauseManually(agent);
       stopMovement();
       log('INFO', 'GTUI attached. WASD controls the live bot; X/Esc releases movement.');
     },
@@ -3311,7 +3311,7 @@ if (terminalUiEnabled) {
   process.stdin.on('data', handleRawStdinForCtrlC);
   // Escape stops movement in the interactive terminal.
   screen.key(['escape'], () => {
-    aiPauseState.pauseManually(agent);
+    playerAnalyzerFocus.preserveAgentPause(); aiPauseState.pauseManually(agent);
     stopMovement();
     log('INFO', 'Escape: movement stopped.');
   });
