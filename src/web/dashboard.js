@@ -28,9 +28,36 @@ input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #
 @media(max-width:980px){.shell{grid-template-columns:150px minmax(0,1fr)}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.console-grid{grid-template-columns:1fr 1fr}.page-subtitle{display:none}}
 @media(max-width:720px){.shell{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.side{padding:7px 10px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 4px 5px}.brand .mark{width:25px;height:25px;flex-basis:25px;border-radius:7px}.sub,.sidefoot{display:none}.nav{display:flex;gap:4px;overflow:auto}.nav button{padding:6px 8px;white-space:nowrap;font-size:11px}.main{height:auto;min-height:0;padding:8px 9px 9px}.top{flex-basis:37px;margin-bottom:8px}.pill{padding:4px 6px}.top-actions{gap:4px}.console-grid{grid-template-columns:1fr;grid-template-rows:minmax(170px,1fr) minmax(170px,1fr);gap:7px}.view.console-view{overflow:auto}.console-view .console-grid{height:calc(100dvh - 232px);min-height:350px;flex:0 0 auto}.console-card{min-height:170px}.command-dock{position:sticky;bottom:0}.split,.backup-layout{grid-template-columns:1fr}.grid{gap:6px}.stat{padding:8px}.value{font-size:17px}.card{padding:10px}.section-head{align-items:flex-start}.files-toolbar input{width:135px}.logs-toolbar{flex-wrap:wrap;width:100%}.logs-toolbar select{max-width:100%;min-width:145px;flex:1}.logs-toolbar input{width:auto;flex:1;min-width:110px}.log-card{height:calc(100dvh - 205px);min-height:280px}.log-time{flex-basis:60px}.log-detail{margin-left:68px}.table-wrap{max-height:calc(100dvh - 180px)}.tool-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tool-layout{grid-template-columns:1fr}.tool-result{max-height:360px}.tool-fields{grid-template-columns:1fr}}
 @media(max-width:400px){.page-title{font-size:14px}.top-actions .pill{max-width:92px;overflow:hidden}.console-form button{padding:7px 8px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.feed-time{flex-basis:49px}.chat-body,.event-body{font-size:10.5px}}
+
+.dev-tool-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.dev-tool-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;min-height:132px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;text-align:left}
+.dev-tool-card:disabled{opacity:.55;cursor:not-allowed}
+.dev-tool-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}
+.dev-tool-title{font-size:12px;font-weight:720}
+.dev-tool-tag{font-size:9px;padding:2px 6px;border-radius:99px;border:1px solid #35465a;color:#aab8ca;background:#182331}
+.dev-tool-tag.sensitive{border-color:#6b4a2a;color:#f5c27a;background:#2e2418}
+.dev-tool-detail-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.dev-tool-detail-head button{font-size:11px}
+.dev-tool-layout{display:grid;grid-template-columns:minmax(260px,.78fr) minmax(0,1.22fr);gap:10px;align-items:start}
+.dev-tool-panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}
+.dev-tool-panel h3{margin:0 0 5px;font-size:12px}
+.dev-tool-fields{display:grid;grid-template-columns:1fr;gap:9px;margin:12px 0}
+.dev-tool-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.dev-tool-field label{font-size:10px;color:#aab8ca}
+.dev-tool-field input,.dev-tool-field select{width:100%;font-size:11px}
+.dev-player-row{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.dev-check{display:flex;align-items:flex-start;gap:8px;font-size:10px;color:#c3cedc}
+.dev-check input{margin-top:2px}
+.dev-tool-warning{margin-top:9px;padding:9px;border:1px solid #5b492d;border-radius:8px;background:#282116;color:#f2d5a5;font-size:10px;line-height:1.55}
+.dev-tool-scope{font:10px ui-monospace,SFMono-Regular,Consolas,monospace;color:#93a5ba;overflow-wrap:anywhere;margin-top:8px}
+.dev-tool-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.dev-tool-result{min-height:190px;max-height:calc(100dvh - 260px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:#0b1119;border:1px solid #25303d;border-radius:8px;color:#d4dfed;font:10px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}
+@media(max-width:980px){.dev-tool-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:720px){.dev-tool-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dev-tool-layout{grid-template-columns:1fr}.dev-tool-result{max-height:360px}.dev-player-row{grid-template-columns:1fr}}
+@media(max-width:400px){.dev-tool-grid{grid-template-columns:1fr}}
 </style></head><body>
 <div id="login" class="codebox"><div class="brand"><div class="mark">F</div><div>FILbot <span class="muted" style="font-weight:400">/ secure access</span></div></div><p class="muted" style="font-size:11px">Enter your panel password. When no password is configured, use the six-digit Owner access code.</p><form id="loginForm"><input id="credential" type="password" autocomplete="current-password" maxlength="256" placeholder="Panel password" required><button class="primary" style="width:100%">Unlock dashboard</button></form><p id="loginError" class="small danger"></p><p class="small">Five failed attempts trigger a 15-minute lockout.</p></div>
-<div id="app" class="shell hidden"><aside class="side"><div class="brand"><div class="mark">F</div><div>FILbot<span class="brand-sub">CONTROL CENTER</span></div></div><div class="sub">Workspace</div><nav class="nav"><button class="active" data-view="console"><span class="ico">⌘</span> Console</button><button data-view="logs"><span class="ico">≋</span> Logs</button><button data-view="tools"><span class="ico">⚒</span> Tools</button><button data-view="overview"><span class="ico">◫</span> Overview</button><button data-view="files"><span class="ico">▤</span> Data & files</button><button data-view="backups"><span class="ico">⤓</span> Backups</button></nav><div class="sidefoot">REMOTE OPERATOR PANEL<br>AUTHENTICATED SESSION</div></aside>
+<div id="app" class="shell hidden"><aside class="side"><div class="brand"><div class="mark">F</div><div>FILbot<span class="brand-sub">CONTROL CENTER</span></div></div><div class="sub">Workspace</div><nav class="nav"><button class="active" data-view="console"><span class="ico">⌘</span> Console</button><button data-view="logs"><span class="ico">≋</span> Logs</button><button data-view="tools"><span class="ico">⚒</span> Tools</button><button data-view="developer-tools"><span class="ico">⌘</span> Code tools</button><button data-view="overview"><span class="ico">◫</span> Overview</button><button data-view="files"><span class="ico">▤</span> Data & files</button><button data-view="backups"><span class="ico">⤓</span> Backups</button></nav><div class="sidefoot">REMOTE OPERATOR PANEL<br>AUTHENTICATED SESSION</div></aside>
 <main class="main"><header class="top"><div class="top-left"><h1 id="pageTitle" class="page-title">Console</h1><div id="pageSubtitle" class="page-subtitle">Live server chat and runtime events</div></div><div class="top-actions"><span class="pill"><i class="dot" id="statusDot"></i><span id="connection">Checking…</span></span><button id="refresh" class="icon" title="Refresh current view" aria-label="Refresh current view">↻</button><button id="logout" title="Lock panel">Lock</button></div></header>
 <section id="console" class="view console-view"><div class="console-grid"><section class="console-card"><div class="console-head"><div class="console-heading"><span>Server chat</span><span id="chatCount" class="count">0</span></div><span class="small">Live messages</span></div><div id="consoleChat" class="feed" aria-live="polite"><div class="feed-empty">Waiting for chat…</div></div></section><section class="console-card"><div class="console-head"><div class="console-heading"><span>Events</span><span id="eventCount" class="count">0</span></div><div class="head-actions"><button class="filter active" data-event-filter="all">All</button><button class="filter" data-event-filter="warn">Warn</button><button class="filter" data-event-filter="error">Errors</button></div></div><div id="consoleLogs" class="feed" aria-live="polite"><div class="feed-empty">Waiting for events…</div></div></section></div><div class="command-dock"><form id="consoleForm" class="console-form"><input id="consoleCommand" type="text" autocomplete="off" maxlength="1024" placeholder="Command: help · agent status · force-lock status" required><button class="primary" type="submit">Run ↵</button></form><div class="command-hints"><span class="small">Quick:</span><button class="hint" data-command="help">help</button><button class="hint" data-command="agent status">agent status</button><button class="hint" data-command="force-lock status">force-lock status</button><button class="hint" id="toggleCommandDirectory" type="button">All commands ▾</button></div><div id="commandDirectory" class="command-directory hidden"></div></div></section>
 <section id="logs" class="view hidden"><div class="section-head"><div><h2 class="section-title">Structured logs</h2><div class="section-note">Inspect diagnostics by subsystem: application, Minecraft, gameplay, AI, storage and security.</div></div><div class="logs-toolbar"><select id="logFileSelect" aria-label="Select log file"><option value="">Loading log files…</option></select><input id="logSearch" type="search" placeholder="Search in selected log…"><span id="logCount" class="count">0</span></div></div><div class="card log-card"><div class="log-card-head"><strong id="logActiveName">Select a log file</strong><span id="logMeta" class="small">Latest records</span></div><div id="logContent" class="log-content" aria-live="polite"><div class="log-empty">Loading structured logs…</div></div></div></section>
@@ -47,6 +74,34 @@ input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #
    </div>
   </div>
  </section>
+
+ <section id="developer-tools" class="view hidden">
+  <div id="developerToolCatalogView">
+   <div class="section-head"><div><h2 class="section-title">Code tools</h2><div class="section-note">Run the approved utilities from the repository tools/ folder. Each utility has its own page.</div></div><span id="developerToolCount" class="count">0</span></div>
+   <div id="developerToolGrid" class="dev-tool-grid"><div class="tool-empty">Loading code tools…</div></div>
+  </div>
+  <div id="developerToolDetailView" class="hidden">
+   <div class="dev-tool-detail-head"><button id="developerToolBack" type="button">← All code tools</button><span id="developerToolTag" class="dev-tool-tag">Utility</span></div>
+   <div class="dev-tool-layout">
+    <div class="dev-tool-panel">
+     <h2 id="developerToolTitle" class="section-title">Code tool</h2>
+     <p id="developerToolDescription" class="section-note"></p>
+     <div id="developerToolWarning" class="dev-tool-warning hidden"></div>
+     <div id="developerToolScope" class="dev-tool-scope"></div>
+     <form id="developerToolForm">
+      <div id="developerToolFields" class="dev-tool-fields"></div>
+      <button id="developerToolRun" class="primary" type="submit">Run tool</button>
+     </form>
+     <div id="developerToolDisabled" class="dev-tool-warning hidden"></div>
+    </div>
+    <div class="dev-tool-panel">
+     <div class="section-head"><h3>Execution result</h3><span id="developerToolResultState" class="small">Not run</span></div>
+     <pre id="developerToolResult" class="dev-tool-result">Run the selected utility to see its output.</pre>
+     <div class="dev-tool-actions"><button id="developerToolCopy" type="button">Copy result</button><button id="developerToolDownload" type="button">Download JSON</button></div>
+    </div>
+   </div>
+  </div>
+ </section>
  <section id="overview" class="view hidden"><div class="section-head"><div><h2 class="section-title">Overview</h2><div class="section-note">Compact live snapshot of the bot process.</div></div><span class="small">Auto-updated</span></div><div class="grid"><div class="card stat"><div class="label">Connection</div><div class="value" id="sConnection">—</div><div class="small" id="sServer">Server not available</div></div><div class="card stat"><div class="label">Players online</div><div class="value" id="sPlayers">—</div><div class="small">Visible to Mineflayer</div></div><div class="card stat"><div class="label">Health / Food</div><div class="value" id="sVitals">—</div><div class="small" id="sDimension">Dimension —</div></div><div class="card stat"><div class="label">Position</div><div class="value" id="sPosition">—</div><div class="small">Server coordinates</div></div></div>
 <div class="split"><div class="card"><div class="section-head"><h3 class="section-title">Ambient movement</h3><span class="pill"><i class="dot" id="motionDot"></i><span id="motionState">Disabled</span></span></div><p class="motion-desc">Optional short Mineflayer look or movement input, with randomized 20–40 second idle gaps.</p><div class="row"><span>Next idle action</span><strong>Random 20–40 sec</strong></div><div class="row"><span>Movement input</span><strong>300–750 ms</strong></div><div class="row"><span>Last cycle</span><strong id="sLastCycle">Never</strong></div><div class="actions" style="margin-top:9px"><button class="primary" id="motionToggle">Enable motion</button><button id="motionStop">Stop now</button></div></div><div class="card"><div class="section-head"><h3 class="section-title">Runtime</h3><span class="small">Current process</span></div><div class="row"><span>Bot username</span><strong id="sUsername">—</strong></div><div class="row"><span>Uptime</span><strong id="sUptime">—</strong></div><div class="row"><span>Web panel</span><strong id="sPanel">Authenticated</strong></div></div></div><div class="card section"><div class="section-head"><h3 class="section-title">Quick actions</h3><span class="small">Local to this process</span></div><div class="actions"><button class="primary" id="downloadBackup">Create & download backup</button><button data-jump="console">Open console →</button><button data-jump="files">Browse data →</button></div></div></section>
 <section id="files" class="view hidden"><div class="section-head"><div><h2 class="section-title">Data & files</h2><div class="section-note">Approved runtime data only. Secrets and .env are excluded.</div></div><div class="files-toolbar"><input id="fileSearch" type="search" placeholder="Filter files…"><span id="fileCount" class="count">0</span></div></div><div class="card" style="padding:0"><div id="fileList" class="table-wrap"><div class="muted" style="padding:14px">Loading…</div></div></div></section>
@@ -54,6 +109,7 @@ input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #
 </main></div><div id="toast" class="toast hidden"></div>
 <script>
 const $=id=>document.getElementById(id);let poll=null;let currentView="console";let eventFilter="all";let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;let toolCatalog=[];let currentToolName="";let toolsLoaded=false;let toolsLoadPromise=null;let toolSubmitting=false;
+let developerToolCatalog=[];let developerToolContext={};let currentDeveloperToolId="";let developerToolsLoaded=false;let developerToolsLoadPromise=null;let developerToolSubmitting=false;let lastDeveloperToolResult=null;
 function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>$("toast").classList.add("hidden"),3200)}
 async function api(url,options={}){const r=await fetch(url,{credentials:"same-origin",...options});if(r.status===401){showLogin();throw new Error("Session expired")}if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"Request failed")}return r}
 function showLogin(){$("app").classList.add("hidden");$("login").classList.remove("hidden");if(poll)clearInterval(poll)}
@@ -61,7 +117,7 @@ function showApp(){$("login").classList.add("hidden");$("app").classList.remove(
 $("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").textContent="";try{await api("/api/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({credential:$("credential").value})});$("credential").value="";showApp()}catch(err){$("loginError").textContent=err.message;$("credential").select()}};
 $("logout").onclick=async()=>{try{await api("/api/logout",{method:"POST"})}catch(_){}showLogin()};
 document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>view(b.dataset.view));document.querySelectorAll("[data-jump]").forEach(b=>b.onclick=()=>view(b.dataset.jump));
-function view(name,push=true){currentView=name;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!==name));document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===name));const meta={console:["Console","Live server chat and runtime events"],logs:["Logs","Structured diagnostics from every subsystem"],tools:["Tools","Dedicated pages for each Mineflayer tool"],overview:["Overview","Compact live snapshot of the bot process"],files:["Data & files","Browse and download approved runtime files"],backups:["Backups","Create a compressed runtime archive"]};const page=meta[name]||meta.console;$("pageTitle").textContent=page[0];$("pageSubtitle").textContent=page[1];if(name==="files")loadFiles();if(name==="console")loadConsole();if(name==="logs")loadLogs();if(name==="tools"){currentToolName="";$("toolCatalogView").classList.remove("hidden");$("toolDetailView").classList.add("hidden");loadTools()}if(push){const hash="#"+name;if(location.hash!==hash)history.pushState({view:name},"",hash)}}
+function view(name,push=true){currentView=name;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!==name));document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===name));const meta={console:["Console","Live server chat and runtime events"],logs:["Logs","Structured diagnostics from every subsystem"],tools:["Tools","Dedicated pages for each Mineflayer tool"],"developer-tools":["Code tools","Approved utilities from the repository tools/ folder"],overview:["Overview","Compact live snapshot of the bot process"],files:["Data & files","Browse and download approved runtime files"],backups:["Backups","Create a compressed runtime archive"]};const page=meta[name]||meta.console;$("pageTitle").textContent=page[0];$("pageSubtitle").textContent=page[1];if(name==="files")loadFiles();if(name==="console")loadConsole();if(name==="logs")loadLogs();if(name==="tools"){currentToolName="";$("toolCatalogView").classList.remove("hidden");$("toolDetailView").classList.add("hidden");loadTools()}if(name==="developer-tools"){currentDeveloperToolId="";$("developerToolCatalogView").classList.remove("hidden");$("developerToolDetailView").classList.add("hidden");loadDeveloperTools()}if(push){const hash="#"+name;if(location.hash!==hash)history.pushState({view:name},"",hash)}}
 async function refresh(){try{const d=await(await api("/api/status")).json();$("connection").textContent=d.connected?"Connected":"Disconnected";$("statusDot").classList.toggle("live",d.connected);$("sConnection").textContent=d.connected?"Online":"Offline";$("sServer").textContent=d.server||"Server not available";$("sPlayers").textContent=d.players??"—";$("sVitals").textContent=d.health==null?"—":d.health+" / "+(d.food??"—");$("sDimension").textContent="Dimension "+(d.dimension||"—");$("sPosition").textContent=d.position||"—";$("sUsername").textContent=d.username||"—";$("sUptime").textContent=d.uptime||"—";const m=d.ambient||{};$("motionState").textContent=m.enabled?(m.state||"Enabled"):"Disabled";$("motionDot").classList.toggle("live",m.enabled);$("motionToggle").textContent=m.enabled?"Disable motion":"Enable motion";$("sLastCycle").textContent=m.lastActionAt?new Date(m.lastActionAt).toLocaleTimeString():"Never"}catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}}
 async function refreshCurrent(){const button=$("refresh");button.classList.add("refresh-spin");button.disabled=true;try{await refresh();if(currentView==="console")await loadConsole();else if(currentView==="files")await loadFiles();else if(currentView==="logs")await loadLogs();else if(currentView==="tools")await loadTools(true)}finally{button.classList.remove("refresh-spin");button.disabled=false}}
 function splitTime(line){const match=/^\[([^\]]{4,24})\]\s*/u.exec(line);return match?{time:match[1],text:line.slice(match[0].length)}:{time:"",text:line}}
@@ -206,8 +262,146 @@ function closeToolPage(push=true){
  $("pageTitle").textContent="Tools";$("pageSubtitle").textContent="Dedicated pages for each Mineflayer tool";
  if(push)history.pushState({view:"tools"},"","#tools");
 }
+
+function renderDeveloperTools(){
+ const grid=$("developerToolGrid");grid.replaceChildren();
+ $("developerToolCount").textContent=String(developerToolCatalog.length);
+ for(const tool of developerToolCatalog){
+  const card=document.createElement("button");card.type="button";card.className="dev-tool-card";card.disabled=!tool.enabled;
+  const top=document.createElement("div");top.className="dev-tool-card-top";
+  const title=document.createElement("span");title.className="dev-tool-title";title.textContent=tool.title;
+  const tag=document.createElement("span");tag.className="dev-tool-tag"+(tool.sensitive?" sensitive":"");tag.textContent=tool.sensitive?"Sensitive":tool.enabled?"Available":"Disabled";
+  top.append(title,tag);
+  const description=document.createElement("p");description.className="section-note";description.textContent=tool.description;
+  const category=document.createElement("span");category.className="small";category.textContent=tool.category||"Utility";
+  card.append(top,description,category);
+  if(!tool.enabled&&tool.disabledReason){const reason=document.createElement("span");reason.className="small";reason.textContent=tool.disabledReason;card.append(reason)}
+  card.onclick=()=>openDeveloperToolPage(tool.id);grid.append(card);
+ }
+ if(!developerToolCatalog.length){const empty=document.createElement("div");empty.className="tool-empty";empty.textContent="No developer utilities are available.";grid.append(empty)}
+}
+async function loadDeveloperTools(force=false){
+ if(developerToolsLoadPromise)return developerToolsLoadPromise;
+ if(developerToolsLoaded&&!force){renderDeveloperTools();return}
+ developerToolsLoadPromise=(async()=>{
+  try{
+   const data=await(await api("/api/developer-tools")).json();
+   developerToolCatalog=Array.isArray(data.tools)?data.tools:[];
+   developerToolContext=data.context&&typeof data.context==="object"?data.context:{};
+   developerToolsLoaded=true;renderDeveloperTools();
+  }catch(error){if(!String(error.message).includes("Session expired"))toast(error.message)}
+  finally{developerToolsLoadPromise=null}
+ })();
+ return developerToolsLoadPromise;
+}
+function makeDeveloperToolField(field){
+ const wrapper=document.createElement("div");wrapper.className="dev-tool-field";
+ if(field.type==="profile-player"){
+  const label=document.createElement("label");label.textContent=field.label||"Player";
+  const row=document.createElement("div");row.className="dev-player-row";
+  const select=document.createElement("select");select.id="developerPlayerSelect";
+  const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Select a stored profile…";select.append(placeholder);
+  const names=Array.isArray(developerToolContext.profilePlayers)?developerToolContext.profilePlayers:[];
+  for(const name of names){const option=document.createElement("option");option.value=name;option.textContent=name;select.append(option)}
+  const input=document.createElement("input");input.id="developerPlayerManual";input.type="text";input.maxLength=16;input.autocomplete="off";input.spellcheck=false;input.placeholder="Or enter username manually";
+  select.addEventListener("change",()=>{input.value=select.value});
+  input.addEventListener("input",()=>{if(input.value!==select.value)select.value=""});
+  row.append(select,input);wrapper.append(label,row);
+  const help=document.createElement("span");help.className="small";help.textContent=names.length?names.length+" stored profile(s) found for this server.":"No stored profile matched the known-player list; enter a username manually.";
+  wrapper.append(help);return wrapper;
+ }
+ if(field.type==="checkbox"){
+  const label=document.createElement("label");label.className="dev-check";
+  const input=document.createElement("input");input.type="checkbox";input.id="developerArg-"+field.name;
+  label.append(input,document.createTextNode(field.label||field.name));wrapper.append(label);return wrapper;
+ }
+ const label=document.createElement("label");label.textContent=field.label||field.name;label.htmlFor="developerArg-"+field.name;wrapper.append(label);
+ let input;
+ if(field.type==="select"){
+  input=document.createElement("select");
+  for(const item of field.options||[]){const option=document.createElement("option");option.value=item.value;option.textContent=item.label;input.append(option)}
+ }else{
+  input=document.createElement("input");input.type=field.type==="number"?"number":"text";
+  if(field.min!==undefined)input.min=String(field.min);if(field.max!==undefined)input.max=String(field.max);
+  if(field.placeholder)input.placeholder=field.placeholder;
+ }
+ input.id="developerArg-"+field.name;if(field.required)input.required=true;
+ wrapper.append(input);return wrapper;
+}
+function openDeveloperToolPage(name,push=true){
+ const tool=developerToolCatalog.find(entry=>entry.id===name);if(!tool){toast("Unknown code tool");return}
+ currentDeveloperToolId=name;lastDeveloperToolResult=null;
+ $("developerToolCatalogView").classList.add("hidden");$("developerToolDetailView").classList.remove("hidden");
+ $("developerToolTitle").textContent=tool.title;$("developerToolDescription").textContent=tool.description;
+ $("developerToolTag").textContent=tool.sensitive?"Sensitive data":tool.category||"Utility";
+ $("developerToolTag").classList.toggle("sensitive",Boolean(tool.sensitive));
+ let warning=tool.warning||"";
+ if(tool.id==="decrypt-player-profiles"&&developerToolContext.profileStorage&&developerToolContext.profileStorage.keyConfiguration!=="complete"){
+  warning+=(warning?"\n\n":"")+"Profile encryption keys are not fully configured in this runtime (status: "+String(developerToolContext.profileStorage.keyConfiguration||"unknown")+"). Decryption will fail until the original three keys are available.";
+ }
+ $("developerToolWarning").textContent=warning;$("developerToolWarning").classList.toggle("hidden",!warning);
+ const server=developerToolContext.server||{};
+ $("developerToolScope").textContent=server.host?("Server scope: "+server.host+":"+server.port):"";
+ $("developerToolDisabled").textContent=tool.disabledReason||"";
+ $("developerToolDisabled").classList.toggle("hidden",Boolean(tool.enabled)||!tool.disabledReason);
+ $("developerToolForm").classList.toggle("hidden",!tool.enabled);
+ $("developerToolFields").replaceChildren();
+ for(const field of tool.fields||[])$("developerToolFields").append(makeDeveloperToolField(field));
+ $("developerToolRun").disabled=!tool.enabled||developerToolSubmitting;
+ $("developerToolRun").textContent=tool.requiresConfirmation?"Apply patch":"Run tool";
+ $("developerToolResultState").textContent="Not run";$("developerToolResult").textContent="Run the selected utility to see its output.";
+ $("developerToolCopy").disabled=true;$("developerToolDownload").disabled=true;
+ $("pageTitle").textContent=tool.title;$("pageSubtitle").textContent=tool.script||"Repository utility";
+ if(push)history.pushState({view:"developer-tools",tool:name},"","#developer-tools/"+encodeURIComponent(name));
+}
+function developerToolArguments(tool){
+ const args={};
+ for(const field of tool.fields||[]){
+  if(field.type==="profile-player"){
+   const manual=$("developerPlayerManual"),selected=$("developerPlayerSelect");
+   args.player=(manual&&manual.value.trim())||(selected&&selected.value)||"";
+  }else{
+   const input=$("developerArg-"+field.name);if(!input)continue;
+   if(field.type==="checkbox")args[field.name]=input.checked;
+   else if(field.type==="number")args[field.name]=input.value===""?"":Number(input.value);
+   else args[field.name]=input.value;
+  }
+ }
+ return args;
+}
+async function runDeveloperTool(event){
+ event.preventDefault();if(developerToolSubmitting)return;
+ const tool=developerToolCatalog.find(entry=>entry.id===currentDeveloperToolId);if(!tool||!tool.enabled)return;
+ const args=developerToolArguments(tool);
+ if(tool.fields.some(field=>field.required&&(field.type==="checkbox"?!args[field.name]:!String(args[field.name]||"").trim()))){toast("Complete the required fields first");return}
+ if(tool.id==="decrypt-player-profiles"&&!/^[A-Za-z0-9_]{1,16}$/.test(args.player)){toast("Enter a valid Minecraft username");return}
+ developerToolSubmitting=true;lastDeveloperToolResult=null;$("developerToolCopy").disabled=true;$("developerToolDownload").disabled=true;$("developerToolRun").disabled=true;$("developerToolResultState").textContent="Running…";$("developerToolResult").textContent="The utility is running. Please keep this page open.";
+ try{
+  const response=await api("/api/developer-tools/execute",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:tool.id,arguments:args})});
+  const data=await response.json();lastDeveloperToolResult=data.result;
+  const rendered=JSON.stringify(lastDeveloperToolResult,null,2);
+  $("developerToolResult").textContent=rendered;
+  const code=Number.isInteger(lastDeveloperToolResult&&lastDeveloperToolResult.exitCode)?lastDeveloperToolResult.exitCode:0;
+  $("developerToolResultState").textContent="Finished · exit "+code;
+  $("developerToolCopy").disabled=false;$("developerToolDownload").disabled=false;
+  if(code!==0)toast("Tool finished with exit code "+code);
+ }catch(error){$("developerToolResult").textContent=error.message;$("developerToolResultState").textContent="Failed";toast(error.message)}
+ finally{developerToolSubmitting=false;$("developerToolRun").disabled=!tool.enabled}
+}
+$("developerToolBack").onclick=()=>view("developer-tools");
+$("developerToolForm").addEventListener("submit",runDeveloperTool);
+$("developerToolCopy").onclick=async()=>{if(lastDeveloperToolResult===null)return;try{await navigator.clipboard.writeText(JSON.stringify(lastDeveloperToolResult,null,2));toast("Result copied")}catch(_){toast("Clipboard access is unavailable in this browser")}};
+$("developerToolDownload").onclick=()=>{if(lastDeveloperToolResult===null)return;const blob=new Blob([JSON.stringify(lastDeveloperToolResult,null,2)+"\n"],{type:"application/json"});const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download=(currentDeveloperToolId||"developer-tool-result")+".json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+
 function syncRoute(){
  const raw=location.hash.replace(/^#/,"");
+ if(raw.startsWith("developer-tools/")){
+  const name=decodeURIComponent(raw.slice("developer-tools/".length));
+  view("developer-tools",false);
+  if(developerToolCatalog.length)openDeveloperToolPage(name,false);
+  else loadDeveloperTools().then(()=>{if(currentView==="developer-tools")openDeveloperToolPage(name,false)});
+  return;
+ }
  if(raw.startsWith("tools/")){
   const name=decodeURIComponent(raw.slice(6));
   view("tools",false);
@@ -216,7 +410,7 @@ function syncRoute(){
   return;
  }
  const name=raw.split("/")[0];
- if(["console","logs","tools","overview","files","backups"].includes(name))view(name,false);
+ if(["console","logs","tools","developer-tools","overview","files","backups"].includes(name))view(name,false);
  else view("console",false);
 }
 window.addEventListener("popstate",syncRoute);
@@ -330,6 +524,9 @@ function createWebDashboard(options = {}) {
   const getConsole = typeof options.getConsole === 'function' ? options.getConsole : () => ({ chat: [], logs: [] });
   const getCommands = typeof options.getCommands === 'function' ? options.getCommands : () => [];
   const getTools = typeof options.getTools === 'function' ? options.getTools : () => [];
+  const getDeveloperTools = typeof options.getDeveloperTools === 'function' ? options.getDeveloperTools : () => [];
+  const getDeveloperToolContext = typeof options.getDeveloperToolContext === 'function' ? options.getDeveloperToolContext : async () => ({});
+  const onDeveloperTool = typeof options.onDeveloperTool === 'function' ? options.onDeveloperTool : null;
   const onTool = typeof options.onTool === 'function' ? options.onTool : null;
   const onCommand = typeof options.onCommand === 'function' ? options.onCommand : null;
   const onAmbientToggle = typeof options.onAmbientToggle === 'function' ? options.onAmbientToggle : () => false;
@@ -621,6 +818,83 @@ function createWebDashboard(options = {}) {
         };
       }).filter(Boolean) : [];
       return send(res, 200, { tools: safe });
+    }
+    if (req.method === 'GET' && url.pathname === '/api/developer-tools') {
+      let tools = [];
+      try { tools = getDeveloperTools() || []; } catch (_) {}
+      const allowedTypes = new Set(['text', 'number', 'select', 'checkbox', 'profile-player']);
+      const safe = Array.isArray(tools) ? tools.slice(0, 40).map(item => {
+        const id = String(item && item.id || '');
+        if (!/^[a-z][a-z0-9-]{1,63}$/u.test(id)) return null;
+        const fields = Array.isArray(item.fields) ? item.fields.slice(0, 12).map(field => {
+          if (!field || !/^[a-z][a-zA-Z0-9]{0,39}$/u.test(String(field.name || '')) || !allowedTypes.has(field.type)) return null;
+          const options = Array.isArray(field.options) ? field.options.slice(0, 24).map(option => ({
+            value: String(option && option.value || '').slice(0, 80),
+            label: String(option && option.label || '').slice(0, 120)
+          })) : [];
+          return {
+            name: String(field.name).slice(0, 40),
+            label: String(field.label || field.name).slice(0, 120),
+            type: field.type,
+            required: field.required === true,
+            placeholder: String(field.placeholder || '').slice(0, 160),
+            min: Number.isFinite(field.min) ? field.min : undefined,
+            max: Number.isFinite(field.max) ? field.max : undefined,
+            options
+          };
+        }).filter(Boolean) : [];
+        return {
+          id,
+          title: String(item.title || id).slice(0, 120),
+          script: String(item.script || '').slice(0, 120),
+          category: String(item.category || 'Utility').slice(0, 80),
+          description: String(item.description || '').slice(0, 1000),
+          warning: String(item.warning || '').slice(0, 1000),
+          disabledReason: String(item.disabledReason || '').slice(0, 500),
+          enabled: item.enabled === true,
+          sensitive: item.sensitive === true,
+          requiresConfirmation: item.requiresConfirmation === true,
+          fields
+        };
+      }).filter(Boolean) : [];
+      let context = {};
+      try { context = await getDeveloperToolContext() || {}; } catch (_) {}
+      const profilePlayers = Array.isArray(context.profilePlayers)
+        ? [...new Set(context.profilePlayers.filter(name => typeof name === 'string' && /^[A-Za-z0-9_]{1,16}$/u.test(name)).map(name => name.toLowerCase()))].slice(0, 1000)
+        : [];
+      const serverHost = context.server && typeof context.server.host === 'string' && context.server.host.length <= 253
+        ? context.server.host : '';
+      const serverPort = context.server && Number.isInteger(context.server.port) && context.server.port >= 1 && context.server.port <= 65535
+        ? context.server.port : null;
+      const profileStorage = context.profileStorage && typeof context.profileStorage === 'object' ? {
+        enabled: context.profileStorage.enabled === true,
+        keyConfiguration: String(context.profileStorage.keyConfiguration || '').slice(0, 40)
+      } : null;
+      return send(res, 200, { tools: safe, context: { server: { host: serverHost, port: serverPort }, profilePlayers, profileStorage } });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/developer-tools/execute') {
+      if (!onDeveloperTool) return send(res, 503, { error: 'Developer tools are unavailable' });
+      if (toolInFlight || commandInFlight) return send(res, 429, { error: 'Another operator action is still running' });
+      let body;
+      try { body = await bodyJson(req, 64 * 1024); } catch (error) { return send(res, 400, { error: error.message }); }
+      const name = typeof body.name === 'string' ? body.name : '';
+      const args = body.arguments === undefined ? {} : body.arguments;
+      if (!/^[a-z][a-z0-9-]{1,63}$/u.test(name) || !args || typeof args !== 'object' || Array.isArray(args)) {
+        return send(res, 400, { error: 'A valid developer tool name and object arguments are required' });
+      }
+      let available = [];
+      try { available = getDeveloperTools() || []; } catch (_) {}
+      const known = Array.isArray(available) && available.some(item => item && item.id === name && item.enabled === true);
+      if (!known) return send(res, 404, { error: 'Unknown or disabled developer tool' });
+      toolInFlight = true;
+      try {
+        const result = await onDeveloperTool({ name, arguments: args });
+        return send(res, 200, { ok: true, result: result === undefined ? null : result });
+      } catch (error) {
+        return send(res, 400, { error: 'Developer tool failed: ' + String(error && error.message || 'unknown error').slice(0, 240) });
+      } finally {
+        toolInFlight = false;
+      }
     }
     if (req.method === 'POST' && url.pathname === '/api/tools/execute') {
       if (!onTool) return send(res, 503, { error: 'Tool execution is unavailable' });

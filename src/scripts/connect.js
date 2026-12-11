@@ -64,6 +64,7 @@ const { createOperatingSchedule } = require('../behavior/operating-schedule');
 const { createOfflineChatLogger } = require('../diagnostics/offline-chat-logger');
 const { createAmbientMotion } = require('../behavior/ambient-motion');
 const { createWebDashboard } = require('../web/dashboard');
+const { getDeveloperToolCatalog, listStoredProfilePlayers, runDeveloperTool } = require('../web/developer-tools');
 const { parseAgentConfig } = require('../agents/config');
 const { createFollowAgent } = require('../agents/follow-agent');
 const { createAiPauseState } = require('../agents/ai-pause-state');
@@ -996,6 +997,44 @@ if (webDashboardEnabled) {
       function: tool.function,
       readOnly: READ_ONLY_TOOL_NAMES.includes(tool.function.name)
     })),
+    getDeveloperTools: () => getDeveloperToolCatalog(),
+    getDeveloperToolContext: async () => {
+      const candidates = new Set();
+      try {
+        for (const player of Object.values(bot && bot.players || {})) {
+          if (player && typeof player.username === 'string') candidates.add(player.username);
+        }
+      } catch (_) {}
+      try {
+        if (await socialMemoryReady) {
+          const records = await socialMemory.list({ includeExpired: true });
+          for (const record of records) if (record && typeof record.player === 'string') candidates.add(record.player);
+        }
+      } catch (_) {}
+      let profilePlayers = [];
+      try {
+        profilePlayers = await listStoredProfilePlayers({
+          root: process.cwd(), host, port, candidates: [...candidates], env: process.env
+        });
+      } catch (error) {
+        diagnostic('web', 'warn', 'DEVELOPER_PROFILE_INDEX_FAILED', { code: error.code || 'PROFILE_INDEX_ERROR' });
+      }
+      const profileStatus = playerProfileStore.status();
+      return {
+        server: { host, port },
+        profilePlayers,
+        profileStorage: {
+          enabled: profileStatus.enabled,
+          keyConfiguration: profileStatus.keyConfiguration
+        }
+      };
+    },
+    onDeveloperTool: ({ name, arguments: args = {} } = {}) => {
+      if (shuttingDown) throw new Error('FILbot is shutting down');
+      return runDeveloperTool({
+        name, arguments: args, root: process.cwd(), host, port, env: process.env
+      });
+    },
     onTool: async ({ name, arguments: args = {} } = {}) => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
       const readOnly = READ_ONLY_TOOL_NAMES.includes(name);

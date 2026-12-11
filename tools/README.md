@@ -1,5 +1,24 @@
 # Developer tools
 
+## Web dashboard code tools
+
+The authenticated dashboard has a separate **Code tools** workspace. It exposes a
+fixed allowlist of supported utilities from this directory; it does not accept
+script paths, shell commands, or arbitrary arguments from the browser. Each
+utility has a dedicated page. Log verification, recovery previews and cleanup
+previews are read-only in the web interface. Full test-suite execution is
+disabled while the live bot is running.
+
+The **Decrypt player profiles** page uses the running server's exact host and
+port and the existing profile encryption keys. It shows stored profiles that
+can be matched to usernames from the social-memory roster or current online
+players, and also permits manual username entry. Encrypted profile filenames
+are HMAC-derived, so there is no safe way to reconstruct player names from the
+encrypted filenames alone. The utility reads source encrypted files without
+modifying them. Its result may contain private messages or sensitive
+self-disclosed data; only export it when necessary and protect the downloaded
+JSON.
+
 ## Decrypt encrypted player profiles
 
 The developer-only profile export utility reads the existing per-server files in

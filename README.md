@@ -157,6 +157,8 @@ FILBOT_WEB_DASHBOARD_PORT=8765
 
 The authenticated web dashboard includes a remote console with the same operator command router as the Blessed terminal, live server chat and bot logs, status, ambient-motion controls, file downloads, and data backups. Set `FILBOT_WEB_DASHBOARD_PASSWORD` in the deployment's private environment before binding to a public interface such as `0.0.0.0`; it must contain 16–1024 bytes and is compared without being logged or displayed. When this variable is configured, it replaces the six-digit Owner code for web-panel login. The Owner code remains a separate Minecraft Owner-authentication credential.
 
+The **Code tools** workspace exposes a fixed allowlist of utilities from `tools/`, each with its own page. It includes a profile-decryption page with a known-profile selector and manual username entry, plus read-only log diagnostics, network checks, and configuration utilities. The profile export contains private player data; see [tools/README.md](tools/README.md) for its limitations and handling notes.
+
 The Blessed interface is automatically disabled when the process has no interactive TTY (as is typical for Railway). The remote web console remains available. Keep public access behind Railway HTTPS and use a unique secret. Downloadable offline chat records contain player messages and should be handled as sensitive data.
 
 ## Network diagnostic
