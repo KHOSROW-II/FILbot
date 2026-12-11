@@ -284,7 +284,7 @@ function validateProfile(profile, player) {
       !['createdAt','mood','personalMemories','physical','player','psychology','socialBehavior','updatedAt','version','recentMessages','semanticFacts'].every(key => Object.hasOwn(profile, key) || ['recentMessages','semanticFacts'].includes(key)) ||
       Object.keys(profile).some(key => !['createdAt','mood','personalMemories','physical','player','psychology','socialBehavior','updatedAt','version','recentMessages','semanticFacts'].includes(key)) ||
       profile.version !== 1 || profile.player !== player || player !== player.toLowerCase() ||
-      !!isProfileTimestamp(profile.createdAt) || !isProfileTimestamp(profile.updatedAt) || profile.updatedAt < profile.createdAt) return false;
+      !isProfileTimestamp(profile.createdAt) || !isProfileTimestamp(profile.updatedAt) || profile.updatedAt < profile.createdAt) return false;
   const p = profile.psychology, m = profile.mood, phy = profile.physical, s = profile.socialBehavior;
   const list = (value, max, maxLength = MAX_TEXT) => Array.isArray(value) && value.length <= max && value.every(item => {
     if (typeof item === 'string') return Boolean(cleanText(item, maxLength));
@@ -513,7 +513,8 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
         .filter(name => typeof name === 'string' && PLAYER.test(name))
         .map(name => name.toLowerCase())
         .filter(name => name !== playerKey))].slice(0, 8);
-      const hasPrivateContent = hasPrivateProfileDisclosure(text);
+      const personalDataAccepted = applyPersonalData(profile, text, time);
+      const hasPrivateContent = hasPrivateProfileDisclosure(text) || personalDataAccepted;
       if (!hasPrivateContent) {
         profile.recentMessages.push({ at: time, text, mentions: uniqueMentions });
         while (profile.recentMessages.length > 32) profile.recentMessages.shift();
@@ -525,9 +526,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       }
       if (/\b(?:thanks|thank you|thx|cheers|gg|good game|nice|well done|hello|hey|hi)\b/iu.test(text) ||
           /(?:ممنون|مرسی|دمت گرم|سلام|درود|خسته نباشی)/u.test(text)) social.warmSignals = Math.min(10000000, social.warmSignals + 1);
-      const personalDataAccepted = applyPersonalData(profile, text, time);
-      const privateDisclosure = hasPrivateProfileDisclosure(text) || personalDataAccepted;
-      return { accepted: true, personalDataAccepted, extractable: !privateDisclosure };
+      return { accepted: true, personalDataAccepted, extractable: !hasPrivateContent };
     });
   }
 
@@ -538,7 +537,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
   function recordJoin(player) {
     return enqueue(player, profile => {
       const social = profile.socialBehavior, time = now(), previous = social.lastJoinAt;
-      if (!Number.isSafeInteger(time) || time < 0) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
+      if (!isProfileTimestamp(time)) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
       if (previous !== null && time >= previous && time - previous >= 30 * 60000) social.returnVisits = Math.min(10000000, social.returnVisits + 1);
       social.lastJoinAt = Math.max(previous || 0, time); social.lastSeenAt = Math.max(social.lastSeenAt, time); appendBounded(social.publicDays, dateKey(time), 60);
       return { accepted: true };
