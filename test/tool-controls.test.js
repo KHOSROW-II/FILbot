@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createToolControls } = require('../src/ai/tool-controls');
+const { ALL_TOOLS } = require('../src/ai/game-tools');
 
 const catalogue = [
   { function: { name: 'inspect_world' } },
@@ -43,4 +44,10 @@ test('tool controls reject duplicate or malformed catalogue entries', () => {
   assert.throws(() => createToolControls({ tools: [...catalogue, catalogue[0]] }), /invalid or duplicate/);
   assert.throws(() => createToolControls({ tools: [{ function: { name: 'Bad Tool' } }] }), /invalid or duplicate/);
   assert.throws(() => createToolControls({ tools: catalogue, enabledByDefault: 'yes' }), /configuration/);
+});
+
+test('the production Mineflayer tool catalogue has unique control identifiers', () => {
+  const controls = createToolControls({ tools: ALL_TOOLS });
+  assert.equal(controls.snapshot().length, ALL_TOOLS.length);
+  assert.equal(controls.filterDefinitions(ALL_TOOLS).length, ALL_TOOLS.length);
 });
