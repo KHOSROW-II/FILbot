@@ -815,6 +815,83 @@ function createWebDashboard(options = {}) {
       }).filter(Boolean) : [];
       return send(res, 200, { tools: safe });
     }
+    if (req.method === 'GET' && url.pathname === '/api/developer-tools') {
+      let tools = [];
+      try { tools = getDeveloperTools() || []; } catch (_) {}
+      const allowedTypes = new Set(['text', 'number', 'select', 'checkbox', 'profile-player']);
+      const safe = Array.isArray(tools) ? tools.slice(0, 40).map(item => {
+        const id = String(item && item.id || '');
+        if (!/^[a-z][a-z0-9-]{1,63}$/u.test(id)) return null;
+        const fields = Array.isArray(item.fields) ? item.fields.slice(0, 12).map(field => {
+          if (!field || !/^[a-z][a-zA-Z0-9]{0,39}$/u.test(String(field.name || '')) || !allowedTypes.has(field.type)) return null;
+          const options = Array.isArray(field.options) ? field.options.slice(0, 24).map(option => ({
+            value: String(option && option.value || '').slice(0, 80),
+            label: String(option && option.label || '').slice(0, 120)
+          })) : [];
+          return {
+            name: String(field.name).slice(0, 40),
+            label: String(field.label || field.name).slice(0, 120),
+            type: field.type,
+            required: field.required === true,
+            placeholder: String(field.placeholder || '').slice(0, 160),
+            min: Number.isFinite(field.min) ? field.min : undefined,
+            max: Number.isFinite(field.max) ? field.max : undefined,
+            options
+          };
+        }).filter(Boolean) : [];
+        return {
+          id,
+          title: String(item.title || id).slice(0, 120),
+          script: String(item.script || '').slice(0, 120),
+          category: String(item.category || 'Utility').slice(0, 80),
+          description: String(item.description || '').slice(0, 1000),
+          warning: String(item.warning || '').slice(0, 1000),
+          disabledReason: String(item.disabledReason || '').slice(0, 500),
+          enabled: item.enabled === true,
+          sensitive: item.sensitive === true,
+          requiresConfirmation: item.requiresConfirmation === true,
+          fields
+        };
+      }).filter(Boolean) : [];
+      let context = {};
+      try { context = await getDeveloperToolContext() || {}; } catch (_) {}
+      const profilePlayers = Array.isArray(context.profilePlayers)
+        ? [...new Set(context.profilePlayers.filter(name => typeof name === 'string' && /^[A-Za-z0-9_]{1,16}$/u.test(name)).map(name => name.toLowerCase()))].slice(0, 1000)
+        : [];
+      const serverHost = context.server && typeof context.server.host === 'string' && context.server.host.length <= 253
+        ? context.server.host : '';
+      const serverPort = context.server && Number.isInteger(context.server.port) && context.server.port >= 1 && context.server.port <= 65535
+        ? context.server.port : null;
+      const profileStorage = context.profileStorage && typeof context.profileStorage === 'object' ? {
+        enabled: context.profileStorage.enabled === true,
+        keyConfiguration: String(context.profileStorage.keyConfiguration || '').slice(0, 40)
+      } : null;
+      return send(res, 200, { tools: safe, context: { server: { host: serverHost, port: serverPort }, profilePlayers, profileStorage } });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/developer-tools/execute') {
+      if (!onDeveloperTool) return send(res, 503, { error: 'Developer tools are unavailable' });
+      if (toolInFlight || commandInFlight) return send(res, 429, { error: 'Another operator action is still running' });
+      let body;
+      try { body = await bodyJson(req, 64 * 1024); } catch (error) { return send(res, 400, { error: error.message }); }
+      const name = typeof body.name === 'string' ? body.name : '';
+      const args = body.arguments === undefined ? {} : body.arguments;
+      if (!/^[a-z][a-z0-9-]{1,63}$/u.test(name) || !args || typeof args !== 'object' || Array.isArray(args)) {
+        return send(res, 400, { error: 'A valid developer tool name and object arguments are required' });
+      }
+      let available = [];
+      try { available = getDeveloperTools() || []; } catch (_) {}
+      const known = Array.isArray(available) && available.some(item => item && item.id === name && item.enabled === true);
+      if (!known) return send(res, 404, { error: 'Unknown or disabled developer tool' });
+      toolInFlight = true;
+      try {
+        const result = await onDeveloperTool({ name, arguments: args });
+        return send(res, 200, { ok: true, result: result === undefined ? null : result });
+      } catch (error) {
+        return send(res, 400, { error: 'Developer tool failed: ' + String(error && error.message || 'unknown error').slice(0, 240) });
+      } finally {
+        toolInFlight = false;
+      }
+    }
     if (req.method === 'POST' && url.pathname === '/api/tools/execute') {
       if (!onTool) return send(res, 503, { error: 'Tool execution is unavailable' });
       if (toolInFlight || commandInFlight) return send(res, 429, { error: 'Another operator action is still running' });
