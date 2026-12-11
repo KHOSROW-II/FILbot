@@ -999,11 +999,16 @@ if (webDashboardEnabled) {
     getTools: () => ALL_TOOLS.map(tool => ({
       function: tool.function,
       readOnly: READ_ONLY_TOOL_NAMES.includes(tool.function.name),
-      enabled: toolControls.isEnabled(tool.function.name)
+      enabled: toolControls.isEnabled(tool.function.name),
+      access: toolControls.getAccess(tool.function.name)
     })),
     onToolToggle: ({ name, enabled } = {}) => {
       if (shuttingDown) return false;
       return toolControls.setEnabled(name, enabled);
+    },
+    onToolAccessChange: ({ name, access } = {}) => {
+      if (shuttingDown) return false;
+      return toolControls.setAccess(name, access);
     },
     onToolToggleAll: enabled => {
       if (shuttingDown) return false;
@@ -1050,12 +1055,14 @@ if (webDashboardEnabled) {
     onTool: async ({ name, arguments: args = {} } = {}) => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
       if (!toolControls.isEnabled(name)) return { status: 'tool_disabled' };
+      const owner = ownerAuth.snapshot().owner;
+      const ownerOnline = Boolean(owner && isAuthenticatedOwnerOnline(owner.username));
+      if (!toolControls.isAllowed(name, { isOwner: ownerOnline })) return { status: 'not_authorized' };
       const readOnly = READ_ONLY_TOOL_NAMES.includes(name);
       let sender = username;
       let bound = false;
-      if (!readOnly) {
-        const owner = ownerAuth.snapshot().owner;
-        if (!owner || !isAuthenticatedOwnerOnline(owner.username)) return { status: 'owner_auth_required' };
+      if (!readOnly || toolControls.getAccess(name) === 'owner_only') {
+        if (!ownerOnline) return { status: 'owner_auth_required' };
         sender = owner.username;
         bound = true;
       }
@@ -4323,6 +4330,9 @@ const chatGameTools = createGameTools({
   isReady: () => Boolean(ready && !shuttingDown && bot && bot.entity && !authSession.antibotPaused),
   canControl: () => true,
   canRunCommands: ({ sender }) => isAuthenticatedOwnerOnline(sender),
+  canUseTool: ({ name, sender }) => toolControls.isAllowed(name, {
+    isOwner: isAuthenticatedOwnerOnline(sender)
+  }),
   // Ordinary in-game capabilities are available to every identified player.
   // Owner authentication is reserved for run_server_command inside its executor.
   canSocialize: () => true,
@@ -4372,11 +4382,17 @@ const playerConversation = createPlayerConversation({
   socialContext,
   validateIdentity: identity => agentConfig.socialIdentityPolicy === 'session' && identityResolver.isCurrent(identity),
   getGameTools: ({ sender, bound, message }) =>
-    toolControls.filterDefinitions(chatGameTools.definitions({ sender, bound, message })),
+    toolControls.filterDefinitions(chatGameTools.definitions({ sender, bound, message }), {
+      isOwner: isAuthenticatedOwnerOnline(sender)
+    }),
   observeGame: () => chatGameTools.inspectWorld(),
-  executeGameTool: input => toolControls.isEnabled(input && input.name)
-    ? chatGameTools.execute(input)
-    : Promise.resolve({ status: 'tool_disabled' }),
+  executeGameTool: input => {
+    const name = input && input.name;
+    const isOwner = Boolean(input && isAuthenticatedOwnerOnline(input.sender));
+    return toolControls.isAllowed(name, { isOwner })
+      ? chatGameTools.execute(input)
+      : Promise.resolve({ status: toolControls.isEnabled(name) ? 'not_authorized' : 'tool_disabled' });
+  },
   toolOutputTokens: agentConfig.chatToolMaxOutputTokens,
   rememberExperience: item => experienceMemory.record({
     kind: 'skill',
