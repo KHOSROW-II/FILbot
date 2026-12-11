@@ -160,6 +160,26 @@ const SENSITIVE_EN = /\b(?:password|passphrase|passcode|one[- ]time (?:password|
 const SENSITIVE_FA = /(?:رمز\s*(?:عبور|کارت|پویا|یکبارمصرف)|گذرواژه|پسورد|کلمه\s*عبور|توکن|کلید\s*(?:محرمانه|خصوصی)|عبارت\s*(?:بازیابی|امنیتی)|شماره\s*کارت|کارت\s*بانکی|حساب\s*بانکی|کد\s*ملی|شماره\s*شناسنامه|cvv|cvc)/iu;
 function hasSensitiveCredential(value) { return SENSITIVE_EN.test(value) || SENSITIVE_FA.test(value); }
 
+function hasHighRiskProfileSecret(value) {
+  if (typeof value !== 'string' || hasSensitiveCredential(value)) return true;
+  // A valid 13–19 digit Luhn number is treated as payment-card data even when
+  // a player posts the number without labelling it as a card.
+  const candidates = value.match(/(?:\\d[ -]?){13,19}/gu) || [];
+  for (const candidate of candidates) {
+    const digits = candidate.replace(/\\D/gu, '');
+    if (digits.length < 13 || digits.length > 19) continue;
+    let sum = 0, doubleDigit = false;
+    for (let index = digits.length - 1; index >= 0; index--) {
+      let digit = Number(digits[index]);
+      if (doubleDigit) { digit *= 2; if (digit > 9) digit -= 9; }
+      sum += digit;
+      doubleDigit = !doubleDigit;
+    }
+    if (sum % 10 === 0) return true;
+  }
+  return false;
+}
+
 function hasPrivateProfileDisclosure(value) {
   if (typeof value !== 'string') return true;
   return hasSensitiveCredential(value) ||
@@ -571,8 +591,11 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
         .map(name => name.toLowerCase())
         .filter(name => name !== playerKey))].slice(0, 8);
       const personalDataAccepted = applyPersonalData(profile, text, eventTime);
-      const hasPrivateContent = hasPrivateProfileDisclosure(text) || personalDataAccepted;
-      if (!hasPrivateContent) {
+      // Ordinary personal self-disclosures are intentionally kept in the
+      // encrypted extraction buffer so the semantic model can classify them.
+      // Credentials and payment-card numbers are never sent to the provider.
+      const blockedFromExtraction = hasHighRiskProfileSecret(text);
+      if (!blockedFromExtraction) {
         profile.recentMessages.push({ at: eventTime, text, mentions: uniqueMentions });
         while (profile.recentMessages.length > 32) profile.recentMessages.shift();
       }
@@ -583,7 +606,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       }
       if (/\b(?:thanks|thank you|thx|cheers|gg|good game|nice|well done|hello|hey|hi)\b/iu.test(text) ||
           /(?:ممنون|مرسی|دمت گرم|سلام|درود|خسته نباشی)/u.test(text)) social.warmSignals = Math.min(10000000, social.warmSignals + 1);
-      return { accepted: true, personalDataAccepted, extractable: !hasPrivateContent };
+      return { accepted: true, personalDataAccepted, extractable: !blockedFromExtraction };
     });
   }
 
@@ -794,5 +817,5 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
 module.exports = {
   createEncryptedPlayerProfileStore, ENV_KEYS, readKeyMaterial, validateProfile, MAX_PROFILE_BYTES,
   getEncryptedProfileFilename, decryptPlayerProfile,
-  hasPrivateProfileDisclosure, isSafeShareableProfileFact
+  hasPrivateProfileDisclosure, hasHighRiskProfileSecret, isSafeShareableProfileFact
 };
