@@ -269,16 +269,16 @@ does not create duplicate profile events. Private messages and messages without
 a resolvable player identity are not treated as public profile evidence.
 
 Repeated public messages remain separate events, while repeated personal facts
-update their existing entry rather than growing duplicates. Known credentials,
-authentication secrets and payment-card numbers are excluded from the semantic
-extraction message buffer. Other personal disclosures are included in the
-existing bounded background extraction request so the configured model can
-classify indirect/contextual references. This background profile extraction
-runs independently from chat reply mode; it is debounced per player, capped at
-one request per player per interval and globally rate-limited, with only the
-latest 12 eligible messages sent per extraction. The same request returns
-private message indexes and explicitly self-disclosed private facts; no
-separate classifier request is made.
+update their existing entry rather than growing duplicates. Known credentials, authentication secrets, payment-card numbers and
+recognized explicit personal disclosures are excluded from the semantic
+extraction message buffer. Explicit disclosures recognized by local rules are
+stored directly inside the encrypted profile when supported. Other contextual
+personal disclosures can be sent in the existing bounded background request so
+the configured model can classify indirect references and return private
+message indexes; no separate classifier request is made. This background
+profile extraction runs independently from chat reply mode; it is debounced per
+player, capped at one request per player per interval and globally
+rate-limited, with only the latest 12 eligible messages sent per extraction.
 
 Repeated, non-clinical personality tendencies are stored in
 `psychology.inferredTraits`, and repeated observable interaction patterns are
