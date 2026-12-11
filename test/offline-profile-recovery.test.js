@@ -35,6 +35,7 @@ test('offline row parser scopes by player and server, deduplicates, and filters 
     row({ player: 'Bob' }),
     row({ server: 'other.example.test:25565' }),
     row({ message: 'My password is not safe to share.' }),
+    row({ message: 'I was born in Tehran.' }),
     row({ timestamp: 'invalid' }),
     row()
   ].map(item => JSON.stringify(item)).join('\n');
@@ -43,6 +44,7 @@ test('offline row parser scopes by player and server, deduplicates, and filters 
   assert.equal(result.messages.length, 2);
   assert.equal(result.totalEligible, 2);
   assert.equal(result.skippedSensitive, 1);
+  assert.equal(result.skippedPrivate, 1);
   assert.ok(result.wrongScope >= 2);
   assert.equal(result.messages[0].text, 'I usually help new players when they get stuck.');
 });
@@ -123,7 +125,7 @@ test('offline AI recovery uses the configured request manager and writes facts t
     readMessages: async input => {
       assert.equal(input.player, PLAYER);
       assert.equal(input.host, HOST);
-      return { status: 'ready', messages, totalEligible: 3, skippedSensitive: 1 };
+      return { status: 'ready', messages, totalEligible: 3, skippedSensitive: 1, skippedPrivate: 2 };
     },
     isAvailable: () => true,
     now: () => 1800000000000
@@ -133,6 +135,7 @@ test('offline AI recovery uses the configured request manager and writes facts t
   assert.equal(result.status, 'recovered');
   assert.equal(result.messages, 3);
   assert.equal(result.skippedSensitive, 1);
+  assert.equal(result.skippedPrivate, 2);
   assert.equal(result.saved, 2);
   assert.deepEqual(result.facts.map(item => item.category), ['psychology_inferred', 'social_behavior']);
   assert.equal(storedPlayer, PLAYER);
