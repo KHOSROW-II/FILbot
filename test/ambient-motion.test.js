@@ -193,3 +193,32 @@ test('ambient motion never schedules a fixed 360-degree spin', () => {
   assert.deepEqual(bot.looks, []);
   motion.close();
 });
+
+
+test('ambient motion does not release directional controls after another controller takes over', async () => {
+  const bot = fakeBot();
+  let fakeNow = 0;
+  let busy = false;
+  const motion = createAmbientMotion(bot, {
+    enabled: false,
+    random: () => 0.5,
+    minStepMs: 1600,
+    maxStepMs: 1600,
+    now: () => fakeNow,
+    isBusy: () => busy,
+    isInterrupted: () => busy,
+    sleep: async ms => {
+      fakeNow += ms;
+      if (bot.controls.get('forward')) busy = true;
+    }
+  });
+
+  motion.setEnabled(true);
+  await motion.runOnce();
+
+  assert.equal(busy, true);
+  assert.equal(bot.controls.get('forward'), true,
+    'the ambient task must not clear a control after ownership has transferred');
+  motion.close();
+  assert.equal(bot.controls.get('forward'), false);
+});
