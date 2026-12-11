@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { validatePersonaProfile, compilePersonaPrompt } = require('../src/ai/persona-profile');
 const { ProviderRegistry } = require('../src/ai/provider-registry');
-const { createProfileRegistry, compileCommunicationPrompt } = require('../src/ai/profile-registry');
+const { createProfileRegistry, compileCommunicationPrompt, createProfileResponder } = require('../src/ai/profile-registry');
 
 const defaultProfilePath = path.join(__dirname, '..', 'ai', 'profiles', 'default.json');
 const defaultProfile = JSON.parse(fs.readFileSync(defaultProfilePath, 'utf8'));
@@ -118,4 +118,17 @@ test('cool-girl profile speaks like a concise, relaxed teammate in both English 
   assert.match(compiled.core, /Be good company and a capable teammate/);
   assert.match(speech.instructions, /Be transparent when asked/);
   assert.match(JSON.stringify(speech.character.voiceExamples), /سلام، چه خبر/);
+});
+
+
+test('canned cool-girl responder follows Persian greetings and replies', () => {
+  const profile = createProfileRegistry().get('cool-girl');
+  const greetingResponder = createProfileResponder({ getProfile: () => profile, cooldownMs: 10000 });
+  const replyResponder = createProfileResponder({ getProfile: () => profile, cooldownMs: 10000 });
+  assert.equal(greetingResponder.respond({
+    sender: 'Alice', botName: 'FILbot', message: 'سلام @FILbot', ready: true
+  }), 'سلام، چه خبر؟ من FILbot، یه بات ماینکرفتی‌ام.');
+  assert.equal(replyResponder.respond({
+    sender: 'Bob', botName: 'FILbot', message: '@FILbot خوبی؟', ready: true
+  }), 'خب، بگو ببینم چی شده؟');
 });
