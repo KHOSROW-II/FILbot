@@ -382,6 +382,24 @@ test('semantic profile extraction stores repeated non-clinical psychology and ob
   assert.equal(result[1].evidence.length, 2);
 });
 
+test('inferred psychology and social behavior reject tentative model confidence', () => {
+  const messages = [
+    { at: 1000, text: 'I usually help new players when they get stuck.' },
+    { at: 2000, text: 'I enjoy explaining redstone and server mechanics to newcomers.' }
+  ];
+  const raw = JSON.stringify({
+    version: 1,
+    privateMessageIndexes: [0, 1],
+    items: [{
+      category: 'psychology_inferred',
+      value: 'Patient and collaborative',
+      confidence: 'tentative',
+      evidence: [messages[0].text, messages[1].text]
+    }]
+  });
+  assert.deepEqual(parseSemanticProfileResponse(raw, messages, () => 3000), []);
+});
+
 test('inferred psychology and social behavior require two distinct evidence messages', () => {
   const current = [
     { at: 1000, text: 'I enjoy helping new players, especially when they get stuck.' },
