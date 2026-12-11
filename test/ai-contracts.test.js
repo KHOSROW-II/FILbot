@@ -114,8 +114,8 @@ test('cool-girl profile speaks like a concise, relaxed teammate in both English 
   assert.match(coolGirl.prompt.text, /natural, colloquial Persian/);
   assert.match(coolGirl.prompt.text, /one short sentence/);
   assert.match(coolGirl.prompt.text, /not a virtual assistant/);
-  assert.match(compiled.core, /A relaxed, sharp and genuinely friendly Minecraft companion/);
-  assert.match(compiled.core, /conversation feel easy/);
-  assert.match(compiled.core, /Never hide that you are a bot if asked|Be transparent when asked/);
+  assert.match(compiled.core, /Persona: Cool Girl/);
+  assert.match(compiled.core, /Be good company and a capable teammate/);
+  assert.match(speech.instructions, /Be transparent when asked/);
   assert.match(JSON.stringify(speech.character.voiceExamples), /سلام، چه خبر/);
 });
