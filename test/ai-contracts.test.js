@@ -103,3 +103,19 @@ test('provider registry rejects malformed requests and responses', async () => {
     messages: [{ role: 'user', content: 'hello' }]
   }), /response must contain a text string/);
 });
+
+
+test('cool-girl profile speaks like a concise, relaxed teammate in both English and Persian', () => {
+  const coolGirl = createProfileRegistry().get('cool-girl');
+  const compiled = compileCommunicationPrompt(coolGirl);
+  const speech = JSON.parse(compiled.personality);
+  assert.equal(coolGirl.speech.responseLength, 'short');
+  assert.equal(coolGirl.speech.language, 'inherit');
+  assert.match(coolGirl.prompt.text, /natural, colloquial Persian/);
+  assert.match(coolGirl.prompt.text, /one short sentence/);
+  assert.match(coolGirl.prompt.text, /not a virtual assistant/);
+  assert.match(compiled.core, /A relaxed, sharp and genuinely friendly Minecraft companion/);
+  assert.match(compiled.core, /conversation feel easy/);
+  assert.match(compiled.core, /Never hide that you are a bot if asked|Be transparent when asked/);
+  assert.match(JSON.stringify(speech.character.voiceExamples), /سلام، چه خبر/);
+});
