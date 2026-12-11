@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { validatePersonaProfile, compilePersonaPrompt } = require('../src/ai/persona-profile');
 const { ProviderRegistry } = require('../src/ai/provider-registry');
-const { createProfileRegistry, compileCommunicationPrompt } = require('../src/ai/profile-registry');
+const { createProfileRegistry, compileCommunicationPrompt, createProfileResponder } = require('../src/ai/profile-registry');
 
 const defaultProfilePath = path.join(__dirname, '..', 'ai', 'profiles', 'default.json');
 const defaultProfile = JSON.parse(fs.readFileSync(defaultProfilePath, 'utf8'));
@@ -102,4 +102,51 @@ test('provider registry rejects malformed requests and responses', async () => {
   await assert.rejects(() => registry.generate('broken', {
     messages: [{ role: 'user', content: 'hello' }]
   }), /response must contain a text string/);
+});
+
+
+test('cool-girl profile speaks like a concise, relaxed teammate in both English and Persian', () => {
+  const coolGirl = createProfileRegistry().get('cool-girl');
+  const compiled = compileCommunicationPrompt(coolGirl);
+  const speech = JSON.parse(compiled.personality);
+  assert.equal(coolGirl.speech.responseLength, 'short');
+  assert.equal(coolGirl.speech.language, 'inherit');
+  assert.match(coolGirl.prompt.text, /natural, colloquial Persian/);
+  assert.match(coolGirl.prompt.text, /one short sentence/);
+  assert.match(coolGirl.prompt.text, /not a virtual assistant/);
+  assert.match(compiled.core, /Persona: Cool Girl/);
+  assert.match(compiled.core, /Be good company and a capable teammate/);
+  assert.match(speech.instructions, /Be transparent when asked/);
+  assert.match(JSON.stringify(speech.character.voiceExamples), /سلام، چه خبر/);
+});
+
+
+test('canned cool-girl responder follows Persian greetings and replies', () => {
+  const profile = createProfileRegistry().get('cool-girl');
+  const greetingResponder = createProfileResponder({ getProfile: () => profile, cooldownMs: 10000 });
+  const replyResponder = createProfileResponder({ getProfile: () => profile, cooldownMs: 10000 });
+  assert.equal(greetingResponder.respond({
+    sender: 'Alice', botName: 'FILbot', message: 'سلام @FILbot', ready: true
+  }), 'سلام، چه خبر؟ من FILbot، یه بات ماینکرفتی‌ام.');
+  assert.equal(replyResponder.respond({
+    sender: 'Bob', botName: 'FILbot', message: '@FILbot خوبی؟', ready: true
+  }), 'خب، بگو ببینم چی شده؟');
+});
+
+test('canned responder retains explicit Persian preference across later English messages', () => {
+  const profile = createProfileRegistry().get('cool-girl');
+  let time = 0;
+  const responder = createProfileResponder({ getProfile: () => profile, cooldownMs: 10000, now: () => (time += 30000) });
+  assert.equal(responder.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot از این به بعد فارسی جواب بده', ready: true
+  }), 'حتماً، فارسی حرف می‌زنم.');
+  assert.equal(responder.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot how are you?', ready: true
+  }), 'خب، بگو ببینم چی شده؟');
+  assert.equal(responder.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot جواب بده همون زبانی که من حرف می‌زنم', ready: true
+  }), 'باشه، از این به بعد با زبونی که خودت حرف بزنی جواب می‌دم.');
+  assert.equal(responder.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot how are you?', ready: true
+  }), profile.messages.response);
 });

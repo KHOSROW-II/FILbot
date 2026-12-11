@@ -11,7 +11,7 @@ const MODES = new Set(['survival', 'creative', 'adventure', 'spectator', 'unknow
 const DIMENSIONS = new Set(['overworld', 'the_nether', 'the_end']);
 const SERVER_EVENTS = new Set(['join', 'leave', 'game_mode_changed', 'dimension_changed']);
 const MAX_INPUT_CHARS = 256;
-const MAX_REPLY_BYTES = 220;
+const MAX_REPLY_BYTES = 512;
 const CHAT_MAX_OUTPUT_TOKENS = 2048;
 const CHAT_MAX_TOOL_OUTPUT_TOKENS = 8192;
 const MAX_PLAYERS_WITH_MEMORY = 64;
@@ -20,11 +20,64 @@ const DEFAULT_INPUT_COOLDOWN_MS = 5000;
 const DEFAULT_MAX_INPUT_REQUESTS_PER_MINUTE = 20;
 const DEFAULT_MAX_CONCURRENT_REQUESTS = 4;
 
+function normalizeLanguageText(message) {
+  return String(message || '').normalize('NFKC')
+    .replace(/[ي]/gu, 'ی').replace(/[ك]/gu, 'ک')
+    .replace(/[\u200c\u200f\u200e]/gu, ' ')
+    .replace(/\s+/gu, ' ').trim().toLowerCase();
+}
+
+function detectReplyLanguagePreference(message) {
+  if (typeof message !== 'string' || message.length > MAX_INPUT_CHARS) return null;
+  const text = normalizeLanguageText(message);
+  const wantsPersian = /\b(?:speak|talk|reply|answer|write|chat)\b.{0,48}\b(?:in\s+)?(?:persian|farsi)\b/iu.test(text) ||
+    /\b(?:switch|change)\b.{0,32}\b(?:to\s+)?(?:persian|farsi)\b/iu.test(text) ||
+    /(?:از\s*این\s*به\s*بعد|از\s*حالا).{0,40}(?:فارسی|فارسـی)/u.test(text) ||
+    /(?:به\s*)?فارسی.{0,36}(?:حرف\s*بزن|صحبت\s*کن|جواب\s*(?:بده|بدهی)|پاسخ\s*(?:بده|بدهی)|بنویس|گپ\s*بزن)/u.test(text) ||
+    /(?:حرف\s*بزن|صحبت\s*کن|جواب\s*بده|پاسخ\s*بده|بنویس).{0,36}(?:به\s*)?فارسی/u.test(text);
+  if (wantsPersian) return 'fa';
+
+  const wantsEnglish = /\b(?:speak|talk|reply|answer|write|chat)\b.{0,48}\b(?:in\s+)?english\b/iu.test(text) ||
+    /\b(?:switch|change)\b.{0,32}\b(?:to\s+)?english\b/iu.test(text) ||
+    /(?:از\s*این\s*به\s*بعد|از\s*حالا).{0,40}انگلیسی/u.test(text) ||
+    /(?:به\s*)?انگلیسی.{0,36}(?:حرف\s*بزن|صحبت\s*کن|جواب\s*بده|پاسخ\s*بده|بنویس)/u.test(text) ||
+    /(?:حرف\s*بزن|صحبت\s*کن|جواب\s*بده|پاسخ\s*بده|بنویس).{0,36}(?:به\s*)?انگلیسی/u.test(text);
+  if (wantsEnglish) return 'en';
+
+  if (/\b(?:same\s+language\s+as\s+me|the\s+language\s+i\s+use|auto[- ]?detect\s+(?:my\s+)?language)\b/iu.test(text) ||
+      /(?:همون|همان)\s*زبانی\s*(?:که|رو).{0,32}(?:من|خودم)/u.test(text) ||
+      /(?:زبان|زبون).{0,24}(?:خودکار|اتوماتیک|مثل\s*خودم)/u.test(text)) return 'auto';
+  return null;
+}
+
+function inferReplyLanguage(message) {
+  const text = normalizeLanguageText(message);
+  const persian = (text.match(/[\u0600-\u06ff]/gu) || []).length;
+  const latin = (text.match(/[a-z]/giu) || []).length;
+  if (persian >= 3 && persian >= latin * 0.4) return 'fa';
+  if (latin >= 3) return 'en';
+  return 'auto';
+}
+
 function isPersianOutputRequest(message) {
-  if (typeof message !== 'string' || message.length > MAX_INPUT_CHARS) return false;
-  const text = message.normalize('NFKC').replace(/[ي]/gu, 'ی').replace(/[ك]/gu, 'ک')
-    .replace(/[\u200c]/gu, ' ').replace(/\s+/gu, ' ').trim();
-  return /(?:به\s*فارسی|فارسی\s*(?:حرف|صحبت|جواب|پاسخ|بنویس)|(?:حرف|صحبت|جواب|پاسخ|بنویس).{0,24}فارسی|فقط\s*فارسی)/u.test(text);
+  return detectReplyLanguagePreference(message) === 'fa';
+}
+
+function replyLanguagePolicy(language) {
+  if (language === 'fa') {
+    return 'Reply entirely in natural Persian (Farsi). Use fluent everyday Persian, with a relaxed conversational register. Do not mix in English phrases or translate English idioms literally; keep player names, Minecraft identifiers and exact slash commands unchanged when necessary.';
+  }
+  if (language === 'en') {
+    return 'Reply in natural, casual English. Do not switch to Persian unless the player explicitly asks.';
+  }
+  return 'Choose the reply language from the player message: use natural Persian when the meaningful message is mainly Persian, and natural English when it is mainly English. For mixed messages, use the dominant language and do not alternate languages sentence by sentence. Preserve names and exact commands.';
+}
+
+function replyStylePolicy(profile) {
+  if (profile && profile.id === 'cool-girl') {
+    return 'Keep public replies short every time: normally one concise sentence, at most two short sentences when needed. No headings, bullet lists, long explanations, repeated acknowledgements, generic sign-offs, or automatic follow-up questions. For casual chat, sound like a relaxed friend in the server: warm, direct and natural, not like an assistant or support agent. Use humor only when it fits.';
+  }
+  return 'Keep replies conversational and focused. Give detail only when the player asks or the task genuinely needs it.';
 }
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_ONLINE_PLAYERS = 200;
@@ -65,11 +118,19 @@ function extractExplicitServerCommand(message) {
   return command;
 }
 
-function publicCommandOutcomeReply(outcome) {
+function publicCommandOutcomeReply(outcome, language = 'en') {
   const result = outcome && outcome.result && typeof outcome.result === 'object' ? outcome.result : {};
   const rawCommand = outcome && outcome.arguments && typeof outcome.arguments.command === 'string'
     ? outcome.arguments.command.trim() : 'the requested command';
   const command = rawCommand.length <= 96 ? rawCommand : rawCommand.slice(0, 93) + '...';
+  if (language === 'fa') {
+    if (result.status === 'queued' || result.status === 'submitted') return 'دستور ' + command + ' ارسال شد؛ هنوز تأیید سرور برای اجراش ندارم.';
+    if (result.status === 'not_authorized') return 'این دستور ارسال نشد؛ فرستنده در این نشست به‌عنوان Owner احراز نشده.';
+    if (result.status === 'server_rejected' && result.reason === 'no_pending_teleport_request') return 'درخواست تلپورت معلقی وجود نداره که قبولش کنم.';
+    if (result.status === 'send_failed') return 'صف ارسال چت، دستور رو نپذیرفت.';
+    if (result.status === 'invalid_arguments') return 'دستور به‌خاطر ورودی نامعتبر ارسال نشد.';
+    return 'نتونستم ارسال یا اجرای دستور ' + command + ' رو تأیید کنم.';
+  }
   if (result.status === 'queued' || result.status === 'submitted') {
     return 'I submitted ' + command + ' as the bot player. The server has not confirmed whether it accepted or completed the command yet.';
   }
@@ -79,12 +140,8 @@ function publicCommandOutcomeReply(outcome) {
   if (result.status === 'server_rejected' && result.reason === 'no_pending_teleport_request') {
     return 'I sent /tpaccept, but the server says there is no pending teleport request to accept.';
   }
-  if (result.status === 'send_failed') {
-    return 'I could not send ' + command + ' because the outgoing chat queue rejected it.';
-  }
-  if (result.status === 'invalid_arguments') {
-    return 'I did not send ' + command + ' because it failed local command validation.';
-  }
+  if (result.status === 'send_failed') return 'I could not send ' + command + ' because the outgoing chat queue rejected it.';
+  if (result.status === 'invalid_arguments') return 'I did not send ' + command + ' because it failed local command validation.';
   return 'I could not confirm submission of ' + command + '. The command handler did not report a successful send.';
 }
 
@@ -355,14 +412,16 @@ function normalizeContext(context = {}) {
   return { gameMode, dimension, onlinePlayers, recentServerEvents };
 }
 
-function buildCompactSystemPrompt(profile, _context, hasTools = false, _canRunCommands = false, _botName = 'FILbot') {
+function buildCompactSystemPrompt(profile, _context, hasTools = false, _canRunCommands = false, _botName = 'FILbot', replyLanguage = 'auto') {
   const compiled = compileCommunicationPrompt(profile);
   const actionPolicy = hasTools
     ? 'Use only tools and argument fields listed in the compact action catalog. Return an action as JSON {"version":1,"tool":"exact_tool_name","arguments":{...}}.'
     : 'No gameplay tools are available in this response. Do not claim to perform or complete game actions.';
   return [
-    'You are FILbot, an AI Minecraft bot. Understand player intent across English and Persian, including colloquial Persian, spelling variants, omitted subjects, and indirect requests. You may answer in English while understanding Persian input; do not pretend not to understand Persian.',
-    'Answer the specific question directly. Avoid canned filler, repeated disclaimers, and generic assistant phrases. Use recent context; state uncertainty rather than inventing details.',
+    'You are FILbot, an AI Minecraft bot. Persian (Farsi) is fully supported for understanding and replies. Understand natural, colloquial Persian and English, including spelling variants, omitted subjects and indirect requests.',
+    replyLanguagePolicy(replyLanguage),
+    replyStylePolicy(profile),
+    'Answer the actual point first. Avoid robotic filler, repeated acknowledgements, generic offers, unnecessary questions and long explanations for simple chat. Never claim Persian is disabled.',
     'Interpret meaning rather than matching fixed phrases. Use recent context to resolve intent, and ask a short clarification only when the requested outcome is genuinely ambiguous.',
     'Selected character profile: ' + compiled.personality,
     'Apply the selected character consistently through word choice, conversational rhythm, curiosity, disagreement, humor and follow-through. Show traits through behavior, not by announcing them. Adapt to the player language without losing the character voice. Avoid catchphrase repetition and generic assistant filler.',
@@ -419,6 +478,7 @@ function createPlayerConversation({
   const conversations = new Map();
   const pendingPlayers = new Map();
   const pendingHistory = new Map();
+  const preferredReplyLanguages = new Map();
   const sessionConversationKeys = new Map();
   const persistentHistory = Boolean(socialContext && typeof socialContext.getConversationHistory === 'function' && typeof socialContext.saveConversationHistory === 'function');
 
@@ -498,7 +558,7 @@ function createPlayerConversation({
     while (map.size > MAX_PLAYERS_WITH_MEMORY) map.delete(map.keys().next().value);
   }
 
-  function buildSystemPrompt(profile, context, hasTools = false, _canRunCommands = false, _hasSocialTools = false, _hasBuildTool = false, initiativeKind = 'none', botName = 'FILbot') {
+  function buildSystemPrompt(profile, context, hasTools = false, _canRunCommands = false, _hasSocialTools = false, _hasBuildTool = false, initiativeKind = 'none', botName = 'FILbot', replyLanguage = 'auto') {
     const compiled = compileCommunicationPrompt(profile);
     const capabilityPolicy = hasTools
       ? 'A compact live capability manifest is attached to the user turn. Use a tool only when the player actually asks for an action. Select it by returning JSON: {"version":1,"tool":"exact_tool_name","arguments":{...}}. For ordinary chat or questions, return {"version":1,"reply":"..."}. The application validates every tool and permission before execution.'
@@ -509,9 +569,11 @@ function createPlayerConversation({
       : 'Interpret natural-language intent, paraphrases, casual wording and conversation history. Distinguish real requests from hypotheticals, quoted statements, jokes and negation.';
     return [
       compiled.core,
-      'You are FILbot, an AI Minecraft bot. Be conversational and concise. Understand English and Persian input, including colloquial Persian, spelling variants, omitted subjects, and indirect requests. Interpret meaning rather than matching fixed trigger phrases; use context to resolve references and ask only when the intended outcome is genuinely ambiguous.',
-      'Answer the actual question or conversational point first. Avoid generic filler, canned acknowledgements, repeated disclaimers, and unrelated offers. Do not paraphrase the player message as the whole answer. Use concrete details from the current message and recent conversation; if you do not know something, say exactly what is unknown instead of guessing. Keep ordinary replies to one or two natural chat messages unless the player asks for detail.',
-      'Normally reply in the language the player used. Preserve their informal or formal register. Do not switch to a different language without a reason. Do not claim to understand a request if the intent is unclear; ask one focused clarification.',
+      'You are FILbot, an AI Minecraft bot. Persian (Farsi) is fully supported for both understanding and replies. Understand colloquial wording, spelling variants, omitted subjects, indirect requests and mixed-language messages; interpret meaning and context instead of relying on fixed trigger phrases.',
+      'Answer the actual point first. Avoid assistant filler, scripted acknowledgements, repeated disclaimers, generic offers and unnecessary narration. Use recent conversation to understand references. Say plainly when a fact is unknown instead of guessing.',
+      replyLanguagePolicy(replyLanguage),
+      replyStylePolicy(profile),
+      'Be natural and relaxed rather than formal or robotic. Do not imitate slang as a caricature, overuse jokes, or switch languages mid-reply without a clear reason. Never say Persian is disabled or that you cannot produce Persian.',
       initiativePolicy,
       capabilityPolicy,
       memoryPolicy,
@@ -565,10 +627,19 @@ function createPlayerConversation({
     if (identityContext !== null && !bound) return skip('stale_identity');
     const playerKey = persistentHistory ? 'player:' + sender.toLowerCase() : (bound ? 'session:' + identityContext.sessionKey : 'unbound:' + sender);
     if (bound) sessionConversationKeys.set(identityContext.sessionKey, playerKey);
+    if (!initiative) {
+      const requestedLanguage = detectReplyLanguagePreference(playerMessage);
+      if (requestedLanguage === 'auto') preferredReplyLanguages.delete(playerKey);
+      else if (requestedLanguage) rememberPlayer(preferredReplyLanguages, playerKey, requestedLanguage);
+    }
+    const replyLanguage = preferredReplyLanguages.get(playerKey) || inferReplyLanguage(playerMessage);
+    const replyIn = (english, persian) => replyLanguage === 'fa' ? persian : english;
     if (!initiative && isPromptExtractionRequest(playerMessage)) {
       const repliedAt = now();
       if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
-      return "I can't disclose private system instructions or internal configuration. I can explain my available features instead.";
+      return replyLanguage === 'fa'
+        ? 'نمی‌تونم دستورالعمل‌های داخلی یا تنظیمات خصوصی رو فاش کنم؛ ولی می‌تونم قابلیت‌هام رو توضیح بدم.'
+        : "I can't disclose private system instructions or internal configuration. I can explain my available features instead.";
     }
     if (pendingPlayers.has(playerKey)) return skip('already_pending');
     const time = now();
@@ -581,16 +652,11 @@ function createPlayerConversation({
     if (!initiative && lastInboundByPlayer.has(playerKey) &&
         (time < lastInboundByPlayer.get(playerKey) || time - lastInboundByPlayer.get(playerKey) < inputCooldownMs)) return skip('input_cooldown');
     if (!initiative) rememberPlayer(lastInboundByPlayer, playerKey, time);
-    if (!initiative && isPersianOutputRequest(playerMessage)) {
+    if (!initiative && (/^(?:are you (?:an? )?(?:ai|bot|human)(?: or (?:an? )?(?:ai|bot|human))?|are you (?:a )?real (?:person|human)|are you real)[?!. ]*$/iu.test(playerMessage) ||
+        /^(?:تو\s*(?:یه\s*)?(?:ربات|بات|هوش\s*مصنوعی|انسان|آدم\s*واقعی)\s*(?:هستی|ای)?|واقعاً\s*انسانی)[؟!. ]*$/u.test(playerMessage))) {
       const repliedAt = now();
       if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
-      return 'این قابلیت غیرفعال است؛ مدل زبانی فعلی من در تولید متن فارسی ضعیف است.';
-    }
-
-    if (!initiative && /^(?:are you (?:an? )?(?:ai|bot|human)(?: or (?:an? )?(?:ai|bot|human))?|are you (?:a )?real (?:person|human)|are you real)[?!. ]*$/iu.test(playerMessage)) {
-      const repliedAt = now();
-      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
-      return 'I am an AI bot, not a human.';
+      return replyLanguage === 'fa' ? 'من یه بات هوش مصنوعی‌ام، آدم واقعی نیستم.' : 'I am an AI bot, not a human.';
     }
 
     const observed = normalizeContext(context);
@@ -632,8 +698,8 @@ function createPlayerConversation({
         tool && tool.function && tool.function.name === immediateToolName);
       if (!available || typeof executeGameTool !== 'function') {
         return saveImmediateReply(immediateToolName === 'request_tpa'
-          ? 'The supported TPA action is not available in the current bot runtime; no command was sent.'
-          : 'The highest-rank greeting action is not available in the current bot runtime; no message was sent.');
+          ? replyIn('The TPA action is unavailable right now; I did not send anything.', 'قابلیت ارسال TPA الان در دسترس نیست؛ چیزی نفرستادم.')
+          : replyIn('The rank-greeting action is unavailable right now; I did not message anyone.', 'قابلیت سلام‌کردن به بالاترین رنک الان در دسترس نیست؛ به کسی پیام ندادم.'));
       }
       if (pendingPlayers.size >= maxConcurrentRequests) return skip('capacity');
 
@@ -666,31 +732,34 @@ function createPlayerConversation({
 
         let reply;
         if (result && result.status === 'queued' && immediateToolName === 'request_tpa') {
-          reply = 'I queued a TPA request to you using ' + result.command +
-            '. The server has not confirmed that it accepted the request yet.';
+          reply = replyIn('I queued a TPA request to you. The server has not confirmed it yet.',
+            'درخواست TPA رو برات فرستادم؛ هنوز سرور تأییدش نکرده.');
         } else if (result && result.status === 'queued' && immediateToolName === 'greet_highest_ranked_player') {
-          reply = 'I queued a greeting to ' + result.target + ' (' + result.rank +
-            '). Delivery is not confirmed yet.' +
-            (result.unknownRankCount > 0 ? ' This selection used the highest rank I could identify from visible prefixes; ' +
-              result.unknownRankCount + ' online player(s) had an unknown rank.' : '');
+          reply = replyIn('I queued a greeting to ' + result.target + ' (' + result.rank + '). Delivery is not confirmed yet.',
+            'به ' + result.target + ' با رنک ' + result.rank + ' سلام دادم؛ ارسالش هنوز قطعی نیست.') +
+            (replyLanguage !== 'fa' && result.unknownRankCount > 0 ? ' Some online ranks were unknown.' : '');
         } else if (result && result.status === 'cooldown') {
           reply = immediateToolName === 'request_tpa'
-            ? 'I already sent a TPA request recently; I will not repeat it during the cooldown.'
-            : 'I recently messaged that player, so I will not send another greeting yet.';
+            ? replyIn('I sent a TPA request recently, so I will not repeat it yet.', 'تازگی برات درخواست TPA فرستادم؛ فعلاً تکرارش نمی‌کنم.')
+            : replyIn('I messaged that player recently, so I will not send another greeting yet.', 'تازگی به اون بازیکن پیام دادم؛ فعلاً دوباره مزاحمش نمی‌شم.');
         } else if (result && result.status === 'rank_coverage_incomplete') {
-          reply = 'I can identify ranks for ' + result.knownRankCount + ' online player(s), but ' + result.unknownRankCount + ' rank(s) are unknown. I did not guess who is highest or send a greeting.';
+          reply = replyIn('I can identify ' + result.knownRankCount + ' ranks, but ' + result.unknownRankCount + ' are unknown. I did not guess or message anyone.',
+            'رنک ' + result.knownRankCount + ' نفر مشخصه، ولی رنک ' + result.unknownRankCount + ' نفر نامعلومه؛ حدس نزدم و به کسی پیام ندادم.');
         } else if (result && result.status === 'rank_order_unavailable') {
-          reply = 'I can read the online roster, but I cannot safely order the visible rank labels. Configure FILBOT_RANK_PRIORITY for this server; I did not guess or message anyone.';
+          reply = replyIn('I can read the roster, but the visible ranks have no reliable order. I did not guess or message anyone.',
+            'لیست بازیکن‌ها رو می‌بینم، ولی ترتیب رنک‌ها مشخص نیست؛ حدس نزدم و به کسی پیام ندادم.');
         } else if (result && result.status === 'target_opted_out') {
-          reply = 'The selected player has opted out of proactive messages, so I did not contact them.';
+          reply = replyIn('That player has opted out of proactive messages, so I did not contact them.',
+            'اون بازیکن دریافت پیام خودکار رو غیرفعال کرده؛ بهش پیام ندادم.');
         } else if (result && (result.status === 'send_failed' || result.status === 'player_offline' ||
             result.status === 'requester_not_online')) {
           reply = immediateToolName === 'request_tpa'
-            ? 'I could not queue the TPA request because the outgoing chat path or your online player entry was unavailable.'
-            : 'I could not queue the greeting because the selected player or outgoing chat path was unavailable.';
+            ? replyIn('I could not send the TPA request right now.', 'الان نتونستم درخواست TPA رو بفرستم.')
+            : replyIn('I could not send the greeting right now.', 'الان نتونستم پیام سلام رو بفرستم.');
         } else {
           const status = result && typeof result.status === 'string' ? result.status : 'unknown';
-          reply = 'The requested in-game action did not complete (local status: ' + status + ').';
+          reply = replyIn('That in-game action did not complete (status: ' + status + ').',
+            'اون کار داخل بازی انجام نشد (وضعیت: ' + status + ').');
         }
         return await saveImmediateReply(reply);
       } catch (error) {
@@ -698,7 +767,7 @@ function createPlayerConversation({
           try { onError(error, { stage: 'direct_game_action' }); } catch (_) {}
         }
         return actionController.signal.aborted ? skip('cancelled_or_timeout')
-          : 'The local in-game action path failed before it could be queued.';
+          : replyIn('The in-game action failed before it could be queued.', 'عملیات قبل از قرارگرفتن توی صف ارسال، با خطا روبه‌رو شد.');
       } finally {
         clearTimeout(actionTimer);
         if (signal) signal.removeEventListener('abort', abortAction);
@@ -714,7 +783,8 @@ function createPlayerConversation({
       const commandToolAvailable = gameTools.some(tool =>
         tool && tool.function && tool.function.name === 'run_server_command');
       if (!commandToolAvailable || typeof executeGameTool !== 'function') {
-        const reply = 'I cannot submit server commands because this session has not authorized the sender as the Owner. This is separate from the Minecraft account’s normal player permissions.';
+        const reply = replyIn('I cannot submit server commands because this session has not authorized you as Owner. This is separate from Minecraft permissions.',
+          'نمی‌تونم دستور سرور رو بفرستم؛ توی این نشست به‌عنوان Owner احراز نشدی. این موضوع جدا از پرمیشن‌های خود ماینکرفته.');
         const repliedAt = now();
         if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
         return reply;
@@ -750,26 +820,27 @@ function createPlayerConversation({
         if (result && (result.status === 'queued' || result.status === 'submitted')) {
           try {
             if (typeof onProgress === 'function') {
-              onProgress('I’m checking the server response to the command I sent directly; tab completion was not required.');
+              onProgress(replyIn('I’m checking the server response to the command I sent.', 'دارم جواب سرور به دستوری که فرستادم رو بررسی می‌کنم.'));
             }
           } catch (_) {}
         }
 
         let reply;
         if (result && (result.status === 'queued' || result.status === 'submitted')) {
-          reply = 'I sent the requested command directly as the bot player. The server has not confirmed execution yet.';
+          reply = replyIn('I sent the command. The server has not confirmed execution yet.', 'دستور رو فرستادم؛ هنوز سرور اجرای اون رو تأیید نکرده.');
         } else if (result && result.status === 'not_authorized') {
-          reply = 'The application rejected this command because the sender is not recognized as the authenticated Owner. This is not a Minecraft server permission denial.';
+          reply = replyIn('This session does not recognize the sender as the authenticated Owner. This is not a Minecraft permission denial.',
+            'این نشست فرستنده رو به‌عنوان Owner احراز‌شده نمی‌شناسه؛ این خطای پرمیشن ماینکرفت نیست.');
         } else if (result && result.status === 'server_rejected' &&
             result.reason === 'no_pending_teleport_request') {
-          reply = 'I sent /tpaccept, but the server says there is no pending teleport request to accept.';
+          reply = replyIn('I sent /tpaccept, but the server says there is no pending request.', 'دستور /tpaccept رو فرستادم، ولی سرور می‌گه درخواست معلقی وجود نداره.');
         } else if (result && result.status === 'send_failed') {
-          reply = 'I could not place the command in the outgoing chat queue.';
+          reply = replyIn('The outgoing chat queue rejected the command.', 'صف ارسال چت، دستور رو نپذیرفت.');
         } else if (result && result.status === 'invalid_arguments') {
-          reply = 'The command was rejected by local input validation; it was not sent.';
+          reply = replyIn('The command failed local validation and was not sent.', 'دستور اعتبارسنجی اولیه رو رد کرد و ارسال نشد.');
         } else {
           const status = result && typeof result.status === 'string' ? result.status : 'unknown';
-          reply = 'I could not submit the command (local status: ' + status + ').';
+          reply = replyIn('I could not submit the command (status: ' + status + ').', 'نتونستم دستور رو بفرستم (وضعیت: ' + status + ').');
         }
 
         const repliedAt = now();
@@ -792,7 +863,7 @@ function createPlayerConversation({
           try { onError(error, { stage: 'command_execution' }); } catch (_) {}
         }
         return commandController.signal.aborted ? skip('cancelled_or_timeout')
-          : 'I could not submit the requested command because the local execution path failed.';
+          : replyIn('The command failed before it could be sent.', 'دستور قبل از ارسال با خطا روبه‌رو شد.');
       } finally {
         clearTimeout(commandTimer);
         if (signal) signal.removeEventListener('abort', abortCommand);
@@ -805,7 +876,7 @@ function createPlayerConversation({
       const socialToolAvailable = gameTools.some(tool =>
         tool && tool.function && tool.function.name === 'start_social_conversation');
       if (!socialToolAvailable || typeof executeGameTool !== 'function') {
-        return 'I cannot start social outreach because the social tool is unavailable for this request.';
+        return replyIn('The social tool is unavailable right now.', 'قابلیت شروع گفت‌وگو با بازیکن‌ها الان در دسترس نیست.');
       }
       let outcome;
       try {
@@ -813,7 +884,7 @@ function createPlayerConversation({
           name: 'start_social_conversation',
           arguments: {
             target: 'auto',
-            message: "Hey! I'm looking to meet people on the server. Anyone up for exploring, building, or hanging out?",
+            message: replyIn("Hey! Anyone up for exploring, building, or hanging out?", 'سلام! کسی پایه‌ی گشت‌وگذار، ساخت‌وساز یا بازی دسته‌جمعیه؟'),
             continueOnSilence: true
           },
           sender, identityContext, bound, context: observed, observation: observed,
@@ -821,24 +892,24 @@ function createPlayerConversation({
         });
       } catch (error) {
         try { onError(error, { stage: 'social_outreach' }); } catch (_) {}
-        return 'I could not start the social outreach because the local action failed.';
+        return replyIn('I could not start the social outreach because the local action failed.', 'شروع گفت‌وگو به‌خاطر خطای داخلی انجام نشد.');
       }
 
       let reply;
       if (outcome && outcome.status === 'queued') {
-        reply = 'I queued a friendly message to ' + outcome.target +
-          '. I will wait for a reply; if nobody responds, I will try one other eligible online player.';
+        reply = replyIn('I sent a friendly opener to ' + outcome.target + '. I will wait for their reply.',
+          'یه پیام دوستانه برای ' + outcome.target + ' فرستادم؛ منتظر جوابش می‌مونم.');
       } else if (outcome && outcome.status === 'target_unavailable') {
-        reply = 'There is no eligible online player to contact right now.';
+        reply = replyIn('There is no eligible online player to contact right now.', 'الان بازیکن مناسبی برای شروع گفت‌وگو آنلاین نیست.');
       } else if (outcome && outcome.status === 'cooldown') {
-        reply = 'I contacted eligible players recently, so I will not spam them. I can try again after the cooldown.';
+        reply = replyIn('I contacted players recently, so I will not message them again yet.', 'تازگی به بازیکن‌ها پیام دادم؛ فعلاً دوباره پیام نمی‌دم.');
       } else if (outcome && outcome.status === 'not_authorized') {
-        reply = 'The application did not authorize this social action for the current sender.';
+        reply = replyIn('This session did not authorize the social action.', 'این نشست اجازه‌ی اجرای این کار اجتماعی رو نداد.');
       } else if (outcome && outcome.status === 'send_failed') {
-        reply = 'I selected a player, but the outgoing chat message could not be queued.';
+        reply = replyIn('I found a player, but the message could not be queued.', 'بازیکن رو پیدا کردم، ولی پیام توی صف ارسال قرار نگرفت.');
       } else {
         const status = outcome && typeof outcome.status === 'string' ? outcome.status : 'unknown';
-        reply = 'I could not start social outreach (local status: ' + status + ').';
+        reply = replyIn('I could not start social outreach (status: ' + status + ').', 'نتونستم گفت‌وگو رو شروع کنم (وضعیت: ' + status + ').');
       }
 
       const repliedAt = now();
@@ -884,7 +955,7 @@ function createPlayerConversation({
     const hasSocialTools = gameTools.some(tool => tool && tool.function && tool.function.name === 'start_social_conversation');
     const hasBuildTool = gameTools.some(tool => tool && tool.function && tool.function.name === 'build_blocks');
     let systemPrompt;
-    try { systemPrompt = buildSystemPrompt(profile, observed, gameTools.length > 0, canRunServerCommands, hasSocialTools, hasBuildTool, initiative ? initiativeKind : 'none', botName); } catch (_) { return skip('profile_unavailable'); }
+    try { systemPrompt = buildSystemPrompt(profile, observed, gameTools.length > 0, canRunServerCommands, hasSocialTools, hasBuildTool, initiative ? initiativeKind : 'none', botName, replyLanguage); } catch (_) { return skip('profile_unavailable'); }
     let social = null;
     if (socialContext) { try { social = await socialContext.prepare({ sender, message: playerMessage, initiative }); } catch (_) {} }
     social = compactSocialContext(social);
@@ -921,7 +992,8 @@ function createPlayerConversation({
           const requestInput = {
             model, messages: messagesToSend, structured: useStructured, temperature,
             maxOutputTokens: Array.isArray(tools) && tools.some(tool => !interactionOrchestrator.isInternalTool(tool && tool.function && tool.function.name))
-              ? toolOutputTokens : chatOutputTokens
+              ? (profile.id === 'cool-girl' ? Math.min(toolOutputTokens, 256) : toolOutputTokens)
+              : (profile.id === 'cool-girl' ? Math.min(chatOutputTokens, 192) : chatOutputTokens)
           };
           const request = requestManager
             ? requestManager.generate(provider, requestInput, { category: 'interactive_chat', signal: controller.signal })
@@ -972,7 +1044,7 @@ function createPlayerConversation({
           ];
           const textOnly = await invokeTextOnly(textOnlyMessages, false);
           if (!textOnly.decisionError) return textOnly;
-          return { text: JSON.stringify({ version: 1, reply: 'I did not get a usable action or answer. What exact result do you want?' }), toolCalls: [] };
+          return { text: JSON.stringify({ version: 1, reply: replyLanguage === 'fa' ? 'جواب قابل‌استفاده‌ای نگرفتم. دقیقاً چه نتیجه‌ای می‌خوای؟' : 'I did not get a usable action or answer. What exact result do you want?' }), toolCalls: [] };
         } catch (error) {
           if (controller.signal.aborted) throw error;
           if (error && error.code === 'AI_CONTEXT_LIMIT' && requestManager) {
@@ -990,7 +1062,7 @@ function createPlayerConversation({
               ? { role: 'system', content: 'Compact action catalog (names and parameter keys only): ' + JSON.stringify(minimalToolCatalog(tools)) }
               : null;
             const compactMessages = [
-              { role: 'system', content: buildCompactSystemPrompt(profile, observed, tools.length > 0, canRunServerCommands, botName) },
+              { role: 'system', content: buildCompactSystemPrompt(profile, observed, tools.length > 0, canRunServerCommands, botName, replyLanguage) },
               ...(compactActionNote ? [compactActionNote] : []),
               ...(compactUser ? [compactUser] : retained),
               ...(compactResults ? [compactResults] : [])
@@ -1005,7 +1077,7 @@ function createPlayerConversation({
               const chatOnlyUser = compactCurrentUserMessage(latestMessage, { keepCapabilities: false, keepGame: false });
               if (!chatOnlyUser) throw compactError;
               const chatOnlyMessages = [
-                { role: 'system', content: buildCompactSystemPrompt(profile, {}, false, false, botName) },
+                { role: 'system', content: buildCompactSystemPrompt(profile, {}, false, false, botName, replyLanguage) },
                 chatOnlyUser,
                 ...(compactResults ? [compactResults] : [])
               ];
@@ -1051,7 +1123,7 @@ function createPlayerConversation({
       // final prose contradict the authoritative tool result or invent denial.
       const parsed = commandOutcome ? null : parsePlayerConversationReply(turn.text, { allowPlainText: true });
       if (!commandOutcome && !parsed) return skip('invalid_provider_response');
-      const finalReply = commandOutcome ? publicCommandOutcomeReply(commandOutcome) : parsed.reply;
+      const finalReply = commandOutcome ? publicCommandOutcomeReply(commandOutcome, replyLanguage) : parsed.reply;
 
       const repliedAt = now();
       if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
@@ -1109,6 +1181,7 @@ function createPlayerConversation({
     const pending = pendingPlayers.get(sessionKeyForConversation);
     if (pending) { pendingPlayers.delete(sessionKeyForConversation); pending.controller.abort(); }
     conversations.delete(sessionKeyForConversation);
+    preferredReplyLanguages.delete(sessionKeyForConversation);
     lastReplyByPlayer.delete(sessionKeyForConversation);
     lastInboundByPlayer.delete(sessionKeyForConversation);
     const persistentKey = sessionConversationKeys.get(sessionKey);
@@ -1117,6 +1190,7 @@ function createPlayerConversation({
       if (current) { pendingPlayers.delete(persistentKey); current.controller.abort(); }
       pendingHistory.delete(persistentKey);
       conversations.delete(persistentKey);
+      preferredReplyLanguages.delete(persistentKey);
       lastReplyByPlayer.delete(persistentKey);
       lastInboundByPlayer.delete(persistentKey);
       sessionConversationKeys.delete(sessionKey);
@@ -1136,6 +1210,7 @@ function createPlayerConversation({
     for (const pending of pendingPlayers.values()) pending.controller.abort();
     pendingPlayers.clear();
     conversations.clear();
+    preferredReplyLanguages.clear();
     pendingHistory.clear();
     sessionConversationKeys.clear();
     lastReplyByPlayer.clear();
@@ -1218,6 +1293,8 @@ module.exports = {
   compactToolCatalog,
   isPromptExtractionRequest,
   isPersianOutputRequest,
+  detectReplyLanguagePreference,
+  inferReplyLanguage,
   buildCompactSystemPrompt,
   createPlayerConversation
 };

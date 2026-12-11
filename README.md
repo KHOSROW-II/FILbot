@@ -390,3 +390,10 @@ The merged implementation still requires CI verification and local/server smoke 
 - `--auth-password PASSWORD` overrides the forced-auth password for this run and is rejected unless both `--auto-auth` and `--force-auth login|register` are present. FILbot does not print the password. Command-line arguments may still be visible to process inspectors on the host, so restrict host access.
 - `--post-login-commands 'command1;command2'` queues up to 20 commands after explicit server confirmation of login or registration. `--post-login-delay SEC` sets the initial delay (default 5), and `--post-login-interval SEC` sets spacing (default 3). Actual spacing is never faster than the configured outgoing chat queue interval. If the server never confirms authentication, the queue does not run.
 - `force-lock status` shows lock state. `force-lock chat|movement|ai|commands|actions|all` locks a subsystem; `force-lock unlock <section|all>` unlocks it. Locks are in-memory and reset on restart.
+
+
+### Conversation language and cool-girl profile
+
+Persian (Farsi) is supported for both understanding and replies. The conversation layer follows the language used in the current message, and an explicit request such as “speak Persian” or “فارسی حرف بزن” keeps that preference for the player's current conversation. Asking to use the same language as the player returns to automatic language matching. The preference is session/conversation state and resets when the conversation is cleared or the bot restarts.
+
+The `cool-girl` profile is tuned for short, relaxed and friendly public chat: natural English or colloquial Persian, minimal assistant-style filler, restrained situational humor, and no forced slang or flirtation. Replies are capped to a short output budget; detail is provided when the player explicitly asks for it.
