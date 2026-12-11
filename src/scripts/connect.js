@@ -4186,9 +4186,10 @@ aiRequestManager = createProviderBalancer({
     sendChat('FILbot: The daily AI API quota is exhausted. I will wait until the next daily reset.');
   },
   onDailyQuotaReset: () => {
-    offlineChatControl.onQuotaReset();
+    const loggingStopped = offlineChatControl.onQuotaReset();
     sendChat('FILbot: The daily AI quota has reset. I am available again.');
-    log('AI', 'Daily API quota reset; offline chat logging has stopped.');
+    if (loggingStopped) log('AI', 'Daily API quota reset; offline chat logging has stopped.');
+    else if (offlineChatControl.status().active) log('AI', 'Daily API quota reset; offline chat logging remains enabled by operator override.');
   }
 });
 aiRequestManager.pause();
