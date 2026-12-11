@@ -962,6 +962,7 @@ if (webDashboardEnabled) {
   webDashboard = createWebDashboard({
     root: process.cwd(), logDirectory: logConfig.directory, ownerAuth, host: webDashboardHost, port: webDashboardPort, password: webDashboardPassword,
     getConsole: () => ({ chat: chatLines, logs: logLines }),
+    getCommands: () => COMMAND_CATALOG,
     onCommand: command => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
       return traced(() => executeCommand(command), { sessionId: connectionSessionId });
@@ -2473,8 +2474,7 @@ function showEntities() {
     : 'No visible entities within ' + result.radius + ' blocks of the bot.');
 }
 
-function showHelp() {
-  [
+const COMMAND_CATALOG = [
     'Commands:',
     '  clean / .clean       Clear chat, events, and command history',
     '  clear / .clear       Alias for clean',
@@ -2511,7 +2511,11 @@ function showHelp() {
     '  Tab                   Complete local commands or server commands after cmd',
     '  .exit                 Disconnect and close dashboard',
     '  Plain text            Also sends a chat message'
-  ].forEach(line => log('HELP', line));
+  ];
+
+function showHelp() {
+  ['Commands:', ...COMMAND_CATALOG.map(item => '  ' + item.command.padEnd(27) + item.description)]
+    .forEach(line => log('HELP', line));
 }
 
 function initializePathfinding() {
