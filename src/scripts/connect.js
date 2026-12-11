@@ -4070,7 +4070,12 @@ const aiPauseState = createAiPauseState();
 const aiManagementInitialization = (async () => {
   try {
     const status = await aiTokenManager.initialize();
-    if (aiTokenManager.ledgerStatus().emptyFileQuarantined) {
+    const usageLedgerRecovery = aiTokenManager.ledgerStatus();
+    if (usageLedgerRecovery.permissionsTightened) {
+      diagnostic('ai', 'warn', 'AI_USAGE_LEDGER_PERMISSIONS_TIGHTENED', { state: 'ready' });
+      log('WARN', 'Usage-ledger database permissions were tightened to owner-only access.');
+    }
+    if (usageLedgerRecovery.emptyFileQuarantined) {
       diagnostic('ai', 'warn', 'AI_USAGE_LEDGER_EMPTY_FILE_QUARANTINED', { state: 'ready' });
       log('WARN', 'An empty usage-ledger file from an interrupted first initialization was preserved in quarantine; a fresh SQLite ledger is ready.');
     }
