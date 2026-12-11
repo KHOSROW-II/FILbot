@@ -220,9 +220,9 @@ try {
     minStepMs: ambientMinStepMs,
     maxStepMs: ambientMaxStepMs,
     maxRadiusBlocks: ambientMaxRadiusBlocks,
-    lookDurationMs: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_LOOK_MS', 500, 200, 2000),
-    maxLookYaw: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_LOOK_YAW', 0.42, 0.05, 0.8),
-    maxLookPitch: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_LOOK_PITCH', 0.16, 0.02, 0.35)
+    lookDurationMs: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_LOOK_MS', 900, 300, 2500),
+    maxLookYaw: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_LOOK_YAW', 1.1, 0.2, 1.6),
+    maxLookPitch: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_LOOK_PITCH', 0.3, 0.05, 0.6)
   };
 } catch (error) {
   console.error('Invalid web/ambient configuration: ' + error.message);
