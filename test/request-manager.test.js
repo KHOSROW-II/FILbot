@@ -132,6 +132,31 @@ test('priority aging admits an older background request before new interactive t
 });
 
 
+test('profile analysis always outranks aged interactive chat in the shared AI queue', async () => {
+  const order = [], gates = [];
+  const { manager } = fixture(async (_, input) => {
+    order.push(input.messages.at(-1).content);
+    await new Promise(resolve => gates.push(resolve));
+    return response();
+  }, { maxActive: 1, maxPerModel: 1, agingMs: 1, queueTimeoutMs: 5000 });
+  const first = manager.submit('ollama', request('first'));
+  await waitFor(() => gates.length === 1, 'first request did not dispatch');
+  const chat = manager.submit('ollama', request('player-chat'), { category: 'interactive_chat' });
+  await delay(100);
+  const profile = manager.submit('ollama', request('profile-analysis'), { category: 'profile_analysis' });
+  gates.shift()();
+  await first.promise;
+  await waitFor(() => gates.length === 1, 'profile analysis did not dispatch');
+  assert.deepEqual(order, ['first', 'profile-analysis']);
+  gates.shift()();
+  await profile.promise;
+  await waitFor(() => gates.length === 1, 'interactive chat did not dispatch');
+  assert.deepEqual(order, ['first', 'profile-analysis', 'player-chat']);
+  gates.shift()();
+  await chat.promise;
+  await manager.close();
+});
+
 test('application-style generate path durably reserves, settles and hydrates token usage across restart', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-ai-accounting-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));

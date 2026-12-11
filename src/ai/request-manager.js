@@ -3,7 +3,7 @@
 const crypto = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 const { AsyncLocalStorage } = require('node:async_hooks');
-const CATEGORIES = Object.freeze({ interactive_chat: 100, agent_decision: 70, background: 30, maintenance: 10 });
+const CATEGORIES = Object.freeze({ profile_analysis: 1000000, interactive_chat: 100, agent_decision: 70, background: 30, maintenance: 10 });
 const MAX_RATE_EVENTS = 65536;
 const VALID_STATES = Object.freeze({
   created: ['validated', 'rejected'], validated: ['queued', 'rejected'],

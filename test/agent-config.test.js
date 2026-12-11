@@ -217,3 +217,14 @@ test('parses configurable operating hours and faster chat outbox pacing', () => 
   assert.throws(() => parseAgentConfig([], { FILBOT_SCHEDULE_ENABLED: 'sometimes' }), /FILBOT_SCHEDULE_ENABLED/u);
   assert.throws(() => parseAgentConfig([], { FILBOT_SCHEDULE_ONLINE_TIME: '25:00' }), /Schedule times/u);
 });
+
+
+test('accepts a dedicated player-profile analysis token budget category', () => {
+  const settings = parseAgentConfig([], {
+    FILBOT_AI_BUDGETS: JSON.stringify({
+      categories: { profile_analysis: { total: 120000, requests: 100 } }
+    })
+  });
+  assert.equal(settings.aiBudgets.categories.profile_analysis.total, 120000);
+  assert.equal(settings.aiBudgets.categories.profile_analysis.requests, 100);
+});

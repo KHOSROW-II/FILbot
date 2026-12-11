@@ -1,6 +1,6 @@
 'use strict';
 
-const CATEGORIES = new Set(['interactive_chat', 'agent_decision', 'background', 'maintenance']);
+const CATEGORIES = new Set(['profile_analysis', 'interactive_chat', 'agent_decision', 'background', 'maintenance']);
 const PROVIDER = /^[a-z0-9][a-z0-9._-]{1,63}$/u;
 const MODEL = /^[^\x00-\x20\x7f]{1,128}$/u;
 const REQUEST_ID = /^[a-f0-9]{32}$/u;

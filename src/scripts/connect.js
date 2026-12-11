@@ -91,6 +91,7 @@ const { createSocialContext } = require('../social/social-context');
 const { createSocialInitiative } = require('../social/initiative');
 const { createEncryptedPlayerProfileStore } = require('../social/encrypted-player-profile-store');
 const { createSemanticProfileExtractor } = require('../social/semantic-profile-extractor');
+const { createPlayerAnalyzerFocus } = require('../social/player-analyzer-focus');
 const { createIdentityResolver, normalizeUuid } = require('../social/identity');
 const { createPrivacyGuard } = require('../social/privacy-guard');
 const { createChatIdentityBinding } = require('../social/chat-identity-binding');
@@ -2628,6 +2629,7 @@ const COMMAND_CATALOG = [
   { command: 'ai memory forget PLAYER CONFIRM', description: 'Forget one player memory', insert: 'ai memory forget ' },
   { command: 'ai memory clear|export CONFIRM', description: 'Clear or export player memory', insert: 'ai memory clear ' },
   { command: 'ai social status', description: 'Inspect proactive social settings', insert: 'ai social status' },
+  { command: 'player analyzer full focus on|off|status', description: 'Analyze public chat and build player profiles without conversational replies', insert: 'player analyzer full focus status' },
   { command: 'ai social mode MODE', description: 'Change proactive social mode', insert: 'ai social mode ' },
   { command: 'ai identity status', description: 'Inspect identity assurance counters', insert: 'ai identity status' },
   { command: '.item <name> [count] [slot]', description: 'Put an item into inventory in Creative mode', insert: '.item ' },
@@ -2792,6 +2794,39 @@ async function executeCommand(raw) {
     return;
   }
 
+  const commandLower = command.toLowerCase();
+  if (commandLower === 'player' || commandLower === '.player' ||
+      commandLower === 'player-analyzer' || commandLower === '.player-analyzer') {
+    const parts = (commandLower === 'player' || commandLower === '.player'
+      ? rest.toLowerCase().split(/\s+/u).filter(Boolean)
+      : ['analyzer', ...rest.toLowerCase().split(/\s+/u).filter(Boolean)]);
+    if (parts.shift() !== 'analyzer') return log('WARN', 'Usage: player analyzer full focus on|off|status');
+    const target = parts.shift() || 'full';
+    if (target === 'full') {
+      if (parts.shift() !== 'focus') return log('WARN', 'Usage: player analyzer full focus on|off|status');
+    } else if (target !== 'full-focus') {
+      return log('WARN', 'Usage: player analyzer full focus on|off|status');
+    }
+    const mode = parts.shift() || 'status';
+    if (parts.length || !['on', 'off', 'status'].includes(mode)) {
+      return log('WARN', 'Usage: player analyzer full focus on|off|status');
+    }
+    if (mode === 'status') {
+      return log('AI', JSON.stringify({
+        ...playerAnalyzerFocus.status(),
+        extractor: semanticProfileExtractor.status(),
+        profileStorage: playerProfileStore.status(),
+        chatReplies: playerAnalyzerFocus.isEnabled() ? 'suppressed' : 'normal',
+        autonomousAgent: playerAnalyzerFocus.isEnabled() ? 'paused' : 'normal'
+      }));
+    }
+    const focusStatus = playerAnalyzerFocus.setEnabled(mode === 'on');
+    if (focusStatus.enabled) playerConversation.cancelPending();
+    return log('AI', focusStatus.enabled
+      ? 'Player Analyzer Full Focus enabled: public chat is being observed and profiled; conversational replies, TPA actions, proactive social messages and autonomous agent work are suppressed.'
+      : 'Player Analyzer Full Focus disabled: normal chat and agent behavior restored where it was active before focus mode.');
+  }
+
   if (command === 'offline' && /^logs(?:\s|$)/iu.test(rest)) {
     const [target = 'status', extra] = rest.slice(4).trim().split(/\s+/u);
     if (extra || !['on', 'off', 'status'].includes(target)) {
@@ -2842,13 +2877,15 @@ async function executeCommand(raw) {
         return log('AGENT', JSON.stringify(agent.memory()));
       }
       if (subcommand === 'skills') return log('AGENT', agent.listSkills ? JSON.stringify(agent.listSkills()) : 'Follow agent supports the existing follow controller.');
-      if (subcommand === 'pause' || subcommand === 'stop') { aiPauseState.pauseManually(agent); return log('AGENT', 'Agent paused and its owned follow released.'); }
+      if (subcommand === 'pause' || subcommand === 'stop') { playerAnalyzerFocus.preserveAgentPause(); aiPauseState.pauseManually(agent); return log('AGENT', 'Agent paused and its owned follow released.'); }
       if (subcommand === 'resume') {
+        if (playerAnalyzerFocus.isEnabled()) return log('WARN', 'The agent remains paused while Player Analyzer Full Focus is enabled. Turn the mode off first.');
         if (agent.snapshot().mode !== 'default' && !aiGenerationAvailable()) return log('WARN', 'AI is not accepting requests (paused or usage accounting unavailable); run ai resume after checking the ledger.');
         aiPauseState.resumeManually(agent); return log('AGENT', 'Agent resumed.');
       }
       if (subcommand === 'approve') return log('AGENT', agent.approve() ? 'Proposal approved.' : 'No executable proposal to approve.');
       if (subcommand === 'mode' && value) {
+        if (playerAnalyzerFocus.isEnabled()) return log('WARN', 'Agent mode changes are disabled during Player Analyzer Full Focus.');
         if (value !== 'default' && !aiGenerationAvailable()) return log('WARN', 'AI is not accepting requests (paused or usage accounting unavailable); run ai resume after checking the ledger.');
         aiPauseState.clear();
         agent.setMode(value); return log('AGENT', 'Mode set to ' + value);
@@ -2877,7 +2914,7 @@ async function executeCommand(raw) {
           database: memoryStatus.databaseState, mirror: memoryStatus.mirrorState, durability: memoryStatus.durability,
           records: socialStatus.records, directory: socialMemoryDirectory, identity: 'server player name; unverified roster match is accepted for ordinary chat memory',
           initiative: socialInitiative.snapshot(), privateProfiles: playerProfileStore.status(),
-          semanticExtraction: semanticProfileExtractor.status(),
+          semanticExtraction: semanticProfileExtractor.status(), playerAnalyzerFullFocus: playerAnalyzerFocus.status(),
           greetingPolicy: 'close-only; at least 10 replied bot turns, 4 distinct interaction days and 3 followups' }));
       }
       if (parts[0] === 'mode' && parts.length === 2 && ['off', 'quiet', 'balanced', 'active'].includes(parts[1])) {
@@ -3776,6 +3813,10 @@ function connect() {
     diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: typeof message === 'string' ? message.length : 0 });
     const privacy = privacyGuard.handle({ sender, botName: connectionBot.username, message, translation, ready: chatReady });
     if (privacy.handled) { if (privacy.reply) sendChat(`${sender}: ${privacy.reply}`); return; }
+    if (playerAnalyzerFocus.isEnabled()) {
+      diagnostic('chat', 'info', 'PLAYER_ANALYZER_FOCUS_SKIPPED_REPLY', { mode: 'profile_only' });
+      return;
+    }
     const reply = profileResponder.respond({ sender, botName: connectionBot.username, message, ready: chatReady });
     if (reply) sendChat(`${sender}: ${reply}`);
   }, { sessionId: connectionSessionId }));
@@ -3851,6 +3892,14 @@ function connect() {
           sender: playerName, message: profileMessage,
           mentionedPlayers: [...profileMessage.matchAll(/@([A-Za-z0-9_]{1,16})/gu)].map(match => match[1])
         })).catch(() => diagnostic('social', 'warn', 'PUBLIC_CHAT_PROFILE_OBSERVATION_FAILED'));
+        if (playerAnalyzerFocus.isEnabled() && typeof socialContext.control === 'function') {
+          try {
+            void Promise.resolve(socialContext.control({ sender: playerName, message: profileMessage }))
+              .catch(() => diagnostic('social', 'warn', 'PLAYER_ANALYZER_OPT_OUT_FAILED'));
+          } catch (_) {
+            diagnostic('social', 'warn', 'PLAYER_ANALYZER_OPT_OUT_FAILED');
+          }
+        }
       } else {
         diagnostic('social', 'warn', 'PUBLIC_CHAT_PROFILE_MESSAGE_REJECTED', { reason: 'empty_or_too_long' });
       }
@@ -3889,8 +3938,8 @@ function connect() {
       handleAuthMessage(messageText);
       handleFollowTpaCooldownMessage(messageText);
     }
-    // TPA requests are explicit player-originated interactions, not raw owner commands.
-    handleIncomingTpaRequest(messageText);
+    // Full-focus mode observes messages but does not execute player-initiated game actions.
+    if (!playerAnalyzerFocus.isEnabled()) handleIncomingTpaRequest(messageText);
 
     if (agentConfig.chatMode !== 'ai' || emergencyLocks.ai) return;
     traced(() => {
@@ -3928,7 +3977,8 @@ function connect() {
       if (socialContext && typeof socialContext.noteActivity === 'function') socialContext.noteActivity(event.sender);
       if (socialInitiative) socialInitiative.noteActivity(event.sender);
       void routeAiChat({ event, binding: chatIdentityBinding, conversation: playerConversation, privacyGuard,
-        botName: connectionBot.username, identityPolicy: agentConfig.socialIdentityPolicy, isReady: chatReady,
+        botName: connectionBot.username, identityPolicy: agentConfig.socialIdentityPolicy,
+        profileOnly: () => playerAnalyzerFocus.isEnabled(), isReady: chatReady,
         isEnabled: () => agentConfig.chatMode === 'ai', getContext: context, send: sendChat, log, diagnostic })
         .then(result => {
           if (!offlineLoggingAtMessageStart && result && result.status === 'daily_quota_exhausted' &&
@@ -4499,7 +4549,7 @@ const socialInitiative = createSocialInitiative({
   memory: socialMemory,
   social: socialContext,
   getMode: () => agentConfig.socialMode,
-  isAvailable: player => Boolean(!emergencyLocks.ai && ready && !shuttingDown && getCurrentOnlinePlayer(player) &&
+  isAvailable: player => Boolean(!playerAnalyzerFocus.isEnabled() && !emergencyLocks.ai && ready && !shuttingDown && getCurrentOnlinePlayer(player) &&
     agentConfig.chatMode === 'ai' && aiGenerationAvailable()),
   generate: player => playerConversation.initiate({
     sender: player, botName: bot && bot.username, ready: Boolean(ready && !shuttingDown),
@@ -4516,7 +4566,7 @@ const socialInitiative = createSocialInitiative({
     .filter(name => /^[A-Za-z0-9_]{1,16}$/u.test(name || '') &&
       name.toLowerCase() !== String(bot && bot.username || '').toLowerCase()),
   send: (player, reply, onConfirmed) => {
-    if (!ready || shuttingDown || !bot || !bot.players || !bot.players[player] || agentConfig.chatMode !== 'ai') return false;
+    if (playerAnalyzerFocus.isEnabled() || !ready || shuttingDown || !bot || !bot.players || !bot.players[player] || agentConfig.chatMode !== 'ai') return false;
     const queued = sendChat(`@${player} ${reply}`, null, null, onConfirmed);
     if (queued) {
       diagnostic('social', 'info', 'PROACTIVE_SOCIAL_MESSAGE_QUEUED', {});
@@ -4525,6 +4575,12 @@ const socialInitiative = createSocialInitiative({
     return queued;
   },
   onError: () => log('WARN', 'Proactive social greeting failed; inspect social-memory diagnostics.')
+});
+const playerAnalyzerFocus = createPlayerAnalyzerFocus({
+  getAgent: () => agent,
+  getInitiative: () => socialInitiative,
+  canResumeAgent: () => !shuttingDown && !emergencyLocks.ai && !emergencyLocks.actions && !emergencyLocks.movement &&
+    (agent && agent.snapshot().mode === 'default' || aiGenerationAvailable())
 });
 const lastAgentEvents = new Map();
 const worldModel = createWorldModel();
@@ -4649,6 +4705,7 @@ function makeAgent(config) {
     host: agentHost, worldModel, experienceMemory, onEvent: onAgentEvent });
 }
 function switchAgentGoal(value) {
+  if (playerAnalyzerFocus.isEnabled()) throw new Error('Agent goal changes are disabled during Player Analyzer Full Focus.');
   if (agent.inventoryBusy && agent.inventoryBusy()) throw new Error('Inventory is busy; wait for the crafting operation to settle.');
   const current = agent.snapshot();
   if (current.mode !== 'default' && !aiGenerationAvailable()) throw new Error('AI is not accepting requests (paused or usage accounting unavailable); run ai resume after checking the ledger.');

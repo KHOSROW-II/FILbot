@@ -278,7 +278,9 @@ the configured model can classify indirect references and return private
 message indexes; no separate classifier request is made. This background
 profile extraction runs independently from chat reply mode; it is debounced per
 player, capped at one request per player per interval and globally
-rate-limited, with only the latest 12 eligible messages sent per extraction.
+rate-limited, with only the latest 12 eligible messages sent per extraction. Profile extraction and offline profile recovery use the dedicated `profile_analysis` request class, which has higher queue priority than interactive chat and autonomous agent decisions. This is queue priority, not a bypass of provider rate limits, token budgets, or already-running requests.
+
+The operator can enable `player analyzer full focus on` to enter profile-only mode. Public chat observation and extraction continue, while canned/AI chat replies, TPA-triggered actions, proactive social messages, and autonomous agent work are suppressed. `player analyzer full focus off` restores normal behavior; an agent that was already paused is not resumed automatically. Use `player analyzer full focus status` to inspect the mode and extractor backlog.
 
 Repeated, non-clinical personality tendencies are stored in
 `psychology.inferredTraits`, and repeated observable interaction patterns are

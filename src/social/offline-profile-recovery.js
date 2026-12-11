@@ -83,7 +83,7 @@ function createOfflineProfileRecovery({
         structured: true,
         temperature: 0.1,
         maxOutputTokens
-      }, { category: 'background' });
+      }, { category: 'profile_analysis' });
 
       const timestamp = now();
       if (!Number.isSafeInteger(timestamp) || timestamp < 0) return { status: 'invalid_clock', messages: messages.length };
