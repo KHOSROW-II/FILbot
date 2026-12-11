@@ -1,5 +1,6 @@
 'use strict';
 
+const { hasPrivateProfileDisclosure } = require('./encrypted-player-profile-store');
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
 const CATEGORIES = new Set([
   'interest', 'project', 'preference', 'language', 'experience',
@@ -21,6 +22,9 @@ function isSafeExtractionMessage(value) {
   // Personal disclosures are intentionally sent to the existing background extraction
   // request so the model can classify indirect/contextual disclosures.
   return typeof value === 'string' && !NEVER_INFER.test(value) && !NEVER_INFER_FA.test(value);
+}
+function isSafeShareableProfileText(value) {
+  return isSafeExtractionMessage(value) && !hasPrivateProfileDisclosure(value);
 }
 const PROTECTED_OR_MEDICAL = /\b(?:diagnos(?:is|ed)|disorder|depression|anxiety disorder|adhd|autism|medical condition|religion|religious affiliation|political party|political belief|sexual orientation)\b/iu;
 
@@ -59,7 +63,7 @@ function parseSemanticProfileResponse(raw, messages, now = Date.now, previousFac
         !Array.isArray(item.evidence) || item.evidence.length < 1 || item.evidence.length > 3) continue;
 
     const value = item.value.normalize('NFKC').replace(/[\x00-\x1f\x7f]/gu, ' ').replace(/\s+/gu, ' ').trim();
-    if (value.length < 2 || !isSafeExtractionMessage(value) || NEVER_INFER.test(value) || NEVER_INFER_FA.test(value)) continue;
+    if (value.length < 2 || !(SHAREABLE_CATEGORIES.has(item.category) ? isSafeShareableProfileText(value) : isSafeExtractionMessage(value))) continue;
     if ((item.category === 'psychology_inferred' || item.category === 'social_behavior') &&
         PROTECTED_OR_MEDICAL.test(value)) continue;
     if (PRIVATE_EXPLICIT.has(item.category) && item.confidence !== 'explicit') continue;
@@ -68,7 +72,8 @@ function parseSemanticProfileResponse(raw, messages, now = Date.now, previousFac
     const evidenceMessageIndexes = new Set();
     let currentEvidenceCount = 0;
     for (const quote of item.evidence) {
-      if (typeof quote !== 'string' || quote.length < 4 || quote.length > 180 || !isSafeExtractionMessage(quote)) continue;
+      if (typeof quote !== 'string' || quote.length < 4 || quote.length > 180 ||
+          !(SHAREABLE_CATEGORIES.has(item.category) ? isSafeShareableProfileText(quote) : isSafeExtractionMessage(quote))) continue;
       const normalizedQuote = normalized(quote);
       if (!normalizedQuote || evidence.some(existing => normalized(existing) === normalizedQuote)) continue;
       const currentIndex = corpus.findIndex(message => message && message.includes(normalizedQuote));
@@ -238,12 +243,12 @@ function createSemanticProfileExtractor({
       const existing = Array.isArray(profile.semanticFacts) ? profile.semanticFacts
         .filter(item => item && SHAREABLE_CATEGORIES.has(item.category))
         .filter(item => item.expiresAt === null || item.expiresAt > time)
-        .filter(item => isSafeExtractionMessage(item.value))
+        .filter(item => isSafeShareableProfileText(item.value))
         .map(item => ({
           category: item.category,
           value: item.value,
           confidence: item.confidence,
-          evidence: (Array.isArray(item.evidence) ? item.evidence : []).filter(isSafeExtractionMessage).slice(-3)
+          evidence: (Array.isArray(item.evidence) ? item.evidence : []).filter(isSafeShareableProfileText).slice(-3)
         }))
         .filter(item => item.evidence.length > 0)
         .slice(-12) : [];
