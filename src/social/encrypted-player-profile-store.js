@@ -487,9 +487,9 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
         .map(name => name.toLowerCase())
         .filter(name => name !== playerKey))].slice(0, 8);
       const hasPrivateContent = hasSensitiveCredential(text) ||
-        /[\\w.+-]+@[\\w.-]+\\.[a-z]{2,}/iu.test(text) ||
-        /(?:\\+?\\d[\\s().-]*){7,}/u.test(text) ||
-        /\\bmy (?:phone(?: number)?|mobile(?: number)?|address|email) is\\b/iu.test(text) ||
+        /[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu.test(text) ||
+        /(?:\+?\d[\s().-]*){7,}/u.test(text) ||
+        /\bmy (?:phone(?: number)?|mobile(?: number)?|address|email) is\b/iu.test(text) ||
         /(?:شماره تلفنم|شماره موبایلم|آدرسم|آدرس من|نشانی من|ایمیلم|ایمیل من)/u.test(text);
       if (!hasPrivateContent) {
         profile.recentMessages.push({ at: time, text, mentions: uniqueMentions });
