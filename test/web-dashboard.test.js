@@ -27,6 +27,20 @@ async function fixture(t, options = {}) {
     getConsole: options.getConsole || (() => ({ chat: ['[12:00:00] hello'], logs: ['[12:00:01] [INFO] ready'] })),
     getCommands: options.getCommands || (() => [{ command: 'help', description: 'Show help', insert: 'help' }, { command: '.exit', description: 'Disconnect', insert: '.exit' }]),
     getTools: toolCatalog,
+    getDeveloperTools: options.getDeveloperTools || (() => [
+      { id: 'check-data-policy', title: 'Data policy check', script: 'check-data-policy.js', category: 'Configuration',
+        description: 'Check deployment acknowledgement.', enabled: true, fields: [] },
+      { id: 'run-tests', title: 'Run all tests', script: 'run-tests.js', category: 'Development',
+        description: 'Disabled in production.', enabled: false, disabledReason: 'Run in CI.', fields: [] }
+    ]),
+    getDeveloperToolContext: options.getDeveloperToolContext || (async () => ({
+      server: { host: 'test.example', port: 25565 }, profilePlayers: ['alice'],
+      profileStorage: { enabled: true, keyConfiguration: 'complete' }
+    })),
+    onDeveloperTool: async input => {
+      if (options.onDeveloperTool) return options.onDeveloperTool(input);
+      return { exitCode: 0, stdout: 'ok', received: input };
+    },
     onTool: async input => { toolCalls.push(input); return options.onTool ? options.onTool(input) : { status: 'ok', name: input.name, arguments: input.arguments }; },
     onCommand: async command => { commands.push(command); if (options.onCommand) await options.onCommand(command); }
   });
@@ -134,6 +148,47 @@ test('dashboard exposes a protected tool catalogue and executes known tools', as
   assert.equal(invalid.status, 400);
 });
 
+test('dashboard exposes a protected code-tools catalogue and executes only enabled utilities', async t => {
+  const { base } = await fixture(t);
+  const denied = await fetch(base + '/api/developer-tools');
+  assert.equal(denied.status, 401);
+
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const catalogue = await fetch(base + '/api/developer-tools', { headers: { cookie } });
+  assert.equal(catalogue.status, 200);
+  const body = await catalogue.json();
+  assert.deepEqual(body.tools.map(tool => [tool.id, tool.enabled]), [
+    ['check-data-policy', true], ['run-tests', false]
+  ]);
+  assert.deepEqual(body.context.profilePlayers, ['alice']);
+  assert.deepEqual(body.context.server, { host: 'test.example', port: 25565 });
+
+  const executed = await fetch(base + '/api/developer-tools/execute', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ name: 'check-data-policy', arguments: {} })
+  });
+  assert.equal(executed.status, 200);
+  const result = await executed.json();
+  assert.equal(result.result.exitCode, 0);
+  assert.deepEqual(result.result.received, { name: 'check-data-policy', arguments: {} });
+
+  const disabled = await fetch(base + '/api/developer-tools/execute', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ name: 'run-tests', arguments: {} })
+  });
+  assert.equal(disabled.status, 404);
+
+  const unknown = await fetch(base + '/api/developer-tools/execute', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ name: '../start', arguments: {} })
+  });
+  assert.equal(unknown.status, 400);
+});
+
 test('dashboard locks the client after five invalid access codes', async t => {
   const { base } = await fixture(t);
   for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -184,6 +239,13 @@ test('dashboard defaults to the compact chat and events console', async t => {
   assert.match(html, /id="consoleLogs" class="feed"/);
   assert.match(html, /data-view="logs"/);
   assert.match(html, /data-view="tools"/);
+  assert.match(html, /data-view="developer-tools"/);
+  assert.match(html, /id="developer-tools" class="view hidden"/);
+  assert.match(html, /id="developerToolCatalogView"/);
+  assert.match(html, /id="developerToolDetailView"/);
+  assert.match(html, /id="developerToolForm"/);
+  assert.match(html, /#developer-tools\//);
+  assert.match(html, /developerToolDownload/);
   assert.match(html, /id="tools" class="view hidden"/);
   assert.match(html, /id="toolCatalogView"/);
   assert.match(html, /id="toolDetailView"/);
