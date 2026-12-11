@@ -223,3 +223,15 @@ test('romanized words without an explicit login success are not authenticated', 
     assert.notEqual(classifyMessage(message).type, 'login_success', message);
   }
 });
+
+
+test('romanized GameUP login confirmations without the word movafaghiat are recognized', () => {
+  for (const message of [
+    'Shoma login shodid',
+    'Shoma be server login shodid',
+    'Shoma dar server vared shodid',
+    'You have logged in'
+  ]) {
+    assert.equal(classifyMessage(message).type, 'login_success', message);
+  }
+});
