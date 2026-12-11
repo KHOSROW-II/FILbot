@@ -344,3 +344,58 @@ test('repeated evidence quotes resolve to a source with the matching privacy cla
   const result = parseSemanticProfileResponse(raw, current, () => 3000);
   assert.deepEqual(result.map(item => item.category), ['interest', 'personal_memory']);
 });
+
+
+test('semantic profile extraction stores repeated non-clinical psychology and observable social behavior', () => {
+  const current = [
+    { at: 1000, text: 'I usually stop to help new players when they get stuck.' },
+    { at: 2000, text: 'I enjoy explaining redstone and server mechanics to newcomers.' },
+    { at: 3000, text: 'I prefer working together on community farms rather than building alone.' }
+  ];
+  const raw = JSON.stringify({
+    version: 1,
+    privateMessageIndexes: [0, 1, 2],
+    items: [
+      {
+        category: 'psychology_inferred',
+        value: 'Patient and collaborative in player interactions',
+        confidence: 'strong',
+        evidence: [current[0].text, current[2].text]
+      },
+      {
+        category: 'social_behavior',
+        value: 'Often helps newer players and explains game mechanics',
+        confidence: 'strong',
+        evidence: [current[0].text, current[1].text]
+      },
+      {
+        category: 'psychology_inferred',
+        value: 'Has ADHD',
+        confidence: 'strong',
+        evidence: [current[0].text, current[1].text]
+      }
+    ]
+  });
+  const result = parseSemanticProfileResponse(raw, current, () => 4000);
+  assert.deepEqual(result.map(item => item.category), ['psychology_inferred', 'social_behavior']);
+  assert.equal(result[0].evidence.length, 2);
+  assert.equal(result[1].evidence.length, 2);
+});
+
+test('inferred psychology and social behavior require two distinct evidence messages', () => {
+  const current = [
+    { at: 1000, text: 'I enjoy helping new players.' },
+    { at: 2000, text: 'I enjoy helping new players.' }
+  ];
+  const raw = JSON.stringify({
+    version: 1,
+    privateMessageIndexes: [0, 1],
+    items: [
+      { category: 'psychology_inferred', value: 'Patient', confidence: 'strong',
+        evidence: [current[0].text] },
+      { category: 'social_behavior', value: 'Often helps players', confidence: 'strong',
+        evidence: [current[0].text, current[0].text] }
+    ]
+  });
+  assert.deepEqual(parseSemanticProfileResponse(raw, current, () => 3000), []);
+});
