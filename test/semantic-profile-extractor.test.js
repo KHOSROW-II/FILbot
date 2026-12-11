@@ -152,6 +152,10 @@ test('legacy interest facts and their quotes are re-filtered before being sent b
         evidence: ['I enjoy building redstone farms.', 'My home address is 12 Private Street.'], expiresAt: null },
       { category: 'interest', value: 'My phone number is 555-123-4567', confidence: 'strong',
         evidence: ['My phone number is 555-123-4567.'], expiresAt: null },
+      { category: 'interest', value: 'Feels sad', confidence: 'strong',
+        evidence: ['I feel sad today.'], expiresAt: null },
+      { category: 'interest', value: 'Has two dogs', confidence: 'strong',
+        evidence: ['I have two dogs.'], expiresAt: null },
       { category: 'personal_memory', value: 'Lives in Berlin', confidence: 'explicit',
         evidence: ['I live in Berlin.'], expiresAt: null }
     ]
@@ -171,7 +175,7 @@ test('legacy interest facts and their quotes are re-filtered before being sent b
     category: 'interest', value: 'Enjoys redstone farms', confidence: 'strong',
     evidence: ['I enjoy building redstone farms.']
   }]);
-  assert.doesNotMatch(calls[0].request.messages[1].content, /Private Street|555-123-4567|Lives in Berlin/);
+  assert.doesNotMatch(calls[0].request.messages[1].content, /Private Street|555-123-4567|Lives in Berlin|Feels sad|Has two dogs/);
   await extractor.close();
 });
 
