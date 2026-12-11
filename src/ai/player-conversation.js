@@ -12,8 +12,8 @@ const DIMENSIONS = new Set(['overworld', 'the_nether', 'the_end']);
 const SERVER_EVENTS = new Set(['join', 'leave', 'game_mode_changed', 'dimension_changed']);
 const MAX_INPUT_CHARS = 256;
 const MAX_REPLY_BYTES = 512;
-const CHAT_MAX_OUTPUT_TOKENS = 256;
-const CHAT_MAX_TOOL_OUTPUT_TOKENS = 384;
+const CHAT_MAX_OUTPUT_TOKENS = 2048;
+const CHAT_MAX_TOOL_OUTPUT_TOKENS = 8192;
 const MAX_PLAYERS_WITH_MEMORY = 64;
 const PLAYER_REPLY_COOLDOWN_MS = 1500;
 const DEFAULT_INPUT_COOLDOWN_MS = 5000;
@@ -74,8 +74,7 @@ function replyLanguagePolicy(language) {
 }
 
 function replyStylePolicy(profile) {
-  const length = profile && profile.speech && profile.speech.responseLength;
-  if (length === 'short') {
+  if (profile && profile.id === 'cool-girl') {
     return 'Keep public replies short every time: normally one concise sentence, at most two short sentences when needed. No headings, bullet lists, long explanations, repeated acknowledgements, generic sign-offs, or automatic follow-up questions. For casual chat, sound like a relaxed friend in the server: warm, direct and natural, not like an assistant or support agent. Use humor only when it fits.';
   }
   return 'Keep replies conversational and focused. Give detail only when the player asks or the task genuinely needs it.';
@@ -993,8 +992,8 @@ function createPlayerConversation({
           const requestInput = {
             model, messages: messagesToSend, structured: useStructured, temperature,
             maxOutputTokens: Array.isArray(tools) && tools.some(tool => !interactionOrchestrator.isInternalTool(tool && tool.function && tool.function.name))
-              ? Math.min(toolOutputTokens, profile.speech && profile.speech.responseLength === 'short' ? 256 : toolOutputTokens)
-              : Math.min(chatOutputTokens, profile.speech && profile.speech.responseLength === 'short' ? 192 : chatOutputTokens)
+              ? (profile.id === 'cool-girl' ? Math.min(toolOutputTokens, 256) : toolOutputTokens)
+              : (profile.id === 'cool-girl' ? Math.min(chatOutputTokens, 192) : chatOutputTokens)
           };
           const request = requestManager
             ? requestManager.generate(provider, requestInput, { category: 'interactive_chat', signal: controller.signal })
