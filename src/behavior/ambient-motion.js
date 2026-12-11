@@ -1,15 +1,14 @@
 'use strict';
 
 const DEFAULTS = Object.freeze({
-  intervalMs: 20000,
-  distance: 5,
-  spinDurationMs: 7000,
-  tickMs: 50,
-  pitchAmplitude: 0.022,
-  pitchFrequencyHz: 0.55,
-  yawJitter: 0.0025,
-  pitchJitter: 0.0015,
-  stepTimeoutMs: 12000
+  minIntervalMs: 20000,
+  maxIntervalMs: 40000,
+  minStepMs: 300,
+  maxStepMs: 750,
+  lookDurationMs: 500,
+  maxLookYaw: 0.42,
+  maxLookPitch: 0.16,
+  tickMs: 50
 });
 
 function finite(value, fallback, min, max) {
@@ -21,165 +20,206 @@ function createAmbientMotion(bot, options = {}) {
   if (!bot || typeof bot.setControlState !== 'function' || typeof bot.look !== 'function') {
     throw new TypeError('Ambient motion requires a Mineflayer bot');
   }
+
+  const minIntervalMs = finite(options.minIntervalMs, DEFAULTS.minIntervalMs, 5000, 3600000);
   const settings = {
     ...DEFAULTS,
-    intervalMs: finite(options.intervalMs, DEFAULTS.intervalMs, 5000, 3600000),
-    distance: finite(options.distance, DEFAULTS.distance, 1, 16),
-    spinDurationMs: finite(options.spinDurationMs, DEFAULTS.spinDurationMs, 2000, 30000),
-    tickMs: finite(options.tickMs, DEFAULTS.tickMs, 25, 250),
-    pitchAmplitude: finite(options.pitchAmplitude, DEFAULTS.pitchAmplitude, 0, 0.08),
-    pitchFrequencyHz: finite(options.pitchFrequencyHz, DEFAULTS.pitchFrequencyHz, 0.1, 2),
-    yawJitter: finite(options.yawJitter, DEFAULTS.yawJitter, 0, 0.01),
-    pitchJitter: finite(options.pitchJitter, DEFAULTS.pitchJitter, 0, 0.01),
-    stepTimeoutMs: finite(options.stepTimeoutMs, DEFAULTS.stepTimeoutMs, 3000, 30000)
+    minIntervalMs,
+    maxIntervalMs: finite(options.maxIntervalMs, DEFAULTS.maxIntervalMs, minIntervalMs, 3600000),
+    minStepMs: finite(options.minStepMs, DEFAULTS.minStepMs, 100, 1500),
+    maxStepMs: finite(options.maxStepMs, DEFAULTS.maxStepMs, finite(options.minStepMs, DEFAULTS.minStepMs, 100, 1500), 3000),
+    lookDurationMs: finite(options.lookDurationMs, DEFAULTS.lookDurationMs, 200, 2000),
+    maxLookYaw: finite(options.maxLookYaw, DEFAULTS.maxLookYaw, 0.05, 0.8),
+    maxLookPitch: finite(options.maxLookPitch, DEFAULTS.maxLookPitch, 0.02, 0.35),
+    tickMs: finite(options.tickMs, DEFAULTS.tickMs, 25, 250)
   };
+
   const isBusy = typeof options.isBusy === 'function' ? options.isBusy : () => false;
+  const isInterrupted = typeof options.isInterrupted === 'function' ? options.isInterrupted : isBusy;
   const onState = typeof options.onState === 'function' ? options.onState : () => {};
+  const randomSource = typeof options.random === 'function' ? options.random : Math.random;
   let enabled = options.enabled === true;
   let closed = false;
   let cycleTimer = null;
   let task = null;
-  let spinTimer = null;
-  let spinResolve = null;
-  let state = 'disabled';
-  let lastCycleAt = 0;
+  let state = enabled ? 'idle' : 'disabled';
+  let nextIntervalMs = null;
+  let lastActionAt = null;
   let generation = 0;
+
+  function random() {
+    const value = Number(randomSource());
+    if (!Number.isFinite(value)) return 0.5;
+    return Math.max(0, Math.min(0.999999999, value));
+  }
+
+  function between(min, max) {
+    return Math.round(min + random() * (max - min));
+  }
 
   function report(next, details = {}) {
     state = next;
-    try { onState({ state, enabled, at: new Date().toISOString(), ...details }); } catch (_) {}
+    try {
+      onState({
+        state,
+        enabled,
+        at: new Date().toISOString(),
+        nextIntervalMs,
+        ...details
+      });
+    } catch (_) {}
   }
 
   function controlsOff() {
-    for (const control of ['forward', 'back']) {
+    for (const control of ['forward', 'back', 'left', 'right']) {
       try { bot.setControlState(control, false); } catch (_) {}
     }
   }
 
-  function stopSpin(result = false) {
-    if (spinTimer) clearInterval(spinTimer);
-    spinTimer = null;
-    const resolve = spinResolve;
-    spinResolve = null;
-    if (resolve) resolve(result);
+  function isBusyNow() {
+    try { return Boolean(isBusy()); } catch (_) { return true; }
   }
 
-  function stop(reason = 'stopped') {
-    generation += 1;
-    stopSpin();
-    controlsOff();
-    task = null;
-    report(enabled ? 'idle' : 'disabled', { reason });
-  }
-
-  function wait(ms, token) {
-    return new Promise(resolve => {
-      const timer = setTimeout(() => resolve(token === generation && !closed && enabled), ms);
-      if (timer.unref) timer.unref();
-    });
-  }
-
-  async function moveDistance(control, distance, token, heading) {
+  function isActive(token) {
     if (token !== generation || closed || !enabled) return false;
+    try { return !isInterrupted(); } catch (_) { return false; }
+  }
+
+  async function waitWhileActive(ms, token) {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      if (!isActive(token)) return false;
+      const remaining = deadline - Date.now();
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, Math.min(settings.tickMs, remaining));
+        if (timer.unref) timer.unref();
+      });
+    }
+    return isActive(token);
+  }
+
+  async function lookGlance(token) {
     const entity = bot.entity;
-    const start = entity && entity.position;
-    if (!start || ![start.x, start.y, start.z].every(Number.isFinite)) return false;
-    const direction = control === 'forward' ? 1 : -1;
-    const fx = -Math.sin(heading) * direction;
-    const fz = -Math.cos(heading) * direction;
-    const started = Date.now();
-    controlsOff();
-    bot.setControlState(control, true);
-    report(control, { distance, start: { x: start.x, y: start.y, z: start.z } });
-    try {
-      while (token === generation && !closed && enabled && Date.now() - started < settings.stepTimeoutMs) {
-        if (isBusy()) return false;
-        const p = bot.entity && bot.entity.position;
-        if (!p || ![p.x, p.y, p.z].every(Number.isFinite)) return false;
-        const progress = (p.x - start.x) * fx + (p.z - start.z) * fz;
-        if (progress >= distance - 0.12) return true;
-        await wait(settings.tickMs, token);
-      }
+    const startYaw = Number.isFinite(entity && entity.yaw) ? entity.yaw : 0;
+    const startPitch = Number.isFinite(entity && entity.pitch) ? entity.pitch : 0;
+    const yawDelta = (random() * 2 - 1) * settings.maxLookYaw;
+    const pitchDelta = (random() * 2 - 1) * settings.maxLookPitch;
+    const steps = Math.max(2, Math.ceil(settings.lookDurationMs / settings.tickMs));
+    const pauseMs = settings.lookDurationMs / steps;
+
+    report('looking', { yawDelta, pitchDelta });
+    for (let step = 1; step <= steps; step += 1) {
+      if (!isActive(token)) return false;
+      const progress = step / steps;
+      const eased = progress * progress * (3 - 2 * progress);
+      const pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, startPitch + pitchDelta * eased));
+      try { await Promise.resolve(bot.look(startYaw + yawDelta * eased, pitch, false)); } catch (_) {}
+      if (!await waitWhileActive(pauseMs, token)) return false;
+    }
+    for (let step = 1; step <= steps; step += 1) {
+      if (!isActive(token)) return false;
+      const progress = step / steps;
+      const eased = progress * progress * (3 - 2 * progress);
+      const pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, startPitch + pitchDelta * (1 - eased)));
+      try { await Promise.resolve(bot.look(startYaw + yawDelta * (1 - eased), pitch, false)); } catch (_) {}
+      if (!await waitWhileActive(pauseMs, token)) return false;
+    }
+    return true;
+  }
+
+  async function shortStep(token) {
+    if (!isActive(token)) return false;
+    const entity = bot.entity;
+    if (!entity || entity.onGround === false || entity.isInWater || entity.isInLava ||
+        bot.vehicle || entity.vehicle) {
+      report('paused', { reason: 'not_on_safe_ground' });
       return false;
+    }
+
+    const directions = ['forward', 'back', 'left', 'right'];
+    const control = directions[Math.floor(random() * directions.length)];
+    const durationMs = between(settings.minStepMs, settings.maxStepMs);
+    report('stepping', { control, durationMs });
+
+    try {
+      bot.setControlState(control, true);
+      return await waitWhileActive(durationMs, token);
     } finally {
       try { bot.setControlState(control, false); } catch (_) {}
     }
   }
 
-  async function rotateHead(token, heading) {
-    const started = Date.now();
-    const duration = settings.spinDurationMs;
-    const initialPitch = Number.isFinite(bot.entity && bot.entity.pitch) ? bot.entity.pitch : 0;
-    stopSpin();
-    report('turning', { degrees: 360, durationMs: duration });
-    return new Promise(resolve => {
-      spinResolve = resolve;
-      spinTimer = setInterval(() => {
-        if (token !== generation || closed || !enabled || isBusy()) {
-          stopSpin(false);
-          return;
-        }
-        const elapsed = Math.min(duration, Date.now() - started);
-        const phase = elapsed / duration;
-        const yaw = heading + phase * Math.PI * 2 +
-          (Math.random() * 2 - 1) * settings.yawJitter;
-        const pitch = initialPitch +
-          Math.sin(elapsed / 1000 * Math.PI * 2 * settings.pitchFrequencyHz) * settings.pitchAmplitude +
-          (Math.random() * 2 - 1) * settings.pitchJitter;
-        try { Promise.resolve(bot.look(yaw, pitch, false)).catch(() => {}); } catch (_) {}
-        if (elapsed >= duration) {
-          stopSpin(true);
-        }
-      }, settings.tickMs);
-      if (spinTimer.unref) spinTimer.unref();
-    });
+  function schedule() {
+    if (cycleTimer) clearTimeout(cycleTimer);
+    cycleTimer = null;
+    nextIntervalMs = null;
+    if (!enabled || closed) return;
+
+    const delay = between(settings.minIntervalMs, settings.maxIntervalMs);
+    nextIntervalMs = delay;
+    cycleTimer = setTimeout(() => {
+      cycleTimer = null;
+      nextIntervalMs = null;
+      runCycle().catch(error => {
+        report('error', { reason: error && error.message ? error.message : 'cycle_error' });
+        controlsOff();
+        task = null;
+        schedule();
+      });
+    }, delay);
+    if (cycleTimer.unref) cycleTimer.unref();
+    report('idle', { scheduledInMs: delay });
   }
 
   async function runCycle() {
-    if (closed || !enabled || task || !bot.entity || !bot.entity.position) return false;
-    if (!bot._client || bot._client.state !== 'play' || bot.isAlive === false ||
-        bot.vehicle || bot.entity.vehicle || isBusy()) {
+    if (closed || !enabled || task) return false;
+    if (!bot.entity || !bot.entity.position || !bot._client || bot._client.state !== 'play' ||
+        bot.isAlive === false || bot.vehicle || bot.entity.vehicle || isBusyNow() || !isActive(generation)) {
       report('paused', { reason: 'bot_busy_or_not_ready' });
+      schedule();
       return false;
     }
+
     const token = ++generation;
-    const heading = Number.isFinite(bot.entity.yaw) ? bot.entity.yaw : 0;
     task = (async () => {
+      let action = 'look';
       try {
-        const forward = await moveDistance('forward', settings.distance, token, heading);
-        if (!forward || token !== generation || isBusy()) return;
-        await wait(250, token);
-        const backward = await moveDistance('back', settings.distance, token, heading);
-        if (!backward || token !== generation || isBusy()) return;
-        await wait(250, token);
-        await rotateHead(token, heading);
-        lastCycleAt = Date.now();
-        report('idle', { lastCycleAt: new Date(lastCycleAt).toISOString() });
+        // Small look changes are more common than a brief walking input.
+        const performed = random() < 0.62
+          ? await lookGlance(token)
+          : (action = 'step', await shortStep(token));
+        if (performed && token === generation) {
+          lastActionAt = new Date().toISOString();
+          report('idle', { lastAction: action, lastActionAt });
+        } else if (token === generation) {
+          report('paused', { reason: 'action_interrupted' });
+        }
+      } catch (error) {
+        if (token === generation) {
+          report('error', { reason: error && error.message ? error.message : 'action_failed' });
+        }
       } finally {
         controlsOff();
-        if (token === generation) task = null;
+        if (token === generation) {
+          task = null;
+          schedule();
+        }
       }
     })();
     return true;
-  }
-
-  function schedule() {
-    if (cycleTimer) clearInterval(cycleTimer);
-    cycleTimer = null;
-    if (!enabled || closed) return;
-    cycleTimer = setInterval(() => {
-      if (!task) runCycle().catch(() => stop('cycle_error'));
-    }, settings.intervalMs);
-    if (cycleTimer.unref) cycleTimer.unref();
   }
 
   function setEnabled(value) {
     if (closed) return false;
     enabled = value === true;
     if (!enabled) {
-      if (cycleTimer) clearInterval(cycleTimer);
+      if (cycleTimer) clearTimeout(cycleTimer);
       cycleTimer = null;
-      stop('disabled_by_operator');
+      nextIntervalMs = null;
+      generation += 1;
+      controlsOff();
+      task = null;
+      report('disabled', { reason: 'disabled_by_operator' });
     } else {
       report('idle', { reason: 'enabled_by_operator' });
       schedule();
@@ -187,23 +227,48 @@ function createAmbientMotion(bot, options = {}) {
     return enabled;
   }
 
+  function stop(reason = 'stopped') {
+    if (closed) return false;
+    generation += 1;
+    controlsOff();
+    task = null;
+    report(enabled ? 'idle' : 'disabled', { reason });
+    if (cycleTimer) clearTimeout(cycleTimer);
+    cycleTimer = null;
+    schedule();
+    return true;
+  }
+
   function close() {
     if (closed) return false;
     closed = true;
     enabled = false;
-    if (cycleTimer) clearInterval(cycleTimer);
+    generation += 1;
+    if (cycleTimer) clearTimeout(cycleTimer);
     cycleTimer = null;
-    stop('shutdown');
+    nextIntervalMs = null;
+    controlsOff();
+    task = null;
+    report('disabled', { reason: 'shutdown' });
     return true;
   }
 
   if (enabled) schedule();
+
   return Object.freeze({
     setEnabled,
     stop,
     close,
-    status: () => ({ enabled, state, intervalMs: settings.intervalMs, distance: settings.distance,
-      spinDurationMs: settings.spinDurationMs, lastCycleAt: lastCycleAt ? new Date(lastCycleAt).toISOString() : null })
+    status: () => ({
+      enabled,
+      state,
+      minIntervalMs: settings.minIntervalMs,
+      maxIntervalMs: settings.maxIntervalMs,
+      minStepMs: settings.minStepMs,
+      maxStepMs: settings.maxStepMs,
+      nextIntervalMs,
+      lastActionAt
+    })
   });
 }
 

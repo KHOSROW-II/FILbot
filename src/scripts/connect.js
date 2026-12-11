@@ -205,13 +205,18 @@ try {
   const loopbackDashboard = webDashboardHost === 'localhost' || webDashboardHost === '::1' || webDashboardHost === '::ffff:127.0.0.1' || webDashboardHost.startsWith('127.');
   if (webDashboardPassword && (Buffer.byteLength(webDashboardPassword, 'utf8') < 16 || Buffer.byteLength(webDashboardPassword, 'utf8') > 1024)) throw new Error('FILBOT_WEB_DASHBOARD_PASSWORD must contain 16–1024 bytes');
   if (webDashboardEnabled && !loopbackDashboard && !webDashboardPassword) throw new Error('Set FILBOT_WEB_DASHBOARD_PASSWORD (at least 16 bytes) before exposing the dashboard beyond loopback');
+  const ambientMinIntervalMs = readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_MIN_INTERVAL_MS', 20000, 5000, 3600000);
+  const ambientMaxIntervalMs = readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_MAX_INTERVAL_MS', 40000, ambientMinIntervalMs, 3600000);
+  const ambientMinStepMs = readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_MIN_STEP_MS', 300, 100, 1500);
+  const ambientMaxStepMs = readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_MAX_STEP_MS', 750, ambientMinStepMs, 3000);
   ambientMotionOptions = {
-    intervalMs: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_INTERVAL_MS', 20000, 5000, 3600000),
-    distance: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_DISTANCE', 5, 1, 16),
-    spinDurationMs: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_SPIN_MS', 7000, 2000, 30000),
-    pitchAmplitude: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_PITCH', 0.022, 0, 0.08),
-    yawJitter: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_YAW_JITTER', 0.0025, 0, 0.01),
-    pitchJitter: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_PITCH_JITTER', 0.0015, 0, 0.01)
+    minIntervalMs: ambientMinIntervalMs,
+    maxIntervalMs: ambientMaxIntervalMs,
+    minStepMs: ambientMinStepMs,
+    maxStepMs: ambientMaxStepMs,
+    lookDurationMs: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_LOOK_MS', 500, 200, 2000),
+    maxLookYaw: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_LOOK_YAW', 0.42, 0.05, 0.8),
+    maxLookPitch: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_LOOK_PITCH', 0.16, 0.02, 0.35)
   };
 } catch (error) {
   console.error('Invalid web/ambient configuration: ' + error.message);
@@ -3562,9 +3567,11 @@ function connect() {
         isBusy: () => Boolean(!ready || shuttingDown || followUsername || movement ||
           (gtuiBridge && gtuiBridge.controlTimers && gtuiBridge.controlTimers.size > 0) ||
           (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving())),
+        isInterrupted: () => Boolean(!ready || shuttingDown || followUsername || movement ||
+          (gtuiBridge && gtuiBridge.controlTimers && gtuiBridge.controlTimers.size > 0)),
         onState: event => diagnostic('movement', 'info', 'AMBIENT_MOTION_STATE', event, { sessionId: connectionSessionId })
       });
-      log('INFO', 'Optional scripted ambient motion controller ready (' + (ambientMotionRequested ? 'enabled' : 'disabled') + '): 5 blocks forward + 5 back and a smooth 360-degree head turn every ' + (ambientMotionOptions.intervalMs / 1000) + ' seconds.');
+      log('INFO', 'Optional vanilla idle movement controller ready (' + (ambientMotionRequested ? 'enabled' : 'disabled') + '): one short look or movement input after a randomized ' + (ambientMotionOptions.minIntervalMs / 1000) + '–' + (ambientMotionOptions.maxIntervalMs / 1000) + ' second interval; uses Mineflayer controls and normal physics.');
     }
     authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'spawn', dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
     observePlayerPopulation(true);
