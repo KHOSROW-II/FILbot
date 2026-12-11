@@ -24,6 +24,18 @@ test('public player chat normalization handles vanilla component arrays and plai
   }), 'I like building farms.');
 });
 
+test('public player chat normalization supports vanilla chat.type.text translation components', () => {
+  assert.equal(extractPublicPlayerMessage({
+    message: {
+      json: {
+        translate: 'chat.type.text',
+        with: [{ text: 'Alice' }, { text: 'I enjoy explaining redstone.' }]
+      }
+    },
+    player: 'Alice'
+  }), 'I enjoy explaining redstone.');
+});
+
 test('public player chat normalization rejects invalid senders and oversized messages', () => {
   assert.equal(extractPublicPlayerMessage({
     fallbackText: 'A valid message', player: '../Alice'
