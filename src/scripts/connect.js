@@ -420,7 +420,10 @@ function performAuthAction(action, force = false) {
 function schedulePostLoginCommands() {
   if (postLoginScheduled || !postLoginCommands.length) return;
   postLoginScheduled = true;
-  log('AUTH', 'Scheduling ' + postLoginCommands.length + ' post-login command(s): first in ' + (postLoginDelayMs / 1000) + 's, then every ' + (postLoginIntervalMs / 1000) + 's.');
+  const queueSpacingMs = chatSendQueue && chatSendQueue.status
+    ? chatSendQueue.status().intervalMs : 3500;
+  const effectiveIntervalMs = Math.max(postLoginIntervalMs, queueSpacingMs);
+  log('AUTH', 'Scheduling ' + postLoginCommands.length + ' post-login command(s): first in ' + (postLoginDelayMs / 1000) + 's, then every ' + (effectiveIntervalMs / 1000) + 's (chat queue minimum).');
   postLoginCommands.forEach((command, index) => {
     const timer = setTimeout(() => {
       if (!ready || !bot || shuttingDown || emergencyLocks.commands || emergencyLocks.chat) {
@@ -429,7 +432,7 @@ function schedulePostLoginCommands() {
       }
       sendChat(command.startsWith('/') ? command : '/' + command);
       log('AUTH', 'Post-login command ' + (index + 1) + '/' + postLoginCommands.length + ' queued.');
-    }, postLoginDelayMs + index * postLoginIntervalMs);
+    }, postLoginDelayMs + index * effectiveIntervalMs);
     postLoginTimers.push(timer);
     if (timer.unref) timer.unref();
   });
