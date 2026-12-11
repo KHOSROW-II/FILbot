@@ -235,3 +235,14 @@ test('romanized GameUP login confirmations without the word movafaghiat are reco
     assert.equal(classifyMessage(message).type, 'login_success', message);
   }
 });
+
+
+test('romanized GameUP login confirmation marks the session authenticated', () => {
+  const account = { accountStatus: 'registered', password: 'secret' };
+  const session = createSession();
+  const evidence = classifyMessage('Shoma ba movafaghiat be server vared shodid');
+  assert.equal(evidence.type, 'login_success');
+  applyMessageEvidence(account, session, evidence, { autoAuth: false });
+  assert.equal(session.status, 'authenticated');
+  assert.equal(account.accountStatus, 'registered');
+});
