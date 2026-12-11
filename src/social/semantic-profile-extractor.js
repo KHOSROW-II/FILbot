@@ -194,7 +194,15 @@ function createSemanticProfileExtractor({
   async function process(player, state) {
     if (closed || state.running || !state.dirty) return;
     const time = now();
-    if (!Number.isSafeInteger(time) || time < 0 || time > 8.64e15) return;
+    if (!Number.isSafeInteger(time) || time < 0 || time > 253402300799999) {
+      state.dirty = false;
+      state.lastError = 'PROFILE_EXTRACTOR_CLOCK_INVALID';
+      failed++;
+      report(Object.assign(new Error('Semantic extraction clock is outside the supported profile timestamp range.'), {
+        code: 'PROFILE_EXTRACTOR_CLOCK_INVALID'
+      }));
+      return;
+    }
     const wait = Math.max(
       state.lastStartedAt ? state.lastStartedAt + perPlayerIntervalMs - time : 0,
       retryDelay(time)
