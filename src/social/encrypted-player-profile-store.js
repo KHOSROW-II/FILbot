@@ -481,12 +481,20 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       social.lastSeenAt = Math.max(social.lastSeenAt, time); social.lastPublicMessageAt = Math.max(social.lastPublicMessageAt || 0, time);
       appendBounded(social.publicDays, dateKey(time), 60);
       if (!Array.isArray(profile.recentMessages)) profile.recentMessages = [];
+      const playerKey = player.toLowerCase();
       const uniqueMentions = [...new Set(mentionedPlayers
         .filter(name => typeof name === 'string' && PLAYER.test(name))
         .map(name => name.toLowerCase())
-        .filter(name => name !== player))].slice(0, 8);
-      profile.recentMessages.push({ at: time, text, mentions: uniqueMentions });
-      while (profile.recentMessages.length > 32) profile.recentMessages.shift();
+        .filter(name => name !== playerKey))].slice(0, 8);
+      const hasPrivateContent = hasSensitiveCredential(text) ||
+        /[\\w.+-]+@[\\w.-]+\\.[a-z]{2,}/iu.test(text) ||
+        /(?:\\+?\\d[\\s().-]*){7,}/u.test(text) ||
+        /\\bmy (?:phone(?: number)?|mobile(?: number)?|address|email) is\\b/iu.test(text) ||
+        /(?:شماره تلفنم|شماره موبایلم|آدرسم|آدرس من|نشانی من|ایمیلم|ایمیل من)/u.test(text);
+      if (!hasPrivateContent) {
+        profile.recentMessages.push({ at: time, text, mentions: uniqueMentions });
+        while (profile.recentMessages.length > 32) profile.recentMessages.shift();
+      }
       for (const target of uniqueMentions) {
         const entry = social.conversationPartners.find(item => item.username.toLowerCase() === target);
         if (entry) { entry.count = Math.min(10000000, entry.count + 1); entry.lastAt = time; }
@@ -495,7 +503,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       if (/\b(?:thanks|thank you|thx|cheers|gg|good game|nice|well done|hello|hey|hi)\b/iu.test(text) ||
           /(?:ممنون|مرسی|دمت گرم|سلام|درود|خسته نباشی)/u.test(text)) social.warmSignals = Math.min(10000000, social.warmSignals + 1);
       const personalDataAccepted = applyPersonalData(profile, text, time);
-      return { accepted: true, personalDataAccepted };
+      return { accepted: true, personalDataAccepted, extractable: !hasPrivateContent };
     });
   }
 
