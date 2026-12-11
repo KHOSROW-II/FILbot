@@ -52,7 +52,8 @@ function createOfflineProfileRecovery({
         return {
           status: collected.status || 'no_eligible_messages',
           messages: 0,
-          skippedSensitive: collected.skippedSensitive || 0
+          skippedSensitive: collected.skippedSensitive || 0,
+          skippedPrivate: collected.skippedPrivate || 0
         };
       }
 
@@ -92,6 +93,7 @@ function createOfflineProfileRecovery({
           status: 'no_supported_facts',
           messages: messages.length,
           skippedSensitive: collected.skippedSensitive || 0,
+          skippedPrivate: collected.skippedPrivate || 0,
           provider: response && response.provider || provider,
           model: response && response.model || model
         };
@@ -115,6 +117,7 @@ function createOfflineProfileRecovery({
         messages: messages.length,
         eligibleInLog: collected.totalEligible ?? messages.length,
         skippedSensitive: collected.skippedSensitive || 0,
+        skippedPrivate: collected.skippedPrivate || 0,
         malformedLogRows: collected.malformed || 0,
         saved: written,
         updated,
