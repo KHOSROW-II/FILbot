@@ -4,13 +4,13 @@ const { SYSTEM_PROMPT, parseSemanticProfileResponse } = require('./semantic-prof
 const { readOfflineChatMessages } = require('../../tools/recover-player-profile');
 
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
-const SHAREABLE = new Set(['interest', 'project', 'preference', 'language', 'experience']);
 
 function createOfflineProfileRecovery({
   requestManager,
   getProvider,
   getModel,
   profileStore,
+  profileReady = Promise.resolve(true),
   isAvailable = () => true,
   maxOutputTokens = 512,
   readMessages = readOfflineChatMessages,
@@ -20,6 +20,7 @@ function createOfflineProfileRecovery({
       typeof getProvider !== 'function' || typeof getModel !== 'function' ||
       !profileStore || typeof profileStore.get !== 'function' ||
       typeof profileStore.recordSemanticFacts !== 'function' ||
+      !profileReady || typeof profileReady.then !== 'function' ||
       typeof isAvailable !== 'function' || typeof readMessages !== 'function' ||
       typeof now !== 'function' || !Number.isInteger(maxOutputTokens) ||
       maxOutputTokens < 128 || maxOutputTokens > 2048) {
@@ -40,6 +41,11 @@ function createOfflineProfileRecovery({
 
     running = true;
     try {
+      let storeReady = false;
+      try { storeReady = await profileReady; } catch (_) {}
+      if (storeReady !== true || (typeof profileStore.enabled === 'function' && !profileStore.enabled())) {
+        return { status: 'profile_store_unavailable' };
+      }
       const collected = await readMessages({ root, host, port, player, maxMessages: 32 });
       if (!collected || !Array.isArray(collected.messages)) return { status: 'offline_log_read_failed' };
       if (!collected.messages.length) {
@@ -129,4 +135,4 @@ function createOfflineProfileRecovery({
   return { recover, status: () => ({ running }) };
 }
 
-module.exports = { createOfflineProfileRecovery, SHAREABLE };
+module.exports = { createOfflineProfileRecovery };
