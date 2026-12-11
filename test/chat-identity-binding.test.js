@@ -285,6 +285,21 @@ test('resolves any live player-chat sender without requiring a bot mention', () 
   }), null);
 });
 
+test('resolves vanilla translated system-chat relays for unmentioned public profile observation', () => {
+  const h = harness();
+  h.join('Alice', ALICE);
+  const message = {
+    json: {
+      translate: 'chat.type.text',
+      with: [{ text: 'Alice' }, { text: 'hello everyone without mentioning FILbot' }]
+    },
+    toString: () => '<Alice> hello everyone without mentioning FILbot'
+  };
+  const identity = h.binding.resolveIncomingSender({ message, position: 'system' });
+  assert.equal(identity.username, 'Alice');
+  assert.equal(identity.uuid, ALICE);
+});
+
 test('resolves a decorated system-chat sender only through a unique current roster match', () => {
   const h = harness();
   h.join('Alice', ALICE);
