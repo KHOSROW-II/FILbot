@@ -163,7 +163,7 @@ test('profile analysis has reserved queue admission when interactive traffic fil
     order.push(input.messages.at(-1).content);
     await new Promise(resolve => gates.push(resolve));
     return response();
-  }, { maxActive: 1, maxPerModel: 1, maxQueued: 2, maxPerCategory: 4, queueTimeoutMs: 5000 });
+  }, { maxActive: 1, maxPerModel: 1, maxQueued: 2, maxPerCategory: 2, queueTimeoutMs: 5000 });
 
   const active = manager.submit('ollama', request('active'));
   await waitFor(() => gates.length === 1, 'active request did not dispatch');
