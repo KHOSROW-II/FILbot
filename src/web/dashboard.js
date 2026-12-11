@@ -329,6 +329,8 @@ function createWebDashboard(options = {}) {
   const getAmbientMotion = typeof options.getAmbientMotion === 'function' ? options.getAmbientMotion : () => null;
   const getConsole = typeof options.getConsole === 'function' ? options.getConsole : () => ({ chat: [], logs: [] });
   const getCommands = typeof options.getCommands === 'function' ? options.getCommands : () => [];
+  const getTools = typeof options.getTools === 'function' ? options.getTools : () => [];
+  const onTool = typeof options.onTool === 'function' ? options.onTool : null;
   const onCommand = typeof options.onCommand === 'function' ? options.onCommand : null;
   const onAmbientToggle = typeof options.onAmbientToggle === 'function' ? options.onAmbientToggle : () => false;
   const onAmbientStop = typeof options.onAmbientStop === 'function' ? options.onAmbientStop : () => {};
@@ -350,6 +352,7 @@ function createWebDashboard(options = {}) {
   const lockoutMs = 15 * 60 * 1000;
   let server = null;
   let commandInFlight = false;
+  let toolInFlight = false;
 
   function send(res, status, body, headers = {}) {
     const payload = typeof body === 'string' ? body : JSON.stringify(body);
@@ -600,6 +603,51 @@ function createWebDashboard(options = {}) {
         insert: String(item && item.insert || '').slice(0, 120)
       })).filter(item => item.command && item.insert) : [];
       return send(res, 200, { commands: safe });
+    }
+    if (req.method === 'GET' && url.pathname === '/api/tools') {
+      let tools = [];
+      try { tools = getTools() || []; } catch (_) {}
+      const safe = Array.isArray(tools) ? tools.slice(0, 64).map(item => {
+        const definition = item && item.function ? item.function : item;
+        const name = String(definition && definition.name || '');
+        if (!/^[a-z][a-z0-9_]{1,63}$/u.test(name)) return null;
+        const parameters = definition && definition.parameters && typeof definition.parameters === 'object'
+          ? definition.parameters : { type: 'object', properties: {}, required: [], additionalProperties: false };
+        return {
+          name,
+          description: String(definition && definition.description || '').slice(0, 1000),
+          parameters,
+          readOnly: item && item.readOnly === true
+        };
+      }).filter(Boolean) : [];
+      return send(res, 200, { tools: safe });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/tools/execute') {
+      if (!onTool) return send(res, 503, { error: 'Tool execution is unavailable' });
+      if (toolInFlight) return send(res, 429, { error: 'Another tool is still running' });
+      let body;
+      try { body = await bodyJson(req); } catch (error) { return send(res, 400, { error: error.message }); }
+      const name = typeof body.name === 'string' ? body.name : '';
+      const args = body.arguments === undefined ? {} : body.arguments;
+      if (!/^[a-z][a-z0-9_]{1,63}$/u.test(name) || !args || typeof args !== 'object' || Array.isArray(args)) {
+        return send(res, 400, { error: 'A valid tool name and object arguments are required' });
+      }
+      let available = [];
+      try { available = getTools() || []; } catch (_) {}
+      const known = Array.isArray(available) && available.some(item => {
+        const definition = item && item.function ? item.function : item;
+        return definition && definition.name === name;
+      });
+      if (!known) return send(res, 404, { error: 'Unknown tool' });
+      toolInFlight = true;
+      try {
+        const result = await onTool({ name, arguments: args });
+        return send(res, 200, { ok: true, result: result === undefined ? null : result });
+      } catch (error) {
+        return send(res, 400, { error: 'Tool failed: ' + String(error && error.message || 'unknown error').slice(0, 240) });
+      } finally {
+        toolInFlight = false;
+      }
     }
     if (req.method === 'POST' && url.pathname === '/api/command') {
       if (!onCommand) return send(res, 503, { error: 'Remote command execution is unavailable' });
