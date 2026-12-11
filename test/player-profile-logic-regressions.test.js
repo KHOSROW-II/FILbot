@@ -147,6 +147,7 @@ test('semantic fact updates are reported separately from newly-created facts', a
     at, category: 'interest', value: 'redstone', confidence: 'strong',
     evidence: ['I like redstone farms.'], expiresAt: null
   }] });
+  f.advance(1000);
   const second = await f.store.recordSemanticFacts({ player: 'Alice', facts: [{
     at: at + 1000, category: 'interest', value: 'Redstone', confidence: 'explicit',
     evidence: ['I build redstone farms every week.'], expiresAt: null
