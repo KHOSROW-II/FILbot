@@ -194,6 +194,10 @@ function createAmbientMotion(bot, options = {}) {
         } else if (token === generation) {
           report('paused', { reason: 'action_interrupted' });
         }
+      } catch (error) {
+        if (token === generation) {
+          report('error', { reason: error && error.message ? error.message : 'action_failed' });
+        }
       } finally {
         controlsOff();
         if (token === generation) {
