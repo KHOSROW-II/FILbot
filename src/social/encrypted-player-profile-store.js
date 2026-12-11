@@ -652,7 +652,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       // Ordinary personal self-disclosures are intentionally kept in the
       // encrypted extraction buffer so the semantic model can classify them.
       // Credentials and payment-card numbers are never sent to the provider.
-      const blockedFromExtraction = hasHighRiskProfileSecret(text);
+      const blockedFromExtraction = hasHighRiskProfileSecret(text) || hasPrivateProfileDisclosure(text);
       if (!blockedFromExtraction) {
         profile.recentMessages.push({ at: eventTime, text, mentions: uniqueMentions });
         while (profile.recentMessages.length > 32) profile.recentMessages.shift();
