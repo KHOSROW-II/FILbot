@@ -137,6 +137,107 @@ function appendBounded(array, item, max = MAX_ITEMS) {
   array.push(item);
   while (array.length > max) array.shift();
 }
+
+function appendDatedText(array, text, time, source, max) {
+  const key = text.normalize('NFKC').toLowerCase();
+  const index = array.findIndex(item => item && typeof item === 'object' &&
+    typeof item.text === 'string' && item.text.normalize('NFKC').toLowerCase() === key);
+  if (index >= 0) array.splice(index, 1);
+  array.push({ at: time, source, text });
+  while (array.length > max) array.shift();
+}
+
+const SENSITIVE_EN = /\b(?:password|passphrase|passcode|one[- ]time (?:password|code)|security code|pin code|api[ _-]?key|private key|recovery phrase|seed phrase|token|secret|credential|credit[ _-]?card|cvv|cvc|bank(?: account)?|routing number|iban|swift code|social security|ssn|passport|national id|wallet seed)\b/iu;
+const SENSITIVE_FA = /(?:رمز\s*(?:عبور|کارت|پویا|یکبارمصرف)|گذرواژه|پسورد|کلمه\s*عبور|توکن|کلید\s*(?:محرمانه|خصوصی)|عبارت\s*(?:بازیابی|امنیتی)|شماره\s*کارت|کارت\s*بانکی|حساب\s*بانکی|کد\s*ملی|شماره\s*شناسنامه|cvv|cvc)/iu;
+function hasSensitiveCredential(value) { return SENSITIVE_EN.test(value) || SENSITIVE_FA.test(value); }
+
+function applyPersonalData(profile, rawMessage, time) {
+  const text = cleanText(rawMessage, 256);
+  if (!text || !Number.isSafeInteger(time) || time < 0) return false;
+  let match, accepted = false;
+  const saveMemory = value => {
+    const cleaned = cleanText(value, 240);
+    if (!cleaned || hasSensitiveCredential(cleaned) ||
+        /[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu.test(cleaned) ||
+        /(?:\+?\d[\s().-]*){7,}/u.test(cleaned)) return false;
+    appendDatedText(profile.personalMemories, cleaned, time, 'self_report', 32);
+    return true;
+  };
+  const savePsychology = value => {
+    const cleaned = cleanText(value, 160);
+    if (!cleaned || hasSensitiveCredential(cleaned)) return false;
+    appendDatedText(profile.psychology.selfDescriptions, cleaned, time, 'self_report', 16);
+    return true;
+  };
+  const savePhone = value => {
+    const cleaned = cleanText(value, 64);
+    if (!cleaned || hasSensitiveCredential(cleaned) || !/[0-9۰-۹٠-٩]{6,}/u.test(cleaned)) return false;
+    appendBounded(profile.physical.phoneNumbers, cleaned, 8);
+    return true;
+  };
+  const saveAddress = value => {
+    const cleaned = cleanText(value, 180);
+    if (!cleaned || hasSensitiveCredential(cleaned) || cleaned.length < 8) return false;
+    appendBounded(profile.physical.addresses, cleaned, 8);
+    return true;
+  };
+  const saveEmail = value => {
+    const cleaned = cleanText(value, 120);
+    if (!cleaned || hasSensitiveCredential(cleaned) || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/iu.test(cleaned)) return false;
+    appendBounded(profile.physical.emails, cleaned, 8);
+    return true;
+  };
+
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?my (?:phone(?: number)?|mobile(?: number)?) is (.{6,64})$/iu.exec(text);
+  if (match) accepted = savePhone(match[1]) || accepted;
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?my address is (.{8,180})$/iu.exec(text);
+  if (match) accepted = saveAddress(match[1]) || accepted;
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?my email is ([^\s@]+@[^\s@]+\.[a-z]{2,})$/iu.exec(text);
+  if (match) accepted = saveEmail(match[1]) || accepted;
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?my (?:height|weight|age|city|country|job|school|workplace) is (.{2,120})$/iu.exec(text);
+  if (match && !hasSensitiveCredential(match[1])) {
+    const value = cleanText(match[1], 180);
+    if (value) { appendBounded(profile.physical.other, value, 12); accepted = true; }
+  }
+
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?i (?:am|'m) (introverted|extroverted|shy|outgoing|patient|impatient|competitive|creative|curious|calm|quiet|social|ambitious|an introvert|an extrovert)$/iu.exec(text);
+  if (match) {
+    accepted = savePsychology(match[1]) || accepted;
+    accepted = saveMemory('I am ' + match[1]) || accepted;
+  }
+  const persianSelf = /^(?:من )?(درونگرا|برونگرا|خجالتی|اجتماعی|صبور|کم‌حوصله|رقابتی|خلاق|کنجکاو|آرام|جاه‌طلب|کم‌حرف)(?: هستم|ام)$/u.exec(text);
+  if (persianSelf) {
+    accepted = savePsychology(persianSelf[1]) || accepted;
+    accepted = saveMemory('من ' + persianSelf[1] + ' هستم') || accepted;
+  }
+
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?i (?:feel|am feeling) (.{2,120})$/iu.exec(text);
+  if (match && !hasSensitiveCredential(match[1])) {
+    const value = cleanText(match[1], 120);
+    if (value) { appendDatedText(profile.mood.selfReports, value, time, 'self_report', 16); accepted = true; }
+  }
+  const persianMood = /^(?:حالم|احساس می‌کنم|احساس میکنم) (.{2,120})$/u.exec(text);
+  if (persianMood && !hasSensitiveCredential(persianMood[1])) {
+    const value = cleanText(persianMood[1], 120);
+    if (value) { appendDatedText(profile.mood.selfReports, value, time, 'self_report', 16); accepted = true; }
+  }
+
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?(?:i once |i used to |i grew up |i was born |when i was (?:a child|young|younger|a teenager) )(.*)$/iu.exec(text);
+  if (match) accepted = saveMemory(match[1]) || accepted;
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?i have (.{3,180})$/iu.exec(text);
+  if (match && /\b(?:a dog|a cat|pets?|siblings?|brothers?|sisters?|children|kids|a family|two dogs|three dogs|a disability|a hobby)\b/iu.test(match[1])) {
+    accepted = saveMemory('I have ' + match[1]) || accepted;
+  }
+  const persianNarrative = /^(?:یادم میاد(?: که)?|یادمه(?: که)?|وقتی بچه بودم|وقتی نوجوان بودم)\s*(.{4,220})$/u.exec(text);
+  if (persianNarrative) accepted = saveMemory(persianNarrative[1]) || accepted;
+  const persianPhone = /^(?:شماره تلفنم|شماره موبایلم|شماره تلفن من|شماره موبایل من)(?: این است| هست)?[:： ]*(.{6,64})$/u.exec(text);
+  if (persianPhone) accepted = savePhone(persianPhone[1]) || accepted;
+  const persianAddress = /^(?:آدرسم|آدرس من|نشانی من)(?: این است| هست)?[:： ]*(.{8,180})$/u.exec(text);
+  if (persianAddress) accepted = saveAddress(persianAddress[1]) || accepted;
+  const persianEmail = /^(?:ایمیلم|ایمیل من)(?: این است| هست)?[:： ]*([^\s@]+@[^\s@]+\.[a-z]{2,})$/iu.exec(text);
+  if (persianEmail) accepted = saveEmail(persianEmail[1]) || accepted;
+  return accepted;
+}
 function createEmptyProfile(player, now) {
   return {
     version: 1, player, createdAt: now, updatedAt: now,
