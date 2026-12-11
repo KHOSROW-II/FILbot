@@ -64,11 +64,12 @@ test('focus-off respects current emergency locks and does not resume a replaced 
   assert.equal(current.state.paused, false);
 });
 
-test('default-mode agents are not paused because they do not run autonomous model decisions', () => {
+test('default-mode autonomous agent is paused and restored by full focus', () => {
   const agent = makeAgent({ mode: 'default' });
   const focus = createPlayerAnalyzerFocus({ getAgent: () => agent });
   focus.setEnabled(true);
-  assert.equal(agent.state.paused, false);
-  assert.deepEqual(focus.status(), { enabled: true, agentPausedByFocus: false });
+  assert.equal(agent.state.paused, true);
+  assert.deepEqual(focus.status(), { enabled: true, agentPausedByFocus: true });
   focus.setEnabled(false);
+  assert.equal(agent.state.paused, false);
 });

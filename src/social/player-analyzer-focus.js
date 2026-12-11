@@ -33,7 +33,7 @@ function createPlayerAnalyzerFocus({
       enabled = true;
       const agent = getAgent();
       const state = snapshot(agent);
-      if (agent && state && state.mode !== 'default' && state.paused !== true &&
+      if (agent && state && state.paused !== true &&
           typeof agent.pause === 'function') {
         try {
           agent.pause();
