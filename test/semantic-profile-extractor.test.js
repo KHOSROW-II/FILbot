@@ -120,7 +120,7 @@ test('contextual personal disclosures reach the same provider request while cred
       async generate(provider, request) {
         calls.push({ provider, request });
         return { text: JSON.stringify({ version: 1, privateMessageIndexes: [1], items: [
-          { category: 'personal_memory', value: 'Lives in Paris', confidence: 'explicit',
+          { category: 'personal_memory', value: 'Commutes from Paris', confidence: 'explicit',
             evidence: ['My commute starts from the city where the Eiffel Tower is.'] }
         ] }) };
       }
@@ -147,7 +147,7 @@ test('contextual personal disclosures reach the same provider request while cred
   assert.doesNotMatch(calls[0].request.messages[1].content, /private-marker-secret|4111 1111 1111 1111/);
   assert.equal(writes.length, 1);
   assert.equal(writes[0].facts[0].category, 'personal_memory');
-  assert.equal(writes[0].facts[0].value, 'Lives in Paris');
+  assert.equal(writes[0].facts[0].value, 'Commutes from Paris');
 
   time += 2000;
   await extractor.runNow('alice');
