@@ -725,7 +725,8 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
           !fact.evidence.every(item => typeof item === 'string' && Boolean(cleanText(item, 180)) && !hasSensitiveCredential(item)) ||
           (fact.expiresAt !== null && (!isProfileTimestamp(fact.expiresAt) || fact.expiresAt <= fact.at))) continue;
       if (['psychology_self', 'personal_memory', 'physical_phone', 'physical_address', 'physical_email', 'physical_attribute'].includes(fact.category) && fact.confidence !== 'explicit') continue;
-      if (['psychology_inferred', 'social_behavior'].includes(fact.category) && fact.evidence.length < 2) continue;
+      if (['psychology_inferred', 'social_behavior'].includes(fact.category) &&
+          (fact.confidence !== 'strong' || fact.evidence.length < 2)) continue;
       if (fact.category === 'physical_phone' && !/[0-9۰-۹٠-٩]{6,}/u.test(fact.value)) continue;
       if (fact.category === 'physical_email' && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/iu.test(fact.value)) continue;
       const cleanValue = cleanText(fact.value, 220);
