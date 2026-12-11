@@ -237,7 +237,7 @@ function createWebDashboard(options = {}) {
       try { body = await bodyJson(req); } catch (error) { return send(res, 400, { error: error.message }); }
       const command = typeof body.command === 'string' ? body.command.trim() : '';
       if (!command || command.length > 1024 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(command)) return send(res, 400, { error: 'Command must be 1–1024 characters without control characters' });
-      if (/^(?:\\.?exit|quit|show-code|regenerate-code|regnrate-code)$/iu.test(command)) return send(res, 403, { error: 'This command is not available from the remote console' });
+      if (/^(?:\.?exit|quit|show-code|regenerate-code|regnrate-code)$/iu.test(command)) return send(res, 403, { error: 'This command is not available from the remote console' });
       commandInFlight = true;
       try { await onCommand(command); return send(res, 202, { ok: true }); }
       catch (error) { return send(res, 400, { error: 'Command failed: ' + String(error && error.message || 'unknown error').slice(0, 240) }); }
