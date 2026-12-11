@@ -2304,6 +2304,7 @@ function followPlayer(playerName) {
 }
 
 async function addCreativeItem(itemName, countText, slotText) {
+  if (emergencyLocks.actions) return log('WARN', 'World/inventory actions are emergency-locked.');
   if (!ready || !bot) return log('WARN', 'Bot is not connected yet.');
   if (!bot.game || !(String(bot.game.gameMode || '').toLowerCase() === 'creative' || bot.game.gameMode === 1)) {
     return log('WARN', 'The .item command works only when the bot is in Creative mode.');
@@ -2473,6 +2474,8 @@ function showHelp() {
     '  --owner-only          Ignore player chat/actions unless the sender authenticated as Owner',
     '  .move <direction>     Toggle forward/back/left/right/jump/sprint/sneak',
     '  stop                  Stop all movement',
+    '  force-lock status|chat|movement|ai|commands|actions|all',
+    '  force-lock unlock <section|all>  Release an emergency lock',
     '  .players              Print players and positions (or not in view)',
     '  .entities             Print nearby mobs, players and other entities',
     '  .follow <player>      Follow using fast A* routes, sprint, Creative flight and last-known trail recovery',
@@ -2824,19 +2827,19 @@ async function executeCommand(raw) {
   if (command === 'force-lock' || command === '.force-lock') {
     const parts = rest.toLowerCase().split(/\s+/).filter(Boolean);
     const section = parts[0] || 'status';
-    const sections = ['chat', 'movement', 'ai', 'commands', 'all'];
+    const sections = ['chat', 'movement', 'ai', 'commands', 'actions', 'all'];
     if (section === 'status') return log('LOCK', 'Emergency locks: ' + JSON.stringify(emergencyLocks));
     if (section === 'unlock') {
       const target = parts[1];
-      if (!sections.includes(target)) return log('WARN', 'Usage: force-lock unlock <chat|movement|ai|commands|all>');
-      for (const key of target === 'all' ? sections.slice(0, 4) : [target]) emergencyLocks[key] = false;
+      if (!sections.includes(target)) return log('WARN', 'Usage: force-lock unlock <chat|movement|ai|commands|actions|all>');
+      for (const key of target === 'all' ? sections.slice(0, 5) : [target]) emergencyLocks[key] = false;
       if (target === 'ai' || target === 'all') { if (aiManagementAvailable()) aiRequestManager.resume(); aiPauseState.resumeFromAi(agent); }
       if (target === 'movement' || target === 'all') ambientMotionRequested = true;
       log('LOCK', 'Emergency lock released: ' + target + '.');
       return;
     }
-    if (!sections.includes(section)) return log('WARN', 'Usage: force-lock [status|chat|movement|ai|commands|all|unlock SECTION]');
-    for (const key of section === 'all' ? sections.slice(0, 4) : [section]) emergencyLocks[key] = true;
+    if (!sections.includes(section)) return log('WARN', 'Usage: force-lock [status|chat|movement|ai|commands|actions|all|unlock SECTION]');
+    for (const key of section === 'all' ? sections.slice(0, 5) : [section]) emergencyLocks[key] = true;
     if (emergencyLocks.movement) { stopMovement('emergency_force_lock'); stopGtuiBridge('Emergency movement lock'); ambientMotionRequested = false; if (ambientMotion) { ambientMotion.close(); ambientMotion = null; } }
     if (emergencyLocks.ai) { aiRequestManager.pause(); playerConversation.cancelPending(); aiPauseState.pauseForAi(agent); }
     log('LOCK', 'EMERGENCY LOCK ENABLED: ' + section + '. State: ' + JSON.stringify(emergencyLocks));
@@ -4138,7 +4141,7 @@ const chatGameTools = createGameTools({
   // Ordinary in-game capabilities are available to every identified player.
   // Owner authentication is reserved for run_server_command inside its executor.
   canSocialize: () => true,
-  canBuild: () => true,
+  canBuild: () => !emergencyLocks.actions,
   navigateTo: navigateToCoordinate,
   sendPublicMessage: (message, callbacks = {}) => sendChat(message, callbacks.onConfirmed, callbacks.onFailure, callbacks.onSubmitted),
   sendServerCommand: (command, metadata) => sendServerCommand(command, metadata),
@@ -4233,7 +4236,7 @@ const socialInitiative = createSocialInitiative({
   memory: socialMemory,
   social: socialContext,
   getMode: () => agentConfig.socialMode,
-  isAvailable: player => Boolean(ready && !shuttingDown && getCurrentOnlinePlayer(player) &&
+  isAvailable: player => Boolean(!emergencyLocks.ai && ready && !shuttingDown && getCurrentOnlinePlayer(player) &&
     agentConfig.chatMode === 'ai' && aiGenerationAvailable()),
   generate: player => playerConversation.initiate({
     sender: player, botName: bot && bot.username, ready: Boolean(ready && !shuttingDown),
