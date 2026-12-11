@@ -3895,6 +3895,7 @@ function connect() {
     playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
     if (serverObserver) serverObserver.clear();
     ready = false;
+    clearPostLoginCommands();
     stopGtuiBridge('Bot was kicked from the server');
     let rawDetail;
     try {
@@ -3951,6 +3952,7 @@ function connect() {
       log('WARN', networkTimeoutDiagnostics());
     }
     ready = false;
+    clearPostLoginCommands();
     stopGtuiBridge('Bot network/client error');
     observeAuthLifecycle('error', error && error.message ? error.message : 'network/client error');
     const errorDetail = `${error.code || error.name || 'Error'}: ${error.message || error}`;
@@ -3981,6 +3983,7 @@ function connect() {
     if (followLookSmoothingCleanup) followLookSmoothingCleanup();
     followLookSmoothingCleanup = null;
     ready = false;
+    clearPostLoginCommands();
     stopGtuiBridge(reason || 'Minecraft connection ended');
     observeAuthLifecycle('disconnect', reason || 'connection ended');
     stopMovement(reason || 'connection_ended', { preserveFollowIntent: true });
