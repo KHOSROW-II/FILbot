@@ -2329,6 +2329,13 @@ async function addCreativeItem(itemName, countText, slotText) {
   }
 }
 
+function redactSensitiveChat(message) {
+  const value = String(message || '');
+  const commandName = value.trim().replace(/^\\/+/, '').split(/\\s+/, 1)[0].toLowerCase();
+  if ([loginCommand.toLowerCase(), registerCommand.toLowerCase()].includes(commandName)) return '/' + commandName + ' [PASSWORD REDACTED]';
+  return value;
+}
+
 function sendChat(message, onConfirmed = null, onFailure = null, onSubmitted = null) {
   if (emergencyLocks.chat) { log('WARN', 'Chat is emergency-locked; outgoing chat/commands are blocked.'); return false; }
   if (!ready || !bot || shuttingDown) { log('WARN', 'Cannot send chat: bot is not connected.'); return false; }
@@ -2345,7 +2352,7 @@ function sendChat(message, onConfirmed = null, onFailure = null, onSubmitted = n
   diagnostic('chat', 'info', 'CHAT_OUTBOX_QUEUED', {
     category: message.startsWith('/') ? 'operator' : 'public', messageLength: message.length, queueDepth: status.queued
   }, { sessionId: connectionSessionId });
-  log('OUT', `Chat queued for Mineflayer bot.chat(): ${message} (pending: ${status.queued})`);
+  log('OUT', `Chat queued for Mineflayer bot.chat(): ${redactSensitiveChat(message)} (pending: ${status.queued})`);
   return true;
 }
 
@@ -3397,7 +3404,7 @@ function connect() {
         category: message.startsWith('/') ? 'operator' : 'public', messageLength: message.length,
         protocolPacketWritten: true
       }, { sessionId: connectionSessionId });
-      log('OUT', `Submitted through Mineflayer bot.chat() and wrote a chat protocol packet: ${message}`);
+      log('OUT', `Submitted through Mineflayer bot.chat() and wrote a chat protocol packet: ${redactSensitiveChat(message)}`);
     },
     onEvent(event, details) {
       if (event === 'rejected' || event === 'dropped') kickAnalyzer.record('outbox_failure');
