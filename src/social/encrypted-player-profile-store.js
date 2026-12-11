@@ -297,18 +297,18 @@ function validateProfile(profile, player) {
   if (!m || Object.keys(m).sort().join(',') !== 'selfReports' || !list(m.selfReports, 16)) return false;
   if (profile.recentMessages !== undefined && (!Array.isArray(profile.recentMessages) || profile.recentMessages.length > 32 ||
       !profile.recentMessages.every(item => item && Object.keys(item).sort().join(',') === 'at,mentions,text' &&
-        Number.isSafeInteger(item.at) && item.at >= 0 && Boolean(cleanText(item.text, 256)) &&
+        isProfileTimestamp(item.at) && Boolean(cleanText(item.text, 256)) &&
         Array.isArray(item.mentions) && item.mentions.length <= 8 && item.mentions.every(name => typeof name === 'string' && PLAYER.test(name))))) return false;
   if (profile.semanticFacts !== undefined && (!Array.isArray(profile.semanticFacts) || profile.semanticFacts.length > 64 ||
       !profile.semanticFacts.every(item => item && Object.keys(item).sort().join(',') === 'at,category,confidence,evidence,expiresAt,value' &&
-        Number.isSafeInteger(item.at) && item.at >= 0 && SEMANTIC_PROFILE_CATEGORIES.has(item.category) &&
+        isProfileTimestamp(item.at) && SEMANTIC_PROFILE_CATEGORIES.has(item.category) &&
         SEMANTIC_CONFIDENCE.has(item.confidence) && Boolean(cleanText(item.value, 220)) &&
         Array.isArray(item.evidence) && item.evidence.length >= 1 && item.evidence.length <= 3 &&
         item.evidence.every(quote => Boolean(cleanText(quote, 180))) &&
         (item.expiresAt === null || (Number.isSafeInteger(item.expiresAt) && item.expiresAt > item.at))))) return false;
   if (!Array.isArray(profile.personalMemories) || profile.personalMemories.length > 32 ||
       !profile.personalMemories.every(item => item && Object.keys(item).sort().join(',') === 'at,source,text' &&
-        Number.isSafeInteger(item.at) && item.at >= 0 && item.source === 'self_report' && Boolean(cleanText(item.text, MAX_TEXT * 2)))) return false;
+        isProfileTimestamp(item.at) && item.source === 'self_report' && Boolean(cleanText(item.text, MAX_TEXT * 2)))) return false;
   if (!phy || Object.keys(phy).sort().join(',') !== 'addresses,emails,other,phoneNumbers' ||
       !list(phy.phoneNumbers, 8, 64) || !list(phy.addresses, 8, 180) ||
       !list(phy.emails, 8, 120) || !list(phy.other, 12, 180)) return false;
@@ -547,7 +547,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     const text = cleanText(message || '', 256) || '';
     return enqueue(player, profile => {
       const social = profile.socialBehavior, time = now(), last = social.lastBotInteractionAt;
-      if (!Number.isSafeInteger(time) || time < 0) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
+      if (!isProfileTimestamp(time)) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
       social.directBotMessages = Math.min(10000000, social.directBotMessages + 1);
       social.botReplies = Math.min(10000000, social.botReplies + 1);
       if (last === null || (time >= last && time - last >= 30 * 60000)) social.botConversations = Math.min(10000000, social.botConversations + 1);
