@@ -95,6 +95,21 @@ function getDeveloperToolCatalog() {
   }));
 }
 
+async function isSafePrivateDirectory(directory) {
+  const resolved = path.resolve(directory);
+  const filesystemRoot = path.parse(resolved).root;
+  let current = filesystemRoot;
+  for (const part of resolved.slice(filesystemRoot.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    let stat;
+    try { stat = await fs.lstat(current); }
+    catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+    if (current === resolved && (stat.mode & 0o077) !== 0) return false;
+  }
+  return true;
+}
+
 async function listStoredProfilePlayers({ root = process.cwd(), host, port = 25565, candidates = [], env = process.env } = {}) {
   if (typeof host !== 'string' || !host.trim() || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw TypeError('A valid runtime server host and port are required.');
@@ -107,10 +122,7 @@ async function listStoredProfilePlayers({ root = process.cwd(), host, port = 255
   const directory = path.resolve(root, 'data/player-profiles');
   const serverDirectory = path.join(directory, server);
   try {
-    const directoryStat = await fs.lstat(directory);
-    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink() || (directoryStat.mode & 0o077) !== 0) return [];
-    const serverStat = await fs.lstat(serverDirectory);
-    if (!serverStat.isDirectory() || serverStat.isSymbolicLink() || (serverStat.mode & 0o077) !== 0) return [];
+    if (!await isSafePrivateDirectory(directory) || !await isSafePrivateDirectory(serverDirectory)) return [];
     const entries = new Set((await fs.readdir(serverDirectory)).filter(name => /^[a-f0-9]{64}\.json\.enc$/u.test(name)));
     const found = [];
     for (const player of names) {
@@ -194,7 +206,9 @@ function parseIso(value, label) {
 function buildInvocation(name, args, { host, port } = {}) {
   switch (name) {
     case 'diagnose':
-      return { script: 'diagnose.js', args: [host, String(port)], timeoutMs: 10000 };
+      if (typeof host !== 'string' || !host.trim() || host.length > 253 ||
+          !Number.isInteger(port) || port < 1 || port > 65535) throw Error('The active Minecraft server scope is unavailable.');
+      return { script: 'diagnose.js', args: [host.trim(), String(port)], timeoutMs: 10000 };
     case 'check-data-policy':
       return { script: 'check-data-policy.js', args: [], timeoutMs: 10000 };
     case 'logs-status':
