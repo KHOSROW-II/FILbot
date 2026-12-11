@@ -330,3 +330,17 @@ test('semantic privacy classifier accepts Persian self-disclosure when model mar
   assert.equal(result.length, 1);
   assert.equal(result[0].category, 'personal_memory');
 });
+
+
+test('repeated evidence quotes resolve to a source with the matching privacy classification', () => {
+  const current = [
+    { at: 1000, text: 'I like redstone farms.' },
+    { at: 2000, text: 'I like redstone farms. I live in Paris.' }
+  ];
+  const raw = JSON.stringify({ version: 1, privateMessageIndexes: [1], items: [
+    { category: 'interest', value: 'Likes redstone farms', confidence: 'strong', evidence: ['I like redstone farms.'] },
+    { category: 'personal_memory', value: 'Lives in Paris', confidence: 'explicit', evidence: ['I live in Paris.'] }
+  ] });
+  const result = parseSemanticProfileResponse(raw, current, () => 3000);
+  assert.deepEqual(result.map(item => item.category), ['interest', 'personal_memory']);
+});
