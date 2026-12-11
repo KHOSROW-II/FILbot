@@ -380,31 +380,37 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
   }
   async function writeProfile(profile) {
     await assertLock();
-    const nonce = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);
-    cipher.setAAD(aad(profile.player));
-    const plaintext = Buffer.from(JSON.stringify(profile), 'utf8');
-    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-    const envelope = Buffer.from(JSON.stringify({
-      version: 1, algorithm: 'aes-256-gcm', nonce: nonce.toString('base64'),
-      tag: cipher.getAuthTag().toString('base64'), ciphertext: ciphertext.toString('base64')
-    }) + '\n');
-    if (envelope.length > MAX_PROFILE_BYTES) throw fail('PROFILE_WRITE_FAILED', 'Encrypted player profile exceeds the size limit.');
+    let nonce = null, plaintext = null, ciphertext = null, envelope = null, handle = null, created = false;
     const target = path.join(dir, profileId(profile.player) + '.json.enc');
     const temporary = target + '.stage-' + crypto.randomBytes(12).toString('hex') + '.tmp';
-    let handle, created = false;
     try {
+      nonce = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);
+      cipher.setAAD(aad(profile.player));
+      plaintext = Buffer.from(JSON.stringify(profile), 'utf8');
+      ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+      envelope = Buffer.from(JSON.stringify({
+        version: 1, algorithm: 'aes-256-gcm', nonce: nonce.toString('base64'),
+        tag: cipher.getAuthTag().toString('base64'), ciphertext: ciphertext.toString('base64')
+      }) + '\n');
+      if (envelope.length > MAX_PROFILE_BYTES) throw fail('PROFILE_WRITE_FAILED', 'Encrypted player profile exceeds the size limit.');
+
       await assertLock();
       handle = await io.open(temporary, flags.O_WRONLY | flags.O_CREAT | flags.O_EXCL | flags.O_NOFOLLOW, 0o600);
       created = true; await handle.writeFile(envelope); await handle.sync(); await handle.close(); handle = null;
       await assertLock(); await io.rename(temporary, target); created = false; await syncDirectory();
-    } catch (error) { throw fail('PROFILE_WRITE_FAILED', 'Encrypted player-profile write failed or its durability is uncertain.', error); }
-    finally {
+    } catch (error) {
+      throw fail('PROFILE_WRITE_FAILED', 'Encrypted player-profile write failed or its durability is uncertain.', error);
+    } finally {
       if (handle) await handle.close();
       if (created) { try { await io.unlink(temporary); } catch (_) {} }
-      plaintext.fill(0); envelope.fill(0); ciphertext.fill(0); nonce.fill(0);
+      if (plaintext) plaintext.fill(0);
+      if (envelope) envelope.fill(0);
+      if (ciphertext) ciphertext.fill(0);
+      if (nonce) nonce.fill(0);
     }
   }
+
   async function initialize() {
     if (state === 'disabled') return status();
     if (state === 'failed') throw keyConfigError || fail('PROFILE_INIT_FAILED', 'Encrypted profile configuration is invalid.');
@@ -413,7 +419,20 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     state = 'initializing';
     initPromise = (async () => {
       try { await ensureDirectory(); await acquireLock(); state = 'ready'; return status(); }
-      catch (error) { state = 'failed'; throw error.code ? error : fail('PROFILE_INIT_FAILED', 'Encrypted profile storage initialization failed.', error); }
+      catch (error) {
+        if (lock) {
+          try {
+            const stat = await io.lstat(lockname);
+            if (stat.isFile() && !stat.isSymbolicLink() && stat.dev === lock.stat.dev && stat.ino === lock.stat.ino) {
+              await io.unlink(lockname);
+              lock = null;
+              await syncDirectory();
+            }
+          } catch (_) {}
+        }
+        state = 'failed';
+        throw error.code ? error : fail('PROFILE_INIT_FAILED', 'Encrypted profile storage initialization failed.', error);
+      }
     })();
     return initPromise;
   }
@@ -607,15 +626,28 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     const task = (async () => {
       await Promise.all([...chains.values()].map(promise => promise.catch(() => {})));
       await assertLock();
-      let removed = 0;
-      for (const name of await io.readdir(dir)) {
-        if (!/^[a-f0-9]{64}\.json\.enc$/u.test(name)) continue;
+      const candidates = (await io.readdir(dir)).filter(name => /^[a-f0-9]{64}\.json\.enc$/u.test(name));
+      const verified = [];
+      // Validate the entire set before deleting anything. A corrupt file must
+      // not turn a failed clear request into a partial profile wipe.
+      for (const name of candidates) {
         const filename = path.join(dir, name);
         const stat = await io.lstat(filename);
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0) {
-          throw fail('PROFILE_CORRUPT', 'A profile file has unsafe type or permissions; clear stopped without deleting it.');
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 ||
+            (stat.mode & 0o077) !== 0 || stat.size > MAX_PROFILE_BYTES) {
+          throw fail('PROFILE_CORRUPT', 'A profile file has unsafe type, permissions, link count or size; nothing was cleared.');
         }
-        await assertLock(); await io.unlink(filename); removed++;
+        verified.push({ filename, dev: stat.dev, ino: stat.ino });
+      }
+      let removed = 0;
+      for (const item of verified) {
+        await assertLock();
+        const current = await io.lstat(item.filename);
+        if (!current.isFile() || current.isSymbolicLink() || current.nlink !== 1 ||
+            (current.mode & 0o077) !== 0 || current.dev !== item.dev || current.ino !== item.ino) {
+          throw fail('PROFILE_CORRUPT', 'A profile file changed during clear; remaining files were preserved.');
+        }
+        await io.unlink(item.filename); removed++;
       }
       if (removed) await syncDirectory();
       return removed;
@@ -631,12 +663,21 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
   async function close() {
     if (closed) return;
     closed = true;
-    if (maintenanceTask) { try { await maintenanceTask; } catch (_) {} }
-    await Promise.all([...chains.values()].map(promise => promise.catch(() => {})));
-    if (lock) { await assertLock(); await io.unlink(lockname); lock = null; await syncDirectory(); }
-    if (key) key.fill(0);
-    key = null;
-    if (state !== 'disabled' && state !== 'failed') state = 'closed';
+    try {
+      if (initPromise) { try { await initPromise; } catch (_) {} }
+      if (maintenanceTask) { try { await maintenanceTask; } catch (_) {} }
+      await Promise.all([...chains.values()].map(promise => promise.catch(() => {})));
+      if (lock) {
+        await assertLock();
+        await io.unlink(lockname);
+        lock = null;
+        await syncDirectory();
+      }
+    } finally {
+      if (key) key.fill(0);
+      key = null;
+      if (state !== 'disabled' && state !== 'failed') state = 'closed';
+    }
   }
   return { initialize, get, recordPublicMessage, observePublicMessage, recordJoin, recordBotInteraction, recordPersonalData, recordSemanticFacts,
     relationship, forget, clear, status, close, enabled: () => state === 'ready' };
