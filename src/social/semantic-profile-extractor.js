@@ -62,7 +62,7 @@ function parseSemanticProfileResponse(raw, messages, now = Date.now, previousFac
     const evidenceMessageIndexes = new Set();
     let currentEvidenceCount = 0;
     for (const quote of item.evidence) {
-      if (typeof quote !== 'string' || quote.length < 4 || quote.length > 180) continue;
+      if (typeof quote !== 'string' || quote.length < 4 || quote.length > 180 || !isSafeExtractionMessage(quote)) continue;
       const normalizedQuote = normalized(quote);
       if (!normalizedQuote || evidence.some(existing => normalized(existing) === normalizedQuote)) continue;
       const currentIndex = corpus.findIndex(message => message.includes(normalizedQuote));
@@ -158,7 +158,7 @@ function createSemanticProfileExtractor({
     let state = states.get(player);
     if (state) { states.delete(player); states.set(player, state); return state; }
     if (states.size >= maxPlayers) {
-      const evictable = [...states.entries()].find(([, candidate]) => !candidate.running);
+      const evictable = [...states.entries()].find(([, candidate]) => !candidate.running && !candidate.dirty);
       if (!evictable) return null;
       const [oldest, old] = evictable;
       if (old.timer) clearTimeoutImpl(old.timer);
@@ -218,7 +218,15 @@ function createSemanticProfileExtractor({
       const existing = Array.isArray(profile.semanticFacts) ? profile.semanticFacts
         .filter(item => item && SHAREABLE_CATEGORIES.has(item.category))
         .filter(item => item.expiresAt === null || item.expiresAt > time)
-        .slice(-12).map(item => ({ category: item.category, value: item.value, confidence: item.confidence, evidence: item.evidence })) : [];
+        .filter(item => isSafeExtractionMessage(item.value))
+        .map(item => ({
+          category: item.category,
+          value: item.value,
+          confidence: item.confidence,
+          evidence: (Array.isArray(item.evidence) ? item.evidence : []).filter(isSafeExtractionMessage).slice(-3)
+        }))
+        .filter(item => item.evidence.length > 0)
+        .slice(-12) : [];
       const messages = recent.map(item => ({ at: item.at, text: item.text }));
       const provider = getProvider(), model = getModel();
       if (typeof provider !== 'string' || !provider || typeof model !== 'string' || !model) {
