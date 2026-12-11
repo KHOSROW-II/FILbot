@@ -63,7 +63,7 @@ const FINGLISH_MARKERS = new Set([
 ]);
 const ENGLISH_MARKERS = new Set([
   'the','and','you','your','are','is','was','were','what','why','when','where','who','how',
-  'can','could','would','should','please','thanks','thank','good','morning','night','want',
+  'can','could','would','should','please','thanks','thank','hello','hey','hi','good','morning','night','want',
   'need','have','has','had','this','that','with','for','from','about','because','but','not',
   'yes','no','well','just','tell','help','come','going','doing','anyone','someone','everyone',
   'here','there','like','think','know','make','take','get','got','did','does','dont','cant',
