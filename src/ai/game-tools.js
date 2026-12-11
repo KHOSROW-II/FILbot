@@ -484,6 +484,8 @@ function createGameTools({
   isReady = () => false,
   canControl = () => false,
   canRunCommands = () => false,
+  canUseTool = ({ name, sender, bound }) =>
+    name !== 'run_server_command' || canRunCommands({ sender, bound }),
   getFollowTarget = () => null,
   followPlayer = () => {},
   stopMovement = () => {},
@@ -504,7 +506,7 @@ function createGameTools({
   socialReplyTimeoutMs = 20000
 } = {}) {
   if (typeof getBot !== 'function' || typeof isReady !== 'function' ||
-      typeof canControl !== 'function' || typeof canRunCommands !== 'function' || typeof getFollowTarget !== 'function' ||
+      typeof canControl !== 'function' || typeof canRunCommands !== 'function' || typeof canUseTool !== 'function' || typeof getFollowTarget !== 'function' ||
       typeof followPlayer !== 'function' || typeof stopMovement !== 'function' ||
       typeof canSocialize !== 'function' || typeof canBuild !== 'function' || typeof navigateTo !== 'function' ||
       typeof sendPublicMessage !== 'function' || (sendServerCommand !== null && typeof sendServerCommand !== 'function') || typeof withBuildLock !== 'function' || typeof isSocialOptedOut !== 'function' || typeof getSocialPreference !== 'function' ||
@@ -521,11 +523,20 @@ function createGameTools({
   let socialGlobalAt = 0;
   let closed = false;
 
+  function toolAccessAllowed(name, sender, bound = false) {
+    try {
+      return canUseTool({ name, sender, bound, isOwner: canRunCommands({ sender, bound }) }) === true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function definitions({ sender, bound = false, message = '' } = {}) {
     // The catalog remains request-scoped. It is not broadcast into chat; these
     // patterns only expose local tools relevant to the current natural-language intent.
     const text = typeof message === 'string' ? message.normalize('NFKC').toLowerCase() : '';
     const isOwner = canRunCommands({ sender, bound });
+    const canAccessTool = name => toolAccessAllowed(name, sender, bound);
     const tpaCommand = /(?:^|[\s"'])\/{1,2}tpa\s+@?([a-z0-9_]{1,16})(?=$|[\s"'])/iu.exec(text);
     const directTpa = /(?:\b(?:send|make|request|issue)\b.{0,55}\b(?:tpa|teleport\s+request)\b.{0,55}\b(?:to me|to myself|for me|to you)\b|\b(?:tpa|teleport)\s+request\b.{0,55}\b(?:to me|for me)\b|درخواست\s*(?:تی\s*پی|تلپورت).{0,45}(?:به\s*من|برام)|(?:تی\s*پی|tpa)\s*(?:بده|بفرست).{0,35}(?:من|خودم))/iu.test(text) ||
       Boolean(tpaCommand && typeof sender === 'string' && tpaCommand[1].toLowerCase() === sender.toLowerCase());
@@ -554,7 +565,7 @@ function createGameTools({
       /\b(?:stop\s+(?:the\s+)?server|send\s+me\s+(?:to|into)\s+(?:spawn|home|warp))\b/iu.test(text) ||
       /(?:تغییر\s*(?:بده|کن)|عوض\s*کن|تلپورت\s*کن|اسپاون\s*کن|فعال\s*کن|غیرفعال\s*کن|روشن\s*کن|خاموش\s*کن|قرار\s*بده|تنظیم\s*کن|ریست\s*کن|بن\s*کن|کیک\s*کن|اپ\s*کن|اوپی\s*کن|کریتیو\s*کن|سروایول\s*کن|ببر.{0,32}(?:اسپاون|اسپان|خانه|مختصات))/u.test(text)
     );
-    if ((commandIntent || naturalServerAction) && isOwner) return [COMMAND_TOOL];
+    if ((commandIntent || naturalServerAction) && canAccessTool(COMMAND_TOOL.function.name)) return [COMMAND_TOOL];
     if (/(?:\b(?:list|show|search|display)\s+(?:server\s+)?commands?\b|\b(?:available|server)\s+commands?\b|\bwhat\s+commands?\b|(?:server\s+)?command\s+(?:list|suggestions)|(?:لیست|فهرست)\s+(?:دستور(?:ها|های|ات)?|کامند(?:ها|های)?)|(?:دستور(?:ها|های|ات)?|کامند(?:ها|های)?)\s+(?:سرور|موجود)|چه\s+(?:دستور|کامند)(?:هایی|اتی)?\s*(?:داریم|هست(?:ن)?|داری|دارید|می(?:تونی|توانی))?|(?:دستور|کامند)(?:ها|های|ات)?\s*(?:رو|را)\s*(?:از\s+سرور\s+)?(?:لیست|بگیر|نمایش\s+بده))/iu.test(text)) return [READ_TOOLS[1]];
     if (/(?:\b(?:friend|friends|social|talk to|meet people|make friends)\b|دوست|آشنا شو|با پلیر|با بازیکن)/iu.test(text)) return [SOCIAL_TOOL];
     if (/(?:\b(?:send|message|tell|text)\b.{0,45}\b(?:to|player)\s+@?[a-z0-9_]{1,16}\b|\b(?:say|tell)\s+(?:hi|hello)\s+to\s+@?[a-z0-9_]{1,16}\b|به\s+@?[a-z0-9_]{1,16}\s+(?:پیام|سلام)\b)/iu.test(text)) {
@@ -917,6 +928,7 @@ function createGameTools({
         typeof sender !== 'string' || !PLAYER_NAME.test(sender)) {
       return { status: 'invalid_arguments' };
     }
+    if (!toolAccessAllowed(name, sender, bound)) return { status: 'not_authorized' };
     const bot = getBot();
     if (!isReady() || !bot || !bot.entity) return { status: 'unavailable', reason: 'bot_not_ready' };
     if (signal && signal.aborted) return { status: 'cancelled' };
@@ -1070,9 +1082,8 @@ function createGameTools({
     }
 
     if (name === 'run_server_command') {
-      // The one-time Owner authentication is the authorization gate. Do not
-      // add a second per-command approval step after that check has passed.
-      if (!canRunCommands({ sender, bound })) return { status: 'not_authorized' };
+      // Access mode is enforced before dispatch. Public mode intentionally lets
+      // any player submit commands under the bot account's server permissions.
       if (Object.keys(args).length !== 1 || !Object.hasOwn(args, 'command') ||
           typeof args.command !== 'string' || args.command.length > 256 ||
           /[\x00-\x1f\x7f]/u.test(args.command)) {
