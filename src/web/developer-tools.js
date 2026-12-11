@@ -22,6 +22,16 @@ const TOOL_CATALOG = Object.freeze([
     ]
   },
   {
+    id: 'recover-player-profile', title: 'Emergency profile recovery', script: 'recover-player-profile.js',
+    category: 'Privacy & player data', enabled: true, sensitive: true,
+    description: 'Search this server’s offline chat log for one player, use the configured AI API to extract evidence-backed profile facts, and merge them into the existing encrypted profile.',
+    warning: 'This reads private player chat from offline logs and sends eligible messages to the configured AI provider. Passwords, API credentials and payment-card values are filtered before transmission. The original logs are not changed; recovered facts are written through the running bot’s encrypted profile store.',
+    fields: [
+      { name: 'player', label: 'Player', type: 'profile-player', required: true },
+      { name: 'confirmSensitive', label: 'I authorize AI analysis of this player’s offline chat for emergency profile recovery.', type: 'checkbox', required: true }
+    ]
+  },
+  {
     id: 'diagnose', title: 'Network diagnostic', script: 'diagnose.js',
     category: 'Connectivity', enabled: true,
     description: 'Check DNS resolution and TCP reachability for the Minecraft server configured for this process. It does not send a Minecraft login.',
@@ -244,11 +254,23 @@ function buildInvocation(name, args, { host, port } = {}) {
   }
 }
 
-async function runDeveloperTool({ name, arguments: args = {}, root = process.cwd(), host, port = 25565, env = process.env } = {}) {
+async function runDeveloperTool({ name, arguments: args = {}, root = process.cwd(), host, port = 25565, env = process.env, recoverPlayerProfile = null } = {}) {
   if (typeof name !== 'string' || !TOOL_CATALOG.some(tool => tool.id === name && tool.enabled)) {
     throw Error('Unknown or unavailable developer tool.');
   }
   if (!args || typeof args !== 'object' || Array.isArray(args)) throw TypeError('Tool arguments must be an object.');
+  if (name === 'recover-player-profile') {
+    const player = typeof args.player === 'string' ? args.player.trim() : '';
+    if (!PLAYER.test(player)) throw Error('Select or enter a valid Minecraft player name.');
+    if (args.confirmSensitive !== true) throw Error('Confirm that you authorize AI analysis of this player’s offline chat.');
+    if (typeof host !== 'string' || !host.trim() || !Number.isInteger(port) || port < 1 || port > 65535) {
+      throw Error('The active Minecraft server scope is unavailable.');
+    }
+    if (typeof recoverPlayerProfile !== 'function') {
+      throw Error('Emergency profile recovery is unavailable in this runtime.');
+    }
+    return recoverPlayerProfile({ player, root, host: host.trim(), port });
+  }
   if (name === 'decrypt-player-profiles') {
     const player = typeof args.player === 'string' ? args.player.trim() : '';
     if (!PLAYER.test(player)) throw Error('Select or enter a valid Minecraft player name.');
