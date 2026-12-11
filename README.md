@@ -150,9 +150,13 @@ FILBOT_AMBIENT_MOTION_PITCH_JITTER=0.0015
 FILBOT_WEB_DASHBOARD_ENABLED=true
 FILBOT_WEB_DASHBOARD_HOST=127.0.0.1
 FILBOT_WEB_DASHBOARD_PORT=8765
+# For a public bind (for example 0.0.0.0), set a private password with 16–1024 bytes:
+# FILBOT_WEB_DASHBOARD_PASSWORD=YOUR_LONG_RANDOM_PASSWORD
 ```
 
-Keep the dashboard bound to loopback. Binding it to a public or LAN interface exposes the login page to remote clients; use a firewall and an HTTPS reverse proxy before enabling remote access. The six-digit code is the same per-run Owner code used by the Minecraft Owner authentication flow. Downloadable offline chat records contain player messages and should be handled as sensitive data.
+The authenticated web dashboard includes a remote console with the same operator command router as the Blessed terminal, live server chat and bot logs, status, ambient-motion controls, file downloads, and data backups. Set `FILBOT_WEB_DASHBOARD_PASSWORD` in the deployment's private environment before binding to a public interface such as `0.0.0.0`; it must contain 16–1024 bytes and is compared without being logged or displayed. When this variable is configured, it replaces the six-digit Owner code for web-panel login. The Owner code remains a separate Minecraft Owner-authentication credential.
+
+The Blessed interface is automatically disabled when the process has no interactive TTY (as is typical for Railway). The remote web console remains available. Keep public access behind Railway HTTPS and use a unique secret. Downloadable offline chat records contain player messages and should be handled as sensitive data.
 
 ## Network diagnostic
 
