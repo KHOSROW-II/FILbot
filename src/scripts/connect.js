@@ -2844,7 +2844,7 @@ async function executeCommand(raw) {
       const target = parts[1];
       if (!sections.includes(target)) return log('WARN', 'Usage: force-lock unlock <chat|movement|ai|commands|actions|all>');
       for (const key of target === 'all' ? sections.slice(0, 5) : [target]) emergencyLocks[key] = false;
-      if ((target === 'ai' || target === 'all') && !aiWasPausedBeforeEmergencyLock) { if (aiManagementAvailable()) aiRequestManager.resume(); aiPauseState.resumeFromAi(agent); }
+      if ((target === 'ai' || target === 'all') && !aiWasPausedBeforeEmergencyLock && !emergencyLocks.movement && !emergencyLocks.actions) { if (aiManagementAvailable()) aiRequestManager.resume(); aiPauseState.resumeFromAi(agent); }
       if (target === 'ai' || target === 'all') aiWasPausedBeforeEmergencyLock = false;
       if (target === 'movement' || target === 'all') ambientMotionRequested = true;
       log('LOCK', 'Emergency lock released: ' + target + '.');
@@ -2853,7 +2853,8 @@ async function executeCommand(raw) {
     if (!sections.includes(section)) return log('WARN', 'Usage: force-lock [status|chat|movement|ai|commands|actions|all|unlock SECTION]');
     if ((section === 'ai' || section === 'all') && !emergencyLocks.ai) aiWasPausedBeforeEmergencyLock = Boolean(aiRequestManager.status().paused);
     for (const key of section === 'all' ? sections.slice(0, 5) : [section]) emergencyLocks[key] = true;
-    if (emergencyLocks.movement) { stopMovement('emergency_force_lock'); stopGtuiBridge('Emergency movement lock'); ambientMotionRequested = false; if (ambientMotion) { ambientMotion.close(); ambientMotion = null; } }
+    if (emergencyLocks.movement) { aiPauseState.pauseManually(agent); stopMovement('emergency_force_lock'); stopGtuiBridge('Emergency movement lock'); ambientMotionRequested = false; if (ambientMotion) { ambientMotion.close(); ambientMotion = null; } }
+    if (emergencyLocks.actions) aiPauseState.pauseManually(agent);
     if (emergencyLocks.ai) { aiRequestManager.pause(); playerConversation.cancelPending(); aiPauseState.pauseForAi(agent); }
     log('LOCK', 'EMERGENCY LOCK ENABLED: ' + section + '. State: ' + JSON.stringify(emergencyLocks));
     return;
