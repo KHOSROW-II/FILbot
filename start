@@ -24,7 +24,7 @@ Options:
   --auto-login [N]  Alias for --auto-auth
   --force-auth MODE Force /login or /register 5 seconds after first spawn; requires --auto-auth
   --auth-password PASS  One-run auth password; requires both --auto-auth and --force-auth
-  --post-login-commands LIST  Semicolon-separated commands after confirmed login/register
+  --post-login-commands LIST  Semicolon-separated commands after confirmed login
   --post-login-delay SEC  Delay before first command (default: 5)
   --post-login-interval SEC  Seconds between commands (default: 3)
   --check           Check runtime dependencies and Minecraft data
