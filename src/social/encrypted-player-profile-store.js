@@ -173,6 +173,14 @@ function hasPrivateProfileDisclosure(value) {
     /\b\d{1,6}\s+[\p{L}.'-]+(?:\s+(?:street|st|road|rd|avenue|ave|lane|ln|drive|dr|boulevard|blvd))\b/iu.test(value);
 }
 
+const SHAREABLE_PROFILE_CATEGORIES = new Set(['interest', 'project', 'preference', 'language', 'experience']);
+function isSafeShareableProfileFact(item) {
+  return Boolean(item && typeof item === 'object' && SHAREABLE_PROFILE_CATEGORIES.has(item.category) &&
+    typeof item.value === 'string' && !hasPrivateProfileDisclosure(item.value) &&
+    Array.isArray(item.evidence) && item.evidence.length >= 1 && item.evidence.length <= 3 &&
+    item.evidence.every(quote => typeof quote === 'string' && Boolean(cleanText(quote, 180)) && !hasPrivateProfileDisclosure(quote)));
+}
+
 function applyPersonalData(profile, rawMessage, time) {
   const text = cleanText(rawMessage, 256);
   if (!text || !isProfileTimestamp(time)) return false;
@@ -742,5 +750,6 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
 
 module.exports = {
   createEncryptedPlayerProfileStore, ENV_KEYS, readKeyMaterial, validateProfile, MAX_PROFILE_BYTES,
-  getEncryptedProfileFilename, decryptPlayerProfile
+  getEncryptedProfileFilename, decryptPlayerProfile,
+  hasPrivateProfileDisclosure, isSafeShareableProfileFact
 };
