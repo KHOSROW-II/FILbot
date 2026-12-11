@@ -261,21 +261,44 @@ the whole candidate set before deleting any profile; it refuses unsafe files
 rather than partially clearing a set it cannot validate.
 
 Profiles contain bounded social counters and message history, explicitly
-recognized self-disclosures, and validated semantic facts. Repeated public
-messages remain separate events, while repeated personal facts update their
-existing entry rather than growing duplicates. Known credentials, authentication secrets and payment-card numbers are
-excluded from the semantic-extraction message buffer. Other personal
-disclosures are included in the existing bounded background extraction request
-so the configured model can classify indirect/contextual references. The same
-request returns private message indexes and explicitly self-disclosed private
-facts; no separate classifier request is made. Private facts are stored only
-inside the encrypted profile. The public conversation context remains limited
-to low-sensitivity facts such as interests, projects, preferences, languages
-and experience; biographical memories, psychology, mood, contact details,
+recognized self-disclosures, and validated semantic facts. Public player chat
+is observed from the normalized Mineflayer message event whenever the sender can
+be resolved to a current player identity; the player does not need to mention
+FILbot. Raw protocol echoes are not separately counted, so one visible message
+does not create duplicate profile events. Private messages and messages without
+a resolvable player identity are not treated as public profile evidence.
+
+Repeated public messages remain separate events, while repeated personal facts
+update their existing entry rather than growing duplicates. Known credentials,
+authentication secrets and payment-card numbers are excluded from the semantic
+extraction message buffer. Other personal disclosures are included in the
+existing bounded background extraction request so the configured model can
+classify indirect/contextual references. This background profile extraction
+runs independently from chat reply mode; it is debounced per player, capped at
+one request per player per interval and globally rate-limited, with only the
+latest 12 eligible messages sent per extraction. The same request returns
+private message indexes and explicitly self-disclosed private facts; no
+separate classifier request is made.
+
+Repeated, non-clinical personality tendencies are stored in
+`psychology.inferredTraits`, and repeated observable interaction patterns are
+stored in `socialBehavior.patterns`. Each requires evidence from at least two
+distinct messages. The extractor must not create mental-health diagnoses or
+infer protected traits. Explicit self-descriptions remain separate in
+`psychology.selfDescriptions`. Private facts are stored only inside the
+encrypted profile. The public conversation context remains limited to
+low-sensitivity facts such as interests, projects, preferences, languages and
+experience; biographical memories, psychology, mood, contact details,
 addresses and physical attributes are not copied from the encrypted profile
-into ordinary chat context. Extraction is debounced per player, capped at one
-request per player per interval and globally rate-limited, with only the latest
-12 eligible messages sent per extraction.
+into ordinary chat context.
+
+The authenticated Code tools workspace provides an emergency profile-recovery
+action. It reads at most 32 eligible messages from the selected player's
+`data/offline-logs/<player>.jsonl` file for the exact active server, asks for
+explicit confirmation before sending them to the configured AI provider, and
+merges validated facts through the already-open encrypted profile store. It
+does not modify the source offline logs or open a second profile-store writer.
+
 
 This separation is a privacy boundary, not account authentication. The profile
 key is still based on the server scope and username; the current server roster
