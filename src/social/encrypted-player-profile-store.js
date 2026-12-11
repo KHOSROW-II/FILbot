@@ -422,6 +422,37 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
     finally { if (handle) await handle.close(); }
   }
+  async function cleanupStagedFiles() {
+    await assertLock();
+    const names = (await io.readdir(dir)).filter(name =>
+      /^[a-f0-9]{64}\\.json\\.enc\\.stage-[a-f0-9]{24}\\.tmp$/u.test(name));
+    const verified = [];
+    // Preflight every orphan before deleting any: an unsafe stage entry must
+    // not cause a partial cleanup of otherwise valid encrypted state.
+    for (const name of names) {
+      const filename = path.join(dir, name);
+      const stat = await io.lstat(filename);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 ||
+          (stat.mode & 0o077) !== 0 || stat.size > MAX_PROFILE_BYTES) {
+        throw fail('PROFILE_CORRUPT', 'An orphaned profile staging file has unsafe type, permissions, link count or size.');
+      }
+      verified.push({ filename, dev: stat.dev, ino: stat.ino });
+    }
+    let removed = 0;
+    for (const item of verified) {
+      await assertLock();
+      const current = await io.lstat(item.filename);
+      if (!current.isFile() || current.isSymbolicLink() || current.nlink !== 1 ||
+          (current.mode & 0o077) !== 0 || current.dev !== item.dev || current.ino !== item.ino) {
+        throw fail('PROFILE_CORRUPT', 'An orphaned profile staging file changed during cleanup.');
+      }
+      await io.unlink(item.filename);
+      removed++;
+    }
+    if (removed) await syncDirectory();
+    return removed;
+  }
+
   async function writeProfile(profile) {
     await assertLock();
     let nonce = null, plaintext = null, ciphertext = null, envelope = null, handle = null, created = false;
@@ -446,12 +477,14 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     } catch (error) {
       throw fail('PROFILE_WRITE_FAILED', 'Encrypted player-profile write failed or its durability is uncertain.', error);
     } finally {
-      if (handle) await handle.close();
+      let closeError = null;
+      if (handle) { try { await handle.close(); } catch (error) { closeError = error; } }
       if (created) { try { await io.unlink(temporary); } catch (_) {} }
       if (plaintext) plaintext.fill(0);
       if (envelope) envelope.fill(0);
       if (ciphertext) ciphertext.fill(0);
       if (nonce) nonce.fill(0);
+      if (closeError) throw fail('PROFILE_WRITE_FAILED', 'Encrypted player-profile file close failed; durability is uncertain.', closeError);
     }
   }
 
@@ -462,7 +495,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     if (state !== 'new') throw fail('PROFILE_INIT_FAILED', 'Encrypted profile store cannot initialize in its current state.');
     state = 'initializing';
     initPromise = (async () => {
-      try { await ensureDirectory(); await acquireLock(); state = 'ready'; return status(); }
+      try { await ensureDirectory(); await acquireLock(); await cleanupStagedFiles(); state = 'ready'; return status(); }
       catch (error) {
         if (lock) {
           try {
