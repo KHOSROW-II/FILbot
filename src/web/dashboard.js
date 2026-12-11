@@ -243,7 +243,6 @@ function renderTools(){
    const option=document.createElement("option");option.value=value;option.textContent=label;access.append(option);
   }
   access.value=tool.access==="owner_only"?"owner_only":"public";
-  access.disabled=!tool.enabled;
   access.addEventListener("change",()=>setToolAccess(tool.name,access.value));
   accessLabel.append(accessText,access);card.append(top,description,category,accessLabel);grid.append(card);
  }
@@ -302,7 +301,7 @@ function openToolPage(name,push=true){
  $("pageTitle").textContent=toolLabel(tool.name);$("pageSubtitle").textContent="Tools / "+toolCategory(tool.name);
  $("toolPageTitle").textContent=tool.name;
  $("toolDescription").textContent=tool.description;
- $("toolAccess").textContent=tool.access==="owner_only"?"Owner only":(tool.readOnly?"Public · Read-only":"Public · Action");
+ $("toolAccess").textContent=(tool.access==="owner_only"?"Owner only":"Public")+" · "+(tool.readOnly?"Read-only":"Action");
  $("toolAccess").className="tool-badge "+(tool.readOnly?"read":"action");
  $("toolHint").textContent=!tool.enabled?"Disabled in the Tools catalogue. Enable it before use.":tool.access==="owner_only"?"Only the authenticated Minecraft Owner can invoke this tool.":"Every online player can invoke this tool in chat; tool-specific safety checks still apply.";
  $("toolResultState").textContent="Not run";$("toolResult").textContent="Run the tool to see its result.";
