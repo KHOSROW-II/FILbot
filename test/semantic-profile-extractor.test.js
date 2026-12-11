@@ -89,6 +89,48 @@ test('semantic extractor batches recent messages, uses the background AI queue a
   assert.equal(extractor.status().enabled, false);
 });
 
+test('legacy private messages are filtered before the provider request and player case variants share one extractor state', async () => {
+  const calls = [];
+  let time = 1700000000000;
+  const profile = {
+    recentMessages: [
+      { at: time - 2000, text: 'I enjoy building farms.', mentions: [] },
+      { at: time - 1000, text: 'My phone number is +1 202 555 0142.', mentions: [] },
+      { at: time, text: 'My password is private-marker-secret.', mentions: [] }
+    ],
+    semanticFacts: []
+  };
+  const extractor = createSemanticProfileExtractor({
+    requestManager: {
+      async generate(provider, request) {
+        calls.push({ provider, request });
+        return { text: '{"version":1,"items":[]}' };
+      }
+    },
+    getProvider: () => 'mock',
+    getModel: () => 'test',
+    profileStore: {
+      async get() { return profile; },
+      async recordSemanticFacts() { return { saved: 0 }; }
+    },
+    isAvailable: () => true,
+    now: () => time,
+    debounceMs: 100,
+    perPlayerIntervalMs: 1000
+  });
+
+  await extractor.runNow('Alice');
+  assert.equal(calls.length, 1);
+  const payload = JSON.parse(calls[0].request.messages[1].content);
+  assert.deepEqual(payload.publicMessages.map(item => item.text), ['I enjoy building farms.']);
+  assert.doesNotMatch(calls[0].request.messages[1].content, /private-marker-secret|202 555 0142/);
+
+  time += 2000;
+  await extractor.runNow('alice');
+  assert.equal(calls.length, 1, 'case variants share the same per-player state and fingerprint');
+  await extractor.close();
+});
+
 test('semantic extractor does not persist unsupported or unverified model output', async () => {
   let writes = 0;
   const profile = { recentMessages: [{ at: 1, text: 'I like building farms.', mentions: [] }], semanticFacts: [] };
