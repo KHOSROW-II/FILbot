@@ -53,6 +53,9 @@ test('per-player JSON profiles are encrypted, private, durable and keyed to serv
     at: profileTime, category: 'psychology_inferred', value: 'Patient and collaborative',
     confidence: 'strong', evidence: ['hello @Bob', 'I enjoy building together with new players.'], expiresAt: null
   }, {
+    at: profileTime, category: 'psychology_inferred', value: 'Possibly impatient',
+    confidence: 'tentative', evidence: ['hello @Bob', 'I help new players every day.'], expiresAt: null
+  }, {
     at: profileTime, category: 'mood', value: 'happy', confidence: 'explicit',
     evidence: ['hello @Bob'], expiresAt: profileTime + 86400000
   }] });
