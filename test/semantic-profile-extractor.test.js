@@ -104,7 +104,7 @@ test('semantic extractor batches recent messages, uses the background AI queue a
 });
 
 test('contextual personal disclosures reach the same provider request while credentials are excluded', async () => {
-  const calls = [];
+  const calls = [], writes = [];
   let time = 1700000000000;
   const profile = {
     recentMessages: [
@@ -128,7 +128,7 @@ test('contextual personal disclosures reach the same provider request while cred
     getModel: () => 'test',
     profileStore: {
       async get() { return profile; },
-      async recordSemanticFacts() { return { saved: 0 }; }
+      async recordSemanticFacts(input) { writes.push(input); return { saved: input.facts.length }; }
     },
     isAvailable: () => true,
     now: () => time,
