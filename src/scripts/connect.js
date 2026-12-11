@@ -1097,10 +1097,10 @@ if (webDashboardEnabled) {
         uptime
       };
     },
-    getAmbientMotion: () => ambientMotion ? ambientMotion.status() : { enabled: ambientMotionRequested, state: 'waiting_for_spawn' },
+    getAmbientMotion: () => ambientMotion ? ambientMotion.status() : { enabled: ambientMotionRequested && !playerAnalyzerFocus.isEnabled(), state: 'waiting_for_spawn' },
     onAmbientToggle: enabled => {
       ambientMotionRequested = enabled;
-      return ambientMotion ? ambientMotion.setEnabled(enabled) : enabled;
+      return ambientMotion ? ambientMotion.setEnabled(playerAnalyzerFocus.isEnabled() ? false : enabled) : enabled;
     },
     onAmbientStop: () => { if (ambientMotion) ambientMotion.stop('web_panel_stop'); }
   });
@@ -2821,7 +2821,12 @@ async function executeCommand(raw) {
       }));
     }
     const focusStatus = playerAnalyzerFocus.setEnabled(mode === 'on');
-    if (focusStatus.enabled) playerConversation.cancelPending();
+    if (focusStatus.enabled) {
+      playerConversation.cancelPending();
+      if (ambientMotion) ambientMotion.setEnabled(false);
+    } else if (ambientMotion) {
+      ambientMotion.setEnabled(ambientMotionRequested);
+    }
     return log('AI', focusStatus.enabled
       ? 'Player Analyzer Full Focus enabled: public chat is being observed and profiled; conversational replies, TPA actions, proactive social messages and autonomous agent work are suppressed.'
       : 'Player Analyzer Full Focus disabled: normal chat and agent behavior restored where it was active before focus mode.');
@@ -3741,7 +3746,7 @@ function connect() {
     if (!sonarVerifying) {
       ambientMotion = createAmbientMotion(bot, {
         ...ambientMotionOptions,
-        enabled: ambientMotionRequested,
+        enabled: ambientMotionRequested && !playerAnalyzerFocus.isEnabled(),
         isBusy: () => Boolean(!ready || shuttingDown || followUsername || movement ||
           (gtuiBridge && gtuiBridge.controlTimers && gtuiBridge.controlTimers.size > 0) ||
           (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving())),
