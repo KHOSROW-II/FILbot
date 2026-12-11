@@ -145,7 +145,7 @@ test('canned responder retains explicit Persian preference across later English 
   }), 'خب، بگو ببینم چی شده؟');
   assert.equal(responder.respond({
     sender: 'Alice', botName: 'FILbot', message: '@FILbot جواب بده همون زبانی که من حرف می‌زنم', ready: true
-  }), 'حتماً، مطابق زبان خودت جواب می‌دم.');
+  }), 'باشه، از این به بعد با زبونی که خودت حرف بزنی جواب می‌دم.');
   assert.equal(responder.respond({
     sender: 'Alice', botName: 'FILbot', message: '@FILbot how are you?', ready: true
   }), profile.messages.response);
