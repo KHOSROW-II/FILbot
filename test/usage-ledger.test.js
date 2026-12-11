@@ -89,7 +89,7 @@ test('zero-byte ledger is never replaced when a SQLite sidecar exists', async t 
   await fs.writeFile(filename, '', { mode: 0o600 });
   await fs.writeFile(filename + '-wal', 'possible-uncheckpointed-data', { mode: 0o600 });
   const ledger = f.make();
-  await assert.rejects(ledger.initialize(), { code: 'AI_LEDGER_INVALID' });
+  await assert.rejects(ledger.initialize(), { code: 'AI_LEDGER_EMPTY_WITH_SIDECARS' });
   assert.equal((await fs.stat(filename)).size, 0);
   assert.equal(await fs.readFile(filename + '-wal', 'utf8'), 'possible-uncheckpointed-data');
 });
