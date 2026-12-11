@@ -15,11 +15,11 @@ const messages = [
   { at: 5000, text: 'My phone number is +1 202 555 0142.' }
 ];
 
-test('semantic extraction requires evidence and separates facts from cautious behavioral inference', () => {
+test('semantic extraction only stores low-sensitivity facts supported by public messages', () => {
   const raw = JSON.stringify({
     version: 1,
     items: [
-      { category: 'social_behavior', value: 'Often helps newer players', confidence: 'strong',
+      { category: 'interest', value: 'Enjoys explaining Minecraft economy', confidence: 'strong',
         evidence: [messages[0].text, messages[1].text] },
       { category: 'personal_memory', value: 'Grew up in Shiraz', confidence: 'explicit',
         evidence: [messages[2].text] },
@@ -28,27 +28,38 @@ test('semantic extraction requires evidence and separates facts from cautious be
       { category: 'physical_phone', value: '+1 202 555 0142', confidence: 'explicit',
         evidence: [messages[4].text] },
       { category: 'psychology_inferred', value: 'Highly extroverted', confidence: 'tentative',
-        evidence: [messages[0].text] },
+        evidence: [messages[0].text, messages[1].text] },
       { category: 'personal_memory', value: 'Was a soldier', confidence: 'strong',
         evidence: [messages[2].text] },
       { category: 'interest', value: 'Loves chess', confidence: 'strong',
         evidence: ['I play chess every night.'] },
-      { category: 'psychology_inferred', value: 'Has depression', confidence: 'strong',
-        evidence: [messages[0].text, messages[1].text] },
       { category: 'interest', value: 'API key: secret-token', confidence: 'explicit',
         evidence: [messages[0].text] }
     ]
   });
   const result = parseSemanticProfileResponse(raw, messages, () => 6000);
-  assert.deepEqual(result.map(item => item.category), [
-    'social_behavior', 'personal_memory', 'mood', 'physical_phone'
-  ]);
-  assert.equal(result[0].evidence.length, 2);
-  assert.equal(result[1].confidence, 'explicit');
-  assert.equal(result[2].expiresAt, 6000 + 86400000);
-  assert.equal(result[3].expiresAt, null);
+  assert.deepEqual(result.map(item => item.category), ['interest']);
+  assert.equal(result[0].value, 'Enjoys explaining Minecraft economy');
+  assert.equal(result[0].expiresAt, null);
 });
 
+test('semantic extraction rejects private categories and evidence containing personal data', () => {
+  const current = [{ at: 1000, text: 'I enjoy building redstone farms.' },
+    { at: 2000, text: 'I was born in Shiraz and moved to Berlin.' },
+    { at: 3000, text: 'My email is alice@example.com.' }];
+  const raw = JSON.stringify({ version: 1, items: [
+    { category: 'personal_memory', value: 'Born in Shiraz', confidence: 'explicit',
+      evidence: [current[1].text] },
+    { category: 'physical_email', value: 'alice@example.com', confidence: 'explicit',
+      evidence: [current[2].text] },
+    { category: 'interest', value: 'Enjoys farms', confidence: 'strong',
+      evidence: [current[0].text, current[1].text] },
+    { category: 'interest', value: 'Enjoys private email systems', confidence: 'strong',
+      evidence: [current[2].text] }
+  ] });
+  const result = parseSemanticProfileResponse(raw, current, () => 4000);
+  assert.deepEqual(result.map(item => item.value), ['Enjoys farms']);
+});
 test('semantic extractor batches recent messages, uses the background AI queue and persists structured facts', async () => {
   const calls = [], writes = [];
   let time = 1700000000000;
@@ -63,7 +74,7 @@ test('semantic extractor batches recent messages, uses the background AI queue a
     async generate(provider, request, options) {
       calls.push({ provider, request, options });
       return { text: JSON.stringify({ version: 1, items: [
-        { category: 'social_behavior', value: 'Often helps newer players', confidence: 'strong',
+        { category: 'interest', value: 'Enjoys helping newer players learn server mechanics', confidence: 'strong',
           evidence: [profile.recentMessages[0].text, profile.recentMessages[1].text] }
       ] }) };
     }
@@ -83,7 +94,7 @@ test('semantic extractor batches recent messages, uses the background AI queue a
   assert.equal(calls[0].request.maxOutputTokens, 512);
   assert.equal(writes.length, 1);
   assert.equal(writes[0].player, 'Alice');
-  assert.equal(writes[0].facts[0].category, 'social_behavior');
+  assert.equal(writes[0].facts[0].category, 'interest');
   assert.equal(extractor.status().completed, 1);
   await extractor.close();
   assert.equal(extractor.status().enabled, false);
@@ -149,16 +160,16 @@ test('semantic extractor does not persist unsupported or unverified model output
   await extractor.close();
 });
 
-test('repeated social patterns can use validated prior evidence plus a new message', () => {
+test('repeated low-sensitivity interests can use validated prior evidence plus a new message', () => {
   const prior = [{
-    category: 'social_behavior',
+    category: 'interest',
     value: 'Often helps new players',
     confidence: 'strong',
     evidence: ['I helped two new players learn the commands last week.']
   }];
   const current = [{ at: 9000, text: 'I can help another newcomer get started tonight.' }];
   const raw = JSON.stringify({ version: 1, items: [{
-    category: 'social_behavior',
+    category: 'interest',
     value: 'Often helps new players',
     confidence: 'strong',
     evidence: [
@@ -168,21 +179,21 @@ test('repeated social patterns can use validated prior evidence plus a new messa
   }] });
   const result = parseSemanticProfileResponse(raw, current, () => 10000, prior);
   assert.equal(result.length, 1);
-  assert.equal(result[0].category, 'social_behavior');
+  assert.equal(result[0].category, 'interest');
 
   const oldEvidenceOnly = JSON.stringify({ version: 1, items: [{
-    category: 'social_behavior', value: 'Often helps new players', confidence: 'strong',
+    category: 'interest', value: 'Often helps new players', confidence: 'strong',
     evidence: ['I helped two new players learn the commands last week.', 'I always help new players.']
   }] });
   assert.deepEqual(parseSemanticProfileResponse(oldEvidenceOnly, current, () => 10000, prior), []);
 });
 
-test('expired mood cannot be renewed solely from an old profile quote', () => {
-  const prior = [{ category: 'mood', value: 'sad', confidence: 'explicit', evidence: ['I feel sad today.'] }];
-  const current = [{ at: 9000, text: 'I will build a new farm tomorrow.' }];
-  const raw = JSON.stringify({ version: 1, items: [{
-    category: 'mood', value: 'sad', confidence: 'explicit', evidence: ['I feel sad today.']
-  }] });
+test('legacy private facts are never accepted as reusable semantic evidence', () => {
+  const prior = [{ category: 'personal_memory', value: 'Born in Shiraz', confidence: 'explicit',
+    evidence: ['I was born in Shiraz.'] }];
+  const current = [{ at: 9000, text: 'I enjoy building farms.' }];
+  const raw = JSON.stringify({ version: 1, items: [{ category: 'interest', value: 'Enjoys farms',
+    confidence: 'strong', evidence: ['I was born in Shiraz.', 'I enjoy building farms.'] }] });
   assert.deepEqual(parseSemanticProfileResponse(raw, current, () => 10000, prior), []);
 });
 
@@ -195,7 +206,7 @@ test('historical evidence cannot be reused across unrelated profile categories',
   }];
   const current = [{ at: 9000, text: 'I can help another newcomer get started tonight.' }];
   const raw = JSON.stringify({ version: 1, items: [{
-    category: 'social_behavior',
+    category: 'interest',
     value: 'Often helps new players',
     confidence: 'strong',
     evidence: [
