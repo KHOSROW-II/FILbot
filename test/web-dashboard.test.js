@@ -107,3 +107,20 @@ test('public dashboard binding requires a long explicit password', async () => {
   assert.throws(() => createWebDashboard({ ownerAuth, host: '0.0.0.0', port: 0, password: 'short' }), /16–1024 bytes/);
   assert.doesNotThrow(() => createWebDashboard({ ownerAuth, host: '0.0.0.0', port: 0, password: 'a-valid-test-password-2026' }));
 });
+
+
+test('dashboard defaults to the compact chat and events console', async t => {
+  const { base } = await fixture(t);
+  const response = await fetch(base + '/');
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /id="console" class="view console-view"/);
+  assert.match(html, /id="consoleChat" class="feed"/);
+  assert.match(html, /id="consoleLogs" class="feed"/);
+  assert.match(html, /data-event-filter="all"/);
+  assert.match(html, /data-event-filter="warn"/);
+  assert.match(html, /data-event-filter="error"/);
+  assert.match(html, /id="refresh" class="icon"/);
+  assert.match(html, /id="consoleForm" class="console-form"/);
+  assert.doesNotMatch(html, /<pre\\b/i);
+});
