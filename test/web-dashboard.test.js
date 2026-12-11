@@ -73,12 +73,14 @@ test('dashboard requires the per-run code and exposes status only after login', 
   });
   assert.equal(commandResponse.status, 202);
   assert.deepEqual(commands, ['agent status']);
-  const forbidden = await fetch(base + '/api/command', {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie },
-    body: JSON.stringify({ command: '.exit' })
-  });
-  assert.equal(forbidden.status, 403);
-  assert.deepEqual(commands, ['agent status']);
+  for (const command of ['show-code', 'regenerate-code', '.exit']) {
+    const response = await fetch(base + '/api/command', {
+      method: 'POST', headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ command })
+    });
+    assert.equal(response.status, 202);
+  }
+  assert.deepEqual(commands, ['agent status', 'show-code', 'regenerate-code', '.exit']);
 });
 
 test('dashboard locks the client after five invalid access codes', async t => {
@@ -132,6 +134,9 @@ test('dashboard defaults to the compact chat and events console', async t => {
   assert.match(html, /data-view="logs"/);
   assert.match(html, /id="logFileSelect"/);
   assert.match(html, /id="logContent"/);
+  assert.match(html, /copyLogRecord/);
+  assert.match(html, /id="toggleCommandDirectory"/);
+  assert.match(html, /id="commandDirectory"/);
   assert.match(html, /data-event-filter="all"/);
   assert.match(html, /data-event-filter="warn"/);
   assert.match(html, /data-event-filter="error"/);
