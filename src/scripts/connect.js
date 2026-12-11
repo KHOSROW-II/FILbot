@@ -2742,8 +2742,8 @@ async function executeCommand(raw) {
     return;
   }
 
-  if (command === 'offline' && /^logs(?:\\s|$)/iu.test(rest)) {
-    const [target = 'status', extra] = rest.slice(4).trim().split(/\\s+/u);
+  if (command === 'offline' && /^logs(?:\s|$)/iu.test(rest)) {
+    const [target = 'status', extra] = rest.slice(4).trim().split(/\s+/u);
     if (extra || !['on', 'off', 'status'].includes(target)) {
       return log('WARN', 'Usage: offline logs on|off|status');
     }
