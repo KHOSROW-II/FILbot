@@ -2841,12 +2841,10 @@ async function executeCommand(raw) {
       return;
     }
     if (!sections.includes(section)) return log('WARN', 'Usage: force-lock [status|chat|movement|ai|commands|actions|all|unlock SECTION]');
+    if ((section === 'ai' || section === 'all') && !emergencyLocks.ai) aiWasPausedBeforeEmergencyLock = Boolean(aiRequestManager.status().paused);
     for (const key of section === 'all' ? sections.slice(0, 5) : [section]) emergencyLocks[key] = true;
     if (emergencyLocks.movement) { stopMovement('emergency_force_lock'); stopGtuiBridge('Emergency movement lock'); ambientMotionRequested = false; if (ambientMotion) { ambientMotion.close(); ambientMotion = null; } }
-    if (emergencyLocks.ai) {
-      if (!emergencyLocks.ai || !aiWasPausedBeforeEmergencyLock) aiWasPausedBeforeEmergencyLock = Boolean(aiRequestManager.status().paused);
-      aiRequestManager.pause(); playerConversation.cancelPending(); aiPauseState.pauseForAi(agent);
-    }
+    if (emergencyLocks.ai) { aiRequestManager.pause(); playerConversation.cancelPending(); aiPauseState.pauseForAi(agent); }
     log('LOCK', 'EMERGENCY LOCK ENABLED: ' + section + '. State: ' + JSON.stringify(emergencyLocks));
     return;
   }
