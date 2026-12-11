@@ -20,6 +20,7 @@ async function fixture(t, options = {}) {
     ownerAuth: { snapshot: () => ({ code: '123456' }) },
     getStatus: () => ({ connected: true, username: 'testbot' }),
     getConsole: options.getConsole || (() => ({ chat: ['[12:00:00] hello'], logs: ['[12:00:01] [INFO] ready'] })),
+    getCommands: options.getCommands || (() => [{ command: 'help', description: 'Show help', insert: 'help' }, { command: '.exit', description: 'Disconnect', insert: '.exit' }]),
     onCommand: async command => { commands.push(command); if (options.onCommand) await options.onCommand(command); }
   });
   const address = await dashboard.start();
@@ -64,6 +65,12 @@ test('dashboard requires the per-run code and exposes status only after login', 
   assert.match(await download.text(), /"event":"test"/);
   const traversal = await fetch(base + '/api/download?file=' + encodeURIComponent('../.env'), { headers: { cookie } });
   assert.equal(traversal.status, 404);
+  const commandList = await fetch(base + '/api/commands', { headers: { cookie } });
+  assert.equal(commandList.status, 200);
+  assert.deepEqual((await commandList.json()).commands, [
+    { command: 'help', description: 'Show help', insert: 'help' },
+    { command: '.exit', description: 'Disconnect', insert: '.exit' }
+  ]);
   const consoleResponse = await fetch(base + '/api/console', { headers: { cookie } });
   assert.equal(consoleResponse.status, 200);
   assert.deepEqual(await consoleResponse.json(), { chat: ['[12:00:00] hello'], logs: ['[12:00:01] [INFO] ready'] });
