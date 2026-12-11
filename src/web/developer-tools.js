@@ -147,7 +147,7 @@ function spawnTool({ root, script, args = [], env = process.env, timeoutMs = 300
       });
     } catch (error) { reject(error); return; }
 
-    let stdout = '', stderr = '', outputBytes = 0, timedOut = false, outputLimited = false, settled = false;
+    let stdout = '', stderr = '', timedOut = false, outputLimited = false, settled = false;
     const finish = (error, code = null, signal = null) => {
       if (settled) return;
       settled = true;
@@ -163,12 +163,13 @@ function spawnTool({ root, script, args = [], env = process.env, timeoutMs = 300
       });
     };
     const append = (current, chunk) => {
-      outputBytes += chunk.length;
       const remaining = Math.max(0, MAX_OUTPUT_BYTES - Buffer.byteLength(stdout) - Buffer.byteLength(stderr));
-      if (remaining > 0) return current + chunk.toString('utf8', 0, remaining);
-      outputLimited = true;
-      child.kill('SIGTERM');
-      return current;
+      const keep = Math.min(chunk.length, remaining);
+      if (keep < chunk.length) {
+        outputLimited = true;
+        child.kill('SIGTERM');
+      }
+      return keep > 0 ? current + chunk.toString('utf8', 0, keep) : current;
     };
     child.stdout.on('data', chunk => { stdout = append(stdout, chunk); });
     child.stderr.on('data', chunk => { stderr = append(stderr, chunk); });
