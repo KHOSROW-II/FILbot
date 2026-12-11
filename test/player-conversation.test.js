@@ -52,6 +52,12 @@ test('Persian is a supported reply language and explicit language preference per
   assert.equal(detectReplyLanguagePreference('reply in the same language as me'), 'auto');
   assert.equal(inferReplyLanguage('سلام خوبی؟'), 'fa');
   assert.equal(inferReplyLanguage('hello there'), 'en');
+  assert.equal(inferReplyLanguage('سلام خوبی؟'), 'fa');
+  assert.equal(inferReplyLanguage('salam chetori khobi?'), 'fa');
+  assert.equal(inferReplyLanguage('man mikham beram'), 'fa');
+  assert.equal(inferReplyLanguage('What are you doing today?'), 'en');
+  assert.equal(inferReplyLanguage('gg'), 'fa', 'ambiguous short gaming slang uses the Persian default');
+  assert.equal(inferReplyLanguage('/home'), 'fa', 'commands are not language evidence');
 
   let clock = 100000;
   const { instance, requests } = makeConversation({
@@ -631,12 +637,11 @@ test('natural-language gameplay requests receive the command tool and may resolv
   assert.deepEqual(executed.arguments, { command: '/tpa Alice' });
 });
 
-test('only a ready, valid player who mentions the bot can trigger model conversation', async () => {
+test('any ready valid player can trigger conversation without mentioning the bot', async () => {
   const { instance, requests } = makeConversation();
-  assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: 'hello', ready: true }), null);
+  assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: 'hello', ready: true }), 'Hello! I am FILbot.');
   assert.equal(await instance.respond({ sender: 'FILbot', botName: 'FILbot', message: '@FILbot hi', ready: true }), null);
-  assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot hi', ready: false }), null);
-  assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot hi', ready: true }), 'Hello! I am FILbot.');
+  assert.equal(await instance.respond({ sender: 'Bob', botName: 'FILbot', message: 'hi', ready: false }), null);
   assert.equal(requests.length, 1);
 });
 
