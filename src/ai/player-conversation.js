@@ -653,7 +653,7 @@ function createPlayerConversation({
     if (!initiative && lastInboundByPlayer.has(playerKey) &&
         (time < lastInboundByPlayer.get(playerKey) || time - lastInboundByPlayer.get(playerKey) < inputCooldownMs)) return skip('input_cooldown');
     if (!initiative) rememberPlayer(lastInboundByPlayer, playerKey, time);
-remove Persian disabled response    if (!initiative && (/^(?:are you (?:an? )?(?:ai|bot|human)(?: or (?:an? )?(?:ai|bot|human))?|are you (?:a )?real (?:person|human)|are you real)[?!. ]*$/iu.test(playerMessage) ||
+    if (!initiative && (/^(?:are you (?:an? )?(?:ai|bot|human)(?: or (?:an? )?(?:ai|bot|human))?|are you (?:a )?real (?:person|human)|are you real)[?!. ]*$/iu.test(playerMessage) ||
         /^(?:تو\s*(?:یه\s*)?(?:ربات|بات|هوش\s*مصنوعی|انسان|آدم\s*واقعی)\s*(?:هستی|ای)?|واقعاً\s*انسانی)[؟!. ]*$/u.test(playerMessage))) {
       const repliedAt = now();
       if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
