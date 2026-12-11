@@ -6,6 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
+const isPlayerName = value => typeof value === 'string' && PLAYER.test(value);
 const HASH = /^[a-f0-9]{64}$/u;
 const MAX_PROFILE_BYTES = 256 * 1024;
 const MAX_ITEMS = 32;
@@ -51,7 +52,7 @@ function deriveProfileKey(env, server) {
   }
 }
 function profileIdForKey(player, server, key) {
-  if (!PLAYER.test(player || '')) throw TypeError('Invalid Minecraft player name.');
+  if (!isPlayerName(player)) throw TypeError('Invalid Minecraft player name.');
   return crypto.createHmac('sha256', key).update(server + '\0' + player.toLowerCase()).digest('hex');
 }
 function getEncryptedProfileFilename(player, server, env = process.env) {
@@ -110,7 +111,7 @@ function decryptProfileBytes(bytes, player, server, key) {
   }
 }
 function decryptPlayerProfile({ encrypted, player, server, env = process.env } = {}) {
-  if (!PLAYER.test(player || '')) throw TypeError('Invalid Minecraft player name.');
+  if (!isPlayerName(player)) throw TypeError('Invalid Minecraft player name.');
   let bytes;
   if (Buffer.isBuffer(encrypted)) bytes = encrypted;
   else if (typeof encrypted === 'string') bytes = Buffer.from(encrypted, 'utf8');
@@ -263,25 +264,25 @@ function validateProfile(profile, player) {
     if (typeof item === 'string') return Boolean(cleanText(item, maxLength));
     return item && typeof item === 'object' && !Array.isArray(item) &&
       Object.keys(item).sort().join(',') === 'at,source,text' &&
-      Number.isSafeInteger(item.at) && ['self_report', 'observed_interaction', 'operator'].includes(item.source) &&
+      Number.isSafeInteger(item.at) && item.at >= 0 && ['self_report', 'observed_interaction', 'operator'].includes(item.source) &&
       Boolean(cleanText(item.text, maxLength));
   });
   if (!p || Object.keys(p).sort().join(',') !== 'selfDescriptions' || !list(p.selfDescriptions, 16)) return false;
   if (!m || Object.keys(m).sort().join(',') !== 'selfReports' || !list(m.selfReports, 16)) return false;
   if (profile.recentMessages !== undefined && (!Array.isArray(profile.recentMessages) || profile.recentMessages.length > 32 ||
       !profile.recentMessages.every(item => item && Object.keys(item).sort().join(',') === 'at,mentions,text' &&
-        Number.isSafeInteger(item.at) && Boolean(cleanText(item.text, 256)) &&
+        Number.isSafeInteger(item.at) && item.at >= 0 && Boolean(cleanText(item.text, 256)) &&
         Array.isArray(item.mentions) && item.mentions.length <= 8 && item.mentions.every(name => PLAYER.test(name || ''))))) return false;
   if (profile.semanticFacts !== undefined && (!Array.isArray(profile.semanticFacts) || profile.semanticFacts.length > 64 ||
       !profile.semanticFacts.every(item => item && Object.keys(item).sort().join(',') === 'at,category,confidence,evidence,expiresAt,value' &&
-        Number.isSafeInteger(item.at) && SEMANTIC_PROFILE_CATEGORIES.has(item.category) &&
+        Number.isSafeInteger(item.at) && item.at >= 0 && SEMANTIC_PROFILE_CATEGORIES.has(item.category) &&
         SEMANTIC_CONFIDENCE.has(item.confidence) && Boolean(cleanText(item.value, 220)) &&
         Array.isArray(item.evidence) && item.evidence.length >= 1 && item.evidence.length <= 3 &&
         item.evidence.every(quote => Boolean(cleanText(quote, 180))) &&
         (item.expiresAt === null || (Number.isSafeInteger(item.expiresAt) && item.expiresAt > item.at))))) return false;
   if (!Array.isArray(profile.personalMemories) || profile.personalMemories.length > 32 ||
       !profile.personalMemories.every(item => item && Object.keys(item).sort().join(',') === 'at,source,text' &&
-        Number.isSafeInteger(item.at) && item.source === 'self_report' && Boolean(cleanText(item.text, MAX_TEXT * 2)))) return false;
+        Number.isSafeInteger(item.at) && item.at >= 0 && item.source === 'self_report' && Boolean(cleanText(item.text, MAX_TEXT * 2)))) return false;
   if (!phy || Object.keys(phy).sort().join(',') !== 'addresses,emails,other,phoneNumbers' ||
       !list(phy.phoneNumbers, 8, 64) || !list(phy.addresses, 8, 180) ||
       !list(phy.emails, 8, 120) || !list(phy.other, 12, 180)) return false;
@@ -291,9 +292,9 @@ function validateProfile(profile, player) {
       !list(s.publicDays, 60, 10) || !list(s.botDays, 60, 10) ||
       !Array.isArray(s.conversationPartners) || s.conversationPartners.length > 32 ||
       !s.conversationPartners.every(item => item && Object.keys(item).sort().join(',') === 'count,lastAt,username' &&
-        PLAYER.test(item.username || '') && Number.isSafeInteger(item.count) && item.count >= 1 && Number.isSafeInteger(item.lastAt)) ||
-      !Number.isSafeInteger(s.firstSeenAt) || !Number.isSafeInteger(s.lastSeenAt) || s.lastSeenAt < s.firstSeenAt ||
-      ![s.lastPublicMessageAt, s.lastBotInteractionAt, s.lastJoinAt].every(value => value === null || Number.isSafeInteger(value))) return false;
+        PLAYER.test(item.username || '') && Number.isSafeInteger(item.count) && item.count >= 1 && Number.isSafeInteger(item.lastAt) && item.lastAt >= 0) ||
+      !Number.isSafeInteger(s.firstSeenAt) || s.firstSeenAt < 0 || !Number.isSafeInteger(s.lastSeenAt) || s.lastSeenAt < s.firstSeenAt ||
+      ![s.lastPublicMessageAt, s.lastBotInteractionAt, s.lastJoinAt].every(value => value === null || (Number.isSafeInteger(value) && value >= 0))) return false;
   return true;
 }
 
@@ -437,7 +438,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     return initPromise;
   }
   function enqueue(player, operation) {
-    if (!PLAYER.test(player || '')) return Promise.reject(TypeError('Invalid Minecraft player name.'));
+    if (!isPlayerName(player)) return Promise.reject(TypeError('Invalid Minecraft player name.'));
     player = player.toLowerCase();
     if (state === 'disabled') return Promise.resolve(null);
     if (state !== 'ready' || closed || maintenance) return Promise.reject(fail('PROFILE_NOT_READY', 'Encrypted profile store is not ready for writes.'));
@@ -473,7 +474,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
   }
   function recordPublicMessage({ player, message, mentionedPlayers = [] } = {}) {
     const text = cleanText(message, 256);
-    if (!PLAYER.test(player || '') || !text || !Array.isArray(mentionedPlayers)) return Promise.resolve(null);
+    if (!isPlayerName(player) || !text || !Array.isArray(mentionedPlayers)) return Promise.resolve(null);
     return enqueue(player, profile => {
       const social = profile.socialBehavior, time = now();
       if (!Number.isSafeInteger(time) || time < 0) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
@@ -527,7 +528,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       if (!Number.isSafeInteger(time) || time < 0) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
       social.directBotMessages = Math.min(10000000, social.directBotMessages + 1);
       social.botReplies = Math.min(10000000, social.botReplies + 1);
-      if (last === null || time - last >= 30 * 60000) social.botConversations = Math.min(10000000, social.botConversations + 1);
+      if (last === null || (time >= last && time - last >= 30 * 60000)) social.botConversations = Math.min(10000000, social.botConversations + 1);
       const isFollowup = followup === undefined ? last !== null && time >= last && time - last < 5 * 60000 : Boolean(followup);
       if (isFollowup) social.followups = Math.min(10000000, social.followups + 1);
       if (/\b(?:thanks|thank you|thx|appreciate|nice|good bot|great|cool|haha|lol)\b/iu.test(text) ||
@@ -537,7 +538,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     });
   }
   function recordPersonalData({ player, message } = {}) {
-    if (!PLAYER.test(player || '')) return Promise.resolve({ accepted: false });
+    if (!isPlayerName(player)) return Promise.resolve({ accepted: false });
     const text = cleanText(message, 256);
     if (!text) return Promise.resolve({ accepted: false });
     return enqueue(player, profile => {
@@ -546,7 +547,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     }).then(result => result || { accepted: false });
   }
   function recordSemanticFacts({ player, facts } = {}) {
-    if (!PLAYER.test(player || '') || !Array.isArray(facts) || facts.length > 16) return Promise.resolve({ saved: 0 });
+    if (!isPlayerName(player) || !Array.isArray(facts) || facts.length > 16) return Promise.resolve({ saved: 0 });
     const time = now();
     if (!Number.isSafeInteger(time) || time < 0) return Promise.resolve({ saved: 0 });
     const validated = [];
@@ -565,7 +566,8 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       if (fact.category === 'physical_email' && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/iu.test(fact.value)) continue;
       const cleanValue = cleanText(fact.value, 220);
       const cleanEvidence = [...new Set(fact.evidence.map(item => cleanText(item, 180)).filter(Boolean))].slice(-3);
-      if (!cleanValue || !cleanEvidence.length) continue;
+      if (!cleanValue || !cleanEvidence.length || hasSensitiveCredential(cleanValue) ||
+          cleanEvidence.some(item => hasSensitiveCredential(item))) continue;
       validated.push({
         at: fact.at,
         category: fact.category,
@@ -615,7 +617,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       evidence: { botInteractions: s.botReplies, activeDays, followups: s.followups, warmSignals: s.warmSignals, returnVisits: s.returnVisits } };
   }
   function forget(player) {
-    if (!PLAYER.test(player || '')) return Promise.reject(TypeError('Invalid Minecraft player name.'));
+    if (!isPlayerName(player)) return Promise.reject(TypeError('Invalid Minecraft player name.'));
     player = player.toLowerCase();
     if (state === 'disabled') return Promise.resolve(false);
     if (state !== 'ready' || closed || maintenance) return Promise.reject(fail('PROFILE_NOT_READY', 'Encrypted profile store is not ready.'));
