@@ -92,6 +92,7 @@ const { createSocialInitiative } = require('../social/initiative');
 const { createEncryptedPlayerProfileStore } = require('../social/encrypted-player-profile-store');
 const { createSemanticProfileExtractor } = require('../social/semantic-profile-extractor');
 const { createPlayerAnalyzerFocus, resumeAgentUnlessFocused } = require('../social/player-analyzer-focus');
+const { parsePlayerAnalyzerFocusCommand } = require('../social/player-analyzer-focus-command');
 const { createIdentityResolver, normalizeUuid } = require('../social/identity');
 const { createPrivacyGuard } = require('../social/privacy-guard');
 const { createChatIdentityBinding } = require('../social/chat-identity-binding');
@@ -1082,6 +1083,13 @@ if (webDashboardEnabled) {
       if (shuttingDown) throw new Error('FILbot is shutting down');
       return traced(() => executeCommand(command), { sessionId: connectionSessionId });
     },
+    onPlayerAnalyzerFocus: enabled => {
+      if (shuttingDown) throw new Error('FILbot is shutting down');
+      return traced(async () => {
+        await executeCommand('player analyzer full focus ' + (enabled ? 'on' : 'off'));
+        return playerAnalyzerFocus.status();
+      }, { sessionId: connectionSessionId });
+    },
     getStatus: () => {
       const p = bot && bot.entity && bot.entity.position;
       const players = bot && bot.players ? Object.values(bot.players).filter(player => player.username.toLowerCase() !== username.toLowerCase()).length : 0;
@@ -1095,7 +1103,8 @@ if (webDashboardEnabled) {
         food: bot && Number.isFinite(bot.food) ? bot.food : null,
         dimension: bot && bot.game ? bot.game.dimension : null,
         position: p && [p.x, p.y, p.z].every(Number.isFinite) ? [p.x, p.y, p.z].map(value => value.toFixed(2)).join(', ') : null,
-        uptime
+        uptime,
+        playerAnalyzerFullFocus: playerAnalyzerFocus.isEnabled()
       };
     },
     getAmbientMotion: () => ambientMotion ? ambientMotion.status() : { enabled: ambientMotionRequested && !playerAnalyzerFocus.isEnabled(), state: 'waiting_for_spawn' },
@@ -2734,6 +2743,34 @@ function cleanDashboard() {
   return { chat: clearedChat, logs: clearedLogs };
 }
 
+function setPlayerAnalyzerFullFocus(enabled) {
+  const focusStatus = playerAnalyzerFocus.setEnabled(enabled);
+  if (focusStatus.enabled) {
+    playerConversation.cancelPending();
+    if (ambientMotion) ambientMotion.setEnabled(false);
+    playerAnalyzerFollowTarget = followUsername || followIntent.getTarget() || playerAnalyzerFollowTarget;
+    if (followUsername || movement || (gtuiBridge && gtuiBridge.controlTimers && gtuiBridge.controlTimers.size > 0) ||
+        (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving())) {
+      stopMovement('player_analyzer_full_focus', { preserveFollowIntent: Boolean(playerAnalyzerFollowTarget) });
+    }
+  } else {
+    if (ambientMotion) ambientMotion.setEnabled(ambientMotionRequested);
+    const target = playerAnalyzerFollowTarget;
+    playerAnalyzerFollowTarget = null;
+    if (target) {
+      followIntent.remember(target);
+      if (ready && bot && !shuttingDown && bot.players && bot.players[target] && bot.players[target].entity && !followUsername) {
+        try { followPlayer(target); }
+        catch (_) { log('WARN', 'Could not restore the saved follow target after Player Analyzer Full Focus.'); }
+      }
+    }
+  }
+  log('AI', focusStatus.enabled
+    ? 'Player Analyzer Full Focus enabled: public chat is being observed and profiled; conversational replies, TPA actions, proactive social messages and autonomous agent work are suppressed.'
+    : 'Player Analyzer Full Focus disabled: normal chat and agent behavior restored where it was active before focus mode.');
+  return focusStatus;
+}
+
 async function executeCommand(raw) {
   const text = raw.trim();
   if (!text) return;
@@ -2745,6 +2782,19 @@ async function executeCommand(raw) {
     catch (_) { return log('WARN', 'Invalid logging subsystem or level.'); }
   }
   const cleanCommand = text.toLowerCase();
+  const focusCommand = parsePlayerAnalyzerFocusCommand(text);
+  if (focusCommand) {
+    if (focusCommand.action === 'status') {
+      return log('AI', JSON.stringify({
+        ...playerAnalyzerFocus.status(),
+        extractor: semanticProfileExtractor.status(),
+        profileStorage: playerProfileStore.status(),
+        chatReplies: playerAnalyzerFocus.isEnabled() ? 'suppressed' : 'normal',
+        autonomousAgent: playerAnalyzerFocus.isEnabled() ? 'paused' : 'normal'
+      }));
+    }
+    return setPlayerAnalyzerFullFocus(focusCommand.action === 'on');
+  }
   if (cleanCommand === 'clean' || cleanCommand === '.clean' ||
       cleanCommand === 'clear' || cleanCommand === '.clear') {
     cleanDashboard();
