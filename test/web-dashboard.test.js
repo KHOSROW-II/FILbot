@@ -9,7 +9,7 @@ const { createWebDashboard } = require('../src/web/dashboard');
 
 async function fixture(t, options = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-web-test-'));
-  const directory = options.logDirectory || path.join(root, 'logs', 'structured');
+  const directory = options.logDirectory || path.join(root, options.logDirectoryRelative || path.join('logs', 'structured'));
   await fs.mkdir(path.join(directory, 'ai', 'requests'), { recursive: true });
   await fs.writeFile(path.join(directory, 'session.jsonl'), '{"event":"test"}\n');
   await fs.writeFile(path.join(directory, 'ai', 'requests', 'requests.jsonl'), '{"timestamp":"2026-12-11T10:50:52.000Z","level":"ERROR","subsystem":"ai.requests","event":"AI_REQUEST_FAILED","context":{"reason":"AI_LEDGER_INVALID"}}\n');
@@ -139,4 +139,22 @@ test('dashboard defaults to the compact chat and events console', async t => {
   assert.equal((html.match(/id="refresh"/g) || []).length, 1, "there should be one compact refresh control");
   assert.match(html, /id="consoleForm" class="console-form"/);
   assert.equal(html.includes("<pre"), false);
+});
+
+
+test('dashboard follows the configured structured log directory under runtime data', async t => {
+  const { base } = await fixture(t, { logDirectoryRelative: path.join('data', 'logs', 'structured') });
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const logFiles = await fetch(base + '/api/log-files', { headers: { cookie } });
+  assert.equal(logFiles.status, 200);
+  assert.ok((await logFiles.json()).files.some(file => file.path === 'ai/requests/requests.jsonl'));
+  const files = await fetch(base + '/api/files', { headers: { cookie } });
+  assert.equal(files.status, 200);
+  assert.ok((await files.json()).files.some(file => file.path === 'data/logs/structured/session.jsonl'));
+  const download = await fetch(base + '/api/download?file=' + encodeURIComponent('data/logs/structured/session.jsonl'), { headers: { cookie } });
+  assert.equal(download.status, 200);
 });
