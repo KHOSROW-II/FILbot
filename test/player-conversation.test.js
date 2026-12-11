@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { createIdentityResolver } = require('../src/social/identity');
 const { scopeForServer } = require('../src/social/memory-store');
 const { createProfileRegistry } = require('../src/ai/profile-registry');
-const { parsePlayerConversationReply, extractExplicitServerCommand, isFriendFindingRequest, isTpaRequestToSender, isHighestRankGreetingRequest, isPersianOutputRequest, createPlayerConversation } = require('../src/ai/player-conversation');
+const { parsePlayerConversationReply, extractExplicitServerCommand, isFriendFindingRequest, isTpaRequestToSender, isHighestRankGreetingRequest, isPersianOutputRequest, detectReplyLanguagePreference, inferReplyLanguage, createPlayerConversation } = require('../src/ai/player-conversation');
 
 const profile = {
   id: 'test',
@@ -41,21 +41,44 @@ function makeConversation({ generate, now = () => 100000, timeoutMs = 1000, vali
   return { instance, requests };
 }
 
-test('Persian reply requests are recognized and answered with the fixed disabled-capability notice', async () => {
-  for (const phrase of ['به فارسی جواب بده', 'فارسی حرف بزن', 'لطفاً به فارسی صحبت کن', 'از این به بعد فارسی بنویس']) {
+test('Persian is a supported reply language and explicit language preference persists during the conversation', async () => {
+  for (const phrase of ['به فارسی جواب بده', 'فارسی حرف بزن', 'لطفاً به فارسی صحبت کن', 'از این به بعد فارسی بنویس',
+    'speak Persian from now on', 'switch to Farsi']) {
+    assert.equal(detectReplyLanguagePreference(phrase), 'fa', phrase);
     assert.equal(isPersianOutputRequest(phrase), true, phrase);
   }
-  assert.equal(isPersianOutputRequest('Can you understand Persian?'), false);
-  let providerCalls = 0;
-  const { instance } = makeConversation({ generate: async () => {
-    providerCalls++;
-    return { text: JSON.stringify({ version: 1, reply: 'unexpected' }) };
-  } });
-  const reply = await instance.respond({
-    sender: 'Alice', botName: 'FILbot', message: '@FILbot به فارسی جواب بده', ready: true
+  assert.equal(detectReplyLanguagePreference('Can you understand Persian?'), null);
+  assert.equal(detectReplyLanguagePreference('please answer in English'), 'en');
+  assert.equal(detectReplyLanguagePreference('reply in the same language as me'), 'auto');
+  assert.equal(inferReplyLanguage('سلام خوبی؟'), 'fa');
+  assert.equal(inferReplyLanguage('hello there'), 'en');
+
+  let clock = 100000;
+  const { instance, requests } = makeConversation({
+    now: () => (clock += 2000),
+    inputCooldownMs: 1000,
+    generate: async () => ({ text: JSON.stringify({ version: 1, reply: 'حتماً، فارسی حرف می‌زنم.' }) })
   });
-  assert.equal(reply, 'این قابلیت غیرفعال است؛ مدل زبانی فعلی من در تولید متن فارسی ضعیف است.');
-  assert.equal(providerCalls, 0);
+  const first = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot از این به بعد فارسی جواب بده', ready: true
+  });
+  assert.equal(first, 'حتماً، فارسی حرف می‌زنم.');
+  assert.match(requests[0].request.messages[0].content, /Reply entirely in natural Persian/);
+
+  await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot what do you think?', ready: true
+  });
+  assert.match(requests[1].request.messages[0].content, /Reply entirely in natural Persian/,
+    'an explicit Persian preference should remain active even when the next message contains English');
+  assert.equal(requests.length, 2);
+});
+
+test('compact conversation prompt keeps Persian output and concise reply rules', () => {
+  const { buildCompactSystemPrompt } = require('../src/ai/player-conversation');
+  const prompt = buildCompactSystemPrompt(profile, {}, false, false, 'FILbot', 'fa');
+  assert.match(prompt, /Reply entirely in natural Persian/);
+  assert.match(prompt, /Keep public replies short every time/);
+  assert.doesNotMatch(prompt, /may answer in English while understanding Persian/);
 });
 
 test('friend-finding intent is recognized in English and Persian without matching ordinary discussion', () => {
