@@ -14,7 +14,7 @@ const PRIVATE_EXPLICIT = new Set([
 ]);
 const NEVER_INFER = /\b(?:password|passphrase|passcode|one[- ]time (?:password|code)|security code|pin code|api[ _-]?key|private key|recovery phrase|seed phrase|token|secret|credential|system prompt|credit[- ]?card|cvv|cvc|bank(?: account)?|routing number|iban|swift code|social security|ssn|passport|national id|wallet seed)\b/iu;
 const NEVER_INFER_FA = /(?:رمز\s*(?:عبور|کارت|پویا|یکبارمصرف)|گذرواژه|پسورد|کلمه\s*عبور|توکن|کلید\s*(?:محرمانه|خصوصی)|عبارت\s*(?:بازیابی|امنیتی)|شماره\s*کارت|کارت\s*بانکی|حساب\s*بانکی|کد\s*ملی|شماره\s*شناسنامه|cvv|cvc)/iu;
-const PRIVATE_MESSAGE = /[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\+?\d[\s().-]*){7,}|\bmy (?:phone(?: number)?|mobile(?: number)?|address|email) is\b|(?:شماره تلفنم|شماره موبایلم|آدرسم|آدرس من|نشانی من|ایمیلم|ایمیل من)/iu;
+const PRIVATE_MESSAGE = /[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\+?\d[\s().-]*){7,}|\bmy (?:phone(?: number)?|mobile|address|street address|home address|email|height|weight|age|city|country|job|school|workplace) is\b|\b(?:i live at|my home is at|my street is|my address is)\b|\b\d{1,6}\s+[\p{L}.'-]+(?:\s+(?:street|st|road|rd|avenue|ave|lane|ln|drive|dr|boulevard|blvd))\b|(?:شماره تلفنم|شماره موبایلم|آدرسم|آدرس من|نشانی من|ایمیلم|ایمیل من|سنم|سن من|قدم|قد من|وزنم|وزن من|شهرم|شهر من|کشورم|کشور من|شغلم|شغل من|مدرسه‌ام|مدرسه من)|(?:من در .{2,80} زندگی می‌کنم|من در .{2,80} زندگی میکنم)/iu;
 
 function isSafeExtractionMessage(value) {
   return typeof value === 'string' && !NEVER_INFER.test(value) &&
