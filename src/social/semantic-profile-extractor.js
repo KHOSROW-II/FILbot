@@ -1,6 +1,6 @@
 'use strict';
 
-const { hasPrivateProfileDisclosure } = require('./encrypted-player-profile-store');
+const { hasPrivateProfileDisclosure, hasHighRiskProfileSecret } = require('./encrypted-player-profile-store');
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
 const CATEGORIES = new Set([
   'interest', 'project', 'preference', 'language', 'experience',
@@ -21,7 +21,8 @@ function isSafeExtractionMessage(value) {
   // Credentials and authentication/payment secrets are never sent to the provider.
   // Personal disclosures are intentionally sent to the existing background extraction
   // request so the model can classify indirect/contextual disclosures.
-  return typeof value === 'string' && !NEVER_INFER.test(value) && !NEVER_INFER_FA.test(value);
+  return typeof value === 'string' && !hasHighRiskProfileSecret(value) &&
+    !NEVER_INFER.test(value) && !NEVER_INFER_FA.test(value);
 }
 function isSafeShareableProfileText(value) {
   return isSafeExtractionMessage(value) && !hasPrivateProfileDisclosure(value);
