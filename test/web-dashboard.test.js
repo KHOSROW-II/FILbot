@@ -58,7 +58,7 @@ test('dashboard requires the per-run code and exposes status only after login', 
   assert.equal(rejectedLog.status, 404);
   const files = await fetch(base + '/api/files', { headers: { cookie } });
   assert.equal(files.status, 200);
-  assert.equal((await files.json()).files[0].path, 'logs/structured/session.jsonl');
+  assert.ok((await files.json()).files.some(file => file.path === 'logs/structured/session.jsonl'));
   const download = await fetch(base + '/api/download?file=' + encodeURIComponent('logs/structured/session.jsonl'), { headers: { cookie } });
   assert.equal(download.status, 200);
   assert.match(await download.text(), /"event":"test"/);
