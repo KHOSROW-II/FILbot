@@ -336,6 +336,7 @@ let movementLogger = null;
 let gtuiBridge = null;
 let ambientMotion = null;
 let ambientMotionRequested = ambientMotionEnabled;
+let playerAnalyzerFollowTarget = null;
 let webDashboard = null;
 const processStartedAt = Date.now();
 let chatTransportMonitor = null;
@@ -2824,8 +2825,22 @@ async function executeCommand(raw) {
     if (focusStatus.enabled) {
       playerConversation.cancelPending();
       if (ambientMotion) ambientMotion.setEnabled(false);
-    } else if (ambientMotion) {
-      ambientMotion.setEnabled(ambientMotionRequested);
+      playerAnalyzerFollowTarget = followUsername || followIntent.getTarget() || playerAnalyzerFollowTarget;
+      if (followUsername || movement || (gtuiBridge && gtuiBridge.controlTimers && gtuiBridge.controlTimers.size > 0) ||
+          (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving())) {
+        stopMovement('player_analyzer_full_focus', { preserveFollowIntent: Boolean(playerAnalyzerFollowTarget) });
+      }
+    } else {
+      if (ambientMotion) ambientMotion.setEnabled(ambientMotionRequested);
+      const target = playerAnalyzerFollowTarget;
+      playerAnalyzerFollowTarget = null;
+      if (target) {
+        followIntent.remember(target);
+        if (ready && bot && !shuttingDown && bot.players && bot.players[target] && bot.players[target].entity && !followUsername) {
+          try { followPlayer(target); }
+          catch (_) { log('WARN', 'Could not restore the saved follow target after Player Analyzer Full Focus.'); }
+        }
+      }
     }
     return log('AI', focusStatus.enabled
       ? 'Player Analyzer Full Focus enabled: public chat is being observed and profiled; conversational replies, TPA actions, proactive social messages and autonomous agent work are suppressed.'
@@ -3770,7 +3785,7 @@ function connect() {
       if (!autoAuth) schedulePostLoginCommands();
     }
     log('INFO', 'Spawn observed. Spawn alone does not establish account registration or authentication.');
-    const restoreFollowTarget = sonarVerifying ? null : followIntent.getTarget();
+    const restoreFollowTarget = sonarVerifying || playerAnalyzerFocus.isEnabled() ? null : followIntent.getTarget();
     if (restoreFollowTarget) {
       setImmediate(() => {
         if (!ready || !bot || shuttingDown || followUsername ||
