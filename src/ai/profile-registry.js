@@ -90,7 +90,7 @@ function createProfileResponder({ getProfile, cooldownMs = 60000, now = Date.now
   return {
     respond({ sender, botName, message, ready = false } = {}) {
       const mention = typeof botName === 'string'
-        ? new RegExp('(?:^|\s)@?' + botName + '(?=$|[\s,:!?،؛؟])', 'i') : null;
+        ? new RegExp('(?:^|\\s)@?' + botName + '(?=$|[\\s,:!?،؛؟])', 'i') : null;
       if (!ready || typeof sender !== 'string' || !/^[A-Za-z0-9_]{1,16}$/.test(sender) ||
           typeof botName !== 'string' || !/^[A-Za-z0-9_]{1,16}$/.test(botName) || sender.toLowerCase() === botName.toLowerCase() ||
           typeof message !== 'string' || message.length > 256 || !mention.test(message)) return null;
