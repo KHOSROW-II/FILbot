@@ -39,7 +39,7 @@ input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #
 <section id="backups" class="view hidden"><div class="section-head"><div><h2 class="section-title">Backups</h2><div class="section-note">Download a compressed snapshot of approved runtime data.</div></div></div><div class="backup-layout"><div class="card backup-card"><h3>Runtime data archive</h3><p>Includes structured logs, offline chat, AI usage, agent memory and encrypted player/social profiles. Credentials and private environment configuration are never included.</p><div class="tag-list"><span class="tag">logs/structured</span><span class="tag">data/offline-logs</span><span class="tag">data/ai-usage</span><span class="tag">agent memory</span><span class="tag">encrypted profiles</span></div><button id="backup2" class="primary">Create backup archive</button></div><div class="card backup-card"><h3>Excluded by design</h3><p>The backup does not include credentials or plaintext secrets.</p><div class="tag-list"><span class="tag">.env</span><span class="tag">API keys</span><span class="tag">auth-data.json</span><span class="tag">plain passwords</span></div></div></div></section>
 </main></div><div id="toast" class="toast hidden"></div>
 <script>
-const $=id=>document.getElementById(id);let poll=null;let currentView="console";let eventFilter="all";let fileCache=[];let logFiles=[];let selectedLog="";let logsLastLoaded=0;let logsLoading=false;
+const $=id=>document.getElementById(id);let poll=null;let currentView="console";let eventFilter="all";let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;
 function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>$("toast").classList.add("hidden"),3200)}
 async function api(url,options={}){const r=await fetch(url,{credentials:"same-origin",...options});if(r.status===401){showLogin();throw new Error("Session expired")}if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"Request failed")}return r}
 function showLogin(){$("app").classList.add("hidden");$("login").classList.remove("hidden");if(poll)clearInterval(poll)}
@@ -89,13 +89,14 @@ async function loadSelectedLog(){
  selectedLog=file;
  try{
   const d=await(await api(logRequestUrl(file))).json();
+  selectedLogLines=Array.isArray(d.lines)?d.lines:[];
   $("logActiveName").textContent=d.file||file;
-  $("logMeta").textContent=(d.truncated?"Showing latest records · ":"")+String(d.lines.length)+" records";
-  renderLogEntries(d.lines);
+  $("logMeta").textContent=(d.truncated?"Showing latest records · ":"")+String(selectedLogLines.length)+" records";
+  renderLogEntries(selectedLogLines);
  }catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}
 }
-async function loadLogs(force=false){
- if(logsLoading&&!force)return;
+async function loadLogs(){
+ if(logsLoading)return;
  logsLoading=true;
  try{
   const d=await(await api("/api/log-files")).json();
@@ -122,7 +123,7 @@ async function loadLogs(force=false){
  finally{logsLoading=false}
 }
 $("logFileSelect").addEventListener("change",()=>{selectedLog=$("logFileSelect").value;loadSelectedLog()});
-$("logSearch").addEventListener("input",()=>{if(selectedLog)loadSelectedLog()});
+$("logSearch").addEventListener("input",()=>renderLogEntries(selectedLogLines));
 
 document.querySelectorAll("[data-event-filter]").forEach(b=>b.onclick=()=>{eventFilter=b.dataset.eventFilter;document.querySelectorAll("[data-event-filter]").forEach(x=>x.classList.toggle("active",x===b));loadConsole()});
 $("consoleForm").onsubmit=async e=>{e.preventDefault();const command=$("consoleCommand").value.trim();if(!command)return;const button=$("consoleForm").querySelector("button");button.disabled=true;try{await api("/api/command",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({command})});$("consoleCommand").value="";await loadConsole()}catch(err){toast(err.message)}finally{button.disabled=false;$("consoleCommand").focus()}};
