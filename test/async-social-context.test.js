@@ -226,6 +226,81 @@ test('async proactive greetings use prior player facts, respect social mode and 
 });
 
 
+test('private profile recall is field-specific and unrelated number queries reveal no contact data', async t => {
+  const f = await fixture(t);
+  const stored = {
+    player: 'alice',
+    psychology: { selfDescriptions: [] },
+    mood: { selfReports: [] },
+    personalMemories: [],
+    semanticFacts: [
+      { category: 'physical_phone', value: '+1 202 555 0142', confidence: 'explicit', evidence: ['My phone number is +1 202 555 0142.'], expiresAt: null },
+      { category: 'physical_address', value: '12 Private Street', confidence: 'explicit', evidence: ['My address is 12 Private Street.'], expiresAt: null },
+      { category: 'physical_email', value: 'alice@example.com', confidence: 'explicit', evidence: ['My email is alice@example.com.'], expiresAt: null },
+      { category: 'physical_attribute', value: 'age: 21', confidence: 'explicit', evidence: ['My age is 21.'], expiresAt: null },
+      { category: 'physical_attribute', value: 'city: Berlin', confidence: 'explicit', evidence: ['My city is Berlin.'], expiresAt: null }
+    ],
+    socialBehavior: { publicMessages: 4, conversationPartners: [] },
+    physical: {
+      phoneNumbers: ['+1 202 555 0142'],
+      addresses: ['12 Private Street'],
+      emails: ['alice@example.com'],
+      other: ['age: 21', 'city: Berlin']
+    }
+  };
+  const profileStore = {
+    async get(player) { assert.equal(player, 'Alice'); return stored; },
+    async relationship() { return { score: 0, level: 'new', evidence: {} }; }
+  };
+  const social = createSocialContext({
+    memory: f.memory, profileStore, profileReady: Promise.resolve(true),
+    now: f.now, ready: Promise.resolve(true)
+  });
+
+  const unrelated = await social.prepare({ sender: 'Alice', message: 'What is the number of online players?' });
+  assert.equal(unrelated.playerProfile.physical, undefined);
+  assert.equal(unrelated.playerProfile.semanticFacts.some(item => item.category.startsWith('physical_')), false);
+
+  const phoneRecall = await social.prepare({ sender: 'Alice', message: 'FILbot, what was my phone number?' });
+  assert.deepEqual(phoneRecall.playerProfile.physical, { phoneNumbers: ['+1 202 555 0142'] });
+  assert.deepEqual(phoneRecall.playerProfile.semanticFacts.filter(item => item.category.startsWith('physical_')).map(item => item.category),
+    ['physical_phone']);
+
+  const addressRecall = await social.prepare({ sender: 'Alice', message: 'FILbot, remind me of my address.' });
+  assert.deepEqual(addressRecall.playerProfile.physical, { addresses: ['12 Private Street'] });
+  assert.deepEqual(addressRecall.playerProfile.semanticFacts.filter(item => item.category.startsWith('physical_')).map(item => item.category),
+    ['physical_address']);
+
+  const ageRecall = await social.prepare({ sender: 'Alice', message: 'FILbot, what is my age?' });
+  assert.deepEqual(ageRecall.playerProfile.physical, { attributes: ['age: 21'] });
+  assert.deepEqual(ageRecall.playerProfile.semanticFacts.filter(item => item.category.startsWith('physical_')).map(item => item.value),
+    ['age: 21']);
+});
+
+test('private observations skip semantic extraction while clean observations still trigger it', async t => {
+  const f = await fixture(t);
+  const observed = [];
+  let fallbacks = 0;
+  const profileStore = {
+    async observePublicMessage({ message }) {
+      return { accepted: true, extractable: !message.includes('private-marker') };
+    },
+    async recordPublicMessage() { fallbacks++; },
+    async recordPersonalData() { fallbacks++; },
+    async relationship() { return { score: 0, level: 'new', evidence: {} }; },
+    async get() { return null; }
+  };
+  const semanticExtractor = { observe(player) { observed.push(player); } };
+  const social = createSocialContext({
+    memory: f.memory, profileStore, profileReady: Promise.resolve(true),
+    semanticExtractor, now: f.now
+  });
+  assert.equal(await social.observePublicMessage({ sender: 'Alice', message: 'clean public message' }), true);
+  assert.equal(await social.observePublicMessage({ sender: 'Alice', message: 'private-marker message' }), true);
+  assert.deepEqual(observed, ['Alice']);
+  assert.equal(fallbacks, 0, 'combined storage does not perform duplicate per-field operations');
+});
+
 test('public player messages are handed to semantic profiling after encrypted retention', async t => {
   const f = await fixture(t);
   const saved = [];
