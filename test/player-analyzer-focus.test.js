@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createPlayerAnalyzerFocus } = require('../src/social/player-analyzer-focus');
+const { createPlayerAnalyzerFocus, resumeAgentUnlessFocused } = require('../src/social/player-analyzer-focus');
+const { createAiPauseState } = require('../src/agents/ai-pause-state');
 
 function makeAgent({ mode = 'llm', paused = false } = {}) {
   const state = { mode, paused };
@@ -72,4 +73,28 @@ test('default-mode autonomous agent is paused and restored by full focus', () =>
   assert.deepEqual(focus.status(), { enabled: true, agentPausedByFocus: true });
   focus.setEnabled(false);
   assert.equal(agent.state.paused, false);
+});
+
+
+test('AI resume cannot restart an agent during full focus but works after focus is off', () => {
+  const agent = makeAgent({ mode: 'llm' });
+  const pauseState = createAiPauseState();
+  assert.equal(pauseState.pauseForAi(agent), true);
+  const focus = createPlayerAnalyzerFocus({ getAgent: () => agent });
+  focus.setEnabled(true);
+
+  assert.equal(resumeAgentUnlessFocused({ focus, pauseState, agent }), false);
+  assert.equal(agent.state.paused, true);
+  focus.setEnabled(false);
+  assert.equal(agent.state.paused, true, 'an agent paused before focus must not be auto-resumed');
+
+  assert.equal(resumeAgentUnlessFocused({ focus, pauseState, agent }), false,
+    'the AI pause was explicitly cleared while focus was active');
+  assert.equal(agent.state.paused, true);
+
+  const otherAgent = makeAgent({ mode: 'llm' });
+  const otherPauseState = createAiPauseState();
+  otherPauseState.pauseForAi(otherAgent);
+  assert.equal(resumeAgentUnlessFocused({ focus, pauseState: otherPauseState, agent: otherAgent }), true);
+  assert.equal(otherAgent.state.paused, false);
 });
