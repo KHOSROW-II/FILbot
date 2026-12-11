@@ -236,6 +236,8 @@ test('private and biographical profile data never enter public AI context, even 
     semanticFacts: [
       { category: 'interest', value: 'redstone', confidence: 'explicit', evidence: ['I like redstone.'], expiresAt: null },
       { category: 'project', value: 'castle', confidence: 'explicit', evidence: ['I am building a castle.'], expiresAt: null },
+      { category: 'preference', value: 'Lives in Berlin', confidence: 'explicit', evidence: ['I live in Berlin.'], expiresAt: null },
+      { category: 'interest', value: 'Prefers email at alice@example.com', confidence: 'explicit', evidence: ['My email is alice@example.com.'], expiresAt: null },
       { category: 'physical_phone', value: '+1 202 555 0142', confidence: 'explicit', evidence: ['My phone number is +1 202 555 0142.'], expiresAt: null },
       { category: 'physical_address', value: '12 Private Street', confidence: 'explicit', evidence: ['My address is 12 Private Street.'], expiresAt: null },
       { category: 'physical_email', value: 'alice@example.com', confidence: 'explicit', evidence: ['My email is alice@example.com.'], expiresAt: null },
