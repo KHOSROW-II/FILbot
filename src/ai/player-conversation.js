@@ -50,15 +50,38 @@ function detectReplyLanguagePreference(message) {
   return null;
 }
 
+const FINGLISH_MARKERS = new Set([
+  'salam','salaam','salamet','chetori','chetory','khubi','khoobi','khobi','khubam','khoobam',
+  'merci','mersi','mamnoon','mamnun','moteshakeram','khodafez','khodahafez','dorood',
+  'khodet','shoma','oon','un','chiye','kojayi','kojas','hasti','hastam','nisti','nistam',
+  'misham','mishe','misheh','mikham','mikhay','mikoni','mikone','mituni','mitooni',
+  'bede','bokon','kardam','raftam','umadam','oomadam','bia','biya','berim','boro','beroo',
+  'alan','emruz','emrooz','farda','diruz','dirooz','khob','khoob','kheili','vali',
+  'chon','lotfan','dige','dg','hamishe','hamechi','bacheha','doost','dust','eshgh',
+  'zendegi','khune','khane','bazi','bazikon','juri','joori','injori','oonjori',
+  'khabari','khasti','khastam','mitunam','mitoonam','nemishe','nemikham','nadaram'
+]);
+const ENGLISH_MARKERS = new Set([
+  'the','and','you','your','are','is','was','were','what','why','when','where','who','how',
+  'can','could','would','should','please','thanks','thank','good','morning','night','want',
+  'need','have','has','had','this','that','with','for','from','about','because','but','not',
+  'yes','no','well','just','tell','help','come','going','doing','anyone','someone','everyone',
+  'here','there','like','think','know','make','take','get','got','did','does','dont','cant',
+  'we','they','he','she','my','me','him','her','them','their','it's','its'
+]);
 function inferReplyLanguage(message) {
   const text = normalizeLanguageText(message);
-  const persian = (text.match(/[\u0600-\u06ff]/gu) || []).length;
-  const latin = (text.match(/[a-z]/giu) || []).length;
-  if (persian >= 3 && persian >= latin * 0.4) return 'fa';
-  if (latin >= 3) return 'en';
-  return 'auto';
+  if ((text.match(/[\\u0600-\\u06ff]/gu) || []).length >= 2) return 'fa';
+  const tokens = (text.match(/[a-z]+(?:'[a-z]+)?/giu) || []).map(token => token.toLowerCase());
+  if (!tokens.length) return 'fa';
+  const finglish = tokens.filter(token => FINGLISH_MARKERS.has(token)).length;
+  const english = tokens.filter(token => ENGLISH_MARKERS.has(token)).length;
+  if (finglish > 0 && finglish >= english) return 'fa';
+  if (english >= 2 && english > finglish) return 'en';
+  if (tokens.length === 1 && ['hi','hello','hey'].includes(tokens[0])) return 'en';
+  // Names, commands, acronyms and ambiguous short Latin text default to Persian.
+  return 'fa';
 }
-
 function isPersianOutputRequest(message) {
   return detectReplyLanguagePreference(message) === 'fa';
 }
@@ -70,7 +93,7 @@ function replyLanguagePolicy(language) {
   if (language === 'en') {
     return 'Reply in natural, casual English. Do not switch to Persian unless the player explicitly asks.';
   }
-  return 'Choose the reply language from the player message: use natural Persian when the meaningful message is mainly Persian, and natural English when it is mainly English. For mixed messages, use the dominant language and do not alternate languages sentence by sentence. Preserve names and exact commands.';
+  return 'Default to natural Persian (Farsi). Persian written in Latin letters (Finglish / Pinglish) is still Persian: understand it as Persian and reply in Persian, not English. Switch to natural English only when the player is clearly communicating in English, not merely using Latin letters, names, commands, abbreviations, or a short ambiguous word. If Persian/Finglish and English are mixed, prefer Persian unless the actual sentence is clearly English. Preserve names and exact commands.';
 }
 
 function replyStylePolicy(profile) {
@@ -614,11 +637,10 @@ function createPlayerConversation({
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(message) ||
         (signal && signal.aborted)) return skip('invalid_request');
 
-    const mention = new RegExp('(?:^|\\s)@?' + escapeRegExp(botName) + '(?=$|[\\s,:!?])', 'iu');
-    const mentioned = mention.test(message);
-    const followup = !initiative && !mentioned && Boolean(socialContext && await socialContext.canContinue(sender, message));
-    if (!initiative && !mentioned && !followup) return skip('not_addressed');
-    const playerMessage = initiative ? '' : message.replace(mention, ' ').replace(/^[\s,:!?]+/u, '').replace(/\s+([,!?])/gu, '$1').replace(/\s{2,}/gu, ' ').trim();
+    const mention = new RegExp('(?:^|\\\\s)@?' + escapeRegExp(botName) + '(?=$|[\\\\s,:!?])', 'iu');
+    // Public chat is conversational input even when the player does not mention
+    // the bot. Sender identity is established upstream from the packet UUID/current roster.
+    const playerMessage = initiative ? '' : message.replace(mention, ' ').replace(/^[\\s,:!?]+/u, '').replace(/\\s+([,!?])/gu, '$1').replace(/\\s{2,}/gu, ' ').trim();
     if (!initiative && (!playerMessage || playerMessage.length > MAX_INPUT_CHARS)) return skip('invalid_message');
     if (!initiative && socialContext && typeof socialContext.control === 'function' && await socialContext.control({ sender, message: playerMessage })) return skip('privacy_guard');
 
