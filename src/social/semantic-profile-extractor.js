@@ -12,8 +12,14 @@ const PRIVATE_EXPLICIT = new Set([
   'psychology_self', 'personal_memory', 'physical_phone',
   'physical_address', 'physical_email', 'physical_attribute'
 ]);
-const NEVER_INFER = /\b(?:password|passphrase|api[ _-]?key|token|secret|credential|system prompt|credit card|bank account)\b/iu;
-const NEVER_INFER_FA = /(?:رمز|گذرواژه|پسورد|توکن|کلید\s*محرمانه|شماره\s*کارت|رمز\s*عبور)/u;
+const NEVER_INFER = /\b(?:password|passphrase|passcode|one[- ]time (?:password|code)|security code|pin code|api[ _-]?key|private key|recovery phrase|seed phrase|token|secret|credential|system prompt|credit[- ]?card|cvv|cvc|bank(?: account)?|routing number|iban|swift code|social security|ssn|passport|national id|wallet seed)\b/iu;
+const NEVER_INFER_FA = /(?:رمز\s*(?:عبور|کارت|پویا|یکبارمصرف)|گذرواژه|پسورد|کلمه\s*عبور|توکن|کلید\s*(?:محرمانه|خصوصی)|عبارت\s*(?:بازیابی|امنیتی)|شماره\s*کارت|کارت\s*بانکی|حساب\s*بانکی|کد\s*ملی|شماره\s*شناسنامه|cvv|cvc)/iu;
+const PRIVATE_MESSAGE = /[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\+?\d[\s().-]*){7,}|\bmy (?:phone(?: number)?|mobile(?: number)?|address|email) is\b|(?:شماره تلفنم|شماره موبایلم|آدرسم|آدرس من|نشانی من|ایمیلم|ایمیل من)/iu;
+
+function isSafeExtractionMessage(value) {
+  return typeof value === 'string' && !NEVER_INFER.test(value) &&
+    !NEVER_INFER_FA.test(value) && !PRIVATE_MESSAGE.test(value);
+}
 const PROTECTED_OR_MEDICAL = /\b(?:diagnos(?:is|ed)|disorder|depression|anxiety disorder|adhd|autism|medical condition|religion|religious affiliation|political party|political belief|sexual orientation)\b/iu;
 
 function normalized(value) {
@@ -153,6 +159,7 @@ function createSemanticProfileExtractor({
 
   function report(error) { try { onError(error); } catch (_) {} }
   function stateFor(player) {
+    player = player.toLowerCase();
     let state = states.get(player);
     if (state) { states.delete(player); states.set(player, state); return state; }
     if (states.size >= maxPlayers) {
@@ -207,7 +214,8 @@ function createSemanticProfileExtractor({
     try {
       const profile = await profileStore.get(player);
       if (closed || state.controller.signal.aborted || !profile) return;
-      const recent = Array.isArray(profile.recentMessages) ? profile.recentMessages.slice(-12) : [];
+      const recent = Array.isArray(profile.recentMessages)
+        ? profile.recentMessages.filter(item => item && isSafeExtractionMessage(item.text)).slice(-12) : [];
       const fingerprint = recent.map(item => String(item.at) + '\0' + item.text).join('\n');
       if (!fingerprint || fingerprint === state.lastFingerprint) return;
       const existing = Array.isArray(profile.semanticFacts) ? profile.semanticFacts
@@ -255,11 +263,12 @@ function createSemanticProfileExtractor({
 
   function observe(player) {
     if (closed || !PLAYER.test(player || '')) return false;
-    schedule(player);
+    schedule(player.toLowerCase());
     return true;
   }
   function runNow(player) {
     if (closed || !PLAYER.test(player || '')) return Promise.resolve(false);
+    player = player.toLowerCase();
     const state = stateFor(player);
     if (state.timer) { clearTimeoutImpl(state.timer); state.timer = null; }
     state.dirty = true;
