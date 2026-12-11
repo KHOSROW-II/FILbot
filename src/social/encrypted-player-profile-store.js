@@ -348,6 +348,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
   let lock = null, closed = false, initPromise = null, maintenance = false, maintenanceTask = null;
   const chains = new Map(), flags = fs.constants;
   const NO_PROFILE_CHANGE = Symbol('NO_PROFILE_CHANGE');
+  const skipWrite = result => ({ [NO_PROFILE_CHANGE]: result });
 
   function profileId(player) { return profileIdForKey(player, server, key); }
   function aad(player) { return Buffer.from('FILbot-player-profile:v1:' + server + ':' + player.toLowerCase(), 'utf8'); }
@@ -481,6 +482,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       const profile = await readProfileFile(player) || createEmptyProfile(player, now());
       const result = await operation(profile);
       if (result === NO_PROFILE_CHANGE) return null;
+      if (result && Object.hasOwn(result, NO_PROFILE_CHANGE)) return result[NO_PROFILE_CHANGE];
       const updatedAt = now();
       if (!isProfileTimestamp(updatedAt)) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
       profile.updatedAt = Math.max(profile.updatedAt, updatedAt);
@@ -576,12 +578,16 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     const text = cleanText(message, 256);
     if (!text) return Promise.resolve({ accepted: false });
     return enqueue(player, profile => {
+      const before = JSON.stringify(profile);
       const accepted = applyPersonalData(profile, text, now());
-      return accepted ? { accepted: true } : NO_PROFILE_CHANGE;
+      if (!accepted) return NO_PROFILE_CHANGE;
+      return JSON.stringify(profile) === before
+        ? skipWrite({ accepted: true, changed: false })
+        : { accepted: true, changed: true };
     }).then(result => result || { accepted: false });
   }
   function recordSemanticFacts({ player, facts } = {}) {
-    if (!isPlayerName(player) || !Array.isArray(facts) || facts.length > 16) return Promise.resolve({ saved: 0 });
+    if (!isPlayerName(player) || !Array.isArray(facts) || facts.length > 16) return Promise.resolve({ saved: 0, updated: 0 });
     const time = now();
     if (!isProfileTimestamp(time)) return Promise.resolve({ saved: 0 });
     const validated = [];
@@ -611,7 +617,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
         value: cleanValue
       });
     }
-    if (!validated.length) return Promise.resolve({ saved: 0 });
+    if (!validated.length) return Promise.resolve({ saved: 0, updated: 0 });
     return enqueue(player, profile => {
       if (!Array.isArray(profile.semanticFacts)) profile.semanticFacts = [];
       let saved = 0, updated = 0;
@@ -631,6 +637,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
           saved++;
         }
       }
+      if (!saved && !updated) return skipWrite({ saved: 0, updated: 0, total: profile.semanticFacts.length });
       return { saved, updated, total: profile.semanticFacts.length };
     });
   }
