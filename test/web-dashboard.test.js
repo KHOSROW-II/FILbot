@@ -76,7 +76,9 @@ async function fixture(t, options = {}) {
       toolAccessModes.set(name, access);
       return true;
     },
-    onCommand: async command => { commands.push(command); if (options.onCommand) await options.onCommand(command); }
+    onCommand: async command => { commands.push(command); if (options.onCommand) await options.onCommand(command); },
+    onPlayerAnalyzerFocus: async enabled => options.onPlayerAnalyzerFocus
+      ? options.onPlayerAnalyzerFocus(enabled) : { enabled }
   });
   const address = await dashboard.start();
   t.after(async () => {
@@ -426,4 +428,44 @@ test('dashboard exposes per-tool access mode and validates authenticated changes
     body: JSON.stringify({ name: 'not_a_tool', access: 'public' })
   });
   assert.equal(unknown.status, 404);
+});
+
+
+test('dashboard exposes an authenticated direct Player Analyzer Full Focus control', async t => {
+  const values = [];
+  const { base } = await fixture(t, {
+    onPlayerAnalyzerFocus: async enabled => { values.push(enabled); return { enabled }; }
+  });
+  const denied = await fetch(base + '/api/player-analyzer-focus', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: true })
+  });
+  assert.equal(denied.status, 401);
+
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const enabled = await fetch(base + '/api/player-analyzer-focus', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ enabled: true })
+  });
+  assert.equal(enabled.status, 200);
+  assert.deepEqual(await enabled.json(), { ok: true, enabled: true });
+
+  const disabled = await fetch(base + '/api/player-analyzer-focus', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ enabled: false })
+  });
+  assert.equal(disabled.status, 200);
+  assert.deepEqual(await disabled.json(), { ok: true, enabled: false });
+  assert.deepEqual(values, [true, false]);
+
+  const invalid = await fetch(base + '/api/player-analyzer-focus', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ enabled: 'on' })
+  });
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(values, [true, false]);
 });
