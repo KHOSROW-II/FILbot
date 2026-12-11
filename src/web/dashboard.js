@@ -24,7 +24,7 @@ input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #
 .section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}.section-title{font-size:14px;font-weight:720;margin:0}.section-note{font-size:11px;color:var(--muted);margin-top:2px}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.stat{padding:10px 12px}.label{font-size:10px;color:var(--muted)}.value{font-size:19px;font-weight:740;letter-spacing:-.035em;margin:4px 0 1px;overflow-wrap:anywhere}.stat .small{font-size:10px}.split{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:9px;margin-top:9px}.row{display:flex;align-items:center;justify-content:space-between;gap:9px;padding:8px 0;border-bottom:1px solid #222d3a;font-size:11px}.row:last-child{border-bottom:0}.row strong{font-size:11px;text-align:right}.actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.actions button{font-size:11px;padding:7px 9px}.motion-desc{font-size:11px;color:var(--muted);margin:7px 0 2px;max-width:680px}.section{margin-top:10px}
 .files-toolbar{display:flex;align-items:center;gap:7px}.files-toolbar input{width:min(230px,40vw);font-size:11px;padding:7px 9px}.file-table{width:100%;border-collapse:collapse;font-size:11px}.file-table th{text-align:left;color:#8190a4;font-weight:600;font-size:10px;padding:8px 9px;border-bottom:1px solid var(--line)}.file-table td{padding:7px 9px;border-bottom:1px solid #202a36}.file-table tr:last-child td{border-bottom:0}.file-name{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#dce5f1;overflow-wrap:anywhere}.file-table button{font-size:10px;padding:4px 7px}.file-table .size,.file-table .date{color:var(--muted);white-space:nowrap}.table-wrap{overflow:auto;max-height:calc(100dvh - 125px)}
 .backup-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,.65fr);gap:9px}.backup-card h3{margin:0 0 5px;font-size:12px}.backup-card p{font-size:11px;color:var(--muted);margin:0 0 12px;max-width:700px}.tag-list{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}.tag{border:1px solid #2a394a;border-radius:6px;padding:4px 6px;font-size:10px;color:#aab8ca;background:#151e29}.codebox{width:min(380px,calc(100vw - 28px));margin:12vh auto;background:var(--panel);border:1px solid var(--line);padding:22px;border-radius:14px;box-shadow:0 24px 70px #0009}.codebox .brand{padding:0}.codebox input{width:100%;margin:12px 0;font-size:15px}.toast{position:fixed;right:14px;bottom:14px;z-index:10;background:#202b3b;border:1px solid #35445a;border-radius:9px;padding:9px 12px;max-width:min(360px,calc(100vw - 28px));font-size:11px;box-shadow:0 10px 35px #0009}.logs-toolbar{display:flex;align-items:center;gap:7px;min-width:0}.logs-toolbar select{max-width:min(440px,44vw);min-width:190px;font-size:11px;padding:7px 9px}.logs-toolbar input{width:min(210px,24vw);font-size:11px;padding:7px 9px}.log-card{display:flex;flex-direction:column;height:calc(100dvh - 125px);min-height:260px;padding:0!important;overflow:hidden}.log-card-head{flex:0 0 auto;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 11px;background:#151e29;border-bottom:1px solid var(--line);font-size:11px}.log-card-head strong{min-width:0;overflow-wrap:anywhere}.log-content{flex:1;min-height:0;overflow:auto;padding:8px;background:#0b1119;scrollbar-width:thin;scrollbar-color:#374354 transparent}.log-empty{height:100%;min-height:160px;display:grid;place-items:center;color:#667487;font-size:11px}.log-entry{padding:7px 6px;border-bottom:1px solid #1b2531}.log-entry:last-child{border-bottom:0}.log-entry-head{display:flex;align-items:flex-start;gap:8px;min-width:0}.copy-log{flex:0 0 25px;width:25px;height:24px;padding:0;border-radius:5px;font-size:13px;color:#aab8ca;background:#151e29}.copy-log:hover{color:var(--accent)}.log-time{flex:0 0 78px;color:#718096;font:10px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace}.log-level{flex:0 0 50px;text-align:center;border-radius:4px;padding:1px 4px;background:#202b39;color:#a8b7cc;font-size:9px}.log-entry.warn .log-level{background:#392e16;color:var(--amber)}.log-entry.error .log-level,.log-entry.fatal .log-level{background:#3a2028;color:#fda4af}.log-entry-main{min-width:0;overflow-wrap:anywhere;font-size:11px;line-height:1.5}.log-subsystem{color:#8ea0b8;margin-right:6px}.log-event{font-weight:700;color:#e5edf7}.log-detail{margin:5px 0 0 86px;color:#8998ab;font-size:10px}.log-detail summary{cursor:pointer;user-select:none}.log-detail-body{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px;padding:7px;background:#111923;border:1px solid #25303d;border-radius:6px;color:#b9c7d8;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}.danger{color:var(--red)}
-.tool-toolbar{display:flex;align-items:center;gap:7px}.tool-toolbar input{width:min(280px,38vw);font-size:11px;padding:7px 9px}.tool-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.tool-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;min-height:132px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;text-align:left}.tool-card:hover{border-color:#64748b;transform:translateY(-1px)}.tool-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}.tool-name{font:600 11px ui-monospace,SFMono-Regular,Consolas,monospace;color:#e4edf8;overflow-wrap:anywhere}.tool-card p{font-size:11px;line-height:1.45;color:#9aa8bb;margin:0}.tool-badge{display:inline-flex;align-items:center;border:1px solid #2c3949;border-radius:99px;padding:2px 6px;font-size:9px;color:#a8b7cc;white-space:nowrap}.tool-badge.read{color:var(--green);border-color:#2b4a3e}.tool-badge.action{color:var(--amber);border-color:#554624}.tool-detail-head{display:flex;align-items:center;gap:9px;margin-bottom:9px}.tool-detail-head button{font-size:11px}.tool-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,.78fr);gap:10px}.tool-panel{min-width:0}.tool-panel h3{font-size:12px;margin:0 0 7px}.tool-description{font-size:11px;color:#a7b5c8;line-height:1.55;margin:6px 0 12px}.tool-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.tool-field{display:flex;flex-direction:column;gap:5px;min-width:0}.tool-field.wide{grid-column:1/-1}.tool-field label{font-size:10px;color:#aab8ca}.tool-field input,.tool-field textarea{width:100%;font-size:11px}.tool-field textarea{min-height:88px;resize:vertical;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;background:#0b1119;color:var(--text);border:1px solid #303b4b;border-radius:8px;padding:8px}.tool-actions{display:flex;align-items:center;gap:8px;margin-top:12px}.tool-result{min-height:190px;max-height:calc(100dvh - 250px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:#0b1119;border:1px solid #25303d;border-radius:8px;color:#d4dfed;font:10px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}.tool-empty{padding:18px;border:1px dashed #354253;border-radius:9px;color:#8492a6;font-size:11px;text-align:center}
+.tool-toolbar{display:flex;align-items:center;gap:7px}.tool-toolbar input{width:min(280px,38vw);font-size:11px;padding:7px 9px}.tool-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.tool-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;min-height:132px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;text-align:left}.tool-card:hover{border-color:#64748b;transform:translateY(-1px)}.tool-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}.tool-open{padding:0;border:0;background:transparent;color:inherit;text-align:left;box-shadow:none}.tool-open:hover{border:0;transform:none}.tool-toggle{min-width:58px;padding:4px 8px;font-size:10px}.tool-toggle.on{color:var(--green);border-color:#2b4a3e}.tool-toggle.off{color:var(--red);border-color:#59333b}.tool-disabled{opacity:.62}.tool-name{font:600 11px ui-monospace,SFMono-Regular,Consolas,monospace;color:#e4edf8;overflow-wrap:anywhere}.tool-card p{font-size:11px;line-height:1.45;color:#9aa8bb;margin:0}.tool-badge{display:inline-flex;align-items:center;border:1px solid #2c3949;border-radius:99px;padding:2px 6px;font-size:9px;color:#a8b7cc;white-space:nowrap}.tool-badge.read{color:var(--green);border-color:#2b4a3e}.tool-badge.action{color:var(--amber);border-color:#554624}.tool-detail-head{display:flex;align-items:center;gap:9px;margin-bottom:9px}.tool-detail-head button{font-size:11px}.tool-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,.78fr);gap:10px}.tool-panel{min-width:0}.tool-panel h3{font-size:12px;margin:0 0 7px}.tool-description{font-size:11px;color:#a7b5c8;line-height:1.55;margin:6px 0 12px}.tool-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.tool-field{display:flex;flex-direction:column;gap:5px;min-width:0}.tool-field.wide{grid-column:1/-1}.tool-field label{font-size:10px;color:#aab8ca}.tool-field input,.tool-field textarea{width:100%;font-size:11px}.tool-field textarea{min-height:88px;resize:vertical;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;background:#0b1119;color:var(--text);border:1px solid #303b4b;border-radius:8px;padding:8px}.tool-actions{display:flex;align-items:center;gap:8px;margin-top:12px}.tool-result{min-height:190px;max-height:calc(100dvh - 250px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:#0b1119;border:1px solid #25303d;border-radius:8px;color:#d4dfed;font:10px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}.tool-empty{padding:18px;border:1px dashed #354253;border-radius:9px;color:#8492a6;font-size:11px;text-align:center}
 @media(max-width:980px){.shell{grid-template-columns:150px minmax(0,1fr)}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.console-grid{grid-template-columns:1fr 1fr}.page-subtitle{display:none}}
 @media(max-width:720px){.shell{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.side{padding:7px 10px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 4px 5px}.brand .mark{width:25px;height:25px;flex-basis:25px;border-radius:7px}.sub,.sidefoot{display:none}.nav{display:flex;gap:4px;overflow:auto}.nav button{padding:6px 8px;white-space:nowrap;font-size:11px}.main{height:auto;min-height:0;padding:8px 9px 9px}.top{flex-basis:37px;margin-bottom:8px}.pill{padding:4px 6px}.top-actions{gap:4px}.console-grid{grid-template-columns:1fr;grid-template-rows:minmax(170px,1fr) minmax(170px,1fr);gap:7px}.view.console-view{overflow:auto}.console-view .console-grid{height:calc(100dvh - 232px);min-height:350px;flex:0 0 auto}.console-card{min-height:170px}.command-dock{position:sticky;bottom:0}.split,.backup-layout{grid-template-columns:1fr}.grid{gap:6px}.stat{padding:8px}.value{font-size:17px}.card{padding:10px}.section-head{align-items:flex-start}.files-toolbar input{width:135px}.logs-toolbar{flex-wrap:wrap;width:100%}.logs-toolbar select{max-width:100%;min-width:145px;flex:1}.logs-toolbar input{width:auto;flex:1;min-width:110px}.log-card{height:calc(100dvh - 205px);min-height:280px}.log-time{flex-basis:60px}.log-detail{margin-left:68px}.table-wrap{max-height:calc(100dvh - 180px)}.tool-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tool-layout{grid-template-columns:1fr}.tool-result{max-height:360px}.tool-fields{grid-template-columns:1fr}}
 @media(max-width:400px){.page-title{font-size:14px}.top-actions .pill{max-width:92px;overflow:hidden}.console-form button{padding:7px 8px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.feed-time{flex-basis:49px}.chat-body,.event-body{font-size:10.5px}}
@@ -63,7 +63,7 @@ input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #
 <section id="logs" class="view hidden"><div class="section-head"><div><h2 class="section-title">Structured logs</h2><div class="section-note">Inspect diagnostics by subsystem: application, Minecraft, gameplay, AI, storage and security.</div></div><div class="logs-toolbar"><select id="logFileSelect" aria-label="Select log file"><option value="">Loading log files…</option></select><input id="logSearch" type="search" placeholder="Search in selected log…"><span id="logCount" class="count">0</span></div></div><div class="card log-card"><div class="log-card-head"><strong id="logActiveName">Select a log file</strong><span id="logMeta" class="small">Latest records</span></div><div id="logContent" class="log-content" aria-live="polite"><div class="log-empty">Loading structured logs…</div></div></div></section>
 <section id="tools" class="view hidden">
   <div id="toolCatalogView">
-   <div class="section-head"><div><h2 class="section-title">Tools</h2><div class="section-note">Browse the live Mineflayer tools. Each tool opens its own execution page.</div></div><div class="tool-toolbar"><input id="toolSearch" type="search" placeholder="Search tools…"><span id="toolCount" class="count">0</span></div></div>
+   <div class="section-head"><div><h2 class="section-title">Tools</h2><div class="section-note">Enable or disable individual Mineflayer capabilities. Disabled tools are hidden from AI selection and cannot be executed.</div></div><div class="tool-toolbar"><button id="toolEnableAll" type="button">Enable all</button><button id="toolDisableAll" type="button">Disable all</button><input id="toolSearch" type="search" placeholder="Search tools…"><span id="toolCount" class="count">0</span></div></div>
    <div id="toolGrid" class="tool-grid"><div class="tool-empty">Loading tools…</div></div>
   </div>
   <div id="toolDetailView" class="hidden">
@@ -528,6 +528,8 @@ function createWebDashboard(options = {}) {
   const getDeveloperToolContext = typeof options.getDeveloperToolContext === 'function' ? options.getDeveloperToolContext : async () => ({});
   const onDeveloperTool = typeof options.onDeveloperTool === 'function' ? options.onDeveloperTool : null;
   const onTool = typeof options.onTool === 'function' ? options.onTool : null;
+  const onToolToggle = typeof options.onToolToggle === 'function' ? options.onToolToggle : null;
+  const onToolToggleAll = typeof options.onToolToggleAll === 'function' ? options.onToolToggleAll : null;
   const onCommand = typeof options.onCommand === 'function' ? options.onCommand : null;
   const onAmbientToggle = typeof options.onAmbientToggle === 'function' ? options.onAmbientToggle : () => false;
   const onAmbientStop = typeof options.onAmbientStop === 'function' ? options.onAmbientStop : () => {};
@@ -814,7 +816,8 @@ function createWebDashboard(options = {}) {
           name,
           description: String(definition && definition.description || '').slice(0, 1000),
           parameters,
-          readOnly: item && item.readOnly === true
+          readOnly: item && item.readOnly === true,
+          enabled: !item || item.enabled !== false
         };
       }).filter(Boolean) : [];
       return send(res, 200, { tools: safe });
@@ -896,6 +899,46 @@ function createWebDashboard(options = {}) {
         toolInFlight = false;
       }
     }
+    if (req.method === 'POST' && url.pathname === '/api/tools/toggle') {
+      if (!onToolToggle) return send(res, 503, { error: 'Tool controls are unavailable' });
+      if (toolInFlight || commandInFlight) return send(res, 429, { error: 'Another operator action is still running' });
+      let body;
+      try { body = await bodyJson(req, 2048); } catch (error) { return send(res, 400, { error: error.message }); }
+      const name = typeof body.name === 'string' ? body.name : '';
+      if (!/^[a-z][a-z0-9_]{1,63}$/u.test(name) || typeof body.enabled !== 'boolean') {
+        return send(res, 400, { error: 'A valid tool name and boolean enabled value are required' });
+      }
+      let available = [];
+      try { available = getTools() || []; } catch (_) {}
+      const known = Array.isArray(available) && available.some(item => {
+        const definition = item && item.function ? item.function : item;
+        return definition && definition.name === name;
+      });
+      if (!known) return send(res, 404, { error: 'Unknown tool' });
+      toolInFlight = true;
+      try {
+        const enabled = await onToolToggle({ name, enabled: body.enabled });
+        if (enabled !== true) return send(res, 409, { error: 'Tool state could not be changed' });
+        return send(res, 200, { ok: true, name, enabled: body.enabled });
+      } catch (_) {
+        return send(res, 400, { error: 'Tool state change failed' });
+      } finally { toolInFlight = false; }
+    }
+    if (req.method === 'POST' && url.pathname === '/api/tools/toggle-all') {
+      if (!onToolToggleAll) return send(res, 503, { error: 'Tool controls are unavailable' });
+      if (toolInFlight || commandInFlight) return send(res, 429, { error: 'Another operator action is still running' });
+      let body;
+      try { body = await bodyJson(req, 2048); } catch (error) { return send(res, 400, { error: error.message }); }
+      if (typeof body.enabled !== 'boolean') return send(res, 400, { error: 'enabled must be boolean' });
+      toolInFlight = true;
+      try {
+        const changed = await onToolToggleAll(body.enabled);
+        if (changed !== true) return send(res, 409, { error: 'Tool states could not be changed' });
+        return send(res, 200, { ok: true, enabled: body.enabled });
+      } catch (_) {
+        return send(res, 400, { error: 'Tool state change failed' });
+      } finally { toolInFlight = false; }
+    }
     if (req.method === 'POST' && url.pathname === '/api/tools/execute') {
       if (!onTool) return send(res, 503, { error: 'Tool execution is unavailable' });
       if (toolInFlight || commandInFlight) return send(res, 429, { error: 'Another operator action is still running' });
@@ -908,11 +951,12 @@ function createWebDashboard(options = {}) {
       }
       let available = [];
       try { available = getTools() || []; } catch (_) {}
-      const known = Array.isArray(available) && available.some(item => {
+      const entry = Array.isArray(available) ? available.find(item => {
         const definition = item && item.function ? item.function : item;
         return definition && definition.name === name;
-      });
-      if (!known) return send(res, 404, { error: 'Unknown tool' });
+      }) : null;
+      if (!entry) return send(res, 404, { error: 'Unknown tool' });
+      if (entry.enabled === false) return send(res, 409, { error: 'Tool is disabled' });
       toolInFlight = true;
       try {
         const result = await onTool({ name, arguments: args });
