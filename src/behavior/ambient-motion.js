@@ -250,6 +250,9 @@ function createAmbientMotion(bot, options = {}) {
       const deadline = now() + durationMs;
       while (now() < deadline) {
         if (!isActive(token)) return false;
+        const liveEntity = bot.entity;
+        if (!liveEntity || liveEntity.onGround === false || liveEntity.isInWater ||
+            liveEntity.isInLava || bot.vehicle || liveEntity.vehicle) return false;
         const distance = distanceFromAnchor();
         if (!Number.isFinite(distance)) return false;
 
