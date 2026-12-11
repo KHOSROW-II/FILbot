@@ -3533,7 +3533,12 @@ function connect() {
     authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'spawn', dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
     observePlayerPopulation(true);
     persistAuthState();
-    if (!sonarVerifying) scheduleForcedAuth();
+    if (!sonarVerifying) {
+      scheduleForcedAuth();
+      // Without automatic authentication enabled, spawn is the first available
+      // indication that the session has entered the world and can accept commands.
+      if (!autoAuth) schedulePostLoginCommands();
+    }
     log('INFO', 'Spawn observed. Spawn alone does not establish account registration or authentication.');
     const restoreFollowTarget = sonarVerifying ? null : followIntent.getTarget();
     if (restoreFollowTarget) {
