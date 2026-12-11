@@ -35,6 +35,7 @@ function createAmbientMotion(bot, options = {}) {
   };
 
   const isBusy = typeof options.isBusy === 'function' ? options.isBusy : () => false;
+  const isInterrupted = typeof options.isInterrupted === 'function' ? options.isInterrupted : isBusy;
   const onState = typeof options.onState === 'function' ? options.onState : () => {};
   const randomSource = typeof options.random === 'function' ? options.random : Math.random;
   let enabled = options.enabled === true;
@@ -75,9 +76,13 @@ function createAmbientMotion(bot, options = {}) {
     }
   }
 
+  function isBusyNow() {
+    try { return Boolean(isBusy()); } catch (_) { return true; }
+  }
+
   function isActive(token) {
     if (token !== generation || closed || !enabled) return false;
-    try { return !isBusy(); } catch (_) { return false; }
+    try { return !isInterrupted(); } catch (_) { return false; }
   }
 
   async function waitWhileActive(ms, token) {
@@ -169,7 +174,7 @@ function createAmbientMotion(bot, options = {}) {
   async function runCycle() {
     if (closed || !enabled || task) return false;
     if (!bot.entity || !bot.entity.position || !bot._client || bot._client.state !== 'play' ||
-        bot.isAlive === false || bot.vehicle || bot.entity.vehicle || !isActive(generation)) {
+        bot.isAlive === false || bot.vehicle || bot.entity.vehicle || isBusyNow() || !isActive(generation)) {
       report('paused', { reason: 'bot_busy_or_not_ready' });
       schedule();
       return false;
