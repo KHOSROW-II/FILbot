@@ -634,6 +634,7 @@ function createPlayerConversation({
       else if (requestedLanguage) rememberPlayer(preferredReplyLanguages, playerKey, requestedLanguage);
     }
     const replyLanguage = preferredReplyLanguages.get(playerKey) || inferReplyLanguage(playerMessage);
+    const replyIn = (english, persian) => replyLanguage === 'fa' ? persian : english;
     if (!initiative && isPromptExtractionRequest(playerMessage)) {
       const repliedAt = now();
       if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
@@ -698,8 +699,8 @@ remove Persian disabled response    if (!initiative && (/^(?:are you (?:an? )?(?
         tool && tool.function && tool.function.name === immediateToolName);
       if (!available || typeof executeGameTool !== 'function') {
         return saveImmediateReply(immediateToolName === 'request_tpa'
-          ? 'The supported TPA action is not available in the current bot runtime; no command was sent.'
-          : 'The highest-rank greeting action is not available in the current bot runtime; no message was sent.');
+          ? replyIn('The TPA action is unavailable right now; I did not send anything.', 'قابلیت ارسال TPA الان در دسترس نیست؛ چیزی نفرستادم.')
+          : replyIn('The rank-greeting action is unavailable right now; I did not message anyone.', 'قابلیت سلام‌کردن به بالاترین رنک الان در دسترس نیست؛ به کسی پیام ندادم.'));
       }
       if (pendingPlayers.size >= maxConcurrentRequests) return skip('capacity');
 
@@ -732,31 +733,34 @@ remove Persian disabled response    if (!initiative && (/^(?:are you (?:an? )?(?
 
         let reply;
         if (result && result.status === 'queued' && immediateToolName === 'request_tpa') {
-          reply = 'I queued a TPA request to you using ' + result.command +
-            '. The server has not confirmed that it accepted the request yet.';
+          reply = replyIn('I queued a TPA request to you. The server has not confirmed it yet.',
+            'درخواست TPA رو برات فرستادم؛ هنوز سرور تأییدش نکرده.');
         } else if (result && result.status === 'queued' && immediateToolName === 'greet_highest_ranked_player') {
-          reply = 'I queued a greeting to ' + result.target + ' (' + result.rank +
-            '). Delivery is not confirmed yet.' +
-            (result.unknownRankCount > 0 ? ' This selection used the highest rank I could identify from visible prefixes; ' +
-              result.unknownRankCount + ' online player(s) had an unknown rank.' : '');
+          reply = replyIn('I queued a greeting to ' + result.target + ' (' + result.rank + '). Delivery is not confirmed yet.',
+            'به ' + result.target + ' با رنک ' + result.rank + ' سلام دادم؛ ارسالش هنوز قطعی نیست.') +
+            (replyLanguage !== 'fa' && result.unknownRankCount > 0 ? ' Some online ranks were unknown.' : '');
         } else if (result && result.status === 'cooldown') {
           reply = immediateToolName === 'request_tpa'
-            ? 'I already sent a TPA request recently; I will not repeat it during the cooldown.'
-            : 'I recently messaged that player, so I will not send another greeting yet.';
+            ? replyIn('I sent a TPA request recently, so I will not repeat it yet.', 'تازگی برات درخواست TPA فرستادم؛ فعلاً تکرارش نمی‌کنم.')
+            : replyIn('I messaged that player recently, so I will not send another greeting yet.', 'تازگی به اون بازیکن پیام دادم؛ فعلاً دوباره مزاحمش نمی‌شم.');
         } else if (result && result.status === 'rank_coverage_incomplete') {
-          reply = 'I can identify ranks for ' + result.knownRankCount + ' online player(s), but ' + result.unknownRankCount + ' rank(s) are unknown. I did not guess who is highest or send a greeting.';
+          reply = replyIn('I can identify ' + result.knownRankCount + ' ranks, but ' + result.unknownRankCount + ' are unknown. I did not guess or message anyone.',
+            'رنک ' + result.knownRankCount + ' نفر مشخصه، ولی رنک ' + result.unknownRankCount + ' نفر نامعلومه؛ حدس نزدم و به کسی پیام ندادم.');
         } else if (result && result.status === 'rank_order_unavailable') {
-          reply = 'I can read the online roster, but I cannot safely order the visible rank labels. Configure FILBOT_RANK_PRIORITY for this server; I did not guess or message anyone.';
+          reply = replyIn('I can read the roster, but the visible ranks have no reliable order. I did not guess or message anyone.',
+            'لیست بازیکن‌ها رو می‌بینم، ولی ترتیب رنک‌ها مشخص نیست؛ حدس نزدم و به کسی پیام ندادم.');
         } else if (result && result.status === 'target_opted_out') {
-          reply = 'The selected player has opted out of proactive messages, so I did not contact them.';
+          reply = replyIn('That player has opted out of proactive messages, so I did not contact them.',
+            'اون بازیکن دریافت پیام خودکار رو غیرفعال کرده؛ بهش پیام ندادم.');
         } else if (result && (result.status === 'send_failed' || result.status === 'player_offline' ||
             result.status === 'requester_not_online')) {
           reply = immediateToolName === 'request_tpa'
-            ? 'I could not queue the TPA request because the outgoing chat path or your online player entry was unavailable.'
-            : 'I could not queue the greeting because the selected player or outgoing chat path was unavailable.';
+            ? replyIn('I could not send the TPA request right now.', 'الان نتونستم درخواست TPA رو بفرستم.')
+            : replyIn('I could not send the greeting right now.', 'الان نتونستم پیام سلام رو بفرستم.');
         } else {
           const status = result && typeof result.status === 'string' ? result.status : 'unknown';
-          reply = 'The requested in-game action did not complete (local status: ' + status + ').';
+          reply = replyIn('That in-game action did not complete (status: ' + status + ').',
+            'اون کار داخل بازی انجام نشد (وضعیت: ' + status + ').');
         }
         return await saveImmediateReply(reply);
       } catch (error) {
@@ -764,7 +768,7 @@ remove Persian disabled response    if (!initiative && (/^(?:are you (?:an? )?(?
           try { onError(error, { stage: 'direct_game_action' }); } catch (_) {}
         }
         return actionController.signal.aborted ? skip('cancelled_or_timeout')
-          : 'The local in-game action path failed before it could be queued.';
+          : replyIn('The in-game action failed before it could be queued.', 'عملیات قبل از قرارگرفتن توی صف ارسال، با خطا روبه‌رو شد.');
       } finally {
         clearTimeout(actionTimer);
         if (signal) signal.removeEventListener('abort', abortAction);
@@ -780,7 +784,8 @@ remove Persian disabled response    if (!initiative && (/^(?:are you (?:an? )?(?
       const commandToolAvailable = gameTools.some(tool =>
         tool && tool.function && tool.function.name === 'run_server_command');
       if (!commandToolAvailable || typeof executeGameTool !== 'function') {
-        const reply = 'I cannot submit server commands because this session has not authorized the sender as the Owner. This is separate from the Minecraft account’s normal player permissions.';
+        const reply = replyIn('I cannot submit server commands because this session has not authorized you as Owner. This is separate from Minecraft permissions.',
+          'نمی‌تونم دستور سرور رو بفرستم؛ توی این نشست به‌عنوان Owner احراز نشدی. این موضوع جدا از پرمیشن‌های خود ماینکرفته.');
         const repliedAt = now();
         if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
         return reply;
@@ -816,26 +821,27 @@ remove Persian disabled response    if (!initiative && (/^(?:are you (?:an? )?(?
         if (result && (result.status === 'queued' || result.status === 'submitted')) {
           try {
             if (typeof onProgress === 'function') {
-              onProgress('I’m checking the server response to the command I sent directly; tab completion was not required.');
+              onProgress(replyIn('I’m checking the server response to the command I sent.', 'دارم جواب سرور به دستوری که فرستادم رو بررسی می‌کنم.'));
             }
           } catch (_) {}
         }
 
         let reply;
         if (result && (result.status === 'queued' || result.status === 'submitted')) {
-          reply = 'I sent the requested command directly as the bot player. The server has not confirmed execution yet.';
+          reply = replyIn('I sent the command. The server has not confirmed execution yet.', 'دستور رو فرستادم؛ هنوز سرور اجرای اون رو تأیید نکرده.');
         } else if (result && result.status === 'not_authorized') {
-          reply = 'The application rejected this command because the sender is not recognized as the authenticated Owner. This is not a Minecraft server permission denial.';
+          reply = replyIn('This session does not recognize the sender as the authenticated Owner. This is not a Minecraft permission denial.',
+            'این نشست فرستنده رو به‌عنوان Owner احراز‌شده نمی‌شناسه؛ این خطای پرمیشن ماینکرفت نیست.');
         } else if (result && result.status === 'server_rejected' &&
             result.reason === 'no_pending_teleport_request') {
-          reply = 'I sent /tpaccept, but the server says there is no pending teleport request to accept.';
+          reply = replyIn('I sent /tpaccept, but the server says there is no pending request.', 'دستور /tpaccept رو فرستادم، ولی سرور می‌گه درخواست معلقی وجود نداره.');
         } else if (result && result.status === 'send_failed') {
-          reply = 'I could not place the command in the outgoing chat queue.';
+          reply = replyIn('The outgoing chat queue rejected the command.', 'صف ارسال چت، دستور رو نپذیرفت.');
         } else if (result && result.status === 'invalid_arguments') {
-          reply = 'The command was rejected by local input validation; it was not sent.';
+          reply = replyIn('The command failed local validation and was not sent.', 'دستور اعتبارسنجی اولیه رو رد کرد و ارسال نشد.');
         } else {
           const status = result && typeof result.status === 'string' ? result.status : 'unknown';
-          reply = 'I could not submit the command (local status: ' + status + ').';
+          reply = replyIn('I could not submit the command (status: ' + status + ').', 'نتونستم دستور رو بفرستم (وضعیت: ' + status + ').');
         }
 
         const repliedAt = now();
@@ -858,7 +864,7 @@ remove Persian disabled response    if (!initiative && (/^(?:are you (?:an? )?(?
           try { onError(error, { stage: 'command_execution' }); } catch (_) {}
         }
         return commandController.signal.aborted ? skip('cancelled_or_timeout')
-          : 'I could not submit the requested command because the local execution path failed.';
+          : replyIn('The command failed before it could be sent.', 'دستور قبل از ارسال با خطا روبه‌رو شد.');
       } finally {
         clearTimeout(commandTimer);
         if (signal) signal.removeEventListener('abort', abortCommand);
@@ -871,7 +877,7 @@ remove Persian disabled response    if (!initiative && (/^(?:are you (?:an? )?(?
       const socialToolAvailable = gameTools.some(tool =>
         tool && tool.function && tool.function.name === 'start_social_conversation');
       if (!socialToolAvailable || typeof executeGameTool !== 'function') {
-        return 'I cannot start social outreach because the social tool is unavailable for this request.';
+        return replyIn('The social tool is unavailable right now.', 'قابلیت شروع گفت‌وگو با بازیکن‌ها الان در دسترس نیست.');
       }
       let outcome;
       try {
@@ -879,7 +885,7 @@ remove Persian disabled response    if (!initiative && (/^(?:are you (?:an? )?(?
           name: 'start_social_conversation',
           arguments: {
             target: 'auto',
-            message: "Hey! I'm looking to meet people on the server. Anyone up for exploring, building, or hanging out?",
+            message: replyIn("Hey! Anyone up for exploring, building, or hanging out?", 'سلام! کسی پایه‌ی گشت‌وگذار، ساخت‌وساز یا بازی دسته‌جمعیه؟'),
             continueOnSilence: true
           },
           sender, identityContext, bound, context: observed, observation: observed,
@@ -887,24 +893,24 @@ remove Persian disabled response    if (!initiative && (/^(?:are you (?:an? )?(?
         });
       } catch (error) {
         try { onError(error, { stage: 'social_outreach' }); } catch (_) {}
-        return 'I could not start the social outreach because the local action failed.';
+        return replyIn('I could not start the social outreach because the local action failed.', 'شروع گفت‌وگو به‌خاطر خطای داخلی انجام نشد.');
       }
 
       let reply;
       if (outcome && outcome.status === 'queued') {
-        reply = 'I queued a friendly message to ' + outcome.target +
-          '. I will wait for a reply; if nobody responds, I will try one other eligible online player.';
+        reply = replyIn('I sent a friendly opener to ' + outcome.target + '. I will wait for their reply.',
+          'یه پیام دوستانه برای ' + outcome.target + ' فرستادم؛ منتظر جوابش می‌مونم.');
       } else if (outcome && outcome.status === 'target_unavailable') {
-        reply = 'There is no eligible online player to contact right now.';
+        reply = replyIn('There is no eligible online player to contact right now.', 'الان بازیکن مناسبی برای شروع گفت‌وگو آنلاین نیست.');
       } else if (outcome && outcome.status === 'cooldown') {
-        reply = 'I contacted eligible players recently, so I will not spam them. I can try again after the cooldown.';
+        reply = replyIn('I contacted players recently, so I will not message them again yet.', 'تازگی به بازیکن‌ها پیام دادم؛ فعلاً دوباره پیام نمی‌دم.');
       } else if (outcome && outcome.status === 'not_authorized') {
-        reply = 'The application did not authorize this social action for the current sender.';
+        reply = replyIn('This session did not authorize the social action.', 'این نشست اجازه‌ی اجرای این کار اجتماعی رو نداد.');
       } else if (outcome && outcome.status === 'send_failed') {
-        reply = 'I selected a player, but the outgoing chat message could not be queued.';
+        reply = replyIn('I found a player, but the message could not be queued.', 'بازیکن رو پیدا کردم، ولی پیام توی صف ارسال قرار نگرفت.');
       } else {
         const status = outcome && typeof outcome.status === 'string' ? outcome.status : 'unknown';
-        reply = 'I could not start social outreach (local status: ' + status + ').';
+        reply = replyIn('I could not start social outreach (status: ' + status + ').', 'نتونستم گفت‌وگو رو شروع کنم (وضعیت: ' + status + ').');
       }
 
       const repliedAt = now();
