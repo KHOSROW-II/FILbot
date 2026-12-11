@@ -195,7 +195,7 @@ try {
   webDashboardPassword = String(process.env.FILBOT_WEB_DASHBOARD_PASSWORD || '');
   terminalUiEnabled = readBooleanEnv('FILBOT_TUI_ENABLED', Boolean(process.stdin.isTTY && process.stdout.isTTY));
   const loopbackDashboard = webDashboardHost === 'localhost' || webDashboardHost === '::1' || webDashboardHost === '::ffff:127.0.0.1' || webDashboardHost.startsWith('127.');
-  if (webDashboardPassword && Buffer.byteLength(webDashboardPassword, 'utf8') < 16) throw new Error('FILBOT_WEB_DASHBOARD_PASSWORD must contain at least 16 bytes');
+  if (webDashboardPassword && (Buffer.byteLength(webDashboardPassword, 'utf8') < 16 || Buffer.byteLength(webDashboardPassword, 'utf8') > 1024)) throw new Error('FILBOT_WEB_DASHBOARD_PASSWORD must contain 16–1024 bytes');
   if (webDashboardEnabled && !loopbackDashboard && !webDashboardPassword) throw new Error('Set FILBOT_WEB_DASHBOARD_PASSWORD (at least 16 bytes) before exposing the dashboard beyond loopback');
   ambientMotionOptions = {
     intervalMs: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_INTERVAL_MS', 20000, 5000, 3600000),
@@ -919,6 +919,7 @@ function log(level, message) {
 
 diagnostic('security', 'info', 'OWNER_AUTH_CODE_GENERATED', { code: ownerAuth.snapshot().code, status: 'Active' });
 log('AUTH', ownerAuth.display());
+if (!terminalUiEnabled) log('INFO', 'Blessed terminal UI disabled because this process has no interactive TTY; use the authenticated Web Console.');
 if (webDashboardEnabled) {
   webDashboard = createWebDashboard({
     root: process.cwd(), ownerAuth, host: webDashboardHost, port: webDashboardPort, password: webDashboardPassword,
