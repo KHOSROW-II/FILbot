@@ -16,7 +16,10 @@ const TOOL_CATALOG = Object.freeze([
     category: 'Privacy & player data', enabled: true, sensitive: true,
     description: 'Decrypt one selected player profile using this runtime’s server scope and configured encryption keys. Source files are never modified.',
     warning: 'Profile exports can contain private messages and personal details. Keep the output private. Encrypted filenames are intentionally unlinkable to usernames, so the selector is populated from known players; a username can also be entered manually.',
-    fields: [{ name: 'player', label: 'Player', type: 'profile-player', required: true }]
+    fields: [
+      { name: 'player', label: 'Player', type: 'profile-player', required: true },
+      { name: 'confirmSensitive', label: 'I understand this decrypted profile can contain private player data.', type: 'checkbox', required: true }
+    ]
   },
   {
     id: 'diagnose', title: 'Network diagnostic', script: 'diagnose.js',
@@ -249,6 +252,7 @@ async function runDeveloperTool({ name, arguments: args = {}, root = process.cwd
   if (name === 'decrypt-player-profiles') {
     const player = typeof args.player === 'string' ? args.player.trim() : '';
     if (!PLAYER.test(player)) throw Error('Select or enter a valid Minecraft player name.');
+    if (args.confirmSensitive !== true) throw Error('Confirm that you understand the decrypted profile contains private player data.');
     if (typeof host !== 'string' || !host.trim() || !Number.isInteger(port) || port < 1 || port > 65535) {
       throw Error('The active Minecraft server scope is unavailable.');
     }
