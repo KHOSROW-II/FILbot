@@ -13,7 +13,7 @@ function fail(code, message) { const e = new Error(message); e.code = code; retu
 function createUsageLedger({ directory, queueLimit = 64, queueBytes = 128 * 1024, initializationTimeoutMs = 30000, workerFactory = file => new Worker(file) } = {}) {
   if (typeof directory !== 'string' || !directory || /[\x00-\x1f\x7f]/u.test(directory) || !Number.isInteger(queueLimit) || queueLimit < 1 || queueLimit > 64 || !Number.isInteger(queueBytes) || queueBytes < 1024 || queueBytes > 128 * 1024 || !Number.isInteger(initializationTimeoutMs) || initializationTimeoutMs < 100 || initializationTimeoutMs > 120000 || typeof workerFactory !== 'function') throw TypeError('Invalid usage ledger configuration');
   const dir = path.resolve(directory), filename = path.join(dir, 'ai-usage.sqlite'), lockname = path.join(dir, '.ai-usage.lock'), recoveryName = path.join(dir, '.ai-usage.lock.recovery'), token = crypto.randomBytes(24).toString('hex');
-  let state = 'new', fault = null, lock = null, worker = null, workerEnded = false, rpc = null, sequence = 0, bytes = 0, running = false, initPromise = null, closePromise = null, closing = false, emptyFileQuarantined = false;
+  let state = 'new', fault = null, lock = null, worker = null, workerEnded = false, rpc = null, sequence = 0, bytes = 0, running = false, initPromise = null, closePromise = null, closing = false, emptyFileQuarantined = false, permissionsTightened = false;
   const queue = [];
   async function syncDir() { const h = await fsp.open(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW); try { await h.sync(); } finally { await h.close(); } }
   async function safeDir() {
@@ -44,6 +44,7 @@ function createUsageLedger({ directory, queueLimit = 64, queueBytes = 128 * 1024
         try { await handle.chmod(0o600); } catch (_) {
           throw fail('AI_LEDGER_INVALID', label + ' permissions require manual repair');
         }
+        permissionsTightened = true;
         await syncDir();
       }
       const after = await handle.stat();
@@ -245,6 +246,7 @@ function createUsageLedger({ directory, queueLimit = 64, queueBytes = 128 * 1024
         }
         stat = await securePrivateFile(filename, 'Usage ledger file');
         if (!stat) {
+          if (sidecars.length) throw fail('AI_LEDGER_INVALID', 'SQLite sidecars exist without the main usage ledger; manual inspection is required');
           await createEmptyLedgerFile();
           create = true;
         } else if (stat.size === 0) {
@@ -323,7 +325,7 @@ function createUsageLedger({ directory, queueLimit = 64, queueBytes = 128 * 1024
   }
   function recent(limit = 100) { if (!Number.isInteger(limit) || limit < 1 || limit > 100) return Promise.reject(fail('AI_LEDGER_INVALID', 'Invalid history limit')); return enqueue('recent', { limit }); }
   function summary(since = 0) { if (!Number.isSafeInteger(since) || since < 0) return Promise.reject(fail('AI_LEDGER_INVALID', 'Invalid summary window')); return enqueue('summary', { since }); }
-  function status() { return { state, pending: queue.length + Number(running), queuedBytes: bytes, queueLimit, queueBytes, lock: lock ? 'owned_or_uncertain' : 'not_owned', lastError: fault && fault.code, emptyFileQuarantined }; }
+  function status() { return { state, pending: queue.length + Number(running), queuedBytes: bytes, queueLimit, queueBytes, lock: lock ? 'owned_or_uncertain' : 'not_owned', lastError: fault && fault.code, emptyFileQuarantined, permissionsTightened }; }
   function close({ timeoutMs = 5000 } = {}) {
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) return Promise.reject(TypeError('Invalid ledger shutdown timeout'));
     if (closePromise) return closePromise; closing = true;
