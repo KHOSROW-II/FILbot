@@ -4334,6 +4334,7 @@ const offlineProfileRecovery = createOfflineProfileRecovery({
   getProvider: () => primaryProviderId(),
   getModel: () => agentConfig.model,
   profileStore: playerProfileStore,
+  profileReady: playerProfileReady,
   isAvailable: () => Boolean(aiGenerationAvailable() && activeProviderEndpoints.length && agentConfig.model),
   maxOutputTokens: Math.min(512, agentConfig.modelLimits[agentConfig.model]?.maxOutput || 512)
 });
