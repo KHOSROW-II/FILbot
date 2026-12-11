@@ -86,26 +86,55 @@ function createProfileResponder({ getProfile, cooldownMs = 60000, now = Date.now
   if (typeof getProfile !== 'function' || !Number.isInteger(cooldownMs) || cooldownMs < 10000 || cooldownMs > 600000) throw new TypeError('Invalid responder configuration');
   let lastSentAt = null;
   const bySender = new Map();
+  const languageBySender = new Map();
   return {
     respond({ sender, botName, message, ready = false } = {}) {
+      const mention = typeof botName === 'string'
+        ? new RegExp(`(?:^|\\s)@?${botName}(?=$|[\\s,:!?،؛؟])`, 'i') : null;
       if (!ready || typeof sender !== 'string' || !/^[A-Za-z0-9_]{1,16}$/.test(sender) ||
           typeof botName !== 'string' || !/^[A-Za-z0-9_]{1,16}$/.test(botName) || sender.toLowerCase() === botName.toLowerCase() ||
-          typeof message !== 'string' || message.length > 256 || !new RegExp(`(?:^|\\s)@?${botName}(?=$|[\\s,:!?])`, 'i').test(message)) return null;
-      const persian = /[\u0600-\u06ff]/u.test(message);
-      const greeting = /\b(?:hi|hello|hey)\b/i.test(message) || /(?:سلام|درود)/u.test(message);
-      if (!greeting && !message.includes('?') && !message.includes('؟')) return null;
-      const time = now();
+          typeof message !== 'string' || message.length > 256 || !mention.test(message)) return null;
+
+      const normalized = message.normalize('NFKC').replace(/[ي]/gu, 'ی').replace(/[ك]/gu, 'ک')
+        .replace(/[\u200c\u200f\u200e]/gu, ' ').replace(/\\s+/gu, ' ').trim().toLowerCase();
       const senderKey = sender.toLowerCase();
+      const wantsPersian = /(?:از\\s*این\\s*به\\s*بعد|از\\s*حالا).{0,40}فارسی/u.test(normalized) ||
+        /(?:به\\s*)?فارسی.{0,36}(?:حرف\\s*بزن|صحبت\\s*کن|جواب\\s*بده|پاسخ\\s*بده|بنویس)/u.test(normalized) ||
+        /(?:حرف\\s*بزن|صحبت\\s*کن|جواب\\s*بده|پاسخ\\s*بده|بنویس).{0,36}(?:به\\s*)?فارسی/u.test(normalized) ||
+        /\\b(?:speak|talk|reply|answer|write|chat)\\b.{0,48}\\b(?:in\\s+)?(?:persian|farsi)\\b/iu.test(normalized);
+      const wantsEnglish = /(?:از\\s*این\\s*به\\s*بعد|از\\s*حالا).{0,40}انگلیسی/u.test(normalized) ||
+        /(?:به\\s*)?انگلیسی.{0,36}(?:حرف\\s*بزن|صحبت\\s*کن|جواب\\s*بده|پاسخ\\s*بده|بنویس)/u.test(normalized) ||
+        /\\b(?:speak|talk|reply|answer|write|chat)\\b.{0,48}\\b(?:in\\s+)?english\\b/iu.test(normalized);
+      const wantsAuto = /(?:همون|همان)\\s*زبانی\\s*(?:که|رو).{0,32}(?:من|خودم)/u.test(normalized) ||
+        /\\b(?:same\\s+language\\s+as\\s+me|auto[- ]?detect\\s+(?:my\\s+)?language)\\b/iu.test(normalized);
+      if (wantsPersian) languageBySender.set(senderKey, 'fa');
+      else if (wantsEnglish) languageBySender.set(senderKey, 'en');
+      else if (wantsAuto) languageBySender.delete(senderKey);
+
+      const explicitLanguageRequest = wantsPersian || wantsEnglish || wantsAuto;
+      const inferred = /[\\u0600-\\u06ff]/u.test(message) ? 'fa' : 'en';
+      const language = languageBySender.get(senderKey) || inferred;
+      const greeting = /\\b(?:hi|hello|hey)\\b/i.test(message) || /(?:سلام|درود)/u.test(message);
+      if (!explicitLanguageRequest && !greeting && !message.includes('?') && !message.includes('؟')) return null;
+
+      const time = now();
       if (!Number.isFinite(time) || (lastSentAt !== null && (time < lastSentAt || time - lastSentAt < cooldownMs)) ||
           (bySender.has(senderKey) && time - bySender.get(senderKey) < cooldownMs * 2)) return null;
       const profile = getProfile();
-      const messageKey = greeting ? 'greeting' : 'response';
-      const text = persian
-        ? (profile.messages[messageKey + 'Fa'] || (greeting ? 'سلام، چه خبر؟' : 'خب، بگو ببینم چی شده؟'))
-        : profile.messages[messageKey];
+      let text;
+      if (explicitLanguageRequest) {
+        text = language === 'fa' ? 'حتماً، فارسی حرف می‌زنم.' :
+          language === 'en' ? "Sure, I'll use English." : "Sure, I'll match your language.";
+      } else {
+        const messageKey = greeting ? 'greeting' : 'response';
+        text = language === 'fa'
+          ? (profile.messages[messageKey + 'Fa'] || (greeting ? 'سلام، چه خبر؟' : 'خب، بگو ببینم چی شده؟'))
+          : profile.messages[messageKey];
+      }
       lastSentAt = time;
       bySender.delete(senderKey); bySender.set(senderKey, time);
       while (bySender.size > 128) bySender.delete(bySender.keys().next().value);
+      while (languageBySender.size > 128) languageBySender.delete(languageBySender.keys().next().value);
       return text;
     }
   };
