@@ -80,6 +80,8 @@ const { createExperienceMemory } = require('../cognition/experience-memory');
 const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
 const { createPlayerConversation } = require('../ai/player-conversation');
 const { createGameTools, parseRankPriorityOverrides, ALL_TOOLS, READ_ONLY_TOOL_NAMES } = require('../ai/game-tools');
+const { createToolControls } = require('../ai/tool-controls');
+const toolControls = createToolControls({ tools: ALL_TOOLS });
 const { scopeForServer } = require('../social/memory-store');
 const { createAsyncMemoryStore } = require('../social/async-memory-store');
 const { runMemoryCommand } = require('../social/memory-commands');
@@ -996,8 +998,17 @@ if (webDashboardEnabled) {
     getCommands: () => COMMAND_CATALOG,
     getTools: () => ALL_TOOLS.map(tool => ({
       function: tool.function,
-      readOnly: READ_ONLY_TOOL_NAMES.includes(tool.function.name)
+      readOnly: READ_ONLY_TOOL_NAMES.includes(tool.function.name),
+      enabled: toolControls.isEnabled(tool.function.name)
     })),
+    onToolToggle: ({ name, enabled } = {}) => {
+      if (shuttingDown) return false;
+      return toolControls.setEnabled(name, enabled);
+    },
+    onToolToggleAll: enabled => {
+      if (shuttingDown) return false;
+      return toolControls.setAll(enabled);
+    },
     getDeveloperTools: () => getDeveloperToolCatalog(),
     getDeveloperToolContext: async () => {
       const candidates = new Set();
@@ -1038,6 +1049,7 @@ if (webDashboardEnabled) {
     },
     onTool: async ({ name, arguments: args = {} } = {}) => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
+      if (!toolControls.isEnabled(name)) return { status: 'tool_disabled' };
       const readOnly = READ_ONLY_TOOL_NAMES.includes(name);
       let sender = username;
       let bound = false;
@@ -4359,9 +4371,12 @@ const playerConversation = createPlayerConversation({
   chatOutputTokens: agentConfig.chatMaxOutputTokens,
   socialContext,
   validateIdentity: identity => agentConfig.socialIdentityPolicy === 'session' && identityResolver.isCurrent(identity),
-  getGameTools: ({ sender, bound, message }) => chatGameTools.definitions({ sender, bound, message }),
+  getGameTools: ({ sender, bound, message }) =>
+    toolControls.filterDefinitions(chatGameTools.definitions({ sender, bound, message })),
   observeGame: () => chatGameTools.inspectWorld(),
-  executeGameTool: input => chatGameTools.execute(input),
+  executeGameTool: input => toolControls.isEnabled(input && input.name)
+    ? chatGameTools.execute(input)
+    : Promise.resolve({ status: 'tool_disabled' }),
   toolOutputTokens: agentConfig.chatToolMaxOutputTokens,
   rememberExperience: item => experienceMemory.record({
     kind: 'skill',
