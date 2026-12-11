@@ -62,6 +62,7 @@ const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnost
 const { createReconnectController } = require('../behavior/reconnect-controller');
 const { createOperatingSchedule } = require('../behavior/operating-schedule');
 const { createOfflineChatLogger } = require('../diagnostics/offline-chat-logger');
+const { createOfflineChatControl } = require('../diagnostics/offline-chat-control');
 const { createAmbientMotion } = require('../behavior/ambient-motion');
 const { createWebDashboard } = require('../web/dashboard');
 const { getDeveloperToolCatalog, listStoredProfilePlayers, runDeveloperTool } = require('../web/developer-tools');
@@ -2748,15 +2749,9 @@ async function executeCommand(raw) {
       return log('WARN', 'Usage: offline logs on|off|status');
     }
     if (target === 'status') {
-      const state = offlineChatLogger ? offlineChatLogger.status() : { enabled: false, unavailable: true };
-      return log('DATA', JSON.stringify({
-        ...state,
-        automaticQuotaLogging: agentConfig.offlineChatLoggingEnabled,
-        manualOverride: offlineChatLoggingManualOverride,
-        active: offlineChatLoggingActive
-      }));
+      return log('DATA', JSON.stringify(offlineChatControl.status()));
     }
-    return setOfflineChatLogging(target === 'on', 'operator')
+    return offlineChatControl.setEnabled(target === 'on')
       ? undefined
       : log('WARN', 'Could not change offline chat logging state.');
   }
@@ -3871,7 +3866,7 @@ function connect() {
         isEnabled: () => agentConfig.chatMode === 'ai', getContext: context, send: sendChat, log, diagnostic })
         .then(result => {
           if (!offlineLoggingAtMessageStart && result && result.status === 'daily_quota_exhausted' &&
-              incomingIdentity && incomingIdentity.username && offlineChatLogger && offlineChatLoggingActive) {
+              incomingIdentity && incomingIdentity.username && offlineChatLogger && offlineChatControl.status().active) {
             void offlineChatLogger.record({ player: incomingIdentity.username, message: messageText,
               position, verified: Boolean(verified) }).catch(() => diagnostic('usage', 'warn', 'OFFLINE_CHAT_LOG_WRITE_FAILED', {}));
           }
@@ -4065,25 +4060,21 @@ function connect() {
   renderStatus();
 }
 
-let offlineChatLogger = createOfflineChatLogger({
+const offlineChatLogger = createOfflineChatLogger({
   directory: path.join(process.cwd(), 'data', 'offline-logs'),
   server: host + ':' + port,
   enabled: false
 });
-let offlineChatLoggingActive = false;
-// null = automatic quota policy; true/false = explicit operator override for this process.
-let offlineChatLoggingManualOverride = null;
+const offlineChatControl = createOfflineChatControl({
+  logger: offlineChatLogger,
+  automaticQuotaLoggingEnabled: agentConfig.offlineChatLoggingEnabled,
+  onChange: ({ enabled, source }) => {
+    diagnostic('usage', 'info', 'OFFLINE_CHAT_LOGGING_CHANGED', { enabled, source });
+    log('DATA', 'Offline chat logs ' + (enabled ? 'enabled' : 'disabled') +
+      ' for ' + host + ':' + port + '. Files are stored under data/offline-logs/.');
+  }
+});
 let scheduleOffline = false;
-
-function setOfflineChatLogging(enabled, source = 'operator') {
-  if (!offlineChatLogger || typeof enabled !== 'boolean') return false;
-  offlineChatLoggingManualOverride = enabled;
-  offlineChatLoggingActive = offlineChatLogger.setEnabled(enabled);
-  diagnostic('usage', 'info', 'OFFLINE_CHAT_LOGGING_CHANGED', { enabled: offlineChatLoggingActive, source });
-  log('DATA', 'Offline chat logs ' + (offlineChatLoggingActive ? 'enabled' : 'disabled') +
-    ' for ' + host + ':' + port + '. Files are stored under data/offline-logs/.');
-  return offlineChatLoggingActive;
-}
 let operatingSchedule = null;
 
 reconnectController = createReconnectController({
@@ -4189,17 +4180,13 @@ aiRequestManager = createProviderBalancer({
   getEndpoints: () => activeProviderEndpoints,
   diagnostics: structuredLog && structuredLog.ai,
   onDailyQuotaExhausted: () => {
-    if (agentConfig.offlineChatLoggingEnabled && offlineChatLogger && offlineChatLoggingManualOverride !== false) {
-      offlineChatLoggingActive = offlineChatLogger.setEnabled(true);
-      if (offlineChatLoggingActive) log('AI', 'Daily API quota exhausted; per-player offline chat logging is now active.');
+    if (offlineChatControl.onQuotaExhausted()) {
+      log('AI', 'Daily API quota exhausted; per-player offline chat logging is now active.');
     }
     sendChat('FILbot: The daily AI API quota is exhausted. I will wait until the next daily reset.');
   },
   onDailyQuotaReset: () => {
-    if (offlineChatLoggingManualOverride !== true) {
-      if (offlineChatLogger) offlineChatLogger.setEnabled(false);
-      offlineChatLoggingActive = false;
-    }
+    offlineChatControl.onQuotaReset();
     sendChat('FILbot: The daily AI quota has reset. I am available again.');
     log('AI', 'Daily API quota reset; offline chat logging has stopped.');
   }
