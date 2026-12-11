@@ -91,7 +91,7 @@ const { createSocialContext } = require('../social/social-context');
 const { createSocialInitiative } = require('../social/initiative');
 const { createEncryptedPlayerProfileStore } = require('../social/encrypted-player-profile-store');
 const { createSemanticProfileExtractor } = require('../social/semantic-profile-extractor');
-const { createPlayerAnalyzerFocus } = require('../social/player-analyzer-focus');
+const { createPlayerAnalyzerFocus, resumeAgentUnlessFocused } = require('../social/player-analyzer-focus');
 const { createIdentityResolver, normalizeUuid } = require('../social/identity');
 const { createPrivacyGuard } = require('../social/privacy-guard');
 const { createChatIdentityBinding } = require('../social/chat-identity-binding');
@@ -3005,7 +3005,7 @@ async function executeCommand(raw) {
     if (sub === 'resume') {
       if (!aiManagementAvailable()) return log('WARN', 'AI management is not ready; requests remain paused.');
       aiRequestManager.resume();
-      const resumeAgent = aiPauseState.resumeFromAi(agent);
+      const resumeAgent = resumeAgentUnlessFocused({ focus: playerAnalyzerFocus, pauseState: aiPauseState, agent });
       return log('AI', resumeAgent ? 'AI request admission resumed and the AI-mode agent restarted.' : 'AI request admission resumed.');
     }
     if (sub === 'cancel' && value) return log('AI', aiRequestManager.cancel(value) ? 'Cancellation requested for ' + value : 'No cancellable request found.');
@@ -3077,7 +3077,7 @@ async function executeCommand(raw) {
       const target = parts[1];
       if (!sections.includes(target)) return log('WARN', 'Usage: force-lock unlock <chat|movement|ai|commands|actions|all>');
       for (const key of target === 'all' ? sections.slice(0, 5) : [target]) emergencyLocks[key] = false;
-      if ((target === 'ai' || target === 'all') && !aiWasPausedBeforeEmergencyLock && !emergencyLocks.movement && !emergencyLocks.actions) { if (aiManagementAvailable()) aiRequestManager.resume(); aiPauseState.resumeFromAi(agent); }
+      if ((target === 'ai' || target === 'all') && !aiWasPausedBeforeEmergencyLock && !emergencyLocks.movement && !emergencyLocks.actions) {\n        if (aiManagementAvailable()) aiRequestManager.resume();\n        resumeAgentUnlessFocused({ focus: playerAnalyzerFocus, pauseState: aiPauseState, agent });\n      }
       if (target === 'ai' || target === 'all') aiWasPausedBeforeEmergencyLock = false;
       if (target === 'movement' || target === 'all') ambientMotionRequested = true;
       log('LOCK', 'Emergency lock released: ' + target + '.');
@@ -4319,11 +4319,11 @@ aiRequestManager = createProviderBalancer({
     if (offlineChatControl.onQuotaExhausted()) {
       log('AI', 'Daily API quota exhausted; per-player offline chat logging is now active.');
     }
-    sendChat('FILbot: The daily AI API quota is exhausted. I will wait until the next daily reset.');
+    if (!playerAnalyzerFocus.isEnabled()) sendChat('FILbot: The daily AI API quota is exhausted. I will wait until the next daily reset.');
   },
   onDailyQuotaReset: () => {
     const loggingStopped = offlineChatControl.onQuotaReset();
-    sendChat('FILbot: The daily AI quota has reset. I am available again.');
+    if (!playerAnalyzerFocus.isEnabled()) sendChat('FILbot: The daily AI quota has reset. I am available again.');
     if (loggingStopped) log('AI', 'Daily API quota reset; offline chat logging has stopped.');
     else if (offlineChatControl.status().active) log('AI', 'Daily API quota reset; offline chat logging remains enabled by operator override.');
   }
