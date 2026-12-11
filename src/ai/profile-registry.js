@@ -25,6 +25,12 @@ function validateProfile(profile) {
     const text = profile.messages && profile.messages[key];
     if (!BOUNDED(text) || text.length > 160 || /^\s*\//.test(text) || !/\bbot\b/i.test(text)) errors.push('invalid bot-identifying ' + key);
   }
+  for (const key of ['greetingFa', 'responseFa']) {
+    const text = profile.messages && profile.messages[key];
+    if (text !== undefined && (!BOUNDED(text) || text.length > 160 || /^\s*\//.test(text))) {
+      errors.push('invalid localized ' + key);
+    }
+  }
   return { valid: errors.length === 0, errors };
 }
 
@@ -85,14 +91,18 @@ function createProfileResponder({ getProfile, cooldownMs = 60000, now = Date.now
       if (!ready || typeof sender !== 'string' || !/^[A-Za-z0-9_]{1,16}$/.test(sender) ||
           typeof botName !== 'string' || !/^[A-Za-z0-9_]{1,16}$/.test(botName) || sender.toLowerCase() === botName.toLowerCase() ||
           typeof message !== 'string' || message.length > 256 || !new RegExp(`(?:^|\\s)@?${botName}(?=$|[\\s,:!?])`, 'i').test(message)) return null;
-      const greeting = /\b(?:hi|hello|hey)\b/i.test(message);
-      if (!greeting && !message.includes('?')) return null;
+      const persian = /[\u0600-\u06ff]/u.test(message);
+      const greeting = /\b(?:hi|hello|hey)\b/i.test(message) || /(?:سلام|درود)/u.test(message);
+      if (!greeting && !message.includes('?') && !message.includes('؟')) return null;
       const time = now();
       const key = sender.toLowerCase();
       if (!Number.isFinite(time) || (lastSentAt !== null && (time < lastSentAt || time - lastSentAt < cooldownMs)) ||
           (bySender.has(key) && time - bySender.get(key) < cooldownMs * 2)) return null;
       const profile = getProfile();
-      const text = profile.messages[greeting ? 'greeting' : 'response'];
+      const key = greeting ? 'greeting' : 'response';
+      const text = persian
+        ? (profile.messages[key + 'Fa'] || (greeting ? 'سلام، چه خبر؟' : 'خب، بگو ببینم چی شده؟'))
+        : profile.messages[key];
       lastSentAt = time;
       bySender.delete(key); bySender.set(key, time);
       while (bySender.size > 128) bySender.delete(bySender.keys().next().value);
