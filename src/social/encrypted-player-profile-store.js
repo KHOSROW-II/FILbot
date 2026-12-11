@@ -195,10 +195,21 @@ function applyPersonalData(profile, rawMessage, time) {
   if (match) accepted = saveAddress(match[1]) || accepted;
   match = /^(?:@?[a-z0-9_]{1,16}\s+)?my email is ([^\s@]+@[^\s@]+\.[a-z]{2,})$/iu.exec(text);
   if (match) accepted = saveEmail(match[1]) || accepted;
-  match = /^(?:@?[a-z0-9_]{1,16}\s+)?my (?:height|weight|age|city|country|job|school|workplace) is (.{2,120})$/iu.exec(text);
-  if (match && !hasSensitiveCredential(match[1])) {
-    const value = cleanText(match[1], 180);
-    if (value) { appendBounded(profile.physical.other, value, 12); accepted = true; }
+  match = /^(?:@?[a-z0-9_]{1,16}\s+)?my (height|weight|age|city|country|job|school|workplace) is (.{2,120})$/iu.exec(text);
+  if (match && !hasSensitiveCredential(match[2])) {
+    const value = cleanText(match[2], 150);
+    if (value) { appendBounded(profile.physical.other, match[1].toLowerCase() + ': ' + value, 12); accepted = true; }
+  }
+  const persianAttribute = /^(?:سنم|سن من|قدم|قد من|وزنم|وزن من|شهرم|شهر من|کشورم|کشور من|شغلم|شغل من|مدرسه‌ام|مدرسه من)(?: این است| هست)?[:： ]*(.{2,120})$/u.exec(text);
+  if (persianAttribute && !hasSensitiveCredential(persianAttribute[1])) {
+    const value = cleanText(persianAttribute[1], 150);
+    if (value) {
+      const label = /^(?:سن)/u.test(text) ? 'age' : /^(?:قد)/u.test(text) ? 'height' :
+        /^(?:وزن)/u.test(text) ? 'weight' : /^(?:شهر)/u.test(text) ? 'city' :
+        /^(?:کشور)/u.test(text) ? 'country' : /^(?:شغل)/u.test(text) ? 'job' : 'school';
+      appendBounded(profile.physical.other, label + ': ' + value, 12);
+      accepted = true;
+    }
   }
 
   match = /^(?:@?[a-z0-9_]{1,16}\s+)?i (?:am|'m) (introverted|extroverted|shy|outgoing|patient|impatient|competitive|creative|curious|calm|quiet|social|ambitious|an introvert|an extrovert)$/iu.exec(text);
