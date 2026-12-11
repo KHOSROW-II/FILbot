@@ -1,0 +1,184 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const {
+  createEncryptedPlayerProfileStore,
+  validateProfile
+} = require('../src/social/encrypted-player-profile-store');
+const { scopeForServer } = require('../src/social/memory-store');
+
+const HOST = 'profile-regression.example';
+const PORT = 25565;
+const KEYS = {
+  FILBOT_PROFILE_ENCRYPTION_KEY: '0123456789abcdef',
+  FILBOT_PROFILE_DECRYPTION_KEY_1: '0123456789abcdef0123456789abcdef',
+  FILBOT_PROFILE_DECRYPTION_KEY_2: 'fedcba9876543210fedcba9876543210'
+};
+
+async function fixture(t, options = {}) {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-profile-regression-'));
+  const server = scopeForServer(HOST, PORT);
+  let time = 2_000_000_000_000;
+  let stageWrites = 0;
+  const io = new Proxy(fs, {
+    get(target, property) {
+      if (property === 'open') return async (filename, ...args) => {
+        if (String(filename).includes('.stage-')) stageWrites++;
+        return fs.open(filename, ...args);
+      };
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    }
+  });
+  const store = createEncryptedPlayerProfileStore({
+    directory, server, env: options.env || KEYS, now: () => time, io
+  });
+  await store.initialize();
+  t.after(async () => {
+    try { await store.close(); } catch (_) {}
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  return {
+    directory, server, store,
+    advance(ms) { time += ms; },
+    writes() { return stageWrites; },
+    resetWrites() { stageWrites = 0; },
+    profileDirectory: path.join(directory, server)
+  };
+}
+
+test('public observation performs one encrypted write, preserves duplicate events, and extracts explicit data atomically', async t => {
+  const f = await fixture(t);
+
+  const privateObservation = await f.store.observePublicMessage({
+    player: 'Alice',
+    message: 'My phone number is +1 202 555 0142',
+    mentionedPlayers: ['Bob']
+  });
+  assert.equal(privateObservation.accepted, true);
+  assert.equal(privateObservation.personalDataAccepted, true);
+  assert.equal(privateObservation.extractable, false);
+  assert.equal(f.writes(), 1, 'profile facts and social counters share one encrypted transaction');
+
+  const afterPrivate = await f.store.get('Alice');
+  assert.equal(afterPrivate.recentMessages.length, 0, 'raw phone disclosure is not retained in the semantic extraction buffer');
+  assert.deepEqual(afterPrivate.physical.phoneNumbers, ['+1 202 555 0142']);
+  assert.equal(afterPrivate.socialBehavior.publicMessages, 1);
+
+  f.resetWrites();
+  const first = await f.store.observePublicMessage({
+    player: 'Alice', message: 'Hello everyone', mentionedPlayers: ['Bob', 'Bob', 'Alice', '../unsafe']
+  });
+  const second = await f.store.observePublicMessage({
+    player: 'Alice', message: 'Hello everyone', mentionedPlayers: ['Bob']
+  });
+  assert.equal(first.extractable, true);
+  assert.equal(second.extractable, true);
+  assert.equal(f.writes(), 2, 'each public event is exactly one encrypted write');
+  const profile = await f.store.get('Alice');
+  assert.equal(profile.recentMessages.length, 2, 'identical messages in the same millisecond remain separate events');
+  assert.deepEqual(profile.recentMessages.map(item => item.text), ['Hello everyone', 'Hello everyone']);
+  assert.deepEqual(profile.recentMessages[0].mentions, ['bob']);
+  assert.equal(profile.socialBehavior.publicMessages, 3);
+  assert.equal(profile.socialBehavior.conversationPartners.length, 1);
+  assert.equal(profile.socialBehavior.conversationPartners[0].count, 2,
+    'duplicate @mentions within one message count as one mention');
+});
+
+test('unrecognized personal-data statements do not create an empty profile or rewrite an existing profile', async t => {
+  const f = await fixture(t);
+  const ignored = await f.store.recordPersonalData({ player: 'Alice', message: 'hello there' });
+  assert.deepEqual(ignored, { accepted: false });
+  assert.equal(await f.store.get('Alice'), null);
+  assert.equal(f.writes(), 0);
+
+  await f.store.recordJoin('Alice');
+  const filename = (await fs.readdir(f.profileDirectory)).find(name => name.endsWith('.json.enc'));
+  const before = await fs.readFile(path.join(f.profileDirectory, filename));
+  f.resetWrites();
+  const secondIgnored = await f.store.recordPersonalData({ player: 'Alice', message: 'remember my phone number is 555-123-4567' });
+  const after = await fs.readFile(path.join(f.profileDirectory, filename));
+  assert.deepEqual(secondIgnored, { accepted: false });
+  assert.equal(f.writes(), 0, 'a rejected extraction does not produce an encrypted rewrite');
+  assert.deepEqual(after, before);
+});
+
+test('generic number and payment-card disclosures are not misclassified as phone numbers or memories', async t => {
+  const f = await fixture(t);
+  assert.deepEqual(
+    await f.store.recordPersonalData({ player: 'Alice', message: 'my number is 6037 9912 1234 5678' }),
+    { accepted: false }
+  );
+  assert.deepEqual(
+    await f.store.recordPersonalData({ player: 'Alice', message: 'شماره کارت من 6037991212345678 است' }),
+    { accepted: false }
+  );
+  assert.deepEqual(
+    await f.store.recordPersonalData({ player: 'Alice', message: 'My password is hunter2' }),
+    { accepted: false }
+  );
+  assert.equal(await f.store.get('Alice'), null);
+
+  const privateObservation = await f.store.observePublicMessage({
+    player: 'Alice', message: 'شماره کارت من 6037991212345678 است'
+  });
+  assert.equal(privateObservation.extractable, false);
+  const profile = await f.store.get('Alice');
+  assert.equal(profile.recentMessages.length, 0);
+  assert.equal(profile.physical.phoneNumbers.length, 0);
+  assert.equal(profile.personalMemories.length, 0);
+});
+
+test('clear validates the complete profile set before deleting any encrypted file', async t => {
+  const f = await fixture(t);
+  await f.store.recordJoin('Alice');
+  await f.store.recordJoin('Bob');
+  const filesBefore = (await fs.readdir(f.profileDirectory)).filter(name => name.endsWith('.json.enc'));
+  assert.equal(filesBefore.length, 2);
+
+  let rogue = 'a'.repeat(64) + '.json.enc';
+  if (filesBefore.includes(rogue)) rogue = 'b'.repeat(64) + '.json.enc';
+  const roguePath = path.join(f.profileDirectory, rogue);
+  await fs.writeFile(roguePath, '{"unsafe":true}', { mode: 0o644 });
+
+  await assert.rejects(f.store.clear(), { code: 'PROFILE_CORRUPT' });
+  for (const filename of filesBefore) {
+    await fs.access(path.join(f.profileDirectory, filename));
+  }
+  assert.equal((await fs.readdir(f.profileDirectory)).filter(name => name.endsWith('.json.enc')).length, 3,
+    'failed preflight must not partially clear valid players');
+  await fs.unlink(roguePath);
+
+  assert.equal(await f.store.clear(), 2);
+  assert.equal((await fs.readdir(f.profileDirectory)).filter(name => name.endsWith('.json.enc')).length, 0);
+});
+
+test('profile validation accepts reordered object keys but rejects non-string identities and negative timestamps', async t => {
+  const f = await fixture(t);
+  await f.store.recordJoin('Alice');
+  const profile = await f.store.get('Alice');
+  profile.psychology = { selfDescriptions: profile.psychology.selfDescriptions };
+  profile.mood = { selfReports: profile.mood.selfReports };
+  assert.equal(validateProfile(profile, 'alice'), true);
+  assert.equal(validateProfile(profile, 42), false);
+  assert.equal(await f.store.get(42).catch(error => error.name), 'TypeError');
+  assert.deepEqual(await f.store.recordPublicMessage({ player: 42, message: 'hello' }), null);
+  profile.createdAt = -1;
+  assert.equal(validateProfile(profile, 'alice'), false);
+});
+
+test('clock rollback does not invent a returning visit or move profile timestamps backwards', async t => {
+  const f = await fixture(t);
+  await f.store.recordJoin('Alice');
+  const before = await f.store.get('Alice');
+  f.advance(-60 * 60 * 1000);
+  await f.store.recordJoin('Alice');
+  const after = await f.store.get('Alice');
+  assert.equal(after.socialBehavior.returnVisits, 0);
+  assert.equal(after.socialBehavior.lastJoinAt, before.socialBehavior.lastJoinAt);
+  assert.ok(after.updatedAt >= before.updatedAt);
+});
