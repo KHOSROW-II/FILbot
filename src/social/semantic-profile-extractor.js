@@ -249,7 +249,7 @@ function createSemanticProfileExtractor({
       if (closed || state.controller.signal.aborted || !profile) return;
       const recent = Array.isArray(profile.recentMessages)
         ? profile.recentMessages.filter(item => item && typeof item.text === 'string' && item.text.trim())
-          .filter(item => isSafeExtractionMessage(item.text)).slice(-12) : [];
+          .filter(item => isSafeExtractionMessage(item.text) && !hasPrivateProfileDisclosure(item.text)).slice(-12) : [];
       const fingerprint = recent.map(item => String(item.at) + '\0' + item.text).join('\n');
       if (!fingerprint || fingerprint === state.lastFingerprint) return;
       const existing = Array.isArray(profile.semanticFacts) ? profile.semanticFacts
