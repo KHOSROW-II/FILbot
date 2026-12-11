@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { createOfflineChatLogger } = require('../src/diagnostics/offline-chat-logger');
+const { createOfflineChatControl } = require('../src/diagnostics/offline-chat-control');
 
 test('offline chat logger writes one JSON record per player and can be toggled', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-offline-chat-'));
@@ -33,3 +34,53 @@ test('offline chat logger rejects invalid identities and malformed messages', as
   await logger.close();
   await fs.rm(root, { recursive: true, force: true });
 });
+
+
+test('offline chat control supports explicit on/off overrides across daily quota transitions', () => {
+  let enabled = false;
+  const changes = [];
+  const logger = {
+    setEnabled(value) { enabled = value; return true; },
+    status() { return { enabled, closed: false }; }
+  };
+  const control = createOfflineChatControl({
+    logger,
+    automaticQuotaLoggingEnabled: true,
+    onChange: change => changes.push(change)
+  });
+
+  assert.equal(control.status().active, false);
+  assert.equal(control.onQuotaExhausted(), true);
+  assert.equal(control.status().active, true);
+  assert.equal(control.onQuotaReset(), true);
+  assert.equal(control.status().active, false);
+
+  assert.equal(control.setEnabled(true), true);
+  assert.equal(control.status().manualOverride, true);
+  assert.equal(control.onQuotaReset(), false, 'daily reset must not override explicit operator-on');
+  assert.equal(control.status().active, true);
+
+  assert.equal(control.setEnabled(false), true);
+  assert.equal(control.status().manualOverride, false);
+  assert.equal(control.onQuotaExhausted(), false, 'quota exhaustion must not override explicit operator-off');
+  assert.equal(control.status().active, false);
+  assert.deepEqual(changes.map(item => item.source), [
+    'daily_quota_exhausted', 'daily_quota_reset', 'operator', 'operator'
+  ]);
+});
+
+test('offline chat control keeps automatic quota logging disabled when configured off', () => {
+  let enabled = false;
+  const control = createOfflineChatControl({
+    logger: {
+      setEnabled(value) { enabled = value; return true; },
+      status() { return { enabled }; }
+    },
+    automaticQuotaLoggingEnabled: false
+  });
+  assert.equal(control.onQuotaExhausted(), false);
+  assert.equal(enabled, false);
+  assert.equal(control.setEnabled(true), true);
+  assert.equal(enabled, true, 'manual command remains available even when automatic quota logging is disabled');
+});
+
