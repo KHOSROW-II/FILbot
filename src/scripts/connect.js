@@ -3763,10 +3763,12 @@ function connect() {
     if (!incomingIdentity && position === 'system') {
       consumeTpaAcceptFeedback(messageText);
     }
-    // Server-originated authentication/cooldown messages continue to pass
-    // because they are not classified as player-originated chat above.
-    handleAuthMessage(messageText);
-    handleFollowTpaCooldownMessage(messageText);
+    // Never let player-authored chat impersonate server authentication or cooldown feedback.
+    // Login success is a server-side state transition and only server/system messages may confirm it.
+    if (!isPlayerMessage) {
+      handleAuthMessage(messageText);
+      handleFollowTpaCooldownMessage(messageText);
+    }
     // TPA requests are explicit player-originated interactions, not raw owner commands.
     handleIncomingTpaRequest(messageText);
 
