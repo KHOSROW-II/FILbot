@@ -272,7 +272,7 @@ function validateProfile(profile, player) {
   if (profile.recentMessages !== undefined && (!Array.isArray(profile.recentMessages) || profile.recentMessages.length > 32 ||
       !profile.recentMessages.every(item => item && Object.keys(item).sort().join(',') === 'at,mentions,text' &&
         Number.isSafeInteger(item.at) && item.at >= 0 && Boolean(cleanText(item.text, 256)) &&
-        Array.isArray(item.mentions) && item.mentions.length <= 8 && item.mentions.every(name => PLAYER.test(name || ''))))) return false;
+        Array.isArray(item.mentions) && item.mentions.length <= 8 && item.mentions.every(name => typeof name === 'string' && PLAYER.test(name))))) return false;
   if (profile.semanticFacts !== undefined && (!Array.isArray(profile.semanticFacts) || profile.semanticFacts.length > 64 ||
       !profile.semanticFacts.every(item => item && Object.keys(item).sort().join(',') === 'at,category,confidence,evidence,expiresAt,value' &&
         Number.isSafeInteger(item.at) && item.at >= 0 && SEMANTIC_PROFILE_CATEGORIES.has(item.category) &&
@@ -292,7 +292,7 @@ function validateProfile(profile, player) {
       !list(s.publicDays, 60, 10) || !list(s.botDays, 60, 10) ||
       !Array.isArray(s.conversationPartners) || s.conversationPartners.length > 32 ||
       !s.conversationPartners.every(item => item && Object.keys(item).sort().join(',') === 'count,lastAt,username' &&
-        PLAYER.test(item.username || '') && Number.isSafeInteger(item.count) && item.count >= 1 && Number.isSafeInteger(item.lastAt) && item.lastAt >= 0) ||
+        typeof item.username === 'string' && PLAYER.test(item.username) && Number.isSafeInteger(item.count) && item.count >= 1 && Number.isSafeInteger(item.lastAt) && item.lastAt >= 0) ||
       !Number.isSafeInteger(s.firstSeenAt) || s.firstSeenAt < 0 || !Number.isSafeInteger(s.lastSeenAt) || s.lastSeenAt < s.firstSeenAt ||
       ![s.lastPublicMessageAt, s.lastBotInteractionAt, s.lastJoinAt].every(value => value === null || (Number.isSafeInteger(value) && value >= 0))) return false;
   return true;
@@ -459,7 +459,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     return current.finally(() => { if (chains.get(player) === current) chains.delete(player); });
   }
   async function get(player) {
-    if (!PLAYER.test(player || '')) throw TypeError('Invalid Minecraft player name.');
+    if (!isPlayerName(player)) throw TypeError('Invalid Minecraft player name.');
     player = player.toLowerCase();
     if (state === 'disabled') return null;
     if (state !== 'ready' || closed) throw fail('PROFILE_NOT_READY', 'Encrypted profile store is not ready.');
