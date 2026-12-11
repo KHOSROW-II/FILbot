@@ -67,7 +67,7 @@ const ENGLISH_MARKERS = new Set([
   'need','have','has','had','this','that','with','for','from','about','because','but','not',
   'yes','no','well','just','tell','help','come','going','doing','anyone','someone','everyone',
   'here','there','like','think','know','make','take','get','got','did','does','dont','cant',
-  'we','they','he','she','my','me','him','her','them','their','it's','its'
+  'we','they','he','she','my','me','him','her','them','their','its'
 ]);
 function inferReplyLanguage(message) {
   const text = normalizeLanguageText(message);
