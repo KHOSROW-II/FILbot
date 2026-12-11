@@ -9,12 +9,13 @@ const { createWebDashboard } = require('../src/web/dashboard');
 
 async function fixture(t, options = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-web-test-'));
-  const directory = path.join(root, 'logs', 'structured');
-  await fs.mkdir(directory, { recursive: true });
+  const directory = options.logDirectory || path.join(root, 'logs', 'structured');
+  await fs.mkdir(path.join(directory, 'ai', 'requests'), { recursive: true });
   await fs.writeFile(path.join(directory, 'session.jsonl'), '{"event":"test"}\n');
+  await fs.writeFile(path.join(directory, 'ai', 'requests', 'requests.jsonl'), '{"timestamp":"2026-12-11T10:50:52.000Z","level":"ERROR","subsystem":"ai.requests","event":"AI_REQUEST_FAILED","context":{"reason":"AI_LEDGER_INVALID"}}\n');
   const commands = [];
   const dashboard = createWebDashboard({
-    root, host: options.host || '127.0.0.1', port: 0,
+    root, logDirectory: directory, host: options.host || '127.0.0.1', port: 0,
     password: options.password,
     ownerAuth: { snapshot: () => ({ code: '123456' }) },
     getStatus: () => ({ connected: true, username: 'testbot' }),
@@ -44,6 +45,17 @@ test('dashboard requires the per-run code and exposes status only after login', 
   assert.deepEqual(await status.json(), {
     connected: true, username: 'testbot', ambient: null
   });
+  const logFiles = await fetch(base + '/api/log-files', { headers: { cookie } });
+  assert.equal(logFiles.status, 200);
+  const listedLogs = await logFiles.json();
+  assert.ok(listedLogs.files.some(file => file.path === 'ai/requests/requests.jsonl'));
+  const selectedLog = await fetch(base + '/api/log-file?file=' + encodeURIComponent('ai/requests/requests.jsonl'), { headers: { cookie } });
+  assert.equal(selectedLog.status, 200);
+  const selectedLogBody = await selectedLog.json();
+  assert.equal(selectedLogBody.file, 'ai/requests/requests.jsonl');
+  assert.match(selectedLogBody.lines.join('\n'), /AI_LEDGER_INVALID/);
+  const rejectedLog = await fetch(base + '/api/log-file?file=' + encodeURIComponent('../.env'), { headers: { cookie } });
+  assert.equal(rejectedLog.status, 404);
   const files = await fetch(base + '/api/files', { headers: { cookie } });
   assert.equal(files.status, 200);
   assert.equal((await files.json()).files[0].path, 'logs/structured/session.jsonl');
@@ -117,6 +129,9 @@ test('dashboard defaults to the compact chat and events console', async t => {
   assert.match(html, /id="console" class="view console-view"/);
   assert.match(html, /id="consoleChat" class="feed"/);
   assert.match(html, /id="consoleLogs" class="feed"/);
+  assert.match(html, /data-view="logs"/);
+  assert.match(html, /id="logFileSelect"/);
+  assert.match(html, /id="logContent"/);
   assert.match(html, /data-event-filter="all"/);
   assert.match(html, /data-event-filter="warn"/);
   assert.match(html, /data-event-filter="error"/);
