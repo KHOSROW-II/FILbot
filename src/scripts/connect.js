@@ -3077,7 +3077,8 @@ async function executeCommand(raw) {
       const target = parts[1];
       if (!sections.includes(target)) return log('WARN', 'Usage: force-lock unlock <chat|movement|ai|commands|actions|all>');
       for (const key of target === 'all' ? sections.slice(0, 5) : [target]) emergencyLocks[key] = false;
-      if ((target === 'ai' || target === 'all') && !aiWasPausedBeforeEmergencyLock && !emergencyLocks.movement && !emergencyLocks.actions) {\n        if (aiManagementAvailable()) aiRequestManager.resume();\n        resumeAgentUnlessFocused({ focus: playerAnalyzerFocus, pauseState: aiPauseState, agent });\n      }
+      if ((target === 'ai' || target === 'all') && !aiWasPausedBeforeEmergencyLock && !emergencyLocks.movement && !emergencyLocks.actions) {
+        if (aiManagementAvailable()) aiRequestManager.resume();\n        resumeAgentUnlessFocused({ focus: playerAnalyzerFocus, pauseState: aiPauseState, agent });\n      }
       if (target === 'ai' || target === 'all') aiWasPausedBeforeEmergencyLock = false;
       if (target === 'movement' || target === 'all') ambientMotionRequested = true;
       log('LOCK', 'Emergency lock released: ' + target + '.');
