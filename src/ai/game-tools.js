@@ -1199,4 +1199,29 @@ function createGameTools({
   return { definitions, execute, inspectWorld: () => inspectWorld(getBot(), rankPriorities), notePublicMessage, close };
 }
 
-module.exports = { createGameTools, inspectWorld, inspectInventory, listOnlinePlayers, playerRankDetails, observePlayerChatPrefix, parseRankPriorityOverrides, rankPriorityFor, DEFAULT_RANK_PRIORITIES, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, REQUEST_TPA_TOOL, GREET_HIGHEST_RANKED_TOOL, SEND_PLAYER_MESSAGE_TOOL, BUILD_TOOL, LOCATE_PLAYER_TOOL, FIND_BLOCKS_TOOL, NAVIGATE_TOOL };
+// Canonical catalogue for operator tooling. The AI still selects a request-scoped
+// subset through definitions(); this list is only used by the authenticated panel.
+const ALL_TOOLS = Object.freeze([
+  ...READ_TOOLS,
+  LOCATE_PLAYER_TOOL,
+  NAVIGATE_TOOL,
+  FIND_BLOCKS_TOOL,
+  COMMAND_TOOL,
+  SOCIAL_TOOL,
+  REQUEST_TPA_TOOL,
+  GREET_HIGHEST_RANKED_TOOL,
+  SEND_PLAYER_MESSAGE_TOOL,
+  BUILD_TOOL,
+  ...CONTROL_TOOLS
+]);
+
+const READ_ONLY_TOOL_NAMES = Object.freeze([
+  'inspect_world',
+  'server_command_suggestions',
+  'list_players',
+  'inspect_inventory',
+  'locate_player',
+  'find_nearby_blocks'
+]);
+
+module.exports = { createGameTools, inspectWorld, inspectInventory, listOnlinePlayers, playerRankDetails, observePlayerChatPrefix, parseRankPriorityOverrides, rankPriorityFor, DEFAULT_RANK_PRIORITIES, READ_TOOLS, CONTROL_TOOLS, COMMAND_TOOL, SOCIAL_TOOL, REQUEST_TPA_TOOL, GREET_HIGHEST_RANKED_TOOL, SEND_PLAYER_MESSAGE_TOOL, BUILD_TOOL, LOCATE_PLAYER_TOOL, FIND_BLOCKS_TOOL, NAVIGATE_TOOL, ALL_TOOLS, READ_ONLY_TOOL_NAMES };
