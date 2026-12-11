@@ -441,3 +441,46 @@ test('inferred psychology rejects sensitive Persian medical, religious, politica
     assert.deepEqual(parseSemanticProfileResponse(raw, current, () => 3000), [], value);
   }
 });
+
+
+test('legacy recent messages with recognized private disclosures are filtered before AI requests', async () => {
+  const calls = [];
+  const time = 1700000000000;
+  const profile = {
+    recentMessages: [
+      { at: time - 3000, text: 'I usually help new players when they get stuck.', mentions: [] },
+      { at: time - 2000, text: 'I am Muslim.', mentions: [] },
+      { at: time - 1000, text: 'My address is 12 Private Street.', mentions: [] },
+      { at: time, text: 'I enjoy explaining redstone to newcomers.', mentions: [] }
+    ],
+    semanticFacts: []
+  };
+  const extractor = createSemanticProfileExtractor({
+    requestManager: {
+      async generate(provider, request) {
+        calls.push({ provider, request });
+        return { text: '{"version":1,"items":[]}' };
+      }
+    },
+    getProvider: () => 'mock',
+    getModel: () => 'test',
+    profileStore: {
+      async get() { return profile; },
+      async recordSemanticFacts() { return { saved: 0 }; }
+    },
+    isAvailable: () => true,
+    now: () => time,
+    debounceMs: 100,
+    perPlayerIntervalMs: 1000
+  });
+
+  await extractor.runNow('Alice');
+  assert.equal(calls.length, 1);
+  const payload = JSON.parse(calls[0].request.messages[1].content);
+  assert.deepEqual(payload.publicMessages.map(item => item.text), [
+    'I usually help new players when they get stuck.',
+    'I enjoy explaining redstone to newcomers.'
+  ]);
+  assert.doesNotMatch(calls[0].request.messages[1].content, /Muslim|Private Street/);
+  await extractor.close();
+});
