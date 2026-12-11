@@ -71,7 +71,7 @@ const ENGLISH_MARKERS = new Set([
 ]);
 function inferReplyLanguage(message) {
   const text = normalizeLanguageText(message);
-  if ((text.match(/[\\u0600-\\u06ff]/gu) || []).length >= 2) return 'fa';
+  if ((text.match(/[\u0600-\u06ff]/gu) || []).length >= 2) return 'fa';
   const tokens = (text.match(/[a-z]+(?:'[a-z]+)?/giu) || []).map(token => token.toLowerCase());
   if (!tokens.length) return 'fa';
   const finglish = tokens.filter(token => FINGLISH_MARKERS.has(token)).length;
@@ -637,10 +637,10 @@ function createPlayerConversation({
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(message) ||
         (signal && signal.aborted)) return skip('invalid_request');
 
-    const mention = new RegExp('(?:^|\\\\s)@?' + escapeRegExp(botName) + '(?=$|[\\\\s,:!?])', 'iu');
+    const mention = new RegExp('(?:^|\s)@?' + escapeRegExp(botName) + '(?=$|[\s,:!?])', 'iu');
     // Public chat is conversational input even when the player does not mention
     // the bot. Sender identity is established upstream from the packet UUID/current roster.
-    const playerMessage = initiative ? '' : message.replace(mention, ' ').replace(/^[\\s,:!?]+/u, '').replace(/\\s+([,!?])/gu, '$1').replace(/\\s{2,}/gu, ' ').trim();
+    const playerMessage = initiative ? '' : message.replace(mention, ' ').replace(/^[\s,:!?]+/u, '').replace(/\s+([,!?])/gu, '$1').replace(/\s{2,}/gu, ' ').trim();
     if (!initiative && (!playerMessage || playerMessage.length > MAX_INPUT_CHARS)) return skip('invalid_message');
     if (!initiative && socialContext && typeof socialContext.control === 'function' && await socialContext.control({ sender, message: playerMessage })) return skip('privacy_guard');
 
