@@ -216,17 +216,27 @@ function renderTools(){
  const grid=$("toolGrid");grid.replaceChildren();
  const query=$("toolSearch").value.trim().toLowerCase();
  const filtered=toolCatalog.filter(tool=>(tool.name+" "+tool.description+" "+toolCategory(tool.name)).toLowerCase().includes(query));
- $("toolCount").textContent=String(filtered.length)+" / "+String(toolCatalog.length);
+ const enabledCount=toolCatalog.filter(tool=>tool.enabled).length;
+ $("toolCount").textContent=String(enabledCount)+" / "+String(toolCatalog.length)+" enabled";
+ $("toolEnableAll").disabled=enabledCount===toolCatalog.length;
+ $("toolDisableAll").disabled=enabledCount===0;
  if(!filtered.length){const empty=document.createElement("div");empty.className="tool-empty";empty.textContent=toolCatalog.length?"No tools match this search.":"No tools are available.";grid.append(empty);return}
  for(const tool of filtered){
-  const card=document.createElement("button");card.type="button";card.className="tool-card";
+  const card=document.createElement("article");card.className="tool-card"+(tool.enabled?"":" tool-disabled");
   const top=document.createElement("div");top.className="tool-card-top";
-  const title=document.createElement("code");title.className="tool-name";title.textContent=tool.name;
+  const open=document.createElement("button");open.type="button";open.className="tool-open";
+  const title=document.createElement("code");title.className="tool-name";title.textContent=tool.name;open.append(title);
+  open.onclick=()=>openToolPage(tool.name);
   const badge=document.createElement("span");badge.className="tool-badge "+(tool.readOnly?"read":"action");badge.textContent=tool.readOnly?"Read-only":"Owner required";
-  top.append(title,badge);
+  const toggle=document.createElement("button");toggle.type="button";toggle.className="tool-toggle "+(tool.enabled?"on":"off");
+  toggle.textContent=tool.enabled?"Enabled":"Disabled";
+  toggle.setAttribute("aria-pressed",tool.enabled?"true":"false");
+  toggle.setAttribute("aria-label",(tool.enabled?"Disable ":"Enable ")+tool.name);
+  toggle.onclick=()=>setToolEnabled(tool.name,!tool.enabled);
+  top.append(open,badge,toggle);
   const description=document.createElement("p");description.textContent=tool.description;
   const category=document.createElement("span");category.className="small";category.textContent=toolCategory(tool.name);
-  card.append(top,description,category);card.onclick=()=>openToolPage(tool.name);grid.append(card);
+  card.append(top,description,category);grid.append(card);
  }
 }
 async function loadTools(force=false){
@@ -239,6 +249,27 @@ async function loadTools(force=false){
  })();
  return toolsLoadPromise;
 }
+async function setToolEnabled(name,enabled){
+ try{
+  await api("/api/tools/toggle",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name,enabled})});
+  const tool=toolCatalog.find(item=>item.name===name);if(tool)tool.enabled=enabled;
+  renderTools();
+  if(currentToolName===name)openToolPage(name,false);
+  toast(name+(enabled?" enabled":" disabled"));
+ }catch(error){toast(error.message);await loadTools(true)}
+}
+async function setAllToolsEnabled(enabled){
+ try{
+  await api("/api/tools/toggle-all",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({enabled})});
+  for(const tool of toolCatalog)tool.enabled=enabled;
+  renderTools();
+  if(currentToolName)openToolPage(currentToolName,false);
+  toast(enabled?"All tools enabled":"All tools disabled");
+ }catch(error){toast(error.message);await loadTools(true)}
+}
+$("toolEnableAll").onclick=()=>setAllToolsEnabled(true);
+$("toolDisableAll").onclick=()=>setAllToolsEnabled(false);
+
 function openToolPage(name,push=true){
  const tool=toolCatalog.find(entry=>entry.name===name);
  if(!tool){toast("Tool not found");return}
@@ -251,7 +282,7 @@ function openToolPage(name,push=true){
  $("toolDescription").textContent=tool.description;
  $("toolAccess").textContent=tool.readOnly?"Read-only":"Action · Owner auth required";
  $("toolAccess").className="tool-badge "+(tool.readOnly?"read":"action");
- $("toolHint").textContent=tool.readOnly?"Reads current server state without changing the world.":"Requires an authenticated Minecraft Owner online; panel password alone is not enough.";
+ $("toolHint").textContent=!tool.enabled?"Disabled in the Tools catalogue. Enable it before use.":tool.readOnly?"Reads current server state without changing the world.":"Requires an authenticated Minecraft Owner online; panel password alone is not enough.";
  $("toolResultState").textContent="Not run";$("toolResult").textContent="Run the tool to see its result.";
  renderToolForm(tool);
  if(push)history.pushState({view:"tools",tool:name},"","#tools/"+encodeURIComponent(name));
@@ -445,6 +476,7 @@ function renderToolForm(tool){
   box.append(wrapper);
  }
  if(!Object.keys(properties).length){const note=document.createElement("div");note.className="tool-empty wide";note.textContent="This tool has no input parameters.";box.append(note)}
+ $("toolRun").disabled=!tool.enabled;
 }
 $("toolForm").onsubmit=async event=>{
  event.preventDefault();if(toolSubmitting||!currentToolName)return;
