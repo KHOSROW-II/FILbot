@@ -86,3 +86,8 @@ second profile-store writer or modify/delete the original offline log. The
 profile store's AES-GCM encryption keys must be configured and the AI usage
 manager must be available. The recovered facts are evidence-backed; one or two
 messages are not enough to create inferred psychology or social-behavior traits.
+The selected player's offline log must already exist. Enable capture before the
+conversation with the dashboard command `offline logs on` (or rely on the
+configured automatic quota-triggered logging policy). This recovery tool cannot
+reconstruct messages that were never written to `data/offline-logs/`.
+
