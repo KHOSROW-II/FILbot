@@ -30,7 +30,7 @@ async function fixture(t, options = {}) {
 }
 
 test('dashboard requires the per-run code and exposes status only after login', async t => {
-  const { base } = await fixture(t);
+  const { base, commands } = await fixture(t);
   const locked = await fetch(base + '/api/status');
   assert.equal(locked.status, 401);
   const login = await fetch(base + '/api/login', {
