@@ -299,3 +299,21 @@ test('historical evidence cannot be reused across unrelated profile categories',
   }] });
   assert.deepEqual(parseSemanticProfileResponse(raw, current, () => 10000, prior), []);
 });
+
+
+test('model privacy indexes are bounded and private evidence cannot be reused as a shareable fact', () => {
+  const current = [
+    { at: 1000, text: 'I enjoy building redstone farms.' },
+    { at: 2000, text: 'I usually get home after midnight because I live near the old harbor.' }
+  ];
+  const raw = JSON.stringify({ version: 1, privateMessageIndexes: [1], items: [
+    { category: 'interest', value: 'Enjoys redstone farms', confidence: 'strong',
+      evidence: [current[0].text, current[1].text] },
+    { category: 'personal_memory', value: 'Lives near the old harbor', confidence: 'explicit',
+      evidence: [current[1].text] }
+  ] });
+  const result = parseSemanticProfileResponse(raw, current, () => 3000);
+  assert.deepEqual(result.map(item => item.category), ['interest', 'personal_memory']);
+  const malformed = JSON.stringify({ version: 1, privateMessageIndexes: [0, 0], items: [] });
+  assert.deepEqual(parseSemanticProfileResponse(malformed, current, () => 3000), []);
+});
