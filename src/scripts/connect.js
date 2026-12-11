@@ -268,7 +268,8 @@ let forceAuthTimer = null;
 let forceAuthTriggered = false;
 let postLoginTimers = [];
 let postLoginScheduled = false;
-const emergencyLocks = { chat: false, movement: false, ai: false, commands: false };
+const emergencyLocks = { chat: false, movement: false, ai: false, commands: false, actions: false };
+let aiWasPausedBeforeEmergencyLock = false;
 let movement = null;
 let followTimer = null;
 let followUsername = null;
@@ -2833,7 +2834,8 @@ async function executeCommand(raw) {
       const target = parts[1];
       if (!sections.includes(target)) return log('WARN', 'Usage: force-lock unlock <chat|movement|ai|commands|actions|all>');
       for (const key of target === 'all' ? sections.slice(0, 5) : [target]) emergencyLocks[key] = false;
-      if (target === 'ai' || target === 'all') { if (aiManagementAvailable()) aiRequestManager.resume(); aiPauseState.resumeFromAi(agent); }
+      if ((target === 'ai' || target === 'all') && !aiWasPausedBeforeEmergencyLock) { if (aiManagementAvailable()) aiRequestManager.resume(); aiPauseState.resumeFromAi(agent); }
+      if (target === 'ai' || target === 'all') aiWasPausedBeforeEmergencyLock = false;
       if (target === 'movement' || target === 'all') ambientMotionRequested = true;
       log('LOCK', 'Emergency lock released: ' + target + '.');
       return;
@@ -2841,7 +2843,10 @@ async function executeCommand(raw) {
     if (!sections.includes(section)) return log('WARN', 'Usage: force-lock [status|chat|movement|ai|commands|actions|all|unlock SECTION]');
     for (const key of section === 'all' ? sections.slice(0, 5) : [section]) emergencyLocks[key] = true;
     if (emergencyLocks.movement) { stopMovement('emergency_force_lock'); stopGtuiBridge('Emergency movement lock'); ambientMotionRequested = false; if (ambientMotion) { ambientMotion.close(); ambientMotion = null; } }
-    if (emergencyLocks.ai) { aiRequestManager.pause(); playerConversation.cancelPending(); aiPauseState.pauseForAi(agent); }
+    if (emergencyLocks.ai) {
+      if (!emergencyLocks.ai || !aiWasPausedBeforeEmergencyLock) aiWasPausedBeforeEmergencyLock = Boolean(aiRequestManager.status().paused);
+      aiRequestManager.pause(); playerConversation.cancelPending(); aiPauseState.pauseForAi(agent);
+    }
     log('LOCK', 'EMERGENCY LOCK ENABLED: ' + section + '. State: ' + JSON.stringify(emergencyLocks));
     return;
   }
