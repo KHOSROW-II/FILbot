@@ -132,3 +132,21 @@ test('canned cool-girl responder follows Persian greetings and replies', () => {
     sender: 'Bob', botName: 'FILbot', message: '@FILbot خوبی؟', ready: true
   }), 'خب، بگو ببینم چی شده؟');
 });
+
+test('canned responder retains explicit Persian preference across later English messages', () => {
+  const profile = createProfileRegistry().get('cool-girl');
+  let time = 0;
+  const responder = createProfileResponder({ getProfile: () => profile, cooldownMs: 10000, now: () => (time += 30000) });
+  assert.equal(responder.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot از این به بعد فارسی جواب بده', ready: true
+  }), 'حتماً، فارسی حرف می‌زنم.');
+  assert.equal(responder.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot how are you?', ready: true
+  }), 'خب، بگو ببینم چی شده؟');
+  assert.equal(responder.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot جواب بده همون زبانی که من حرف می‌زنم', ready: true
+  }), 'حتماً، مطابق زبان خودت جواب می‌دم.');
+  assert.equal(responder.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot how are you?', ready: true
+  }), profile.messages.response);
+});
