@@ -118,10 +118,14 @@ function createAmbientMotion(bot, options = {}) {
     } catch (_) {}
   }
 
-  function controlsOff() {
-    for (const control of ['forward', 'back', 'left', 'right', 'sprint']) {
+  function controlsOff(force = false) {
+    // When follow/pathfinding/manual movement takes ownership, do not release
+    // its controls from an ambient task's finally handler.
+    if (!force && isBusyNow()) return false;
+    for (const control of ['forward', 'back', 'left', 'right']) {
       try { bot.setControlState(control, false); } catch (_) {}
     }
+    return true;
   }
 
   function isBusyNow() {
@@ -266,7 +270,9 @@ function createAmbientMotion(bot, options = {}) {
       }
       return isActive(token);
     } finally {
-      try { bot.setControlState('forward', false); } catch (_) {}
+      if (!isBusyNow()) {
+        try { bot.setControlState('forward', false); } catch (_) {}
+      }
     }
   }
 
@@ -379,7 +385,7 @@ function createAmbientMotion(bot, options = {}) {
     if (cycleTimer) clearTimeout(cycleTimer);
     cycleTimer = null;
     nextIntervalMs = null;
-    controlsOff();
+    controlsOff(true);
     task = null;
     report('disabled', { reason: 'shutdown' });
     return true;
