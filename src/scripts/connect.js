@@ -196,7 +196,7 @@ function readBoundedNumberEnv(name, fallback, min, max) {
 }
 let ambientMotionEnabled, webDashboardEnabled, webDashboardHost, webDashboardPort, webDashboardPassword, terminalUiEnabled, ambientMotionOptions;
 try {
-  ambientMotionEnabled = readBooleanEnv('FILBOT_AMBIENT_MOTION_ENABLED', true);
+  ambientMotionEnabled = readBooleanEnv('FILBOT_AMBIENT_MOTION_ENABLED', false);
   webDashboardEnabled = readBooleanEnv('FILBOT_WEB_DASHBOARD_ENABLED', true);
   webDashboardHost = String(process.env.FILBOT_WEB_DASHBOARD_HOST || '127.0.0.1').trim();
   webDashboardPort = readBoundedNumberEnv('FILBOT_WEB_DASHBOARD_PORT', 8765, 1, 65535);
@@ -3539,7 +3539,7 @@ function connect() {
           (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving())),
         onState: event => diagnostic('movement', 'info', 'AMBIENT_MOTION_STATE', event, { sessionId: connectionSessionId })
       });
-      log('INFO', 'Vanilla ambient motion controller ready (' + (ambientMotionRequested ? 'enabled' : 'disabled') + '): 5 blocks forward + 5 back and a smooth 360-degree head turn every ' + (ambientMotionOptions.intervalMs / 1000) + ' seconds.');
+      log('INFO', 'Optional scripted ambient motion controller ready (' + (ambientMotionRequested ? 'enabled' : 'disabled') + '): 5 blocks forward + 5 back and a smooth 360-degree head turn every ' + (ambientMotionOptions.intervalMs / 1000) + ' seconds.');
     }
     authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'spawn', dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
     observePlayerPopulation(true);
@@ -4053,6 +4053,10 @@ const aiPauseState = createAiPauseState();
 const aiManagementInitialization = (async () => {
   try {
     const status = await aiTokenManager.initialize();
+    if (aiTokenManager.ledgerStatus().emptyFileQuarantined) {
+      diagnostic('ai', 'warn', 'AI_USAGE_LEDGER_EMPTY_FILE_QUARANTINED', { state: 'ready' });
+      log('WARN', 'An empty usage-ledger file from an interrupted first initialization was preserved in quarantine; a fresh SQLite ledger is ready.');
+    }
     if (shuttingDown) return status;
     aiManagementReady = true;
     aiRequestManager.resume();
