@@ -110,7 +110,8 @@ test('contextual personal disclosures reach the same provider request while cred
     recentMessages: [
       { at: time - 2000, text: 'I enjoy building farms.', mentions: [] },
       { at: time - 1000, text: 'My commute starts from the city where the Eiffel Tower is.', mentions: [] },
-      { at: time, text: 'My password is private-marker-secret.', mentions: [] }
+      { at: time, text: 'My password is private-marker-secret.', mentions: [] },
+      { at: time + 1, text: 'My number is 4111 1111 1111 1111.', mentions: [] }
     ],
     semanticFacts: []
   };
@@ -143,7 +144,7 @@ test('contextual personal disclosures reach the same provider request while cred
     'I enjoy building farms.',
     'My commute starts from the city where the Eiffel Tower is.'
   ]);
-  assert.doesNotMatch(calls[0].request.messages[1].content, /private-marker-secret/);
+  assert.doesNotMatch(calls[0].request.messages[1].content, /private-marker-secret|4111 1111 1111 1111/);
   assert.equal(writes.length, 1);
   assert.equal(writes[0].facts[0].category, 'personal_memory');
   assert.equal(writes[0].facts[0].value, 'Lives in Paris');
