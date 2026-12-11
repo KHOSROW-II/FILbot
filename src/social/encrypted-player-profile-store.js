@@ -356,7 +356,6 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
   let lock = null, closed = false, initPromise = null, maintenance = false, maintenanceTask = null;
   const chains = new Map(), flags = fs.constants;
   const NO_PROFILE_CHANGE = Symbol('NO_PROFILE_CHANGE');
-  const skipWrite = result => ({ [NO_PROFILE_CHANGE]: result });
 
   function profileId(player) { return profileIdForKey(player, server, key); }
   function aad(player) { return Buffer.from('FILbot-player-profile:v1:' + server + ':' + player.toLowerCase(), 'utf8'); }
@@ -488,9 +487,10 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     const current = prior.catch(() => {}).then(async () => {
       await assertLock();
       const profile = await readProfileFile(player) || createEmptyProfile(player, now());
+      const before = JSON.stringify(profile);
       const result = await operation(profile);
       if (result === NO_PROFILE_CHANGE) return null;
-      if (result && Object.hasOwn(result, NO_PROFILE_CHANGE)) return result[NO_PROFILE_CHANGE];
+      if (JSON.stringify(profile) === before) return result === undefined ? profile : result;
       const updatedAt = now();
       if (!isProfileTimestamp(updatedAt)) throw fail('PROFILE_WRITE_FAILED', 'Profile clock is invalid.');
       profile.updatedAt = Math.max(profile.updatedAt, updatedAt);
@@ -586,12 +586,8 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     const text = cleanText(message, 256);
     if (!text) return Promise.resolve({ accepted: false });
     return enqueue(player, profile => {
-      const before = JSON.stringify(profile);
       const accepted = applyPersonalData(profile, text, now());
-      if (!accepted) return NO_PROFILE_CHANGE;
-      return JSON.stringify(profile) === before
-        ? skipWrite({ accepted: true, changed: false })
-        : { accepted: true, changed: true };
+      return accepted ? { accepted: true } : NO_PROFILE_CHANGE;
     }).then(result => result || { accepted: false });
   }
   function recordSemanticFacts({ player, facts } = {}) {
