@@ -96,3 +96,38 @@ test('decrypt tool rejects arbitrary player selectors and missing keys', async t
     root: fixture.root, host: HOST, port: PORT, env: {}
   }), /profile encryption keys/i);
 });
+
+
+test('emergency player-profile recovery is sensitive, confirmation-gated and delegates to the live runtime', async () => {
+  const tool = getDeveloperToolCatalog().find(item => item.id === 'recover-player-profile');
+  assert.ok(tool && tool.enabled && tool.sensitive);
+  assert.equal(tool.script, 'recover-player-profile.js');
+  assert.ok(tool.fields.some(field => field.name === 'confirmSensitive' && field.required));
+
+  await assert.rejects(runDeveloperTool({
+    name: 'recover-player-profile',
+    arguments: { player: 'Alice' },
+    host: HOST, port: PORT,
+    recoverPlayerProfile: async () => ({ status: 'should_not_run' })
+  }), /authorize AI analysis/);
+
+  let received = null;
+  const result = await runDeveloperTool({
+    name: 'recover-player-profile',
+    arguments: { player: 'Alice', confirmSensitive: true },
+    root: '/runtime/FILbot', host: HOST, port: PORT,
+    recoverPlayerProfile: async input => {
+      received = input;
+      return { status: 'recovered', saved: 2 };
+    }
+  });
+  assert.deepEqual(received, { player: 'Alice', root: '/runtime/FILbot', host: HOST, port: PORT });
+  assert.deepEqual(result, { status: 'recovered', saved: 2 });
+
+  await assert.rejects(runDeveloperTool({
+    name: 'recover-player-profile',
+    arguments: { player: '../Alice', confirmSensitive: true },
+    host: HOST, port: PORT,
+    recoverPlayerProfile: async () => ({ status: 'should_not_run' })
+  }), /valid Minecraft player/);
+});
