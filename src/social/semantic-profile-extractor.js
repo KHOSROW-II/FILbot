@@ -68,7 +68,8 @@ function parseSemanticProfileResponse(raw, messages, now = Date.now, previousFac
     const value = item.value.normalize('NFKC').replace(/[\x00-\x1f\x7f]/gu, ' ').replace(/\s+/gu, ' ').trim();
     if (value.length < 2 || !(SHAREABLE_CATEGORIES.has(item.category) ? isSafeShareableProfileText(value) : isSafeExtractionMessage(value))) continue;
     if ((item.category === 'psychology_inferred' || item.category === 'social_behavior') &&
-        (PROTECTED_OR_MEDICAL.test(value) || PROTECTED_OR_MEDICAL_FA.test(value))) continue;
+        (item.confidence !== 'strong' ||
+          PROTECTED_OR_MEDICAL.test(value) || PROTECTED_OR_MEDICAL_FA.test(value))) continue;
     if (PRIVATE_EXPLICIT.has(item.category) && item.confidence !== 'explicit') continue;
 
     const evidence = [];
