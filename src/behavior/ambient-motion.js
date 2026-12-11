@@ -56,6 +56,8 @@ function createAmbientMotion(bot, options = {}) {
 
   const isBusy = typeof options.isBusy === 'function' ? options.isBusy : () => false;
   const isInterrupted = typeof options.isInterrupted === 'function' ? options.isInterrupted : isBusy;
+  const shouldYieldControls = typeof options.shouldYieldControls === 'function'
+    ? options.shouldYieldControls : () => false;
   const onState = typeof options.onState === 'function' ? options.onState : () => {};
   const randomSource = typeof options.random === 'function' ? options.random : Math.random;
   const sleep = typeof options.sleep === 'function'
@@ -118,10 +120,14 @@ function createAmbientMotion(bot, options = {}) {
     } catch (_) {}
   }
 
+  function shouldYieldToExternalControl() {
+    try { return Boolean(shouldYieldControls()); } catch (_) { return true; }
+  }
+
   function controlsOff(force = false) {
     // When follow/pathfinding/manual movement takes ownership, do not release
     // its controls from an ambient task's finally handler.
-    if (!force && isBusyNow()) return false;
+    if (!force && shouldYieldToExternalControl()) return false;
     for (const control of ['forward', 'back', 'left', 'right']) {
       try { bot.setControlState(control, false); } catch (_) {}
     }
@@ -270,7 +276,7 @@ function createAmbientMotion(bot, options = {}) {
       }
       return isActive(token);
     } finally {
-      if (!isBusyNow()) {
+      if (!shouldYieldToExternalControl()) {
         try { bot.setControlState('forward', false); } catch (_) {}
       }
     }
