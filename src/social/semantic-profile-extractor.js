@@ -28,7 +28,8 @@ function isSafeExtractionMessage(value) {
 function isSafeShareableProfileText(value) {
   return isSafeExtractionMessage(value) && !hasPrivateProfileDisclosure(value);
 }
-const PROTECTED_OR_MEDICAL = /\b(?:diagnos(?:is|ed)|disorder|depression|anxiety disorder|adhd|autism|medical condition|religion|religious affiliation|political party|political belief|sexual orientation)\b/iu;
+const PROTECTED_OR_MEDICAL = /\b(?:diagnos(?:is|ed)|disorder|depression|anxiety disorder|adhd|autism|medical condition|religion|religious affiliation|political party|political belief|sexual orientation|race|ethnicity|nationality)\b/iu;
+const PROTECTED_OR_MEDICAL_FA = /(?:تشخیص پزشکی|بیماری|اختلال|افسردگی|اضطراب|بیش.?فعالی|اوتیسم|سلامت روان|دارو|مذهب|دین|مسلمان|مسیحی|یهودی|هندو|بودایی|زرتشتی|آتئیست|خداناباور|باور مذهبی|گرایش سیاسی|حزب سیاسی|ایدئولوژی|گرایش جنسی|همجنسگرا|دوجنسگرا|تراجنسیتی|قومیت|نژاد|ملیت|تابعیت|هویت جنسیتی)/iu;
 
 function normalized(value) {
   return String(value || '').normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
@@ -67,7 +68,7 @@ function parseSemanticProfileResponse(raw, messages, now = Date.now, previousFac
     const value = item.value.normalize('NFKC').replace(/[\x00-\x1f\x7f]/gu, ' ').replace(/\s+/gu, ' ').trim();
     if (value.length < 2 || !(SHAREABLE_CATEGORIES.has(item.category) ? isSafeShareableProfileText(value) : isSafeExtractionMessage(value))) continue;
     if ((item.category === 'psychology_inferred' || item.category === 'social_behavior') &&
-        PROTECTED_OR_MEDICAL.test(value)) continue;
+        (PROTECTED_OR_MEDICAL.test(value) || PROTECTED_OR_MEDICAL_FA.test(value))) continue;
     if (PRIVATE_EXPLICIT.has(item.category) && item.confidence !== 'explicit') continue;
 
     const evidence = [];
