@@ -89,6 +89,22 @@ test('public observation performs one encrypted write, preserves duplicate event
     'duplicate @mentions within one message count as one mention');
 });
 
+test('explicit addresses and physical attributes are encrypted but not retained as model-extraction messages', async t => {
+  const f = await fixture(t);
+  const address = await f.store.observePublicMessage({
+    player: 'Alice', message: 'My address is 12 Private Street'
+  });
+  const age = await f.store.observePublicMessage({
+    player: 'Alice', message: 'My age is 21'
+  });
+  const profile = await f.store.get('Alice');
+  assert.equal(address.extractable, false);
+  assert.equal(age.extractable, false);
+  assert.deepEqual(profile.physical.addresses, ['12 Private Street']);
+  assert.ok(profile.physical.other.includes('age: 21'));
+  assert.equal(profile.recentMessages.length, 0);
+});
+
 test('unrecognized personal-data statements do not create an empty profile or rewrite an existing profile', async t => {
   const f = await fixture(t);
   const ignored = await f.store.recordPersonalData({ player: 'Alice', message: 'hello there' });
