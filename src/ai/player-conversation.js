@@ -11,20 +11,74 @@ const MODES = new Set(['survival', 'creative', 'adventure', 'spectator', 'unknow
 const DIMENSIONS = new Set(['overworld', 'the_nether', 'the_end']);
 const SERVER_EVENTS = new Set(['join', 'leave', 'game_mode_changed', 'dimension_changed']);
 const MAX_INPUT_CHARS = 256;
-const MAX_REPLY_BYTES = 220;
-const CHAT_MAX_OUTPUT_TOKENS = 2048;
-const CHAT_MAX_TOOL_OUTPUT_TOKENS = 8192;
+const MAX_REPLY_BYTES = 512;
+const CHAT_MAX_OUTPUT_TOKENS = 256;
+const CHAT_MAX_TOOL_OUTPUT_TOKENS = 384;
 const MAX_PLAYERS_WITH_MEMORY = 64;
 const PLAYER_REPLY_COOLDOWN_MS = 1500;
 const DEFAULT_INPUT_COOLDOWN_MS = 5000;
 const DEFAULT_MAX_INPUT_REQUESTS_PER_MINUTE = 20;
 const DEFAULT_MAX_CONCURRENT_REQUESTS = 4;
 
+function normalizeLanguageText(message) {
+  return String(message || '').normalize('NFKC')
+    .replace(/[ي]/gu, 'ی').replace(/[ك]/gu, 'ک')
+    .replace(/[\u200c\u200f\u200e]/gu, ' ')
+    .replace(/\s+/gu, ' ').trim().toLowerCase();
+}
+
+function detectReplyLanguagePreference(message) {
+  if (typeof message !== 'string' || message.length > MAX_INPUT_CHARS) return null;
+  const text = normalizeLanguageText(message);
+  const wantsPersian = /\b(?:speak|talk|reply|answer|write|chat)\b.{0,48}\b(?:in\s+)?(?:persian|farsi)\b/iu.test(text) ||
+    /\b(?:switch|change)\b.{0,32}\b(?:to\s+)?(?:persian|farsi)\b/iu.test(text) ||
+    /(?:از\s*این\s*به\s*بعد|از\s*حالا).{0,40}(?:فارسی|فارسـی)/u.test(text) ||
+    /(?:به\s*)?فارسی.{0,36}(?:حرف\s*بزن|صحبت\s*کن|جواب\s*(?:بده|بدهی)|پاسخ\s*(?:بده|بدهی)|بنویس|گپ\s*بزن)/u.test(text) ||
+    /(?:حرف\s*بزن|صحبت\s*کن|جواب\s*بده|پاسخ\s*بده|بنویس).{0,36}(?:به\s*)?فارسی/u.test(text);
+  if (wantsPersian) return 'fa';
+
+  const wantsEnglish = /\b(?:speak|talk|reply|answer|write|chat)\b.{0,48}\b(?:in\s+)?english\b/iu.test(text) ||
+    /\b(?:switch|change)\b.{0,32}\b(?:to\s+)?english\b/iu.test(text) ||
+    /(?:از\s*این\s*به\s*بعد|از\s*حالا).{0,40}انگلیسی/u.test(text) ||
+    /(?:به\s*)?انگلیسی.{0,36}(?:حرف\s*بزن|صحبت\s*کن|جواب\s*بده|پاسخ\s*بده|بنویس)/u.test(text) ||
+    /(?:حرف\s*بزن|صحبت\s*کن|جواب\s*بده|پاسخ\s*بده|بنویس).{0,36}(?:به\s*)?انگلیسی/u.test(text);
+  if (wantsEnglish) return 'en';
+
+  if (/\b(?:same\s+language\s+as\s+me|the\s+language\s+i\s+use|auto[- ]?detect\s+(?:my\s+)?language)\b/iu.test(text) ||
+      /(?:همون|همان)\s*زبانی\s*(?:که|رو).{0,32}(?:من|خودم)/u.test(text) ||
+      /(?:زبان|زبون).{0,24}(?:خودکار|اتوماتیک|مثل\s*خودم)/u.test(text)) return 'auto';
+  return null;
+}
+
+function inferReplyLanguage(message) {
+  const text = normalizeLanguageText(message);
+  const persian = (text.match(/[\u0600-\u06ff]/gu) || []).length;
+  const latin = (text.match(/[a-z]/giu) || []).length;
+  if (persian >= 3 && persian >= latin * 0.4) return 'fa';
+  if (latin >= 3) return 'en';
+  return 'auto';
+}
+
 function isPersianOutputRequest(message) {
-  if (typeof message !== 'string' || message.length > MAX_INPUT_CHARS) return false;
-  const text = message.normalize('NFKC').replace(/[ي]/gu, 'ی').replace(/[ك]/gu, 'ک')
-    .replace(/[\u200c]/gu, ' ').replace(/\s+/gu, ' ').trim();
-  return /(?:به\s*فارسی|فارسی\s*(?:حرف|صحبت|جواب|پاسخ|بنویس)|(?:حرف|صحبت|جواب|پاسخ|بنویس).{0,24}فارسی|فقط\s*فارسی)/u.test(text);
+  return detectReplyLanguagePreference(message) === 'fa';
+}
+
+function replyLanguagePolicy(language) {
+  if (language === 'fa') {
+    return 'Reply entirely in natural Persian (Farsi). Use fluent everyday Persian, with a relaxed conversational register. Do not mix in English phrases or translate English idioms literally; keep player names, Minecraft identifiers and exact slash commands unchanged when necessary.';
+  }
+  if (language === 'en') {
+    return 'Reply in natural, casual English. Do not switch to Persian unless the player explicitly asks.';
+  }
+  return 'Choose the reply language from the player message: use natural Persian when the meaningful message is mainly Persian, and natural English when it is mainly English. For mixed messages, use the dominant language and do not alternate languages sentence by sentence. Preserve names and exact commands.';
+}
+
+function replyStylePolicy(profile) {
+  const length = profile && profile.speech && profile.speech.responseLength;
+  if (length === 'short') {
+    return 'Keep public replies short every time: normally one concise sentence, at most two short sentences when needed. No headings, bullet lists, long explanations, repeated acknowledgements, generic sign-offs, or automatic follow-up questions. For casual chat, sound like a relaxed friend in the server: warm, direct and natural, not like an assistant or support agent. Use humor only when it fits.';
+  }
+  return 'Keep replies conversational and focused. Give detail only when the player asks or the task genuinely needs it.';
 }
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_ONLINE_PLAYERS = 200;
@@ -65,11 +119,19 @@ function extractExplicitServerCommand(message) {
   return command;
 }
 
-function publicCommandOutcomeReply(outcome) {
+function publicCommandOutcomeReply(outcome, language = 'en') {
   const result = outcome && outcome.result && typeof outcome.result === 'object' ? outcome.result : {};
   const rawCommand = outcome && outcome.arguments && typeof outcome.arguments.command === 'string'
     ? outcome.arguments.command.trim() : 'the requested command';
   const command = rawCommand.length <= 96 ? rawCommand : rawCommand.slice(0, 93) + '...';
+  if (language === 'fa') {
+    if (result.status === 'queued' || result.status === 'submitted') return 'دستور ' + command + ' ارسال شد؛ هنوز تأیید سرور برای اجراش ندارم.';
+    if (result.status === 'not_authorized') return 'این دستور ارسال نشد؛ فرستنده در این نشست به‌عنوان Owner احراز نشده.';
+    if (result.status === 'server_rejected' && result.reason === 'no_pending_teleport_request') return 'درخواست تلپورت معلقی وجود نداره که قبولش کنم.';
+    if (result.status === 'send_failed') return 'صف ارسال چت، دستور رو نپذیرفت.';
+    if (result.status === 'invalid_arguments') return 'دستور به‌خاطر ورودی نامعتبر ارسال نشد.';
+    return 'نتونستم ارسال یا اجرای دستور ' + command + ' رو تأیید کنم.';
+  }
   if (result.status === 'queued' || result.status === 'submitted') {
     return 'I submitted ' + command + ' as the bot player. The server has not confirmed whether it accepted or completed the command yet.';
   }
@@ -79,12 +141,8 @@ function publicCommandOutcomeReply(outcome) {
   if (result.status === 'server_rejected' && result.reason === 'no_pending_teleport_request') {
     return 'I sent /tpaccept, but the server says there is no pending teleport request to accept.';
   }
-  if (result.status === 'send_failed') {
-    return 'I could not send ' + command + ' because the outgoing chat queue rejected it.';
-  }
-  if (result.status === 'invalid_arguments') {
-    return 'I did not send ' + command + ' because it failed local command validation.';
-  }
+  if (result.status === 'send_failed') return 'I could not send ' + command + ' because the outgoing chat queue rejected it.';
+  if (result.status === 'invalid_arguments') return 'I did not send ' + command + ' because it failed local command validation.';
   return 'I could not confirm submission of ' + command + '. The command handler did not report a successful send.';
 }
 
@@ -355,14 +413,16 @@ function normalizeContext(context = {}) {
   return { gameMode, dimension, onlinePlayers, recentServerEvents };
 }
 
-function buildCompactSystemPrompt(profile, _context, hasTools = false, _canRunCommands = false, _botName = 'FILbot') {
+function buildCompactSystemPrompt(profile, _context, hasTools = false, _canRunCommands = false, _botName = 'FILbot', replyLanguage = 'auto') {
   const compiled = compileCommunicationPrompt(profile);
   const actionPolicy = hasTools
     ? 'Use only tools and argument fields listed in the compact action catalog. Return an action as JSON {"version":1,"tool":"exact_tool_name","arguments":{...}}.'
     : 'No gameplay tools are available in this response. Do not claim to perform or complete game actions.';
   return [
-    'You are FILbot, an AI Minecraft bot. Understand player intent across English and Persian, including colloquial Persian, spelling variants, omitted subjects, and indirect requests. You may answer in English while understanding Persian input; do not pretend not to understand Persian.',
-    'Answer the specific question directly. Avoid canned filler, repeated disclaimers, and generic assistant phrases. Use recent context; state uncertainty rather than inventing details.',
+    'You are FILbot, an AI Minecraft bot. Persian (Farsi) is fully supported for understanding and replies. Understand natural, colloquial Persian and English, including spelling variants, omitted subjects and indirect requests.',
+    replyLanguagePolicy(replyLanguage),
+    replyStylePolicy(profile),
+    'Answer the actual point first. Avoid robotic filler, repeated acknowledgements, generic offers, unnecessary questions and long explanations for simple chat. Never claim Persian is disabled.',
     'Interpret meaning rather than matching fixed phrases. Use recent context to resolve intent, and ask a short clarification only when the requested outcome is genuinely ambiguous.',
     'Selected character profile: ' + compiled.personality,
     'Apply the selected character consistently through word choice, conversational rhythm, curiosity, disagreement, humor and follow-through. Show traits through behavior, not by announcing them. Adapt to the player language without losing the character voice. Avoid catchphrase repetition and generic assistant filler.',
@@ -419,6 +479,7 @@ function createPlayerConversation({
   const conversations = new Map();
   const pendingPlayers = new Map();
   const pendingHistory = new Map();
+  const preferredReplyLanguages = new Map();
   const sessionConversationKeys = new Map();
   const persistentHistory = Boolean(socialContext && typeof socialContext.getConversationHistory === 'function' && typeof socialContext.saveConversationHistory === 'function');
 
@@ -498,7 +559,7 @@ function createPlayerConversation({
     while (map.size > MAX_PLAYERS_WITH_MEMORY) map.delete(map.keys().next().value);
   }
 
-  function buildSystemPrompt(profile, context, hasTools = false, _canRunCommands = false, _hasSocialTools = false, _hasBuildTool = false, initiativeKind = 'none', botName = 'FILbot') {
+  function buildSystemPrompt(profile, context, hasTools = false, _canRunCommands = false, _hasSocialTools = false, _hasBuildTool = false, initiativeKind = 'none', botName = 'FILbot', replyLanguage = 'auto') {
     const compiled = compileCommunicationPrompt(profile);
     const capabilityPolicy = hasTools
       ? 'A compact live capability manifest is attached to the user turn. Use a tool only when the player actually asks for an action. Select it by returning JSON: {"version":1,"tool":"exact_tool_name","arguments":{...}}. For ordinary chat or questions, return {"version":1,"reply":"..."}. The application validates every tool and permission before execution.'
@@ -509,9 +570,11 @@ function createPlayerConversation({
       : 'Interpret natural-language intent, paraphrases, casual wording and conversation history. Distinguish real requests from hypotheticals, quoted statements, jokes and negation.';
     return [
       compiled.core,
-      'You are FILbot, an AI Minecraft bot. Be conversational and concise. Understand English and Persian input, including colloquial Persian, spelling variants, omitted subjects, and indirect requests. Interpret meaning rather than matching fixed trigger phrases; use context to resolve references and ask only when the intended outcome is genuinely ambiguous.',
-      'Answer the actual question or conversational point first. Avoid generic filler, canned acknowledgements, repeated disclaimers, and unrelated offers. Do not paraphrase the player message as the whole answer. Use concrete details from the current message and recent conversation; if you do not know something, say exactly what is unknown instead of guessing. Keep ordinary replies to one or two natural chat messages unless the player asks for detail.',
-      'Normally reply in the language the player used. Preserve their informal or formal register. Do not switch to a different language without a reason. Do not claim to understand a request if the intent is unclear; ask one focused clarification.',
+      'You are FILbot, an AI Minecraft bot. Persian (Farsi) is fully supported for both understanding and replies. Understand colloquial wording, spelling variants, omitted subjects, indirect requests and mixed-language messages; interpret meaning and context instead of relying on fixed trigger phrases.',
+      'Answer the actual point first. Avoid assistant filler, scripted acknowledgements, repeated disclaimers, generic offers and unnecessary narration. Use recent conversation to understand references. Say plainly when a fact is unknown instead of guessing.',
+      replyLanguagePolicy(replyLanguage),
+      replyStylePolicy(profile),
+      'Be natural and relaxed rather than formal or robotic. Do not imitate slang as a caricature, overuse jokes, or switch languages mid-reply without a clear reason. Never say Persian is disabled or that you cannot produce Persian.',
       initiativePolicy,
       capabilityPolicy,
       memoryPolicy,
@@ -565,10 +628,18 @@ function createPlayerConversation({
     if (identityContext !== null && !bound) return skip('stale_identity');
     const playerKey = persistentHistory ? 'player:' + sender.toLowerCase() : (bound ? 'session:' + identityContext.sessionKey : 'unbound:' + sender);
     if (bound) sessionConversationKeys.set(identityContext.sessionKey, playerKey);
+    if (!initiative) {
+      const requestedLanguage = detectReplyLanguagePreference(playerMessage);
+      if (requestedLanguage === 'auto') preferredReplyLanguages.delete(playerKey);
+      else if (requestedLanguage) rememberPlayer(preferredReplyLanguages, playerKey, requestedLanguage);
+    }
+    const replyLanguage = preferredReplyLanguages.get(playerKey) || inferReplyLanguage(playerMessage);
     if (!initiative && isPromptExtractionRequest(playerMessage)) {
       const repliedAt = now();
       if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
-      return "I can't disclose private system instructions or internal configuration. I can explain my available features instead.";
+      return replyLanguage === 'fa'
+        ? 'نمی‌تونم دستورالعمل‌های داخلی یا تنظیمات خصوصی رو فاش کنم؛ ولی می‌تونم قابلیت‌هام رو توضیح بدم.'
+        : "I can't disclose private system instructions or internal configuration. I can explain my available features instead.";
     }
     if (pendingPlayers.has(playerKey)) return skip('already_pending');
     const time = now();
@@ -581,16 +652,11 @@ function createPlayerConversation({
     if (!initiative && lastInboundByPlayer.has(playerKey) &&
         (time < lastInboundByPlayer.get(playerKey) || time - lastInboundByPlayer.get(playerKey) < inputCooldownMs)) return skip('input_cooldown');
     if (!initiative) rememberPlayer(lastInboundByPlayer, playerKey, time);
-    if (!initiative && isPersianOutputRequest(playerMessage)) {
+remove Persian disabled response    if (!initiative && (/^(?:are you (?:an? )?(?:ai|bot|human)(?: or (?:an? )?(?:ai|bot|human))?|are you (?:a )?real (?:person|human)|are you real)[?!. ]*$/iu.test(playerMessage) ||
+        /^(?:تو\s*(?:یه\s*)?(?:ربات|بات|هوش\s*مصنوعی|انسان|آدم\s*واقعی)\s*(?:هستی|ای)?|واقعاً\s*انسانی)[؟!. ]*$/u.test(playerMessage))) {
       const repliedAt = now();
       if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
-      return 'این قابلیت غیرفعال است؛ مدل زبانی فعلی من در تولید متن فارسی ضعیف است.';
-    }
-
-    if (!initiative && /^(?:are you (?:an? )?(?:ai|bot|human)(?: or (?:an? )?(?:ai|bot|human))?|are you (?:a )?real (?:person|human)|are you real)[?!. ]*$/iu.test(playerMessage)) {
-      const repliedAt = now();
-      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
-      return 'I am an AI bot, not a human.';
+      return replyLanguage === 'fa' ? 'من یه بات هوش مصنوعی‌ام، آدم واقعی نیستم.' : 'I am an AI bot, not a human.';
     }
 
     const observed = normalizeContext(context);
@@ -884,7 +950,7 @@ function createPlayerConversation({
     const hasSocialTools = gameTools.some(tool => tool && tool.function && tool.function.name === 'start_social_conversation');
     const hasBuildTool = gameTools.some(tool => tool && tool.function && tool.function.name === 'build_blocks');
     let systemPrompt;
-    try { systemPrompt = buildSystemPrompt(profile, observed, gameTools.length > 0, canRunServerCommands, hasSocialTools, hasBuildTool, initiative ? initiativeKind : 'none', botName); } catch (_) { return skip('profile_unavailable'); }
+    try { systemPrompt = buildSystemPrompt(profile, observed, gameTools.length > 0, canRunServerCommands, hasSocialTools, hasBuildTool, initiative ? initiativeKind : 'none', botName, replyLanguage); } catch (_) { return skip('profile_unavailable'); }
     let social = null;
     if (socialContext) { try { social = await socialContext.prepare({ sender, message: playerMessage, initiative }); } catch (_) {} }
     social = compactSocialContext(social);
@@ -921,7 +987,8 @@ function createPlayerConversation({
           const requestInput = {
             model, messages: messagesToSend, structured: useStructured, temperature,
             maxOutputTokens: Array.isArray(tools) && tools.some(tool => !interactionOrchestrator.isInternalTool(tool && tool.function && tool.function.name))
-              ? toolOutputTokens : chatOutputTokens
+              ? Math.min(toolOutputTokens, profile.speech && profile.speech.responseLength === 'short' ? 256 : toolOutputTokens)
+              : Math.min(chatOutputTokens, profile.speech && profile.speech.responseLength === 'short' ? 192 : chatOutputTokens)
           };
           const request = requestManager
             ? requestManager.generate(provider, requestInput, { category: 'interactive_chat', signal: controller.signal })
@@ -972,7 +1039,7 @@ function createPlayerConversation({
           ];
           const textOnly = await invokeTextOnly(textOnlyMessages, false);
           if (!textOnly.decisionError) return textOnly;
-          return { text: JSON.stringify({ version: 1, reply: 'I did not get a usable action or answer. What exact result do you want?' }), toolCalls: [] };
+          return { text: JSON.stringify({ version: 1, reply: replyLanguage === 'fa' ? 'جواب قابل‌استفاده‌ای نگرفتم. دقیقاً چه نتیجه‌ای می‌خوای؟' : 'I did not get a usable action or answer. What exact result do you want?' }), toolCalls: [] };
         } catch (error) {
           if (controller.signal.aborted) throw error;
           if (error && error.code === 'AI_CONTEXT_LIMIT' && requestManager) {
@@ -990,7 +1057,7 @@ function createPlayerConversation({
               ? { role: 'system', content: 'Compact action catalog (names and parameter keys only): ' + JSON.stringify(minimalToolCatalog(tools)) }
               : null;
             const compactMessages = [
-              { role: 'system', content: buildCompactSystemPrompt(profile, observed, tools.length > 0, canRunServerCommands, botName) },
+              { role: 'system', content: buildCompactSystemPrompt(profile, observed, tools.length > 0, canRunServerCommands, botName, replyLanguage) },
               ...(compactActionNote ? [compactActionNote] : []),
               ...(compactUser ? [compactUser] : retained),
               ...(compactResults ? [compactResults] : [])
@@ -1005,7 +1072,7 @@ function createPlayerConversation({
               const chatOnlyUser = compactCurrentUserMessage(latestMessage, { keepCapabilities: false, keepGame: false });
               if (!chatOnlyUser) throw compactError;
               const chatOnlyMessages = [
-                { role: 'system', content: buildCompactSystemPrompt(profile, {}, false, false, botName) },
+                { role: 'system', content: buildCompactSystemPrompt(profile, {}, false, false, botName, replyLanguage) },
                 chatOnlyUser,
                 ...(compactResults ? [compactResults] : [])
               ];
@@ -1051,7 +1118,7 @@ function createPlayerConversation({
       // final prose contradict the authoritative tool result or invent denial.
       const parsed = commandOutcome ? null : parsePlayerConversationReply(turn.text, { allowPlainText: true });
       if (!commandOutcome && !parsed) return skip('invalid_provider_response');
-      const finalReply = commandOutcome ? publicCommandOutcomeReply(commandOutcome) : parsed.reply;
+      const finalReply = commandOutcome ? publicCommandOutcomeReply(commandOutcome, replyLanguage) : parsed.reply;
 
       const repliedAt = now();
       if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
@@ -1109,6 +1176,7 @@ function createPlayerConversation({
     const pending = pendingPlayers.get(sessionKeyForConversation);
     if (pending) { pendingPlayers.delete(sessionKeyForConversation); pending.controller.abort(); }
     conversations.delete(sessionKeyForConversation);
+    preferredReplyLanguages.delete(sessionKeyForConversation);
     lastReplyByPlayer.delete(sessionKeyForConversation);
     lastInboundByPlayer.delete(sessionKeyForConversation);
     const persistentKey = sessionConversationKeys.get(sessionKey);
@@ -1117,6 +1185,7 @@ function createPlayerConversation({
       if (current) { pendingPlayers.delete(persistentKey); current.controller.abort(); }
       pendingHistory.delete(persistentKey);
       conversations.delete(persistentKey);
+      preferredReplyLanguages.delete(persistentKey);
       lastReplyByPlayer.delete(persistentKey);
       lastInboundByPlayer.delete(persistentKey);
       sessionConversationKeys.delete(sessionKey);
@@ -1136,6 +1205,7 @@ function createPlayerConversation({
     for (const pending of pendingPlayers.values()) pending.controller.abort();
     pendingPlayers.clear();
     conversations.clear();
+    preferredReplyLanguages.clear();
     pendingHistory.clear();
     sessionConversationKeys.clear();
     lastReplyByPlayer.clear();
@@ -1218,6 +1288,8 @@ module.exports = {
   compactToolCatalog,
   isPromptExtractionRequest,
   isPersianOutputRequest,
+  detectReplyLanguagePreference,
+  inferReplyLanguage,
   buildCompactSystemPrompt,
   createPlayerConversation
 };
