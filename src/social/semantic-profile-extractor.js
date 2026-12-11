@@ -77,11 +77,14 @@ function parseSemanticProfileResponse(raw, messages, now = Date.now, previousFac
           !(SHAREABLE_CATEGORIES.has(item.category) ? isSafeShareableProfileText(quote) : isSafeExtractionMessage(quote))) continue;
       const normalizedQuote = normalized(quote);
       if (!normalizedQuote || evidence.some(existing => normalized(existing) === normalizedQuote)) continue;
-      const currentIndex = corpus.findIndex(message => message && message.includes(normalizedQuote));
-      if (currentIndex >= 0) {
-        const isPrivateEvidence = privateMessageIndexes.has(currentIndex);
-        if (SHAREABLE_CATEGORIES.has(item.category) && isPrivateEvidence) continue;
-        if (PRIVATE_EXPLICIT.has(item.category) && !isPrivateEvidence) continue;
+      const matchingIndexes = [];
+      for (let index = 0; index < corpus.length; index++) {
+        if (corpus[index] && corpus[index].includes(normalizedQuote)) matchingIndexes.push(index);
+      }
+      const currentIndex = SHAREABLE_CATEGORIES.has(item.category)
+        ? matchingIndexes.find(index => !privateMessageIndexes.has(index))
+        : matchingIndexes.find(index => privateMessageIndexes.has(index));
+      if (currentIndex !== undefined) {
         evidenceMessageIndexes.add('current:' + currentIndex);
         currentEvidenceCount++;
         evidence.push(quote.trim());
