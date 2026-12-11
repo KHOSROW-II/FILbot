@@ -154,6 +154,13 @@ test('semantic fact updates are reported separately from newly-created facts', a
   assert.equal(first.saved, 1);
   assert.equal(second.saved, 0);
   assert.equal(second.updated, 1);
+  f.resetWrites();
+  const unchanged = await f.store.recordSemanticFacts({ player: 'Alice', facts: [{
+    at: at + 1000, category: 'interest', value: 'Redstone', confidence: 'explicit',
+    evidence: ['I build redstone farms every week.'], expiresAt: null
+  }] });
+  assert.deepEqual(unchanged, { saved: 0, updated: 0, total: 1 });
+  assert.equal(f.writes(), 0, 'identical semantic facts do not rewrite the encrypted profile');
   const profile = await f.store.get('Alice');
   assert.equal(profile.semanticFacts.length, 1);
   assert.equal(profile.semanticFacts[0].confidence, 'explicit');
@@ -239,6 +246,22 @@ test('profile validation tolerates persisted key order and rejects non-string id
   assert.deepEqual(await f.store.recordPublicMessage({ player: 42, message: 'hello' }), null);
   profile.createdAt = -1;
   assert.equal(validateProfile(profile, 'alice'), false);
+});
+
+test('repeating identical local personal data and a duplicate join at the same timestamp do not rewrite the profile', async t => {
+  const f = await fixture(t);
+  const first = await f.store.recordPersonalData({ player: 'Alice', message: 'I am introverted' });
+  assert.deepEqual(first, { accepted: true });
+  assert.equal(f.writes(), 1);
+  f.resetWrites();
+  const repeated = await f.store.recordPersonalData({ player: 'Alice', message: 'I am introverted' });
+  assert.deepEqual(repeated, { accepted: true });
+  assert.equal(f.writes(), 0);
+
+  await f.store.recordJoin('Alice');
+  f.resetWrites();
+  await f.store.recordJoin('Alice');
+  assert.equal(f.writes(), 0, 'same-time duplicate join should be an idempotent no-op');
 });
 
 test('clock rollback does not invent a returning visit or move profile timestamps backwards', async t => {
