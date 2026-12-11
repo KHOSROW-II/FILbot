@@ -126,16 +126,15 @@ test('recognized personal disclosures remain encrypted and never enter the seman
   assert.ok(profile.personalMemories.some(item => /Tehran/i.test(item.text)));
 });
 
-test('profile timestamp bounds match the JavaScript Date range', async t => {
+test('profile timestamps match the supported YYYY-MM-DD date-key range', async t => {
   const f = await fixture(t);
-  await f.store.recordJoin('Alice');
-  const valid = await f.store.get('Alice');
-  assert.equal(validateProfile(valid, 'alice'), true);
-  valid.createdAt = 8.64e15 + 1;
-  assert.equal(validateProfile(valid, 'alice'), false);
+  f.advance(253402300799999 - f.now());
+  await f.store.recordJoin('Boundary');
+  const profile = await f.store.get('Boundary');
+  assert.equal(profile.socialBehavior.publicDays.at(-1), '9999-12-31');
+  assert.equal(validateProfile(profile, 'boundary'), true);
 
-  const untilInvalid = (8.64e15 + 1) - f.now();
-  f.advance(untilInvalid);
+  f.advance(1);
   await assert.rejects(f.store.recordJoin('TooLate'), { code: 'PROFILE_WRITE_FAILED' });
   assert.equal(await f.store.get('TooLate'), null);
 });
