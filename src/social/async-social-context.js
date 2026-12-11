@@ -131,11 +131,20 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
   async function observePublicMessage({ sender, message, mentionedPlayers = [] } = {}) {
     if (!profileStore || !PLAYER.test(sender || '') || typeof message !== 'string' || !await waitUntilProfileReady()) return false;
     try {
-      await profileStore.recordPublicMessage({ player: sender, message, mentionedPlayers });
-      await profileStore.recordPersonalData({ player: sender, message });
+      if (typeof profileStore.observePublicMessage === 'function') {
+        await profileStore.observePublicMessage({ player: sender, message, mentionedPlayers });
+      } else {
+        await profileStore.recordPublicMessage({ player: sender, message, mentionedPlayers });
+        if (typeof profileStore.recordPersonalData === 'function') {
+          await profileStore.recordPersonalData({ player: sender, message });
+        }
+      }
       if (semanticExtractor) semanticExtractor.observe(sender);
       return true;
-    } catch (_) { try { onError(); } catch (_) {} return false; }
+    } catch (error) {
+      try { onError(error, { operation: 'profile_observation' }); } catch (_) {}
+      return false;
+    }
   }
   async function recordJoin(player) {
     if (!profileStore || !PLAYER.test(player || '') || !await waitUntilProfileReady()) return false;
@@ -177,14 +186,29 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
         const stored = await profileStore.get(sender);
         if (stored) {
           const recentCutoff = now() - 7 * 86400000;
-          const includePhysical = /(?:phone|number|address|email|contact|شماره|تلفن|آدرس|ایمیل)/iu.test(message);
+          const requestText = normalize(message);
+          const explicitlyRecalls = /(?:what(?: is|'s) my|show me my|tell me my|remind me of my|repeat my|do you remember my|what (?:phone|mobile|address|email) (?:did i give|did i tell)|(?:شماره تلفنم|شماره موبایلم|آدرسم|ایمیلم).{0,24}(?:چی بود|چه بود|یادت هست|بهت دادم|بهت گفتم))/iu.test(requestText);
+          const requestedPhysical = {};
+          if (explicitlyRecalls && /(?:phone|mobile|شماره تلفن|شماره موبایل)/iu.test(requestText)) {
+            if (stored.physical.phoneNumbers.length) requestedPhysical.phoneNumbers = stored.physical.phoneNumbers.slice(-4);
+          }
+          if (explicitlyRecalls && /(?:address|آدرس|نشانی)/iu.test(requestText)) {
+            if (stored.physical.addresses.length) requestedPhysical.addresses = stored.physical.addresses.slice(-4);
+          }
+          if (explicitlyRecalls && /(?:email|e-mail|ایمیل)/iu.test(requestText)) {
+            if (stored.physical.emails.length) requestedPhysical.emails = stored.physical.emails.slice(-4);
+          }
           playerProfile = {
             psychology: stored.psychology.selfDescriptions.slice(-8).map(item => typeof item === 'string' ? item : item.text),
             recentMood: stored.mood.selfReports.filter(item => item.at >= recentCutoff).slice(-4).map(item => item.text),
             personalMemories: stored.personalMemories.slice(-8).map(item => item.text),
             semanticFacts: (Array.isArray(stored.semanticFacts) ? stored.semanticFacts : [])
               .filter(item => item.expiresAt === null || item.expiresAt > now())
-              .filter(item => includePhysical || !item.category.startsWith('physical_'))
+              .filter(item => !item.category.startsWith('physical_') ||
+                (item.category === 'physical_phone' && Object.hasOwn(requestedPhysical, 'phoneNumbers')) ||
+                (item.category === 'physical_address' && Object.hasOwn(requestedPhysical, 'addresses')) ||
+                (item.category === 'physical_email' && Object.hasOwn(requestedPhysical, 'emails')) ||
+                (item.category === 'physical_attribute' && explicitlyRecalls))
               .slice(-20)
               .map(item => ({ category: item.category, value: item.value, confidence: item.confidence, evidence: item.evidence })),
             socialBehavior: {
@@ -192,7 +216,7 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
               conversationPartners: stored.socialBehavior.conversationPartners.slice(-8).map(item => item.username),
               relationship: rel
             },
-            ...(includePhysical ? { physical: stored.physical } : {})
+            ...(Object.keys(requestedPhysical).length ? { physical: requestedPhysical } : {})
           };
         }
       } catch (_) { try { onError(); } catch (_) {} }
