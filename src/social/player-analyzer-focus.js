@@ -70,4 +70,14 @@ function createPlayerAnalyzerFocus({
   return { isEnabled: () => enabled, setEnabled, preserveAgentPause, status };
 }
 
-module.exports = { createPlayerAnalyzerFocus };
+function resumeAgentUnlessFocused({ focus, pauseState, agent } = {}) {
+  if (!pauseState || typeof pauseState.resumeFromAi !== 'function') return false;
+  const fullFocus = Boolean(focus && typeof focus.isEnabled === 'function' && focus.isEnabled());
+  if (fullFocus) {
+    if (typeof pauseState.clear === 'function') pauseState.clear();
+    return false;
+  }
+  return Boolean(pauseState.resumeFromAi(agent));
+}
+
+module.exports = { createPlayerAnalyzerFocus, resumeAgentUnlessFocused };
