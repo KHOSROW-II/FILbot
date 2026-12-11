@@ -196,7 +196,7 @@ function readBoundedNumberEnv(name, fallback, min, max) {
 }
 let ambientMotionEnabled, webDashboardEnabled, webDashboardHost, webDashboardPort, webDashboardPassword, terminalUiEnabled, ambientMotionOptions;
 try {
-  ambientMotionEnabled = readBooleanEnv('FILBOT_AMBIENT_MOTION_ENABLED', true);
+  ambientMotionEnabled = readBooleanEnv('FILBOT_AMBIENT_MOTION_ENABLED', false);
   webDashboardEnabled = readBooleanEnv('FILBOT_WEB_DASHBOARD_ENABLED', true);
   webDashboardHost = String(process.env.FILBOT_WEB_DASHBOARD_HOST || '127.0.0.1').trim();
   webDashboardPort = readBoundedNumberEnv('FILBOT_WEB_DASHBOARD_PORT', 8765, 1, 65535);
@@ -962,6 +962,7 @@ if (webDashboardEnabled) {
   webDashboard = createWebDashboard({
     root: process.cwd(), logDirectory: logConfig.directory, ownerAuth, host: webDashboardHost, port: webDashboardPort, password: webDashboardPassword,
     getConsole: () => ({ chat: chatLines, logs: logLines }),
+    getCommands: () => COMMAND_CATALOG,
     onCommand: command => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
       return traced(() => executeCommand(command), { sessionId: connectionSessionId });
@@ -2473,45 +2474,69 @@ function showEntities() {
     : 'No visible entities within ' + result.radius + ' blocks of the bot.');
 }
 
+const COMMAND_CATALOG = [
+  { command: 'clean / .clean', description: 'Clear chat, events, and command history', insert: 'clean' },
+  { command: 'clear / .clear', description: 'Alias for clean', insert: 'clear' },
+  { command: 'chat <message>', description: 'Send a public chat message', insert: 'chat ' },
+  { command: 'cmd /cmd <command>', description: 'Send a server command (slash added automatically)', insert: 'cmd ' },
+  { command: 'show-code', description: 'Show the one-time Owner authentication code', insert: 'show-code' },
+  { command: 'regenerate-code', description: 'Invalidate the current Owner code and generate a new one', insert: 'regenerate-code' },
+  { command: '.move <direction>', description: 'Toggle forward/back/left/right/jump/sprint/sneak', insert: '.move ' },
+  { command: 'stop', description: 'Stop all movement', insert: 'stop' },
+  { command: 'force-lock status', description: 'Inspect emergency locks', insert: 'force-lock status' },
+  { command: 'force-lock unlock <section|all>', description: 'Release an emergency lock', insert: 'force-lock unlock ' },
+  { command: '.players', description: 'Print players and positions', insert: '.players' },
+  { command: '.entities', description: 'Print nearby mobs, players and entities', insert: '.entities' },
+  { command: '.follow <player>', description: 'Follow a player using pathfinding', insert: '.follow ' },
+  { command: '.unfollow / stop', description: 'Stop following and release movement', insert: '.unfollow' },
+  { command: 'reconnect / .reconnect', description: 'Reconnect and restore saved follow target', insert: 'reconnect' },
+  { command: 'agent status', description: 'Inspect agent profile, goal and state', insert: 'agent status' },
+  { command: 'agent profile list', description: 'List available profiles', insert: 'agent profile list' },
+  { command: 'agent profile set <ID>', description: 'Switch the active profile', insert: 'agent profile set ' },
+  { command: 'agent goal auto|none|follow:<PLAYER>', description: 'Set the agent goal', insert: 'agent goal ' },
+  { command: 'agent goals', description: 'List available goals', insert: 'agent goals' },
+  { command: 'agent plan', description: 'Inspect the current action plan', insert: 'agent plan' },
+  { command: 'agent explain', description: 'Explain the current agent state', insert: 'agent explain' },
+  { command: 'agent memory [clear]', description: 'Inspect or clear agent session memory', insert: 'agent memory' },
+  { command: 'agent world', description: 'Inspect the world model', insert: 'agent world' },
+  { command: 'agent learning', description: 'Inspect learned experience', insert: 'agent learning' },
+  { command: 'agent pause|resume|stop|approve', description: 'Control agent execution', insert: 'agent pause' },
+  { command: 'agent mode MODE', description: 'Change agent operating mode', insert: 'agent mode ' },
+  { command: 'ai status', description: 'Inspect AI provider configuration', insert: 'ai status' },
+  { command: 'ai providers', description: 'Inspect configured providers', insert: 'ai providers' },
+  { command: 'ai requests', description: 'Inspect request queue and active jobs', insert: 'ai requests' },
+  { command: 'ai usage', description: 'Inspect token usage and accounting', insert: 'ai usage' },
+  { command: 'ai history', description: 'Inspect recent AI request history', insert: 'ai history' },
+  { command: 'ai limits', description: 'Inspect model and rate limits', insert: 'ai limits' },
+  { command: 'ai pause|resume|cancel ID', description: 'Control AI request admission', insert: 'ai pause' },
+  { command: 'ai chat status|off|canned|ai|clear', description: 'Control player conversations', insert: 'ai chat status' },
+  { command: 'ai memory status|list', description: 'Inspect persistent player memory', insert: 'ai memory status' },
+  { command: 'ai memory forget PLAYER CONFIRM', description: 'Forget one player memory', insert: 'ai memory forget ' },
+  { command: 'ai memory clear|export CONFIRM', description: 'Clear or export player memory', insert: 'ai memory clear ' },
+  { command: 'ai social status', description: 'Inspect proactive social settings', insert: 'ai social status' },
+  { command: 'ai social mode MODE', description: 'Change proactive social mode', insert: 'ai social mode ' },
+  { command: 'ai identity status', description: 'Inspect identity assurance counters', insert: 'ai identity status' },
+  { command: '.item <name> [count] [slot]', description: 'Put an item into inventory in Creative mode', insert: '.item ' },
+  { command: '.plugins', description: 'Query tab-completion hints', insert: '.plugins' },
+  { command: '.behavior [trace [n]]', description: 'Inspect protocol phases and Mineflayer physics', insert: '.behavior' },
+  { command: '.file <filename>', description: 'Send lines from files/ at intervals', insert: '.file ' },
+  { command: 'logging status', description: 'Inspect structured logging health', insert: 'logging status' },
+  { command: 'logging level <subsystem> <level>', description: 'Change TRACE/DEBUG/INFO/WARN/ERROR/FATAL level', insert: 'logging level ' },
+  { command: 'help / .help', description: 'Show the complete command help in Events', insert: 'help' },
+  { command: '.exit / exit / quit', description: 'Disconnect the bot and close the process', insert: '.exit' }
+];
+
+const COMMAND_HELP_NOTES = [
+  '--owner-only         Ignore player chat/actions unless the sender authenticated as Owner',
+  'Incoming TPA         Clear incoming requests that ask the bot to use /tpaccept are handled automatically',
+  'Auto-auth            --auto-auth [1..10], default: 2 password arguments',
+  'Tab                  Complete local commands or server commands after cmd (terminal only)',
+  'Plain text           Also sends a public chat message'
+];
+
 function showHelp() {
-  [
-    'Commands:',
-    '  clean / .clean       Clear chat, events, and command history',
-    '  clear / .clear       Alias for clean',
-    '  chat <message>        Send a public chat message',
-    '  cmd /cmd <command>    Send a server command (slash added automatically)',
-    '  show-code             Show the one-time owner authentication code and status',
-    '  regenerate-code       Invalidate the current code and generate a new one',
-    '  --owner-only          Ignore player chat/actions unless the sender authenticated as Owner',
-    '  .move <direction>     Toggle forward/back/left/right/jump/sprint/sneak',
-    '  stop                  Stop all movement',
-    '  force-lock status|chat|movement|ai|commands|actions|all',
-    '  force-lock unlock <section|all>  Release an emergency lock',
-    '  .players              Print players and positions (or not in view)',
-    '  .entities             Print nearby mobs, players and other entities',
-    '  .follow <player>      Follow using fast A* routes, sprint, Creative flight and last-known trail recovery',
-    '  Incoming TPA          Automatically accept clear incoming requests that instruct the bot to use /tpaccept',
-    '  .unfollow / stop      Stop following and release movement',
-    '  reconnect / .reconnect Reconnect; restore the saved follow target after spawn',
-    '  agent status|profile [list|show|set ID]|goal auto|show|follow:PLAYER|none',
-    '  agent goals|plan|explain|memory [clear]|world|learning|pause|resume|stop|approve|mode MODE',
-    '  ai status|providers    Inspect AI provider configuration',
-    '  ai requests|usage|history|limits  Inspect request queue, token usage, and configured limits',
-    '  ai pause|resume|cancel ID  Control local AI request admission',
-    '  ai chat [status|off|canned|ai|clear]  Control player conversations',
-    '  ai memory status|list|forget PLAYER CONFIRM|clear CONFIRM|export CONFIRM',
-    '  ai social status|mode [off|quiet|balanced|active]  Proactive social settings',
-    '  ai identity status    Inspect identity assurance counts',
-    '  .item <name> [count] [slot]  Put an item into inventory in Creative mode',
-    '  .plugins              Query tab-completion hints (not a guaranteed plugin list)',
-    '  .behavior [trace [n]] Inspect protocol phases, packet flow and Mineflayer physics',
-    '  .file <filename>      Send lines from files/<filename> at 1.1s intervals',
-    '  .help                 Show this help',
-    '  Auto-auth             --auto-auth [1..10], default: 2 password arguments',
-    '  Tab                   Complete local commands or server commands after cmd',
-    '  .exit                 Disconnect and close dashboard',
-    '  Plain text            Also sends a chat message'
-  ].forEach(line => log('HELP', line));
+  ['Commands:', ...COMMAND_CATALOG.map(item => '  ' + item.command.padEnd(27) + item.description), ...COMMAND_HELP_NOTES]
+    .forEach(line => log('HELP', line));
 }
 
 function initializePathfinding() {
@@ -3539,7 +3564,7 @@ function connect() {
           (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving())),
         onState: event => diagnostic('movement', 'info', 'AMBIENT_MOTION_STATE', event, { sessionId: connectionSessionId })
       });
-      log('INFO', 'Vanilla ambient motion controller ready (' + (ambientMotionRequested ? 'enabled' : 'disabled') + '): 5 blocks forward + 5 back and a smooth 360-degree head turn every ' + (ambientMotionOptions.intervalMs / 1000) + ' seconds.');
+      log('INFO', 'Optional scripted ambient motion controller ready (' + (ambientMotionRequested ? 'enabled' : 'disabled') + '): 5 blocks forward + 5 back and a smooth 360-degree head turn every ' + (ambientMotionOptions.intervalMs / 1000) + ' seconds.');
     }
     authEngine.applyLifecycleEvent(getAuthRecord(), authSession, { type: 'spawn', dimension: bot && bot.game ? bot.game.dimension : null }, authProfile);
     observePlayerPopulation(true);
@@ -4053,6 +4078,15 @@ const aiPauseState = createAiPauseState();
 const aiManagementInitialization = (async () => {
   try {
     const status = await aiTokenManager.initialize();
+    const usageLedgerRecovery = aiTokenManager.ledgerStatus();
+    if (usageLedgerRecovery.permissionsTightened) {
+      diagnostic('ai', 'warn', 'AI_USAGE_LEDGER_PERMISSIONS_TIGHTENED', { state: 'ready' });
+      log('WARN', 'Usage-ledger database permissions were tightened to owner-only access.');
+    }
+    if (usageLedgerRecovery.emptyFileQuarantined) {
+      diagnostic('ai', 'warn', 'AI_USAGE_LEDGER_EMPTY_FILE_QUARANTINED', { state: 'ready' });
+      log('WARN', 'An empty usage-ledger file from an interrupted first initialization was preserved in quarantine; a fresh SQLite ledger is ready.');
+    }
     if (shuttingDown) return status;
     aiManagementReady = true;
     aiRequestManager.resume();

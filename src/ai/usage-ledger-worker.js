@@ -88,7 +88,7 @@ function err(code, message) { const e = new Error(message); e.code = code; retur
 function initialize({ filename, create }) {
   if (db || typeof filename !== 'string' || typeof create !== 'boolean') throw err('AI_LEDGER_INVALID', 'Invalid ledger initialization');
   const st = fs.lstatSync(filename);
-  if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || (st.mode & 0o077) !== 0) throw err('AI_LEDGER_INVALID', 'Unsafe ledger file');
+  if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || (st.mode & 0o077) !== 0) throw err('AI_LEDGER_FILE_UNSAFE', 'Unsafe ledger file');
   db = new DatabaseSync(filename);
   try {
     db.exec('PRAGMA busy_timeout=1000; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL');

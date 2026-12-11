@@ -20,6 +20,7 @@ async function fixture(t, options = {}) {
     ownerAuth: { snapshot: () => ({ code: '123456' }) },
     getStatus: () => ({ connected: true, username: 'testbot' }),
     getConsole: options.getConsole || (() => ({ chat: ['[12:00:00] hello'], logs: ['[12:00:01] [INFO] ready'] })),
+    getCommands: options.getCommands || (() => [{ command: 'help', description: 'Show help', insert: 'help' }, { command: '.exit', description: 'Disconnect', insert: '.exit' }]),
     onCommand: async command => { commands.push(command); if (options.onCommand) await options.onCommand(command); }
   });
   const address = await dashboard.start();
@@ -64,6 +65,12 @@ test('dashboard requires the per-run code and exposes status only after login', 
   assert.match(await download.text(), /"event":"test"/);
   const traversal = await fetch(base + '/api/download?file=' + encodeURIComponent('../.env'), { headers: { cookie } });
   assert.equal(traversal.status, 404);
+  const commandList = await fetch(base + '/api/commands', { headers: { cookie } });
+  assert.equal(commandList.status, 200);
+  assert.deepEqual((await commandList.json()).commands, [
+    { command: 'help', description: 'Show help', insert: 'help' },
+    { command: '.exit', description: 'Disconnect', insert: '.exit' }
+  ]);
   const consoleResponse = await fetch(base + '/api/console', { headers: { cookie } });
   assert.equal(consoleResponse.status, 200);
   assert.deepEqual(await consoleResponse.json(), { chat: ['[12:00:00] hello'], logs: ['[12:00:01] [INFO] ready'] });
@@ -73,12 +80,14 @@ test('dashboard requires the per-run code and exposes status only after login', 
   });
   assert.equal(commandResponse.status, 202);
   assert.deepEqual(commands, ['agent status']);
-  const forbidden = await fetch(base + '/api/command', {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie },
-    body: JSON.stringify({ command: '.exit' })
-  });
-  assert.equal(forbidden.status, 403);
-  assert.deepEqual(commands, ['agent status']);
+  for (const command of ['show-code', 'regenerate-code', '.exit']) {
+    const response = await fetch(base + '/api/command', {
+      method: 'POST', headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ command })
+    });
+    assert.equal(response.status, 202);
+  }
+  assert.deepEqual(commands, ['agent status', 'show-code', 'regenerate-code', '.exit']);
 });
 
 test('dashboard locks the client after five invalid access codes', async t => {
@@ -132,6 +141,9 @@ test('dashboard defaults to the compact chat and events console', async t => {
   assert.match(html, /data-view="logs"/);
   assert.match(html, /id="logFileSelect"/);
   assert.match(html, /id="logContent"/);
+  assert.match(html, /copyLogRecord/);
+  assert.match(html, /id="toggleCommandDirectory"/);
+  assert.match(html, /id="commandDirectory"/);
   assert.match(html, /data-event-filter="all"/);
   assert.match(html, /data-event-filter="warn"/);
   assert.match(html, /data-event-filter="error"/);

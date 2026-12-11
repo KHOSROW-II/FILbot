@@ -51,6 +51,49 @@ test('durable rate admission replaces reserved tokens with exact provider-report
   await ledger.close();
 });
 
+test('legacy permissive SQLite file permissions are tightened without losing ledger data', async t => {
+  const f = await fixture(t);
+  let ledger = f.make();
+  await ledger.initialize();
+  await ledger.reserve(reservation(8));
+  await ledger.close();
+  const filename = path.join(f.directory, 'ai-usage.sqlite');
+  await fs.chmod(filename, 0o644);
+  assert.notEqual((await fs.stat(filename)).mode & 0o077, 0);
+
+  ledger = f.make();
+  await ledger.initialize();
+  assert.equal((await fs.stat(filename)).mode & 0o077, 0);
+  assert.equal((await ledger.recent()).length, 1);
+  assert.equal(ledger.status().emptyFileQuarantined, false);
+  await ledger.close();
+});
+
+test('zero-byte ledger from interrupted first initialization is quarantined only without SQLite sidecars', async t => {
+  const f = await fixture(t);
+  const filename = path.join(f.directory, 'ai-usage.sqlite');
+  await fs.writeFile(filename, '', { mode: 0o600 });
+  const ledger = f.make();
+  await ledger.initialize();
+  assert.equal(ledger.status().state, 'ready');
+  assert.equal(ledger.status().emptyFileQuarantined, true);
+  assert.equal((await ledger.recent()).length, 0);
+  assert.ok((await fs.readdir(f.directory)).some(name => /^ai-usage\.sqlite\.empty-/u.test(name)));
+  assert.ok((await fs.stat(filename)).size > 0);
+  await ledger.close();
+});
+
+test('zero-byte ledger is never replaced when a SQLite sidecar exists', async t => {
+  const f = await fixture(t);
+  const filename = path.join(f.directory, 'ai-usage.sqlite');
+  await fs.writeFile(filename, '', { mode: 0o600 });
+  await fs.writeFile(filename + '-wal', 'possible-uncheckpointed-data', { mode: 0o600 });
+  const ledger = f.make();
+  await assert.rejects(ledger.initialize(), { code: 'AI_LEDGER_EMPTY_WITH_SIDECARS' });
+  assert.equal((await fs.stat(filename)).size, 0);
+  assert.equal(await fs.readFile(filename + '-wal', 'utf8'), 'possible-uncheckpointed-data');
+});
+
 test('schema v2 usage ledgers migrate rate events without discarding the active TPM window', async t => {
   const f = await fixture(t);
   const filename = path.join(f.directory, 'ai-usage.sqlite');
