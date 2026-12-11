@@ -15,10 +15,16 @@ async function fixture(t, options = {}) {
   await fs.writeFile(path.join(directory, 'ai', 'requests', 'requests.jsonl'), '{"timestamp":"2026-12-11T10:50:52.000Z","level":"ERROR","subsystem":"ai.requests","event":"AI_REQUEST_FAILED","context":{"reason":"AI_LEDGER_INVALID"}}\n');
   const commands = [];
   const toolCalls = [];
-  const toolCatalog = options.getTools || (() => [
+  const disabledTools = new Set();
+  const toolCatalogSource = options.getTools || (() => [
     { function: { name: 'inspect_world', description: 'Read the live world', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, readOnly: true },
     { function: { name: 'look_at_me', description: 'Turn toward the Owner', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, readOnly: false }
   ]);
+  const toolCatalog = () => (toolCatalogSource() || []).map(item => {
+    const definition = item && item.function ? item.function : item;
+    const name = definition && definition.name;
+    return { ...item, enabled: Boolean(name) && item.enabled !== false && !disabledTools.has(name) };
+  });
   const dashboard = createWebDashboard({
     root, logDirectory: directory, host: options.host || '127.0.0.1', port: 0,
     password: options.password,
@@ -42,6 +48,22 @@ async function fixture(t, options = {}) {
       return { exitCode: 0, stdout: 'ok', received: input };
     },
     onTool: async input => { toolCalls.push(input); return options.onTool ? options.onTool(input) : { status: 'ok', name: input.name, arguments: input.arguments }; },
+    onToolToggle: async ({ name, enabled }) => {
+      if (options.onToolToggle) return options.onToolToggle({ name, enabled });
+      if (!toolCatalog().some(item => (item.function ? item.function.name : item.name) === name)) return false;
+      if (enabled) disabledTools.delete(name); else disabledTools.add(name);
+      return true;
+    },
+    onToolToggleAll: async enabled => {
+      if (options.onToolToggleAll) return options.onToolToggleAll(enabled);
+      for (const item of toolCatalogSource() || []) {
+        const definition = item && item.function ? item.function : item;
+        if (definition && definition.name) {
+          if (enabled) disabledTools.delete(definition.name); else disabledTools.add(definition.name);
+        }
+      }
+      return true;
+    },
     onCommand: async command => { commands.push(command); if (options.onCommand) await options.onCommand(command); }
   });
   const address = await dashboard.start();
@@ -123,8 +145,8 @@ test('dashboard exposes a protected tool catalogue and executes known tools', as
   const cookie = login.headers.get('set-cookie').split(';')[0];
   const catalogue = await fetch(base + '/api/tools', { headers: { cookie } });
   assert.equal(catalogue.status, 200);
-  assert.deepEqual((await catalogue.json()).tools.map(tool => [tool.name, tool.readOnly]), [
-    ['inspect_world', true], ['look_at_me', false]
+  assert.deepEqual((await catalogue.json()).tools.map(tool => [tool.name, tool.readOnly, tool.enabled]), [
+    ['inspect_world', true, true], ['look_at_me', false, true]
   ]);
 
   const executed = await fetch(base + '/api/tools/execute', {
@@ -146,6 +168,69 @@ test('dashboard exposes a protected tool catalogue and executes known tools', as
     body: JSON.stringify({ name: 'inspect_world', arguments: [] })
   });
   assert.equal(invalid.status, 400);
+});
+
+test('dashboard tool controls are authenticated, per-tool, bulk, and enforced at execution', async t => {
+  const { base, toolCalls } = await fixture(t);
+  const denied = await fetch(base + '/api/tools/toggle', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'build_blocks', enabled: false })
+  });
+  assert.equal(denied.status, 401);
+
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const toggle = async (name, enabled) => fetch(base + '/api/tools/toggle', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ name, enabled })
+  });
+
+  const off = await toggle('look_at_me', false);
+  assert.equal(off.status, 200);
+  let catalogue = await (await fetch(base + '/api/tools', { headers: { cookie } })).json();
+  assert.deepEqual(catalogue.tools.map(tool => [tool.name, tool.enabled]), [
+    ['inspect_world', true], ['look_at_me', false]
+  ]);
+
+  const blocked = await fetch(base + '/api/tools/execute', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ name: 'look_at_me', arguments: {} })
+  });
+  assert.equal(blocked.status, 409);
+  assert.deepEqual(toolCalls, []);
+
+  const on = await toggle('look_at_me', true);
+  assert.equal(on.status, 200);
+  const enabled = await fetch(base + '/api/tools/execute', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ name: 'look_at_me', arguments: {} })
+  });
+  assert.equal(enabled.status, 200);
+  assert.deepEqual(toolCalls, [{ name: 'look_at_me', arguments: {} }]);
+
+  const invalid = await toggle('unknown_tool', false);
+  assert.equal(invalid.status, 404);
+  const malformed = await fetch(base + '/api/tools/toggle', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ name: 'inspect_world', enabled: 'false' })
+  });
+  assert.equal(malformed.status, 400);
+
+  const allOff = await fetch(base + '/api/tools/toggle-all', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ enabled: false })
+  });
+  assert.equal(allOff.status, 200);
+  catalogue = await (await fetch(base + '/api/tools', { headers: { cookie } })).json();
+  assert.equal(catalogue.tools.every(tool => !tool.enabled), true);
+  const allOn = await fetch(base + '/api/tools/toggle-all', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ enabled: true })
+  });
+  assert.equal(allOn.status, 200);
 });
 
 test('dashboard exposes a protected code-tools catalogue and executes only enabled utilities', async t => {
@@ -250,6 +335,9 @@ test('dashboard defaults to the compact chat and events console', async t => {
   assert.match(html, /id="toolCatalogView"/);
   assert.match(html, /id="toolDetailView"/);
   assert.match(html, /id="toolForm"/);
+  assert.match(html, /id="toolEnableAll"/);
+  assert.match(html, /id="toolDisableAll"/);
+  assert.match(html, /Enable or disable individual Mineflayer capabilities/);
   assert.match(html, /#tools\//);
   assert.match(html, /id="logFileSelect"/);
   assert.match(html, /id="logContent"/);

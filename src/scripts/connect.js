@@ -62,6 +62,7 @@ const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnost
 const { createReconnectController } = require('../behavior/reconnect-controller');
 const { createOperatingSchedule } = require('../behavior/operating-schedule');
 const { createOfflineChatLogger } = require('../diagnostics/offline-chat-logger');
+const { createOfflineChatControl } = require('../diagnostics/offline-chat-control');
 const { createAmbientMotion } = require('../behavior/ambient-motion');
 const { createWebDashboard } = require('../web/dashboard');
 const { getDeveloperToolCatalog, listStoredProfilePlayers, runDeveloperTool } = require('../web/developer-tools');
@@ -79,6 +80,8 @@ const { createExperienceMemory } = require('../cognition/experience-memory');
 const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
 const { createPlayerConversation } = require('../ai/player-conversation');
 const { createGameTools, parseRankPriorityOverrides, ALL_TOOLS, READ_ONLY_TOOL_NAMES } = require('../ai/game-tools');
+const { createToolControls } = require('../ai/tool-controls');
+const toolControls = createToolControls({ tools: ALL_TOOLS });
 const { scopeForServer } = require('../social/memory-store');
 const { createAsyncMemoryStore } = require('../social/async-memory-store');
 const { runMemoryCommand } = require('../social/memory-commands');
@@ -995,8 +998,17 @@ if (webDashboardEnabled) {
     getCommands: () => COMMAND_CATALOG,
     getTools: () => ALL_TOOLS.map(tool => ({
       function: tool.function,
-      readOnly: READ_ONLY_TOOL_NAMES.includes(tool.function.name)
+      readOnly: READ_ONLY_TOOL_NAMES.includes(tool.function.name),
+      enabled: toolControls.isEnabled(tool.function.name)
     })),
+    onToolToggle: ({ name, enabled } = {}) => {
+      if (shuttingDown) return false;
+      return toolControls.setEnabled(name, enabled);
+    },
+    onToolToggleAll: enabled => {
+      if (shuttingDown) return false;
+      return toolControls.setAll(enabled);
+    },
     getDeveloperTools: () => getDeveloperToolCatalog(),
     getDeveloperToolContext: async () => {
       const candidates = new Set();
@@ -1037,6 +1049,7 @@ if (webDashboardEnabled) {
     },
     onTool: async ({ name, arguments: args = {} } = {}) => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
+      if (!toolControls.isEnabled(name)) return { status: 'tool_disabled' };
       const readOnly = READ_ONLY_TOOL_NAMES.includes(name);
       let sender = username;
       let bound = false;
@@ -2607,6 +2620,7 @@ const COMMAND_CATALOG = [
   { command: '.plugins', description: 'Query tab-completion hints', insert: '.plugins' },
   { command: '.behavior [trace [n]]', description: 'Inspect protocol phases and Mineflayer physics', insert: '.behavior' },
   { command: '.file <filename>', description: 'Send lines from files/ at intervals', insert: '.file ' },
+  { command: 'offline logs on|off|status', description: 'Enable or disable private per-player offline chat logs', insert: 'offline logs status' },
   { command: 'logging status', description: 'Inspect structured logging health', insert: 'logging status' },
   { command: 'logging level <subsystem> <level>', description: 'Change TRACE/DEBUG/INFO/WARN/ERROR/FATAL level', insert: 'logging level ' },
   { command: 'help / .help', description: 'Show the complete command help in Events', insert: 'help' },
@@ -2739,6 +2753,19 @@ async function executeCommand(raw) {
       log('WARN', 'A reconnect request is already in progress or could not be started.');
     }
     return;
+  }
+
+  if (command === 'offline' && /^logs(?:\s|$)/iu.test(rest)) {
+    const [target = 'status', extra] = rest.slice(4).trim().split(/\s+/u);
+    if (extra || !['on', 'off', 'status'].includes(target)) {
+      return log('WARN', 'Usage: offline logs on|off|status');
+    }
+    if (target === 'status') {
+      return log('DATA', JSON.stringify(offlineChatControl.status()));
+    }
+    return offlineChatControl.setEnabled(target === 'on')
+      ? undefined
+      : log('WARN', 'Could not change offline chat logging state.');
   }
 
   if (command === 'chat') {
@@ -3772,7 +3799,7 @@ function connect() {
         return;
       }
     }
-    const offlineLoggingAtMessageStart = offlineChatLoggingActive;
+    const offlineLoggingAtMessageStart = offlineChatControl.status().active;
     if ((position === 'chat' || position === 'system') && incomingIdentity && incomingIdentity.username &&
         incomingIdentity.username.toLowerCase() !== String(connectionBot.username || '').toLowerCase() &&
         offlineLoggingAtMessageStart && offlineChatLogger) {
@@ -3851,7 +3878,7 @@ function connect() {
         isEnabled: () => agentConfig.chatMode === 'ai', getContext: context, send: sendChat, log, diagnostic })
         .then(result => {
           if (!offlineLoggingAtMessageStart && result && result.status === 'daily_quota_exhausted' &&
-              incomingIdentity && incomingIdentity.username && offlineChatLogger && offlineChatLoggingActive) {
+              incomingIdentity && incomingIdentity.username && offlineChatLogger && offlineChatControl.status().active) {
             void offlineChatLogger.record({ player: incomingIdentity.username, message: messageText,
               position, verified: Boolean(verified) }).catch(() => diagnostic('usage', 'warn', 'OFFLINE_CHAT_LOG_WRITE_FAILED', {}));
           }
@@ -4045,8 +4072,20 @@ function connect() {
   renderStatus();
 }
 
-let offlineChatLogger = null;
-let offlineChatLoggingActive = false;
+const offlineChatLogger = createOfflineChatLogger({
+  directory: path.join(process.cwd(), 'data', 'offline-logs'),
+  server: host + ':' + port,
+  enabled: false
+});
+const offlineChatControl = createOfflineChatControl({
+  logger: offlineChatLogger,
+  automaticQuotaLoggingEnabled: agentConfig.offlineChatLoggingEnabled,
+  onChange: ({ enabled, source }) => {
+    diagnostic('usage', 'info', 'OFFLINE_CHAT_LOGGING_CHANGED', { enabled, source });
+    log('DATA', 'Offline chat logs ' + (enabled ? 'enabled' : 'disabled') +
+      ' for ' + host + ':' + port + '. Files are stored under data/offline-logs/.');
+  }
+});
 let scheduleOffline = false;
 let operatingSchedule = null;
 
@@ -4153,17 +4192,16 @@ aiRequestManager = createProviderBalancer({
   getEndpoints: () => activeProviderEndpoints,
   diagnostics: structuredLog && structuredLog.ai,
   onDailyQuotaExhausted: () => {
-    if (agentConfig.offlineChatLoggingEnabled && offlineChatLogger) {
-      offlineChatLoggingActive = offlineChatLogger.setEnabled(true);
-      if (offlineChatLoggingActive) log('AI', 'Daily API quota exhausted; per-player offline chat logging is now active.');
+    if (offlineChatControl.onQuotaExhausted()) {
+      log('AI', 'Daily API quota exhausted; per-player offline chat logging is now active.');
     }
     sendChat('FILbot: The daily AI API quota is exhausted. I will wait until the next daily reset.');
   },
   onDailyQuotaReset: () => {
-    if (offlineChatLogger) offlineChatLogger.setEnabled(false);
-    offlineChatLoggingActive = false;
+    const loggingStopped = offlineChatControl.onQuotaReset();
     sendChat('FILbot: The daily AI quota has reset. I am available again.');
-    log('AI', 'Daily API quota reset; offline chat logging has stopped.');
+    if (loggingStopped) log('AI', 'Daily API quota reset; offline chat logging has stopped.');
+    else if (offlineChatControl.status().active) log('AI', 'Daily API quota reset; offline chat logging remains enabled by operator override.');
   }
 });
 aiRequestManager.pause();
@@ -4333,9 +4371,12 @@ const playerConversation = createPlayerConversation({
   chatOutputTokens: agentConfig.chatMaxOutputTokens,
   socialContext,
   validateIdentity: identity => agentConfig.socialIdentityPolicy === 'session' && identityResolver.isCurrent(identity),
-  getGameTools: ({ sender, bound, message }) => chatGameTools.definitions({ sender, bound, message }),
+  getGameTools: ({ sender, bound, message }) =>
+    toolControls.filterDefinitions(chatGameTools.definitions({ sender, bound, message })),
   observeGame: () => chatGameTools.inspectWorld(),
-  executeGameTool: input => chatGameTools.execute(input),
+  executeGameTool: input => toolControls.isEnabled(input && input.name)
+    ? chatGameTools.execute(input)
+    : Promise.resolve({ status: 'tool_disabled' }),
   toolOutputTokens: agentConfig.chatToolMaxOutputTokens,
   rememberExperience: item => experienceMemory.record({
     kind: 'skill',

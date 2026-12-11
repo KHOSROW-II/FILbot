@@ -234,3 +234,57 @@ An opt-in structured logging manager is being integrated alongside the existing 
 ## AI request orchestration
 
 The draft integration branch must pass CI and local/provider runtime testing before it is treated as production-verified.
+
+
+## Encrypted player profiles (current runtime)
+
+The runtime keeps a separate encrypted profile for each exact Minecraft username
+within the configured server scope. Files are stored under
+\`data/player-profiles/<server-scope>/\`; the scope is derived from the configured
+host and port, while the filename is an HMAC and does not reveal the username.
+The profile payload is encrypted with AES-256-GCM using a key derived from all
+three configured values:
+
+- \`FILBOT_PROFILE_ENCRYPTION_KEY\`: 16 hexadecimal characters.
+- \`FILBOT_PROFILE_DECRYPTION_KEY_1\`: 32 hexadecimal characters.
+- \`FILBOT_PROFILE_DECRYPTION_KEY_2\`: 32 hexadecimal characters.
+
+Keep these values stable and private across restarts and deployments. They must
+be backed up separately from the profile files. Replacing or losing any of the
+original values makes existing profile files undecryptable; generating new
+values does not recover them. Missing keys disable profile storage. There is
+no plaintext fallback. The per-server directory and files are restricted to
+owner-only permissions where supported. Writes use a per-store lock, a
+temporary encrypted file, file synchronization, atomic rename and directory
+synchronization. A profile operation is serialized per player. Clear validates
+the whole candidate set before deleting any profile; it refuses unsafe files
+rather than partially clearing a set it cannot validate.
+
+Profiles contain bounded social counters and message history, explicitly
+recognized self-disclosures, and validated semantic facts. Repeated public
+messages remain separate events, while repeated personal facts update their
+existing entry rather than growing duplicates. Known credentials, authentication secrets and payment-card numbers are
+excluded from the semantic-extraction message buffer. Other personal
+disclosures are included in the existing bounded background extraction request
+so the configured model can classify indirect/contextual references. The same
+request returns private message indexes and explicitly self-disclosed private
+facts; no separate classifier request is made. Private facts are stored only
+inside the encrypted profile. The public conversation context remains limited
+to low-sensitivity facts such as interests, projects, preferences, languages
+and experience; biographical memories, psychology, mood, contact details,
+addresses and physical attributes are not copied from the encrypted profile
+into ordinary chat context. Extraction is debounced per player, capped at one
+request per player per interval and globally rate-limited, with only the latest
+12 eligible messages sent per extraction.
+
+This separation is a privacy boundary, not account authentication. The profile
+key is still based on the server scope and username; the current server roster
+does not prove ownership of a Minecraft account. Do not treat stored profiles,
+player names, UUIDs or the semantic facts as authentication or authorization.
+The owner-only decrypt utility is a privileged local/dashboard operation and
+its JSON output can contain private player information. Keep exports protected;
+the utility never modifies the encrypted source files. A player-name selector
+can only match names known from the current roster or stored social memory,
+because HMAC filenames cannot be reversed. Manual username entry is required
+when a stored profile is not in that candidate set.
+
