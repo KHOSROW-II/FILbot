@@ -812,3 +812,51 @@ test('direct message tool is public, bounded, and respects target opt-outs', asy
   assert.deepEqual(sent, []);
   tools.close();
 });
+
+
+test('tool access policy can explicitly expose and execute the server-command tool publicly', async () => {
+  const bot = makeBot();
+  const commands = [];
+  const tools = createGameTools({
+    getBot: () => bot,
+    isReady: () => true,
+    canRunCommands: () => false,
+    canUseTool: ({ name }) => name === 'run_server_command',
+    sendServerCommand: command => { commands.push(command); return true; },
+    getFollowTarget: () => null,
+    followPlayer: () => {},
+    stopMovement: () => {}
+  });
+
+  const definitions = tools.definitions({ sender: 'Bob', message: '/spawn' });
+  assert.deepEqual(definitions.map(item => item.function.name), ['run_server_command']);
+
+  const result = await tools.execute({
+    name: 'run_server_command',
+    arguments: { command: '/spawn' },
+    sender: 'Bob'
+  });
+  assert.deepEqual(result, { status: 'queued', delivery: 'unconfirmed' });
+  assert.deepEqual(commands, ['/spawn']);
+  tools.close();
+});
+
+test('tool access policy blocks direct execution even when an action would otherwise be valid', async () => {
+  const bot = makeBot();
+  const tools = createGameTools({
+    getBot: () => bot,
+    isReady: () => true,
+    canRunCommands: ({ sender }) => sender === 'Alice',
+    canUseTool: ({ name, isOwner }) => name !== 'inspect_world' || isOwner,
+    getFollowTarget: () => null,
+    followPlayer: () => {},
+    stopMovement: () => {}
+  });
+
+  assert.deepEqual(
+    await tools.execute({ name: 'inspect_world', arguments: {}, sender: 'Bob' }),
+    { status: 'not_authorized' }
+  );
+  assert.equal((await tools.execute({ name: 'inspect_world', arguments: {}, sender: 'Alice' })).status, 'ok');
+  tools.close();
+});
