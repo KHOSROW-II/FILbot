@@ -3567,6 +3567,8 @@ function connect() {
         isBusy: () => Boolean(!ready || shuttingDown || followUsername || movement ||
           (gtuiBridge && gtuiBridge.controlTimers && gtuiBridge.controlTimers.size > 0) ||
           (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving())),
+        isInterrupted: () => Boolean(!ready || shuttingDown || followUsername || movement ||
+          (gtuiBridge && gtuiBridge.controlTimers && gtuiBridge.controlTimers.size > 0)),
         onState: event => diagnostic('movement', 'info', 'AMBIENT_MOTION_STATE', event, { sessionId: connectionSessionId })
       });
       log('INFO', 'Optional vanilla idle movement controller ready (' + (ambientMotionRequested ? 'enabled' : 'disabled') + '): one short look or movement input after a randomized ' + (ambientMotionOptions.minIntervalMs / 1000) + '–' + (ambientMotionOptions.maxIntervalMs / 1000) + ' second interval; uses Mineflayer controls and normal physics.');
