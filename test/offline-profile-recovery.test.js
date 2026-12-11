@@ -146,14 +146,52 @@ test('offline AI recovery uses the configured request manager and writes facts t
   assert.equal(request.body.messages[0].content.includes('psychology_inferred'), true);
 });
 
-test('offline AI recovery requires availability and prevents overlapping runs', async () => {
-  const recovery = createOfflineProfileRecovery({
+test('offline AI recovery requires availability, a ready encrypted store, and prevents overlapping runs', async () => {
+  const unavailable = createOfflineProfileRecovery({
     requestManager: { async generate() { throw new Error('must not dispatch'); } },
     getProvider: () => 'primary-api',
     getModel: () => 'test-model',
-    profileStore: { async get() {}, async recordSemanticFacts() {} },
+    profileStore: { async get() {}, async recordSemanticFacts() {}, enabled: () => true },
     readMessages: async () => ({ status: 'ready', messages: [] }),
     isAvailable: () => false
   });
-  assert.deepEqual(await recovery.recover({ player: PLAYER, host: HOST, port: PORT }), { status: 'ai_unavailable' });
+  assert.deepEqual(await unavailable.recover({ player: PLAYER, host: HOST, port: PORT }), { status: 'ai_unavailable' });
+
+  let readCount = 0;
+  const notReady = createOfflineProfileRecovery({
+    requestManager: { async generate() { throw new Error('must not dispatch'); } },
+    getProvider: () => 'primary-api',
+    getModel: () => 'test-model',
+    profileStore: { async get() {}, async recordSemanticFacts() {}, enabled: () => false },
+    profileReady: Promise.resolve(false),
+    readMessages: async () => { readCount++; throw new Error('must not read logs'); },
+    isAvailable: () => true
+  });
+  assert.deepEqual(await notReady.recover({ player: PLAYER, host: HOST, port: PORT }), { status: 'profile_store_unavailable' });
+  assert.equal(readCount, 0);
+
+  let started;
+  const startedPromise = new Promise(resolve => { started = resolve; });
+  let releaseRead;
+  const pendingRead = new Promise(resolve => { releaseRead = resolve; });
+  const recovery = createOfflineProfileRecovery({
+    requestManager: { async generate() { throw new Error('must not dispatch without messages'); } },
+    getProvider: () => 'primary-api',
+    getModel: () => 'test-model',
+    profileStore: { async get() {}, async recordSemanticFacts() {}, enabled: () => true },
+    profileReady: Promise.resolve(true),
+    readMessages: async () => {
+      readCount++;
+      started();
+      return pendingRead;
+    },
+    isAvailable: () => true
+  });
+  const first = recovery.recover({ player: PLAYER, host: HOST, port: PORT });
+  await startedPromise;
+  assert.deepEqual(await recovery.recover({ player: PLAYER, host: HOST, port: PORT }), { status: 'busy' });
+  releaseRead({ status: 'no_eligible_messages', messages: [] });
+  assert.equal((await first).status, 'no_eligible_messages');
+  assert.equal(recovery.status().running, false);
+  assert.equal(readCount, 1);
 });
