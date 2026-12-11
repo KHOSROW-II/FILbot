@@ -105,6 +105,23 @@ test('explicit addresses and physical attributes are encrypted but not retained 
   assert.equal(profile.recentMessages.length, 0);
 });
 
+test('sensitive origin, family, health and identity disclosures are withheld from semantic extraction', async t => {
+  const f = await fixture(t);
+  const disclosures = [
+    "I'm from Sweden",
+    'I have a daughter',
+    'I am Muslim',
+    'I have diabetes',
+    'My hometown is Tehran'
+  ];
+  for (const message of disclosures) {
+    const observation = await f.store.observePublicMessage({ player: 'Alice', message });
+    assert.equal(observation.extractable, false, message);
+  }
+  const profile = await f.store.get('Alice');
+  assert.equal(profile.recentMessages.length, 0);
+});
+
 test('recognized personal disclosures remain encrypted and never enter the semantic extraction buffer', async t => {
   const f = await fixture(t);
   const disclosures = [
