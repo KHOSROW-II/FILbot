@@ -121,6 +121,7 @@ test('dashboard defaults to the compact chat and events console', async t => {
   assert.match(html, /data-event-filter="warn"/);
   assert.match(html, /data-event-filter="error"/);
   assert.match(html, /id="refresh" class="icon"/);
+  assert.equal((html.match(/id="refresh"/g) || []).length, 1, "there should be one compact refresh control");
   assert.match(html, /id="consoleForm" class="console-form"/);
-  assert.doesNotMatch(html, /<pre\\b/i);
+  assert.equal(html.includes("<pre"), false);
 });
