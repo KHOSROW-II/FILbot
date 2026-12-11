@@ -400,3 +400,22 @@ The merged implementation still requires CI verification and local/server smoke 
 Persian (Farsi) is supported for both understanding and replies. The conversation layer follows the language used in the current message, and an explicit request such as “speak Persian” or “فارسی حرف بزن” keeps that preference for the player's current conversation. Asking to use the same language as the player returns to automatic language matching. The preference is session/conversation state and resets when the conversation is cleared or the bot restarts.
 
 The `cool-girl` profile is tuned for short, relaxed and friendly public chat: natural English or colloquial Persian, minimal assistant-style filler, restrained situational humor, and no forced slang or flirtation. Replies are capped to a short output budget; detail is provided when the player explicitly asks for it.
+
+
+### Offline chat logs
+
+Use the operator console or the authenticated web dashboard command box:
+
+- \`offline logs on\` — start recording incoming player chat to per-player JSONL files.
+- \`offline logs off\` — stop recording immediately.
+- \`offline logs status\` — show the active state and whether automatic daily-quota logging is configured.
+
+Files are written under \`data/offline-logs/<player>.jsonl\` with owner-only permissions.
+The command changes runtime state for the current process; it does not edit the
+Railway environment or persist the manual override across restarts. Explicit
+\`off\` also prevents the automatic quota-exhaustion handler from re-enabling
+logging until the operator runs \`offline logs on\` again. Explicit \`on\` keeps
+logging active after a daily quota reset. These files contain raw public chat
+messages, so protect the deployment volume and disable logging when it is not
+needed.
+
