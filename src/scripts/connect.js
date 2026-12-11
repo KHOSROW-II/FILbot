@@ -2475,10 +2475,10 @@ function showEntities() {
 }
 
 const COMMAND_CATALOG = [
-  { command: 'clean', description: 'Clear chat, events, and command history', insert: 'clean' },
-  { command: 'clear', description: 'Alias for clean', insert: 'clear' },
+  { command: 'clean / .clean', description: 'Clear chat, events, and command history', insert: 'clean' },
+  { command: 'clear / .clear', description: 'Alias for clean', insert: 'clear' },
   { command: 'chat <message>', description: 'Send a public chat message', insert: 'chat ' },
-  { command: 'cmd <command>', description: 'Send a server command (slash added automatically)', insert: 'cmd ' },
+  { command: 'cmd /cmd <command>', description: 'Send a server command (slash added automatically)', insert: 'cmd ' },
   { command: 'show-code', description: 'Show the one-time Owner authentication code', insert: 'show-code' },
   { command: 'regenerate-code', description: 'Invalidate the current Owner code and generate a new one', insert: 'regenerate-code' },
   { command: '.move <direction>', description: 'Toggle forward/back/left/right/jump/sprint/sneak', insert: '.move ' },
@@ -2488,8 +2488,8 @@ const COMMAND_CATALOG = [
   { command: '.players', description: 'Print players and positions', insert: '.players' },
   { command: '.entities', description: 'Print nearby mobs, players and entities', insert: '.entities' },
   { command: '.follow <player>', description: 'Follow a player using pathfinding', insert: '.follow ' },
-  { command: '.unfollow', description: 'Stop following and release movement', insert: '.unfollow' },
-  { command: 'reconnect', description: 'Reconnect and restore saved follow target', insert: 'reconnect' },
+  { command: '.unfollow / stop', description: 'Stop following and release movement', insert: '.unfollow' },
+  { command: 'reconnect / .reconnect', description: 'Reconnect and restore saved follow target', insert: 'reconnect' },
   { command: 'agent status', description: 'Inspect agent profile, goal and state', insert: 'agent status' },
   { command: 'agent profile list', description: 'List available profiles', insert: 'agent profile list' },
   { command: 'agent profile set <ID>', description: 'Switch the active profile', insert: 'agent profile set ' },
@@ -2522,12 +2522,20 @@ const COMMAND_CATALOG = [
   { command: '.file <filename>', description: 'Send lines from files/ at intervals', insert: '.file ' },
   { command: 'logging status', description: 'Inspect structured logging health', insert: 'logging status' },
   { command: 'logging level <subsystem> <level>', description: 'Change TRACE/DEBUG/INFO/WARN/ERROR/FATAL level', insert: 'logging level ' },
-  { command: 'help', description: 'Show the complete command help in Events', insert: 'help' },
-  { command: '.exit', description: 'Disconnect the bot and close the process', insert: '.exit' }
+  { command: 'help / .help', description: 'Show the complete command help in Events', insert: 'help' },
+  { command: '.exit / exit / quit', description: 'Disconnect the bot and close the process', insert: '.exit' }
+];
+
+const COMMAND_HELP_NOTES = [
+  '--owner-only         Ignore player chat/actions unless the sender authenticated as Owner',
+  'Incoming TPA         Clear incoming requests that ask the bot to use /tpaccept are handled automatically',
+  'Auto-auth            --auto-auth [1..10], default: 2 password arguments',
+  'Tab                  Complete local commands or server commands after cmd (terminal only)',
+  'Plain text           Also sends a public chat message'
 ];
 
 function showHelp() {
-  ['Commands:', ...COMMAND_CATALOG.map(item => '  ' + item.command.padEnd(27) + item.description)]
+  ['Commands:', ...COMMAND_CATALOG.map(item => '  ' + item.command.padEnd(27) + item.description), ...COMMAND_HELP_NOTES]
     .forEach(line => log('HELP', line));
 }
 
