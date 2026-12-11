@@ -3,7 +3,10 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { constants } = require('node:fs');
-const { hasHighRiskProfileSecret } = require('../src/social/encrypted-player-profile-store');
+const {
+  hasHighRiskProfileSecret,
+  hasPrivateProfileDisclosure
+} = require('../src/social/encrypted-player-profile-store');
 const { extractPublicPlayerMessage } = require('../src/social/public-chat-profile');
 
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
@@ -45,7 +48,7 @@ async function assertPrivateDirectory(directory) {
 function parseOfflineRows(text, { player, server, maxMessages = 48 } = {}) {
   const rows = text.split(/\r?\n/u);
   const messages = [];
-  let malformed = 0, wrongScope = 0, skippedSensitive = 0;
+  let malformed = 0, wrongScope = 0, skippedSensitive = 0, skippedPrivate = 0;
   for (const line of rows) {
     if (!line) continue;
     if (Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES) { malformed++; continue; }
@@ -73,6 +76,10 @@ function parseOfflineRows(text, { player, server, maxMessages = 48 } = {}) {
       skippedSensitive++;
       continue;
     }
+    if (hasPrivateProfileDisclosure(message)) {
+      skippedPrivate++;
+      continue;
+    }
     messages.push({ at, text: message.slice(0, 256), position: row.position, verified: row.verified });
   }
   const deduplicated = [];
@@ -90,7 +97,8 @@ function parseOfflineRows(text, { player, server, maxMessages = 48 } = {}) {
     selected: Math.min(deduplicated.length, maxMessages),
     malformed,
     wrongScope,
-    skippedSensitive
+    skippedSensitive,
+    skippedPrivate
   };
 }
 
@@ -106,7 +114,7 @@ async function readOfflineChatMessages({
   const directory = path.resolve(root, 'data', 'offline-logs');
   if (!await assertPrivateDirectory(directory)) {
     return { status: 'no_offline_logs', messages: [], totalEligible: 0, selected: 0,
-      malformed: 0, wrongScope: 0, skippedSensitive: 0 };
+      malformed: 0, wrongScope: 0, skippedSensitive: 0, skippedPrivate: 0 };
   }
   const filename = path.join(directory, player.toLowerCase() + '.jsonl');
   let before;
@@ -114,7 +122,7 @@ async function readOfflineChatMessages({
   catch (error) {
     if (error.code === 'ENOENT') {
       return { status: 'player_log_missing', messages: [], totalEligible: 0, selected: 0,
-        malformed: 0, wrongScope: 0, skippedSensitive: 0 };
+        malformed: 0, wrongScope: 0, skippedSensitive: 0, skippedPrivate: 0 };
     }
     throw error;
   }
