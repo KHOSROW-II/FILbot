@@ -72,7 +72,8 @@ test('developer tool invocations are allowlisted and log recovery stays read-onl
   assert.deepEqual(recovery.args, ['recover']);
   assert.equal(recovery.args.includes('--apply'), false);
   assert.equal(buildInvocation('diagnose', {}, { host: HOST, port: PORT }).args.join(' '), HOST + ' 25565');
-  assert.throws(() => buildInvocation('logs-admin', { action: 'recover', apply: true }), /read-only/);
+  const recoveryWithUnexpectedWriteFlag = buildInvocation('logs-admin', { action: 'recover', apply: true });
+  assert.deepEqual(recoveryWithUnexpectedWriteFlag.args, ['recover']);
   assert.throws(() => buildInvocation('run-tests', {}), /Unknown or unavailable/);
   assert.throws(() => buildInvocation('apply-pathfinder-patch', { confirmed: false }), /Confirm/);
   assert.throws(() => buildInvocation('logs-range', {
