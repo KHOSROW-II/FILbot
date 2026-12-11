@@ -62,15 +62,24 @@ function classifyMessage(raw, profile = createServerProfile('unknown', 25565)) {
   if (antibotDefaults.some(pattern => pattern.test(text)) || matchesAny(profile.trustedRules && profile.trustedRules.antibotPatterns || [])) {
     return { type: 'antibot_challenge', confidence: 'high' };
   }
+  const romanizedRegisterSuccess =
+    /\b(?:sabt\s*nam|register(?:ed|ation)?|account)\b.{0,48}\bmovaf(?:agh|aq)(?:iyat|iat|at)?\b.{0,32}\b(?:shod(?:id)?|anjam\s+shod|kard(?:id)?|shode(?:id)?)\b/i.test(text) ||
+    /\bmovaf(?:agh|aq)(?:iyat|iat|at)?\b.{0,32}\b(?:sabt\s*nam|register(?:ed|ation)?|account)\b.{0,32}\b(?:shod(?:id)?|anjam\s+shod|kard(?:id)?)\b/i.test(text);
   if (/\b(successfully\s+registered|registration\s+successful|account\s+created)\b|ثبت\s*نام\s*موفق/i.test(text) ||
+      romanizedRegisterSuccess ||
       matchesAny(profile.trustedRules && profile.trustedRules.registrationSuccessPatterns || [])) {
-    return { type: 'register_success', confidence: 'high' };
+    return { type: 'register_success', confidence: romanizedRegisterSuccess ? 'medium' : 'high' };
   }
   if (matchesAny(profile.trustedRules && profile.trustedRules.transferMarkers || [])) {
     return { type: 'trusted_transfer_success', confidence: 'configured' };
   }
-  if (/\b(successfully\s+logged\s*in|login\s+successful|you\s+are\s+now\s+logged\s*in)\b|ورود\s*موفق/i.test(text)) {
-    return { type: 'login_success', confidence: 'high' };
+  const romanizedLoginSuccess =
+    /\b(?:shoma\s+)?(?:(?:ba|be)\s+)?movaf(?:agh|aq)(?:iyat|iat|at)?\s+(?:(?:be|dar)\s+)?(?:server\s+)?(?:login|log\s*in|vorood|vorud|vared)\b.{0,48}\b(?:shod(?:id)?|anjam\s+shod|kard(?:id)?|shode(?:id)?)\b/i.test(text) ||
+    /\b(?:login|log\s*in|vorood|vorud|vared)\b.{0,48}\bmovaf(?:agh|aq)(?:iyat|iat|at)?\b.{0,32}\b(?:shod(?:id)?|anjam\s+shod|kard(?:id)?|shode(?:id)?)\b/i.test(text) ||
+    /\b(?:shoma\s+)?(?:(?:be|dar)\s+)?(?:server\s+)?(?:login|log\s*in|vorood|vorud|vared)\s+(?:shod(?:id)?|kard(?:id)?|anjam\s+shod)\b/i.test(text) ||
+    /\b(?:you(?:\s+have)?\s+logged\s*in|logged\s*in\s+successfully)\b/i.test(text);
+  if (/\b(successfully\s+logged\s*in|login\s+successful|you\s+are\s+now\s+logged\s*in)\b|ورود\s*موفق/i.test(text) || romanizedLoginSuccess) {
+    return { type: 'login_success', confidence: romanizedLoginSuccess ? 'medium' : 'high' };
   }
   if (/\b(already\s+registered|account\s+(?:is\s+)?registered|account\s+already\s+exists|username\s+already\s+registered)\b|قبلاً\s*ثبت|قبلا\s*ثبت|از\s*قبل\s*ثبت/i.test(text)) {
     return { type: 'already_registered', confidence: 'high' };

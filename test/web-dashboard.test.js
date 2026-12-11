@@ -14,6 +14,11 @@ async function fixture(t, options = {}) {
   await fs.writeFile(path.join(directory, 'session.jsonl'), '{"event":"test"}\n');
   await fs.writeFile(path.join(directory, 'ai', 'requests', 'requests.jsonl'), '{"timestamp":"2026-12-11T10:50:52.000Z","level":"ERROR","subsystem":"ai.requests","event":"AI_REQUEST_FAILED","context":{"reason":"AI_LEDGER_INVALID"}}\n');
   const commands = [];
+  const toolCalls = [];
+  const toolCatalog = options.getTools || (() => [
+    { function: { name: 'inspect_world', description: 'Read the live world', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, readOnly: true },
+    { function: { name: 'look_at_me', description: 'Turn toward the Owner', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, readOnly: false }
+  ]);
   const dashboard = createWebDashboard({
     root, logDirectory: directory, host: options.host || '127.0.0.1', port: 0,
     password: options.password,
@@ -21,6 +26,8 @@ async function fixture(t, options = {}) {
     getStatus: () => ({ connected: true, username: 'testbot' }),
     getConsole: options.getConsole || (() => ({ chat: ['[12:00:00] hello'], logs: ['[12:00:01] [INFO] ready'] })),
     getCommands: options.getCommands || (() => [{ command: 'help', description: 'Show help', insert: 'help' }, { command: '.exit', description: 'Disconnect', insert: '.exit' }]),
+    getTools: toolCatalog,
+    onTool: async input => { toolCalls.push(input); return options.onTool ? options.onTool(input) : { status: 'ok', name: input.name, arguments: input.arguments }; },
     onCommand: async command => { commands.push(command); if (options.onCommand) await options.onCommand(command); }
   });
   const address = await dashboard.start();
@@ -28,7 +35,7 @@ async function fixture(t, options = {}) {
     await dashboard.close();
     await fs.rm(root, { recursive: true, force: true });
   });
-  return { dashboard, base: 'http://127.0.0.1:' + address.port, commands };
+  return { dashboard, base: 'http://127.0.0.1:' + address.port, commands, toolCalls };
 }
 
 test('dashboard requires the per-run code and exposes status only after login', async t => {
@@ -90,6 +97,43 @@ test('dashboard requires the per-run code and exposes status only after login', 
   assert.deepEqual(commands, ['agent status', 'show-code', 'regenerate-code', '.exit']);
 });
 
+test('dashboard exposes a protected tool catalogue and executes known tools', async t => {
+  const { base, toolCalls } = await fixture(t);
+  const denied = await fetch(base + '/api/tools');
+  assert.equal(denied.status, 401);
+
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const catalogue = await fetch(base + '/api/tools', { headers: { cookie } });
+  assert.equal(catalogue.status, 200);
+  assert.deepEqual((await catalogue.json()).tools.map(tool => [tool.name, tool.readOnly]), [
+    ['inspect_world', true], ['look_at_me', false]
+  ]);
+
+  const executed = await fetch(base + '/api/tools/execute', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ name: 'inspect_world', arguments: {} })
+  });
+  assert.equal(executed.status, 200);
+  assert.deepEqual((await executed.json()).result, { status: 'ok', name: 'inspect_world', arguments: {} });
+  assert.deepEqual(toolCalls, [{ name: 'inspect_world', arguments: {} }]);
+
+  const unknown = await fetch(base + '/api/tools/execute', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ name: 'not_a_tool', arguments: {} })
+  });
+  assert.equal(unknown.status, 404);
+
+  const invalid = await fetch(base + '/api/tools/execute', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ name: 'inspect_world', arguments: [] })
+  });
+  assert.equal(invalid.status, 400);
+});
+
 test('dashboard locks the client after five invalid access codes', async t => {
   const { base } = await fixture(t);
   for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -139,6 +183,12 @@ test('dashboard defaults to the compact chat and events console', async t => {
   assert.match(html, /id="consoleChat" class="feed"/);
   assert.match(html, /id="consoleLogs" class="feed"/);
   assert.match(html, /data-view="logs"/);
+  assert.match(html, /data-view="tools"/);
+  assert.match(html, /id="tools" class="view hidden"/);
+  assert.match(html, /id="toolCatalogView"/);
+  assert.match(html, /id="toolDetailView"/);
+  assert.match(html, /id="toolForm"/);
+  assert.match(html, /#tools\//);
   assert.match(html, /id="logFileSelect"/);
   assert.match(html, /id="logContent"/);
   assert.match(html, /copyLogRecord/);

@@ -24,32 +24,46 @@ input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #
 .section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}.section-title{font-size:14px;font-weight:720;margin:0}.section-note{font-size:11px;color:var(--muted);margin-top:2px}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.stat{padding:10px 12px}.label{font-size:10px;color:var(--muted)}.value{font-size:19px;font-weight:740;letter-spacing:-.035em;margin:4px 0 1px;overflow-wrap:anywhere}.stat .small{font-size:10px}.split{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:9px;margin-top:9px}.row{display:flex;align-items:center;justify-content:space-between;gap:9px;padding:8px 0;border-bottom:1px solid #222d3a;font-size:11px}.row:last-child{border-bottom:0}.row strong{font-size:11px;text-align:right}.actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.actions button{font-size:11px;padding:7px 9px}.motion-desc{font-size:11px;color:var(--muted);margin:7px 0 2px;max-width:680px}.section{margin-top:10px}
 .files-toolbar{display:flex;align-items:center;gap:7px}.files-toolbar input{width:min(230px,40vw);font-size:11px;padding:7px 9px}.file-table{width:100%;border-collapse:collapse;font-size:11px}.file-table th{text-align:left;color:#8190a4;font-weight:600;font-size:10px;padding:8px 9px;border-bottom:1px solid var(--line)}.file-table td{padding:7px 9px;border-bottom:1px solid #202a36}.file-table tr:last-child td{border-bottom:0}.file-name{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#dce5f1;overflow-wrap:anywhere}.file-table button{font-size:10px;padding:4px 7px}.file-table .size,.file-table .date{color:var(--muted);white-space:nowrap}.table-wrap{overflow:auto;max-height:calc(100dvh - 125px)}
 .backup-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,.65fr);gap:9px}.backup-card h3{margin:0 0 5px;font-size:12px}.backup-card p{font-size:11px;color:var(--muted);margin:0 0 12px;max-width:700px}.tag-list{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}.tag{border:1px solid #2a394a;border-radius:6px;padding:4px 6px;font-size:10px;color:#aab8ca;background:#151e29}.codebox{width:min(380px,calc(100vw - 28px));margin:12vh auto;background:var(--panel);border:1px solid var(--line);padding:22px;border-radius:14px;box-shadow:0 24px 70px #0009}.codebox .brand{padding:0}.codebox input{width:100%;margin:12px 0;font-size:15px}.toast{position:fixed;right:14px;bottom:14px;z-index:10;background:#202b3b;border:1px solid #35445a;border-radius:9px;padding:9px 12px;max-width:min(360px,calc(100vw - 28px));font-size:11px;box-shadow:0 10px 35px #0009}.logs-toolbar{display:flex;align-items:center;gap:7px;min-width:0}.logs-toolbar select{max-width:min(440px,44vw);min-width:190px;font-size:11px;padding:7px 9px}.logs-toolbar input{width:min(210px,24vw);font-size:11px;padding:7px 9px}.log-card{display:flex;flex-direction:column;height:calc(100dvh - 125px);min-height:260px;padding:0!important;overflow:hidden}.log-card-head{flex:0 0 auto;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 11px;background:#151e29;border-bottom:1px solid var(--line);font-size:11px}.log-card-head strong{min-width:0;overflow-wrap:anywhere}.log-content{flex:1;min-height:0;overflow:auto;padding:8px;background:#0b1119;scrollbar-width:thin;scrollbar-color:#374354 transparent}.log-empty{height:100%;min-height:160px;display:grid;place-items:center;color:#667487;font-size:11px}.log-entry{padding:7px 6px;border-bottom:1px solid #1b2531}.log-entry:last-child{border-bottom:0}.log-entry-head{display:flex;align-items:flex-start;gap:8px;min-width:0}.copy-log{flex:0 0 25px;width:25px;height:24px;padding:0;border-radius:5px;font-size:13px;color:#aab8ca;background:#151e29}.copy-log:hover{color:var(--accent)}.log-time{flex:0 0 78px;color:#718096;font:10px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace}.log-level{flex:0 0 50px;text-align:center;border-radius:4px;padding:1px 4px;background:#202b39;color:#a8b7cc;font-size:9px}.log-entry.warn .log-level{background:#392e16;color:var(--amber)}.log-entry.error .log-level,.log-entry.fatal .log-level{background:#3a2028;color:#fda4af}.log-entry-main{min-width:0;overflow-wrap:anywhere;font-size:11px;line-height:1.5}.log-subsystem{color:#8ea0b8;margin-right:6px}.log-event{font-weight:700;color:#e5edf7}.log-detail{margin:5px 0 0 86px;color:#8998ab;font-size:10px}.log-detail summary{cursor:pointer;user-select:none}.log-detail-body{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px;padding:7px;background:#111923;border:1px solid #25303d;border-radius:6px;color:#b9c7d8;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}.danger{color:var(--red)}
+.tool-toolbar{display:flex;align-items:center;gap:7px}.tool-toolbar input{width:min(280px,38vw);font-size:11px;padding:7px 9px}.tool-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.tool-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;min-height:132px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;text-align:left}.tool-card:hover{border-color:#64748b;transform:translateY(-1px)}.tool-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}.tool-name{font:600 11px ui-monospace,SFMono-Regular,Consolas,monospace;color:#e4edf8;overflow-wrap:anywhere}.tool-card p{font-size:11px;line-height:1.45;color:#9aa8bb;margin:0}.tool-badge{display:inline-flex;align-items:center;border:1px solid #2c3949;border-radius:99px;padding:2px 6px;font-size:9px;color:#a8b7cc;white-space:nowrap}.tool-badge.read{color:var(--green);border-color:#2b4a3e}.tool-badge.action{color:var(--amber);border-color:#554624}.tool-detail-head{display:flex;align-items:center;gap:9px;margin-bottom:9px}.tool-detail-head button{font-size:11px}.tool-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,.78fr);gap:10px}.tool-panel{min-width:0}.tool-panel h3{font-size:12px;margin:0 0 7px}.tool-description{font-size:11px;color:#a7b5c8;line-height:1.55;margin:6px 0 12px}.tool-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.tool-field{display:flex;flex-direction:column;gap:5px;min-width:0}.tool-field.wide{grid-column:1/-1}.tool-field label{font-size:10px;color:#aab8ca}.tool-field input,.tool-field textarea{width:100%;font-size:11px}.tool-field textarea{min-height:88px;resize:vertical;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;background:#0b1119;color:var(--text);border:1px solid #303b4b;border-radius:8px;padding:8px}.tool-actions{display:flex;align-items:center;gap:8px;margin-top:12px}.tool-result{min-height:190px;max-height:calc(100dvh - 250px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:#0b1119;border:1px solid #25303d;border-radius:8px;color:#d4dfed;font:10px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}.tool-empty{padding:18px;border:1px dashed #354253;border-radius:9px;color:#8492a6;font-size:11px;text-align:center}
 @media(max-width:980px){.shell{grid-template-columns:150px minmax(0,1fr)}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.console-grid{grid-template-columns:1fr 1fr}.page-subtitle{display:none}}
-@media(max-width:720px){.shell{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.side{padding:7px 10px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 4px 5px}.brand .mark{width:25px;height:25px;flex-basis:25px;border-radius:7px}.sub,.sidefoot{display:none}.nav{display:flex;gap:4px;overflow:auto}.nav button{padding:6px 8px;white-space:nowrap;font-size:11px}.main{height:auto;min-height:0;padding:8px 9px 9px}.top{flex-basis:37px;margin-bottom:8px}.pill{padding:4px 6px}.top-actions{gap:4px}.console-grid{grid-template-columns:1fr;grid-template-rows:minmax(170px,1fr) minmax(170px,1fr);gap:7px}.view.console-view{overflow:auto}.console-view .console-grid{height:calc(100dvh - 232px);min-height:350px;flex:0 0 auto}.console-card{min-height:170px}.command-dock{position:sticky;bottom:0}.split,.backup-layout{grid-template-columns:1fr}.grid{gap:6px}.stat{padding:8px}.value{font-size:17px}.card{padding:10px}.section-head{align-items:flex-start}.files-toolbar input{width:135px}.logs-toolbar{flex-wrap:wrap;width:100%}.logs-toolbar select{max-width:100%;min-width:145px;flex:1}.logs-toolbar input{width:auto;flex:1;min-width:110px}.log-card{height:calc(100dvh - 205px);min-height:280px}.log-time{flex-basis:60px}.log-detail{margin-left:68px}.table-wrap{max-height:calc(100dvh - 180px)}}
+@media(max-width:720px){.shell{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.side{padding:7px 10px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 4px 5px}.brand .mark{width:25px;height:25px;flex-basis:25px;border-radius:7px}.sub,.sidefoot{display:none}.nav{display:flex;gap:4px;overflow:auto}.nav button{padding:6px 8px;white-space:nowrap;font-size:11px}.main{height:auto;min-height:0;padding:8px 9px 9px}.top{flex-basis:37px;margin-bottom:8px}.pill{padding:4px 6px}.top-actions{gap:4px}.console-grid{grid-template-columns:1fr;grid-template-rows:minmax(170px,1fr) minmax(170px,1fr);gap:7px}.view.console-view{overflow:auto}.console-view .console-grid{height:calc(100dvh - 232px);min-height:350px;flex:0 0 auto}.console-card{min-height:170px}.command-dock{position:sticky;bottom:0}.split,.backup-layout{grid-template-columns:1fr}.grid{gap:6px}.stat{padding:8px}.value{font-size:17px}.card{padding:10px}.section-head{align-items:flex-start}.files-toolbar input{width:135px}.logs-toolbar{flex-wrap:wrap;width:100%}.logs-toolbar select{max-width:100%;min-width:145px;flex:1}.logs-toolbar input{width:auto;flex:1;min-width:110px}.log-card{height:calc(100dvh - 205px);min-height:280px}.log-time{flex-basis:60px}.log-detail{margin-left:68px}.table-wrap{max-height:calc(100dvh - 180px)}.tool-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tool-layout{grid-template-columns:1fr}.tool-result{max-height:360px}.tool-fields{grid-template-columns:1fr}}
 @media(max-width:400px){.page-title{font-size:14px}.top-actions .pill{max-width:92px;overflow:hidden}.console-form button{padding:7px 8px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.feed-time{flex-basis:49px}.chat-body,.event-body{font-size:10.5px}}
 </style></head><body>
 <div id="login" class="codebox"><div class="brand"><div class="mark">F</div><div>FILbot <span class="muted" style="font-weight:400">/ secure access</span></div></div><p class="muted" style="font-size:11px">Enter your panel password. When no password is configured, use the six-digit Owner access code.</p><form id="loginForm"><input id="credential" type="password" autocomplete="current-password" maxlength="256" placeholder="Panel password" required><button class="primary" style="width:100%">Unlock dashboard</button></form><p id="loginError" class="small danger"></p><p class="small">Five failed attempts trigger a 15-minute lockout.</p></div>
-<div id="app" class="shell hidden"><aside class="side"><div class="brand"><div class="mark">F</div><div>FILbot<span class="brand-sub">CONTROL CENTER</span></div></div><div class="sub">Workspace</div><nav class="nav"><button class="active" data-view="console"><span class="ico">⌘</span> Console</button><button data-view="logs"><span class="ico">≋</span> Logs</button><button data-view="overview"><span class="ico">◫</span> Overview</button><button data-view="files"><span class="ico">▤</span> Data & files</button><button data-view="backups"><span class="ico">⤓</span> Backups</button></nav><div class="sidefoot">REMOTE OPERATOR PANEL<br>AUTHENTICATED SESSION</div></aside>
+<div id="app" class="shell hidden"><aside class="side"><div class="brand"><div class="mark">F</div><div>FILbot<span class="brand-sub">CONTROL CENTER</span></div></div><div class="sub">Workspace</div><nav class="nav"><button class="active" data-view="console"><span class="ico">⌘</span> Console</button><button data-view="logs"><span class="ico">≋</span> Logs</button><button data-view="tools"><span class="ico">⚒</span> Tools</button><button data-view="overview"><span class="ico">◫</span> Overview</button><button data-view="files"><span class="ico">▤</span> Data & files</button><button data-view="backups"><span class="ico">⤓</span> Backups</button></nav><div class="sidefoot">REMOTE OPERATOR PANEL<br>AUTHENTICATED SESSION</div></aside>
 <main class="main"><header class="top"><div class="top-left"><h1 id="pageTitle" class="page-title">Console</h1><div id="pageSubtitle" class="page-subtitle">Live server chat and runtime events</div></div><div class="top-actions"><span class="pill"><i class="dot" id="statusDot"></i><span id="connection">Checking…</span></span><button id="refresh" class="icon" title="Refresh current view" aria-label="Refresh current view">↻</button><button id="logout" title="Lock panel">Lock</button></div></header>
 <section id="console" class="view console-view"><div class="console-grid"><section class="console-card"><div class="console-head"><div class="console-heading"><span>Server chat</span><span id="chatCount" class="count">0</span></div><span class="small">Live messages</span></div><div id="consoleChat" class="feed" aria-live="polite"><div class="feed-empty">Waiting for chat…</div></div></section><section class="console-card"><div class="console-head"><div class="console-heading"><span>Events</span><span id="eventCount" class="count">0</span></div><div class="head-actions"><button class="filter active" data-event-filter="all">All</button><button class="filter" data-event-filter="warn">Warn</button><button class="filter" data-event-filter="error">Errors</button></div></div><div id="consoleLogs" class="feed" aria-live="polite"><div class="feed-empty">Waiting for events…</div></div></section></div><div class="command-dock"><form id="consoleForm" class="console-form"><input id="consoleCommand" type="text" autocomplete="off" maxlength="1024" placeholder="Command: help · agent status · force-lock status" required><button class="primary" type="submit">Run ↵</button></form><div class="command-hints"><span class="small">Quick:</span><button class="hint" data-command="help">help</button><button class="hint" data-command="agent status">agent status</button><button class="hint" data-command="force-lock status">force-lock status</button><button class="hint" id="toggleCommandDirectory" type="button">All commands ▾</button></div><div id="commandDirectory" class="command-directory hidden"></div></div></section>
 <section id="logs" class="view hidden"><div class="section-head"><div><h2 class="section-title">Structured logs</h2><div class="section-note">Inspect diagnostics by subsystem: application, Minecraft, gameplay, AI, storage and security.</div></div><div class="logs-toolbar"><select id="logFileSelect" aria-label="Select log file"><option value="">Loading log files…</option></select><input id="logSearch" type="search" placeholder="Search in selected log…"><span id="logCount" class="count">0</span></div></div><div class="card log-card"><div class="log-card-head"><strong id="logActiveName">Select a log file</strong><span id="logMeta" class="small">Latest records</span></div><div id="logContent" class="log-content" aria-live="polite"><div class="log-empty">Loading structured logs…</div></div></div></section>
-<section id="overview" class="view hidden"><div class="section-head"><div><h2 class="section-title">Overview</h2><div class="section-note">Compact live snapshot of the bot process.</div></div><span class="small">Auto-updated</span></div><div class="grid"><div class="card stat"><div class="label">Connection</div><div class="value" id="sConnection">—</div><div class="small" id="sServer">Server not available</div></div><div class="card stat"><div class="label">Players online</div><div class="value" id="sPlayers">—</div><div class="small">Visible to Mineflayer</div></div><div class="card stat"><div class="label">Health / Food</div><div class="value" id="sVitals">—</div><div class="small" id="sDimension">Dimension —</div></div><div class="card stat"><div class="label">Position</div><div class="value" id="sPosition">—</div><div class="small">Server coordinates</div></div></div>
-<div class="split"><div class="card"><div class="section-head"><h3 class="section-title">Ambient movement</h3><span class="pill"><i class="dot" id="motionDot"></i><span id="motionState">Disabled</span></span></div><p class="motion-desc">Vanilla controls: short forward walk, retrace, then a 360° look cycle.</p><div class="row"><span>Cycle interval</span><strong>20 sec</strong></div><div class="row"><span>Movement distance</span><strong>5 + 5 blocks</strong></div><div class="row"><span>Last cycle</span><strong id="sLastCycle">Never</strong></div><div class="actions" style="margin-top:9px"><button class="primary" id="motionToggle">Enable motion</button><button id="motionStop">Stop now</button></div></div><div class="card"><div class="section-head"><h3 class="section-title">Runtime</h3><span class="small">Current process</span></div><div class="row"><span>Bot username</span><strong id="sUsername">—</strong></div><div class="row"><span>Uptime</span><strong id="sUptime">—</strong></div><div class="row"><span>Web panel</span><strong id="sPanel">Authenticated</strong></div></div></div><div class="card section"><div class="section-head"><h3 class="section-title">Quick actions</h3><span class="small">Local to this process</span></div><div class="actions"><button class="primary" id="downloadBackup">Create & download backup</button><button data-jump="console">Open console →</button><button data-jump="files">Browse data →</button></div></div></section>
+<section id="tools" class="view hidden">
+  <div id="toolCatalogView">
+   <div class="section-head"><div><h2 class="section-title">Tools</h2><div class="section-note">Browse the live Mineflayer tools. Each tool opens its own execution page.</div></div><div class="tool-toolbar"><input id="toolSearch" type="search" placeholder="Search tools…"><span id="toolCount" class="count">0</span></div></div>
+   <div id="toolGrid" class="tool-grid"><div class="tool-empty">Loading tools…</div></div>
+  </div>
+  <div id="toolDetailView" class="hidden">
+   <div class="tool-detail-head"><button id="toolBack" type="button">← All tools</button><span id="toolAccess" class="tool-badge">Tool</span></div>
+   <div class="tool-layout">
+    <div class="card tool-panel"><h3 id="toolPageTitle">Tool</h3><p id="toolDescription" class="tool-description"></p><form id="toolForm"><div id="toolFields" class="tool-fields"></div><div class="tool-actions"><button id="toolRun" class="primary" type="submit">Run tool</button><span id="toolHint" class="small">Read-only tool</span></div></form></div>
+    <div class="card tool-panel"><div class="section-head"><h3>Execution result</h3><span id="toolResultState" class="small">Not run</span></div><pre id="toolResult" class="tool-result">Run the tool to see its result.</pre></div>
+   </div>
+  </div>
+ </section>
+ <section id="overview" class="view hidden"><div class="section-head"><div><h2 class="section-title">Overview</h2><div class="section-note">Compact live snapshot of the bot process.</div></div><span class="small">Auto-updated</span></div><div class="grid"><div class="card stat"><div class="label">Connection</div><div class="value" id="sConnection">—</div><div class="small" id="sServer">Server not available</div></div><div class="card stat"><div class="label">Players online</div><div class="value" id="sPlayers">—</div><div class="small">Visible to Mineflayer</div></div><div class="card stat"><div class="label">Health / Food</div><div class="value" id="sVitals">—</div><div class="small" id="sDimension">Dimension —</div></div><div class="card stat"><div class="label">Position</div><div class="value" id="sPosition">—</div><div class="small">Server coordinates</div></div></div>
+<div class="split"><div class="card"><div class="section-head"><h3 class="section-title">Ambient movement</h3><span class="pill"><i class="dot" id="motionDot"></i><span id="motionState">Disabled</span></span></div><p class="motion-desc">Optional short Mineflayer look or movement input, with randomized 20–40 second idle gaps.</p><div class="row"><span>Next idle action</span><strong>Random 20–40 sec</strong></div><div class="row"><span>Movement input</span><strong>300–750 ms</strong></div><div class="row"><span>Last cycle</span><strong id="sLastCycle">Never</strong></div><div class="actions" style="margin-top:9px"><button class="primary" id="motionToggle">Enable motion</button><button id="motionStop">Stop now</button></div></div><div class="card"><div class="section-head"><h3 class="section-title">Runtime</h3><span class="small">Current process</span></div><div class="row"><span>Bot username</span><strong id="sUsername">—</strong></div><div class="row"><span>Uptime</span><strong id="sUptime">—</strong></div><div class="row"><span>Web panel</span><strong id="sPanel">Authenticated</strong></div></div></div><div class="card section"><div class="section-head"><h3 class="section-title">Quick actions</h3><span class="small">Local to this process</span></div><div class="actions"><button class="primary" id="downloadBackup">Create & download backup</button><button data-jump="console">Open console →</button><button data-jump="files">Browse data →</button></div></div></section>
 <section id="files" class="view hidden"><div class="section-head"><div><h2 class="section-title">Data & files</h2><div class="section-note">Approved runtime data only. Secrets and .env are excluded.</div></div><div class="files-toolbar"><input id="fileSearch" type="search" placeholder="Filter files…"><span id="fileCount" class="count">0</span></div></div><div class="card" style="padding:0"><div id="fileList" class="table-wrap"><div class="muted" style="padding:14px">Loading…</div></div></div></section>
 <section id="backups" class="view hidden"><div class="section-head"><div><h2 class="section-title">Backups</h2><div class="section-note">Download a compressed snapshot of approved runtime data.</div></div></div><div class="backup-layout"><div class="card backup-card"><h3>Runtime data archive</h3><p>Includes structured logs, offline chat, AI usage, agent memory and encrypted player/social profiles. Credentials and private environment configuration are never included.</p><div class="tag-list"><span class="tag">logs/structured</span><span class="tag">data/offline-logs</span><span class="tag">data/ai-usage</span><span class="tag">agent memory</span><span class="tag">encrypted profiles</span></div><button id="backup2" class="primary">Create backup archive</button></div><div class="card backup-card"><h3>Excluded by design</h3><p>The backup does not include credentials or plaintext secrets.</p><div class="tag-list"><span class="tag">.env</span><span class="tag">API keys</span><span class="tag">auth-data.json</span><span class="tag">plain passwords</span></div></div></div></section>
 </main></div><div id="toast" class="toast hidden"></div>
 <script>
-const $=id=>document.getElementById(id);let poll=null;let currentView="console";let eventFilter="all";let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;
+const $=id=>document.getElementById(id);let poll=null;let currentView="console";let eventFilter="all";let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;let toolCatalog=[];let currentToolName="";let toolsLoaded=false;let toolsLoadPromise=null;let toolSubmitting=false;
 function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>$("toast").classList.add("hidden"),3200)}
 async function api(url,options={}){const r=await fetch(url,{credentials:"same-origin",...options});if(r.status===401){showLogin();throw new Error("Session expired")}if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"Request failed")}return r}
 function showLogin(){$("app").classList.add("hidden");$("login").classList.remove("hidden");if(poll)clearInterval(poll)}
-function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden");view("console");refreshCurrent();if(poll)clearInterval(poll);poll=setInterval(()=>{refresh();if(currentView==="console")loadConsole();else if(currentView==="logs"&&Date.now()-logsLastLoaded>5000)loadLogs();},2500)}
+function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden");syncRoute();refreshCurrent();if(poll)clearInterval(poll);poll=setInterval(()=>{refresh();if(currentView==="console")loadConsole();else if(currentView==="logs"&&Date.now()-logsLastLoaded>5000)loadLogs();},2500)}
 $("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").textContent="";try{await api("/api/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({credential:$("credential").value})});$("credential").value="";showApp()}catch(err){$("loginError").textContent=err.message;$("credential").select()}};
 $("logout").onclick=async()=>{try{await api("/api/logout",{method:"POST"})}catch(_){}showLogin()};
 document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>view(b.dataset.view));document.querySelectorAll("[data-jump]").forEach(b=>b.onclick=()=>view(b.dataset.jump));
-function view(name){currentView=name;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!==name));document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===name));const meta={console:["Console","Live server chat and runtime events"],logs:["Logs","Structured diagnostics from every subsystem"],overview:["Overview","Compact live snapshot of the bot process"],files:["Data & files","Browse and download approved runtime files"],backups:["Backups","Create a compressed runtime archive"]};$("pageTitle").textContent=meta[name][0];$("pageSubtitle").textContent=meta[name][1];if(name==="files")loadFiles();if(name==="console")loadConsole();if(name==="logs")loadLogs()}
-async function refresh(){try{const d=await(await api("/api/status")).json();$("connection").textContent=d.connected?"Connected":"Disconnected";$("statusDot").classList.toggle("live",d.connected);$("sConnection").textContent=d.connected?"Online":"Offline";$("sServer").textContent=d.server||"Server not available";$("sPlayers").textContent=d.players??"—";$("sVitals").textContent=d.health==null?"—":d.health+" / "+(d.food??"—");$("sDimension").textContent="Dimension "+(d.dimension||"—");$("sPosition").textContent=d.position||"—";$("sUsername").textContent=d.username||"—";$("sUptime").textContent=d.uptime||"—";const m=d.ambient||{};$("motionState").textContent=m.enabled?(m.state||"Enabled"):"Disabled";$("motionDot").classList.toggle("live",m.enabled);$("motionToggle").textContent=m.enabled?"Disable motion":"Enable motion";$("sLastCycle").textContent=m.lastCycleAt?new Date(m.lastCycleAt).toLocaleTimeString():"Never"}catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}}
-async function refreshCurrent(){const button=$("refresh");button.classList.add("refresh-spin");button.disabled=true;try{await refresh();if(currentView==="console")await loadConsole();else if(currentView==="files")await loadFiles();else if(currentView==="logs")await loadLogs()}finally{button.classList.remove("refresh-spin");button.disabled=false}}
+function view(name,push=true){currentView=name;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!==name));document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===name));const meta={console:["Console","Live server chat and runtime events"],logs:["Logs","Structured diagnostics from every subsystem"],tools:["Tools","Dedicated pages for each Mineflayer tool"],overview:["Overview","Compact live snapshot of the bot process"],files:["Data & files","Browse and download approved runtime files"],backups:["Backups","Create a compressed runtime archive"]};const page=meta[name]||meta.console;$("pageTitle").textContent=page[0];$("pageSubtitle").textContent=page[1];if(name==="files")loadFiles();if(name==="console")loadConsole();if(name==="logs")loadLogs();if(name==="tools"){currentToolName="";$("toolCatalogView").classList.remove("hidden");$("toolDetailView").classList.add("hidden");loadTools()}if(push){const hash="#"+name;if(location.hash!==hash)history.pushState({view:name},"",hash)}}
+async function refresh(){try{const d=await(await api("/api/status")).json();$("connection").textContent=d.connected?"Connected":"Disconnected";$("statusDot").classList.toggle("live",d.connected);$("sConnection").textContent=d.connected?"Online":"Offline";$("sServer").textContent=d.server||"Server not available";$("sPlayers").textContent=d.players??"—";$("sVitals").textContent=d.health==null?"—":d.health+" / "+(d.food??"—");$("sDimension").textContent="Dimension "+(d.dimension||"—");$("sPosition").textContent=d.position||"—";$("sUsername").textContent=d.username||"—";$("sUptime").textContent=d.uptime||"—";const m=d.ambient||{};$("motionState").textContent=m.enabled?(m.state||"Enabled"):"Disabled";$("motionDot").classList.toggle("live",m.enabled);$("motionToggle").textContent=m.enabled?"Disable motion":"Enable motion";$("sLastCycle").textContent=m.lastActionAt?new Date(m.lastActionAt).toLocaleTimeString():"Never"}catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}}
+async function refreshCurrent(){const button=$("refresh");button.classList.add("refresh-spin");button.disabled=true;try{await refresh();if(currentView==="console")await loadConsole();else if(currentView==="files")await loadFiles();else if(currentView==="logs")await loadLogs();else if(currentView==="tools")await loadTools(true)}finally{button.classList.remove("refresh-spin");button.disabled=false}}
 function splitTime(line){const match=/^\[([^\]]{4,24})\]\s*/u.exec(line);return match?{time:match[1],text:line.slice(match[0].length)}:{time:"",text:line}}
 function renderChat(lines){const box=$("consoleChat");const pinned=box.scrollHeight-box.scrollTop-box.clientHeight<48;box.replaceChildren();const safe=Array.isArray(lines)?lines.slice(-160):[];$("chatCount").textContent=String(safe.length);if(!safe.length){const empty=document.createElement("div");empty.className="feed-empty";empty.textContent="No chat messages yet";box.append(empty);return}for(const line of safe){const item=splitTime(String(line));const row=document.createElement("div");row.className="chat-row";const time=document.createElement("span");time.className="feed-time";time.textContent=item.time;const body=document.createElement("div");body.className="chat-body";const match=/^([^:]{1,24}):\s*(.*)$/u.exec(item.text);if(match){const speaker=document.createElement("span");speaker.className="chat-speaker";speaker.textContent=match[1];const message=document.createElement("span");message.textContent=match[2];body.append(speaker,message)}else body.textContent=item.text;row.append(time,body);box.append(row)}if(pinned)box.scrollTop=box.scrollHeight}
 function eventKind(text){if(/\[(?:ERROR|FATAL)\]|\b(?:error|fatal|exception|crash)\b/iu.test(text))return"error";if(/\[(?:WARN|WARNING)\]|\b(?:warning|blocked|timeout)\b/iu.test(text))return"warn";if(/\[(?:AUTH|CONNECTED|SUCCESS)\]|\b(?:connected|authenticated|ready|success)\b/iu.test(text))return"success";return"info"}
@@ -134,6 +148,141 @@ async function loadLogs(){
  finally{logsLoading=false}
 }
 $("logFileSelect").addEventListener("change",()=>{selectedLog=$("logFileSelect").value;loadSelectedLog()});
+
+function toolCategory(name){
+ if(["inspect_world","list_players","inspect_inventory","locate_player","find_nearby_blocks","server_command_suggestions"].includes(name))return"World & inspection";
+ if(["navigate_to","follow_me","stop_following_me","look_at_me"].includes(name))return"Movement";
+ if(["run_server_command","build_blocks"].includes(name))return"Server actions";
+ return"Chat & social";
+}
+function toolLabel(name){return String(name||"").replace(/_/g," ").replace(/\b[a-z]/g,m=>m.toUpperCase())}
+function renderTools(){
+ const grid=$("toolGrid");grid.replaceChildren();
+ const query=$("toolSearch").value.trim().toLowerCase();
+ const filtered=toolCatalog.filter(tool=>(tool.name+" "+tool.description+" "+toolCategory(tool.name)).toLowerCase().includes(query));
+ $("toolCount").textContent=String(filtered.length)+" / "+String(toolCatalog.length);
+ if(!filtered.length){const empty=document.createElement("div");empty.className="tool-empty";empty.textContent=toolCatalog.length?"No tools match this search.":"No tools are available.";grid.append(empty);return}
+ for(const tool of filtered){
+  const card=document.createElement("button");card.type="button";card.className="tool-card";
+  const top=document.createElement("div");top.className="tool-card-top";
+  const title=document.createElement("code");title.className="tool-name";title.textContent=tool.name;
+  const badge=document.createElement("span");badge.className="tool-badge "+(tool.readOnly?"read":"action");badge.textContent=tool.readOnly?"Read-only":"Owner required";
+  top.append(title,badge);
+  const description=document.createElement("p");description.textContent=tool.description;
+  const category=document.createElement("span");category.className="small";category.textContent=toolCategory(tool.name);
+  card.append(top,description,category);card.onclick=()=>openToolPage(tool.name);grid.append(card);
+ }
+}
+async function loadTools(force=false){
+ if(toolsLoadPromise)return toolsLoadPromise;
+ if(toolsLoaded&&!force){renderTools();return}
+ toolsLoadPromise=(async()=>{
+  try{const data=await(await api("/api/tools")).json();toolCatalog=Array.isArray(data.tools)?data.tools:[];toolsLoaded=true;renderTools()}
+  catch(error){if(!String(error.message).includes("Session expired"))toast(error.message)}
+  finally{toolsLoadPromise=null}
+ })();
+ return toolsLoadPromise;
+}
+function openToolPage(name,push=true){
+ const tool=toolCatalog.find(entry=>entry.name===name);
+ if(!tool){toast("Tool not found");return}
+ currentView="tools";currentToolName=name;
+ document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!=="tools"));
+ document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view==="tools"));
+ $("toolCatalogView").classList.add("hidden");$("toolDetailView").classList.remove("hidden");
+ $("pageTitle").textContent=toolLabel(tool.name);$("pageSubtitle").textContent="Tools / "+toolCategory(tool.name);
+ $("toolPageTitle").textContent=tool.name;
+ $("toolDescription").textContent=tool.description;
+ $("toolAccess").textContent=tool.readOnly?"Read-only":"Action · Owner auth required";
+ $("toolAccess").className="tool-badge "+(tool.readOnly?"read":"action");
+ $("toolHint").textContent=tool.readOnly?"Reads current server state without changing the world.":"Requires an authenticated Minecraft Owner online; panel password alone is not enough.";
+ $("toolResultState").textContent="Not run";$("toolResult").textContent="Run the tool to see its result.";
+ renderToolForm(tool);
+ if(push)history.pushState({view:"tools",tool:name},"","#tools/"+encodeURIComponent(name));
+}
+function closeToolPage(push=true){
+ currentToolName="";
+ $("toolDetailView").classList.add("hidden");$("toolCatalogView").classList.remove("hidden");
+ $("pageTitle").textContent="Tools";$("pageSubtitle").textContent="Dedicated pages for each Mineflayer tool";
+ if(push)history.pushState({view:"tools"},"","#tools");
+}
+function syncRoute(){
+ const raw=location.hash.replace(/^#/,"");
+ if(raw.startsWith("tools/")){
+  const name=decodeURIComponent(raw.slice(6));
+  view("tools",false);
+  if(toolCatalog.length)openToolPage(name,false);
+  else loadTools().then(()=>{if(currentView==="tools")openToolPage(name,false)});
+  return;
+ }
+ const name=raw.split("/")[0];
+ if(["console","logs","tools","overview","files","backups"].includes(name))view(name,false);
+ else view("console",false);
+}
+window.addEventListener("popstate",syncRoute);
+$("toolBack").onclick=()=>closeToolPage();
+$("toolSearch").addEventListener("input",renderTools);
+function renderToolForm(tool){
+ const box=$("toolFields");box.replaceChildren();
+ const schema=tool.parameters||{},properties=schema.properties||{},required=new Set(schema.required||[]);
+ for(const [name,field] of Object.entries(properties)){
+  const wrapper=document.createElement("div");wrapper.className="tool-field";
+  const complex=field.type==="array"||field.type==="object";if(complex)wrapper.classList.add("wide");
+  const label=document.createElement("label");label.textContent=name+(required.has(name)?" *":"");
+  label.htmlFor="tool-param-"+name;
+  let input;
+  if(field.type==="array"||field.type==="object"){
+   input=document.createElement("textarea");input.value=field.type==="array"?"[]":"{}";
+   input.placeholder=field.type==="array"?"JSON array":"JSON object";
+  }else{
+   input=document.createElement("input");
+   input.type=field.type==="integer"||field.type==="number"?"number":field.type==="boolean"?"checkbox":"text";
+   if(field.type==="integer")input.step="1";else if(field.type==="number")input.step="any";
+   if(Number.isFinite(field.minimum))input.min=String(field.minimum);
+   if(Number.isFinite(field.maximum))input.max=String(field.maximum);
+   if(Number.isFinite(field.minLength))input.minLength=field.minLength;
+   if(Number.isFinite(field.maxLength))input.maxLength=field.maxLength;
+  }
+  input.id="tool-param-"+name;input.name=name;input.dataset.type=field.type||"string";
+  if(field.description)input.title=field.description;
+  if(required.has(name))input.required=true;
+  wrapper.append(label,input);
+  if(field.description){const note=document.createElement("span");note.className="small";note.textContent=field.description;wrapper.append(note)}
+  box.append(wrapper);
+ }
+ if(!Object.keys(properties).length){const note=document.createElement("div");note.className="tool-empty wide";note.textContent="This tool has no input parameters.";box.append(note)}
+}
+$("toolForm").onsubmit=async event=>{
+ event.preventDefault();if(toolSubmitting||!currentToolName)return;
+ const tool=toolCatalog.find(entry=>entry.name===currentToolName);if(!tool)return;
+ const args={};const required=new Set((tool.parameters&&tool.parameters.required)||[]);
+ try{
+  for(const [name,field] of Object.entries((tool.parameters&&tool.parameters.properties)||{})){
+   const input=$("tool-param-"+name);if(!input)continue;
+   const type=input.dataset.type;
+   if(type==="boolean"){args[name]=input.checked;continue}
+   const value=input.value.trim();
+   if(!value){if(required.has(name))throw new Error(name+" is required");continue}
+   if(type==="integer"||type==="number"){
+    const number=Number(value);if(!Number.isFinite(number)||(type==="integer"&&!Number.isInteger(number)))throw new Error(name+" must be a valid "+type);
+    if((Number.isFinite(field.minimum)&&number<field.minimum)||(Number.isFinite(field.maximum)&&number>field.maximum))throw new Error(name+" is outside the permitted range");
+    args[name]=number;
+   }else if(type==="array"||type==="object"){
+    const parsed=JSON.parse(value);if((type==="array"&&!Array.isArray(parsed))||(type==="object"&&(!parsed||Array.isArray(parsed)||typeof parsed!=="object")))throw new Error(name+" must be a JSON "+type);
+    args[name]=parsed;
+   }else args[name]=value;
+  }
+ }catch(error){toast(error.message);return}
+ toolSubmitting=true;$("toolRun").disabled=true;$("toolResultState").textContent="Running…";$("toolResult").textContent="Waiting for tool result…";
+ try{
+  const response=await(await api("/api/tools/execute",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:currentToolName,arguments:args})})).json();
+  $("toolResult").textContent=JSON.stringify(response.result,null,2);const status=response.result&&response.result.status||"completed";$("toolResultState").textContent=status;
+  if(status==="owner_auth_required")toast("Authenticate as Owner in Minecraft first.");
+  else toast("Tool finished: "+status);
+ }catch(error){$("toolResult").textContent=error.message;$("toolResultState").textContent="Failed";toast(error.message)}
+ finally{toolSubmitting=false;$("toolRun").disabled=false}
+};
+
 $("logSearch").addEventListener("input",()=>renderLogEntries(selectedLogLines));
 let commandDirectoryLoaded=false;
 $("toggleCommandDirectory").onclick=async()=>{
@@ -180,6 +329,8 @@ function createWebDashboard(options = {}) {
   const getAmbientMotion = typeof options.getAmbientMotion === 'function' ? options.getAmbientMotion : () => null;
   const getConsole = typeof options.getConsole === 'function' ? options.getConsole : () => ({ chat: [], logs: [] });
   const getCommands = typeof options.getCommands === 'function' ? options.getCommands : () => [];
+  const getTools = typeof options.getTools === 'function' ? options.getTools : () => [];
+  const onTool = typeof options.onTool === 'function' ? options.onTool : null;
   const onCommand = typeof options.onCommand === 'function' ? options.onCommand : null;
   const onAmbientToggle = typeof options.onAmbientToggle === 'function' ? options.onAmbientToggle : () => false;
   const onAmbientStop = typeof options.onAmbientStop === 'function' ? options.onAmbientStop : () => {};
@@ -201,6 +352,7 @@ function createWebDashboard(options = {}) {
   const lockoutMs = 15 * 60 * 1000;
   let server = null;
   let commandInFlight = false;
+  let toolInFlight = false;
 
   function send(res, status, body, headers = {}) {
     const payload = typeof body === 'string' ? body : JSON.stringify(body);
@@ -234,11 +386,11 @@ function createWebDashboard(options = {}) {
     const expectedDigest = crypto.createHash('sha256').update(expected, 'utf8').digest();
     return crypto.timingSafeEqual(candidateDigest, expectedDigest);
   }
-  async function bodyJson(req) {
+  async function bodyJson(req, maxLength = 4096) {
     let raw = '';
     for await (const chunk of req) {
       raw += chunk.toString('utf8');
-      if (raw.length > 4096) throw new Error('Request body too large');
+      if (raw.length > maxLength) throw new Error('Request body too large');
     }
     try { return JSON.parse(raw || '{}'); } catch (_) { throw new Error('Invalid JSON body'); }
   }
@@ -452,9 +604,54 @@ function createWebDashboard(options = {}) {
       })).filter(item => item.command && item.insert) : [];
       return send(res, 200, { commands: safe });
     }
+    if (req.method === 'GET' && url.pathname === '/api/tools') {
+      let tools = [];
+      try { tools = getTools() || []; } catch (_) {}
+      const safe = Array.isArray(tools) ? tools.slice(0, 64).map(item => {
+        const definition = item && item.function ? item.function : item;
+        const name = String(definition && definition.name || '');
+        if (!/^[a-z][a-z0-9_]{1,63}$/u.test(name)) return null;
+        const parameters = definition && definition.parameters && typeof definition.parameters === 'object'
+          ? definition.parameters : { type: 'object', properties: {}, required: [], additionalProperties: false };
+        return {
+          name,
+          description: String(definition && definition.description || '').slice(0, 1000),
+          parameters,
+          readOnly: item && item.readOnly === true
+        };
+      }).filter(Boolean) : [];
+      return send(res, 200, { tools: safe });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/tools/execute') {
+      if (!onTool) return send(res, 503, { error: 'Tool execution is unavailable' });
+      if (toolInFlight || commandInFlight) return send(res, 429, { error: 'Another operator action is still running' });
+      let body;
+      try { body = await bodyJson(req, 64 * 1024); } catch (error) { return send(res, 400, { error: error.message }); }
+      const name = typeof body.name === 'string' ? body.name : '';
+      const args = body.arguments === undefined ? {} : body.arguments;
+      if (!/^[a-z][a-z0-9_]{1,63}$/u.test(name) || !args || typeof args !== 'object' || Array.isArray(args)) {
+        return send(res, 400, { error: 'A valid tool name and object arguments are required' });
+      }
+      let available = [];
+      try { available = getTools() || []; } catch (_) {}
+      const known = Array.isArray(available) && available.some(item => {
+        const definition = item && item.function ? item.function : item;
+        return definition && definition.name === name;
+      });
+      if (!known) return send(res, 404, { error: 'Unknown tool' });
+      toolInFlight = true;
+      try {
+        const result = await onTool({ name, arguments: args });
+        return send(res, 200, { ok: true, result: result === undefined ? null : result });
+      } catch (error) {
+        return send(res, 400, { error: 'Tool failed: ' + String(error && error.message || 'unknown error').slice(0, 240) });
+      } finally {
+        toolInFlight = false;
+      }
+    }
     if (req.method === 'POST' && url.pathname === '/api/command') {
       if (!onCommand) return send(res, 503, { error: 'Remote command execution is unavailable' });
-      if (commandInFlight) return send(res, 429, { error: 'Another remote command is still running' });
+      if (commandInFlight || toolInFlight) return send(res, 429, { error: 'Another operator action is still running' });
       let body;
       try { body = await bodyJson(req); } catch (error) { return send(res, 400, { error: error.message }); }
       const command = typeof body.command === 'string' ? body.command.trim() : '';

@@ -77,7 +77,7 @@ const { createWorldModel } = require('../cognition/world-model');
 const { createExperienceMemory } = require('../cognition/experience-memory');
 const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
 const { createPlayerConversation } = require('../ai/player-conversation');
-const { createGameTools, parseRankPriorityOverrides } = require('../ai/game-tools');
+const { createGameTools, parseRankPriorityOverrides, ALL_TOOLS, READ_ONLY_TOOL_NAMES } = require('../ai/game-tools');
 const { scopeForServer } = require('../social/memory-store');
 const { createAsyncMemoryStore } = require('../social/async-memory-store');
 const { runMemoryCommand } = require('../social/memory-commands');
@@ -435,8 +435,15 @@ function schedulePostLoginCommands() {
         log('WARN', 'Post-login command ' + (index + 1) + ' skipped because the bot is offline or locked.');
         return;
       }
-      sendChat(command.startsWith('/') ? command : '/' + command);
-      log('AUTH', 'Post-login command ' + (index + 1) + '/' + postLoginCommands.length + ' queued.');
+      const queued = sendChat(command.startsWith('/') ? command : '/' + command,
+        null,
+        error => log('ERROR', 'Post-login command ' + (index + 1) + ' failed to leave the chat queue (' +
+          (error && error.code || 'CHAT_SEND_FAILED') + ').'));
+      if (!queued) {
+        log('ERROR', 'Post-login command ' + (index + 1) + ' was not queued; check chat/command locks and the outgoing chat queue.');
+        return;
+      }
+      log('AUTH', 'Post-login command ' + (index + 1) + '/' + postLoginCommands.length + ' queued to Mineflayer.');
     }, postLoginDelayMs + index * effectiveIntervalMs);
     postLoginTimers.push(timer);
     if (timer.unref) timer.unref();
@@ -451,6 +458,12 @@ function clearPostLoginCommands() {
 function handleAuthMessage(rawMessage) {
   if (!autoAuth || !bot || shuttingDown) return;
   const evidence = authEngine.classifyMessage(cleanText(rawMessage), authProfile);
+  if ((evidence.type === 'unclassified' || evidence.type === 'none') &&
+      postLoginCommands.length && authSession.inFlightCommand === 'login') {
+    diagnostic('authentication', 'debug', 'POST_LOGIN_AUTH_CONFIRMATION_UNCLASSIFIED', {
+      messageLength: typeof rawMessage === 'string' ? rawMessage.length : 0
+    }, { sessionId: connectionSessionId });
+  }
   if (evidence.type === 'unclassified' || evidence.type === 'none') return;
   kickAnalyzer.record('authentication_event');
   if (evidence.type === 'login_required' || evidence.type === 'already_registered') authProfile.authentication.loginRequired = 'confirmed';
@@ -469,9 +482,16 @@ function handleAuthMessage(rawMessage) {
   } else if (result.action === 'register') {
     log('AUTH', 'Explicit register-required evidence received.');
     performAuthAction('register');
-  } else if (evidence.type === 'login_success') { diagnostic('authentication', 'info', 'AUTH_CONFIRMED', {}, { sessionId: connectionSessionId }); log('AUTH', 'Server explicitly confirmed successful login.'); schedulePostLoginCommands(); }
-  else if (evidence.type === 'register_success') { diagnostic('authentication', 'info', 'AUTH_CONFIRMED', {}, { sessionId: connectionSessionId }); log('AUTH', 'Server explicitly confirmed successful registration.'); schedulePostLoginCommands(); }
-  else if (evidence.type === 'trusted_transfer_success') log('AUTH', 'A manually configured trusted server marker confirmed registration.');
+  } else if (evidence.type === 'login_success') {
+    diagnostic('authentication', 'info', 'AUTH_CONFIRMED', { confidence: evidence.confidence }, { sessionId: connectionSessionId });
+    log('AUTH', 'Server explicitly confirmed successful login.');
+    schedulePostLoginCommands();
+  } else if (evidence.type === 'register_success') {
+    diagnostic('authentication', 'info', 'REGISTRATION_CONFIRMED', { confidence: evidence.confidence }, { sessionId: connectionSessionId });
+    log('AUTH', 'Server confirmed account registration; waiting for login confirmation before post-login commands.');
+  } else if (evidence.type === 'trusted_transfer_success') {
+    log('AUTH', 'A manually configured trusted server marker confirmed registration; login is still required before post-login commands.');
+  }
   persistAuthState();
 }
 
@@ -962,12 +982,35 @@ function log(level, message) {
 
 diagnostic('security', 'info', 'OWNER_AUTH_CODE_GENERATED', { code: ownerAuth.snapshot().code, status: 'Active' });
 log('AUTH', ownerAuth.display());
+if (postLoginCommands.length) {
+  log('AUTH', 'Configured ' + postLoginCommands.length + ' post-login command(s); waiting for confirmed Minecraft login. First command delay: ' +
+    (postLoginDelayMs / 1000) + 's.');
+}
 if (!terminalUiEnabled) log('INFO', 'Blessed terminal UI disabled because this process has no interactive TTY; use the authenticated Web Console.');
 if (webDashboardEnabled) {
   webDashboard = createWebDashboard({
     root: process.cwd(), logDirectory: logConfig.directory, ownerAuth, host: webDashboardHost, port: webDashboardPort, password: webDashboardPassword,
     getConsole: () => ({ chat: chatLines, logs: logLines }),
     getCommands: () => COMMAND_CATALOG,
+    getTools: () => ALL_TOOLS.map(tool => ({
+      function: tool.function,
+      readOnly: READ_ONLY_TOOL_NAMES.includes(tool.function.name)
+    })),
+    onTool: async ({ name, arguments: args = {} } = {}) => {
+      if (shuttingDown) throw new Error('FILbot is shutting down');
+      const readOnly = READ_ONLY_TOOL_NAMES.includes(name);
+      let sender = username;
+      let bound = false;
+      if (!readOnly) {
+        const owner = ownerAuth.snapshot().owner;
+        if (!owner || !isAuthenticatedOwnerOnline(owner.username)) return { status: 'owner_auth_required' };
+        sender = owner.username;
+        bound = true;
+      }
+      return traced(() => chatGameTools.execute({
+        name, arguments: args, sender, bound, message: 'Authenticated web dashboard tool invocation'
+      }), { sessionId: connectionSessionId });
+    },
     onCommand: command => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
       return traced(() => executeCommand(command), { sessionId: connectionSessionId });
@@ -3720,10 +3763,12 @@ function connect() {
     if (!incomingIdentity && position === 'system') {
       consumeTpaAcceptFeedback(messageText);
     }
-    // Server-originated authentication/cooldown messages continue to pass
-    // because they are not classified as player-originated chat above.
-    handleAuthMessage(messageText);
-    handleFollowTpaCooldownMessage(messageText);
+    // Never let player-authored chat impersonate server authentication or cooldown feedback.
+    // Login success is a server-side state transition and only server/system messages may confirm it.
+    if (!isPlayerMessage) {
+      handleAuthMessage(messageText);
+      handleFollowTpaCooldownMessage(messageText);
+    }
     // TPA requests are explicit player-originated interactions, not raw owner commands.
     handleIncomingTpaRequest(messageText);
 
@@ -3850,6 +3895,7 @@ function connect() {
     playerConversation.clear(); if (socialContext) socialContext.clear(); if (socialInitiative) socialInitiative.cancel(); identityResolver.clear(); privacyGuard.clear(); chatIdentityBinding.clear();
     if (serverObserver) serverObserver.clear();
     ready = false;
+    clearPostLoginCommands();
     stopGtuiBridge('Bot was kicked from the server');
     let rawDetail;
     try {
@@ -3906,6 +3952,7 @@ function connect() {
       log('WARN', networkTimeoutDiagnostics());
     }
     ready = false;
+    clearPostLoginCommands();
     stopGtuiBridge('Bot network/client error');
     observeAuthLifecycle('error', error && error.message ? error.message : 'network/client error');
     const errorDetail = `${error.code || error.name || 'Error'}: ${error.message || error}`;
@@ -3936,6 +3983,7 @@ function connect() {
     if (followLookSmoothingCleanup) followLookSmoothingCleanup();
     followLookSmoothingCleanup = null;
     ready = false;
+    clearPostLoginCommands();
     stopGtuiBridge(reason || 'Minecraft connection ended');
     observeAuthLifecycle('disconnect', reason || 'connection ended');
     stopMovement(reason || 'connection_ended', { preserveFollowIntent: true });
