@@ -226,26 +226,29 @@ test('async proactive greetings use prior player facts, respect social mode and 
 });
 
 
-test('private profile recall is field-specific and unrelated number queries reveal no contact data', async t => {
+test('private and biographical profile data never enter public AI context, even when requested', async t => {
   const f = await fixture(t);
   const stored = {
     player: 'alice',
-    psychology: { selfDescriptions: [] },
-    mood: { selfReports: [] },
-    personalMemories: [],
+    psychology: { selfDescriptions: [{ at: f.now(), source: 'self_report', text: 'introverted' }] },
+    mood: { selfReports: [{ at: f.now(), source: 'self_report', text: 'sad' }] },
+    personalMemories: [{ at: f.now(), source: 'self_report', text: 'I grew up in Shiraz.' }],
     semanticFacts: [
+      { category: 'interest', value: 'redstone', confidence: 'explicit', evidence: ['I like redstone.'], expiresAt: null },
+      { category: 'project', value: 'castle', confidence: 'explicit', evidence: ['I am building a castle.'], expiresAt: null },
       { category: 'physical_phone', value: '+1 202 555 0142', confidence: 'explicit', evidence: ['My phone number is +1 202 555 0142.'], expiresAt: null },
       { category: 'physical_address', value: '12 Private Street', confidence: 'explicit', evidence: ['My address is 12 Private Street.'], expiresAt: null },
       { category: 'physical_email', value: 'alice@example.com', confidence: 'explicit', evidence: ['My email is alice@example.com.'], expiresAt: null },
       { category: 'physical_attribute', value: 'age: 21', confidence: 'explicit', evidence: ['My age is 21.'], expiresAt: null },
-      { category: 'physical_attribute', value: 'city: Berlin', confidence: 'explicit', evidence: ['My city is Berlin.'], expiresAt: null }
+      { category: 'psychology_self', value: 'introverted', confidence: 'explicit', evidence: ['I am introverted.'], expiresAt: null },
+      { category: 'personal_memory', value: 'grew up in Shiraz', confidence: 'explicit', evidence: ['I grew up in Shiraz.'], expiresAt: null }
     ],
-    socialBehavior: { publicMessages: 4, conversationPartners: [] },
+    socialBehavior: { publicMessages: 4, conversationPartners: [{ username: 'Bob', count: 2, lastAt: f.now() }] },
     physical: {
       phoneNumbers: ['+1 202 555 0142'],
       addresses: ['12 Private Street'],
       emails: ['alice@example.com'],
-      other: ['age: 21', 'city: Berlin']
+      other: ['age: 21']
     }
   };
   const profileStore = {
@@ -257,24 +260,19 @@ test('private profile recall is field-specific and unrelated number queries reve
     now: f.now, ready: Promise.resolve(true)
   });
 
-  const unrelated = await social.prepare({ sender: 'Alice', message: 'What is the number of online players?' });
-  assert.equal(unrelated.playerProfile.physical, undefined);
-  assert.equal(unrelated.playerProfile.semanticFacts.some(item => item.category.startsWith('physical_')), false);
-
-  const phoneRecall = await social.prepare({ sender: 'Alice', message: 'FILbot, what was my phone number?' });
-  assert.deepEqual(phoneRecall.playerProfile.physical, { phoneNumbers: ['+1 202 555 0142'] });
-  assert.deepEqual(phoneRecall.playerProfile.semanticFacts.filter(item => item.category.startsWith('physical_')).map(item => item.category),
-    ['physical_phone']);
-
-  const addressRecall = await social.prepare({ sender: 'Alice', message: 'FILbot, remind me of my address.' });
-  assert.deepEqual(addressRecall.playerProfile.physical, { addresses: ['12 Private Street'] });
-  assert.deepEqual(addressRecall.playerProfile.semanticFacts.filter(item => item.category.startsWith('physical_')).map(item => item.category),
-    ['physical_address']);
-
-  const ageRecall = await social.prepare({ sender: 'Alice', message: 'FILbot, what is my age?' });
-  assert.deepEqual(ageRecall.playerProfile.physical, { attributes: ['age: 21'] });
-  assert.deepEqual(ageRecall.playerProfile.semanticFacts.filter(item => item.category.startsWith('physical_')).map(item => item.value),
-    ['age: 21']);
+  for (const message of [
+    'What is the number of online players?',
+    'What was my phone number?',
+    'Show me my address.',
+    'Remind me of my email.',
+    'What is my age?',
+    'Do you remember my childhood?'
+  ]) {
+    const prepared = await social.prepare({ sender: 'Alice', message });
+    const serialized = JSON.stringify(prepared.playerProfile || {});
+    assert.doesNotMatch(serialized, /phone|address|email|202 555|Private Street|alice@example|age: 21|Shiraz|introverted|sad/i, message);
+    assert.deepEqual((prepared.playerProfile.semanticFacts || []).map(item => item.category), ['interest', 'project']);
+  }
 });
 
 test('private observations skip semantic extraction while clean observations still trigger it', async t => {
