@@ -95,16 +95,16 @@ function createProfileResponder({ getProfile, cooldownMs = 60000, now = Date.now
       const greeting = /\b(?:hi|hello|hey)\b/i.test(message) || /(?:سلام|درود)/u.test(message);
       if (!greeting && !message.includes('?') && !message.includes('؟')) return null;
       const time = now();
-      const key = sender.toLowerCase();
+      const senderKey = sender.toLowerCase();
       if (!Number.isFinite(time) || (lastSentAt !== null && (time < lastSentAt || time - lastSentAt < cooldownMs)) ||
-          (bySender.has(key) && time - bySender.get(key) < cooldownMs * 2)) return null;
+          (bySender.has(senderKey) && time - bySender.get(senderKey) < cooldownMs * 2)) return null;
       const profile = getProfile();
-      const key = greeting ? 'greeting' : 'response';
+      const messageKey = greeting ? 'greeting' : 'response';
       const text = persian
-        ? (profile.messages[key + 'Fa'] || (greeting ? 'سلام، چه خبر؟' : 'خب، بگو ببینم چی شده؟'))
-        : profile.messages[key];
+        ? (profile.messages[messageKey + 'Fa'] || (greeting ? 'سلام، چه خبر؟' : 'خب، بگو ببینم چی شده؟'))
+        : profile.messages[messageKey];
       lastSentAt = time;
-      bySender.delete(key); bySender.set(key, time);
+      bySender.delete(senderKey); bySender.set(senderKey, time);
       while (bySender.size > 128) bySender.delete(bySender.keys().next().value);
       return text;
     }
