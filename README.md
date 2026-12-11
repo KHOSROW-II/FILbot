@@ -134,7 +134,7 @@ The local web control panel starts with the bot process by default:
 - The panel shows connection/player/vitals/position telemetry, can enable or stop ambient movement, lists approved runtime data files for download, and creates a compressed backup archive.
 - Backups include `logs/structured`, `data/offline-logs`, `data/ai-usage`, `data/agent-memory`, encrypted `data/player-profiles`, and `social-memory` data when present. They deliberately exclude `.env`, API keys, and plaintext `auth-data.json`.
 
-Ambient idle behavior is optional and disabled by default. Enable it only on servers where automation is explicitly permitted. When enabled, it waits a newly randomized 20–40 seconds after each completed action, then chooses one brief action: a small eased head glance or a short directional input. Directional movement uses Mineflayer control states and its normal physics/collision handling; the routine does not set the bot's position or write custom movement packets. It pauses before acting while the bot is following, under manual movement control, pathfinding, in a vehicle, or not ready. Step inputs are skipped while airborne or in liquid.
+Ambient movement is optional and disabled by default. Enable it only on servers where automation is explicitly permitted. When enabled, it waits a newly randomized 20–40 seconds between cycles; each cycle makes a clearly visible head turn and then walks briefly toward a random point inside a 5-block radius around the position where Ambient movement was enabled. The radius is checked during movement and the bot stops before the edge; if an external teleport takes it far away, the local roam center is reset. Walking and head rotation use Mineflayer's normal controls and physics, not direct position changes or custom movement packets. It pauses if the bot is following, under manual movement control, pathfinding, in a vehicle, or not ready. Walking is skipped while airborne or in liquid.
 
 Configure these values in `.env`:
 
@@ -142,11 +142,12 @@ Configure these values in `.env`:
 FILBOT_AMBIENT_MOTION_ENABLED=false
 FILBOT_AMBIENT_MOTION_MIN_INTERVAL_MS=20000
 FILBOT_AMBIENT_MOTION_MAX_INTERVAL_MS=40000
-FILBOT_AMBIENT_MOTION_MIN_STEP_MS=300
-FILBOT_AMBIENT_MOTION_MAX_STEP_MS=750
-FILBOT_AMBIENT_MOTION_LOOK_MS=500
-FILBOT_AMBIENT_MOTION_LOOK_YAW=0.42
-FILBOT_AMBIENT_MOTION_LOOK_PITCH=0.16
+FILBOT_AMBIENT_MOTION_MIN_STEP_MS=800
+FILBOT_AMBIENT_MOTION_MAX_STEP_MS=1600
+FILBOT_AMBIENT_MOTION_RADIUS_BLOCKS=5
+FILBOT_AMBIENT_MOTION_LOOK_MS=900
+FILBOT_AMBIENT_MOTION_LOOK_YAW=1.1
+FILBOT_AMBIENT_MOTION_LOOK_PITCH=0.3
 
 FILBOT_WEB_DASHBOARD_ENABLED=true
 FILBOT_WEB_DASHBOARD_HOST=127.0.0.1
