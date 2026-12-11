@@ -207,6 +207,7 @@ test('ambient motion does not release directional controls after another control
     now: () => fakeNow,
     isBusy: () => busy,
     isInterrupted: () => busy,
+    shouldYieldControls: () => busy,
     sleep: async ms => {
       fakeNow += ms;
       if (bot.controls.get('forward')) busy = true;
