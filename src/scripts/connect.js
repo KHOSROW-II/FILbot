@@ -992,7 +992,10 @@ if (webDashboardEnabled) {
     root: process.cwd(), logDirectory: logConfig.directory, ownerAuth, host: webDashboardHost, port: webDashboardPort, password: webDashboardPassword,
     getConsole: () => ({ chat: chatLines, logs: logLines }),
     getCommands: () => COMMAND_CATALOG,
-    getTools: () => ALL_TOOLS,
+    getTools: () => ALL_TOOLS.map(tool => ({
+      function: tool.function,
+      readOnly: READ_ONLY_TOOL_NAMES.includes(tool.function.name)
+    })),
     onTool: async ({ name, arguments: args = {} } = {}) => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
       const readOnly = READ_ONLY_TOOL_NAMES.includes(name);
