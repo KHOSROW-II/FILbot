@@ -6,14 +6,15 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
+const zlib = require('node:zlib');
 
 const PAGE = String.raw`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>FILbot Control</title><style>
 :root{color-scheme:dark;--bg:#0b0e13;--panel:#121821;--panel2:#0e141d;--line:#25303d;--muted:#8793a4;--text:#e7edf5;--accent:#a3e635;--blue:#8ba8ff;--red:#fb7185;--amber:#fbbf24;--green:#86efac}
 *{box-sizing:border-box}html,body{height:100%;margin:0}body{background:var(--bg);color:var(--text);font:13px/1.42 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}
-button,input{font:inherit}button{cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:#192230;color:var(--text);transition:border-color .15s,background .15s}button:hover{border-color:#64748b;background:#202c3b}button:disabled{opacity:.5;cursor:not-allowed}button.primary{background:var(--accent);border-color:var(--accent);color:#15200a;font-weight:700}button.icon{width:32px;height:32px;padding:0;display:grid;place-items:center;font-size:16px}
-input{min-width:0;color:var(--text);background:#0b1119;border:1px solid #303b4b;border-radius:8px;padding:8px 10px;outline:none}input:focus{border-color:#7da9ff;box-shadow:0 0 0 2px #7da9ff20}
+button,input,select{font:inherit}button{cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:#192230;color:var(--text);transition:border-color .15s,background .15s}button:hover{border-color:#64748b;background:#202c3b}button:disabled{opacity:.5;cursor:not-allowed}button.primary{background:var(--accent);border-color:var(--accent);color:#15200a;font-weight:700}button.icon{width:32px;height:32px;padding:0;display:grid;place-items:center;font-size:16px}
+input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #303b4b;border-radius:8px;padding:8px 10px;outline:none}input:focus{border-color:#7da9ff;box-shadow:0 0 0 2px #7da9ff20}
 .hidden{display:none!important}.muted{color:var(--muted)}.small{font-size:11px;color:var(--muted)}.eyebrow{font-size:10px;letter-spacing:.13em;text-transform:uppercase;color:var(--accent);font-weight:750}
 .shell{display:grid;grid-template-columns:174px minmax(0,1fr);height:100dvh;min-height:0;overflow:hidden}.side{display:flex;flex-direction:column;min-height:0;background:#0e131b;border-right:1px solid var(--line);padding:15px 11px}.brand{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:780;letter-spacing:.01em;padding:1px 5px 16px}.mark{flex:0 0 29px;width:29px;height:29px;border-radius:9px;background:var(--accent);color:#15200a;display:grid;place-items:center;font-weight:950}.brand-sub{display:block;color:var(--muted);font-size:9px;letter-spacing:.12em;font-weight:650;margin-top:1px}.sub{color:#667386;font-size:9px;letter-spacing:.13em;text-transform:uppercase;padding:10px 8px 6px}.nav{display:grid;gap:3px}.nav button{display:flex;align-items:center;gap:9px;text-align:left;background:transparent;border-color:transparent;color:#9daabd;padding:8px 9px;font-size:12px}.nav button .ico{width:17px;text-align:center;font-size:14px;color:#8290a4}.nav button.active{background:#1b2735;border-color:#2a3a4e;color:#f5f8fc}.nav button.active .ico{color:var(--accent)}.sidefoot{margin-top:auto;padding:12px 8px 2px;color:#59677a;font-size:9px;line-height:1.5}
 .main{min-width:0;min-height:0;height:100dvh;display:flex;flex-direction:column;padding:10px 14px 12px;overflow:hidden}.top{flex:0 0 42px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid #202936;padding:0 1px 9px;margin-bottom:10px}.top-left{min-width:0;display:flex;align-items:center;gap:10px}.page-title{font-size:16px;font-weight:720;letter-spacing:-.025em;margin:0;white-space:nowrap}.page-subtitle{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top-actions{display:flex;align-items:center;gap:7px;flex-shrink:0}.pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;background:#121a25;color:#b9c5d5;padding:5px 8px;font-size:10px;white-space:nowrap}.dot{width:6px;height:6px;border-radius:50%;background:#738096}.dot.live{background:var(--accent);box-shadow:0 0 9px #a3e63577}.refresh-spin{animation:spin .7s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
@@ -22,37 +23,108 @@ input{min-width:0;color:var(--text);background:#0b1119;border:1px solid #303b4b;
 .command-dock{flex:0 0 auto;margin-top:9px;border:1px solid var(--line);border-radius:10px;background:#111923;padding:7px}.console-form{display:flex;gap:7px}.console-form input{flex:1;font-size:12px;padding:9px 10px}.console-form button{font-size:11px;padding:7px 12px;white-space:nowrap}.command-hints{display:flex;align-items:center;gap:6px;padding:6px 2px 0;overflow:auto;white-space:nowrap}.hint{font:10px ui-monospace,SFMono-Regular,Consolas,monospace;color:#93a1b4;background:#192330;border:1px solid #283647;border-radius:5px;padding:3px 6px;cursor:pointer}.hint:hover{color:var(--text);border-color:#61748c}
 .section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}.section-title{font-size:14px;font-weight:720;margin:0}.section-note{font-size:11px;color:var(--muted);margin-top:2px}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.stat{padding:10px 12px}.label{font-size:10px;color:var(--muted)}.value{font-size:19px;font-weight:740;letter-spacing:-.035em;margin:4px 0 1px;overflow-wrap:anywhere}.stat .small{font-size:10px}.split{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:9px;margin-top:9px}.row{display:flex;align-items:center;justify-content:space-between;gap:9px;padding:8px 0;border-bottom:1px solid #222d3a;font-size:11px}.row:last-child{border-bottom:0}.row strong{font-size:11px;text-align:right}.actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.actions button{font-size:11px;padding:7px 9px}.motion-desc{font-size:11px;color:var(--muted);margin:7px 0 2px;max-width:680px}.section{margin-top:10px}
 .files-toolbar{display:flex;align-items:center;gap:7px}.files-toolbar input{width:min(230px,40vw);font-size:11px;padding:7px 9px}.file-table{width:100%;border-collapse:collapse;font-size:11px}.file-table th{text-align:left;color:#8190a4;font-weight:600;font-size:10px;padding:8px 9px;border-bottom:1px solid var(--line)}.file-table td{padding:7px 9px;border-bottom:1px solid #202a36}.file-table tr:last-child td{border-bottom:0}.file-name{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#dce5f1;overflow-wrap:anywhere}.file-table button{font-size:10px;padding:4px 7px}.file-table .size,.file-table .date{color:var(--muted);white-space:nowrap}.table-wrap{overflow:auto;max-height:calc(100dvh - 125px)}
-.backup-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,.65fr);gap:9px}.backup-card h3{margin:0 0 5px;font-size:12px}.backup-card p{font-size:11px;color:var(--muted);margin:0 0 12px;max-width:700px}.tag-list{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}.tag{border:1px solid #2a394a;border-radius:6px;padding:4px 6px;font-size:10px;color:#aab8ca;background:#151e29}.codebox{width:min(380px,calc(100vw - 28px));margin:12vh auto;background:var(--panel);border:1px solid var(--line);padding:22px;border-radius:14px;box-shadow:0 24px 70px #0009}.codebox .brand{padding:0}.codebox input{width:100%;margin:12px 0;font-size:15px}.toast{position:fixed;right:14px;bottom:14px;z-index:10;background:#202b3b;border:1px solid #35445a;border-radius:9px;padding:9px 12px;max-width:min(360px,calc(100vw - 28px));font-size:11px;box-shadow:0 10px 35px #0009}.danger{color:var(--red)}
+.backup-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,.65fr);gap:9px}.backup-card h3{margin:0 0 5px;font-size:12px}.backup-card p{font-size:11px;color:var(--muted);margin:0 0 12px;max-width:700px}.tag-list{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}.tag{border:1px solid #2a394a;border-radius:6px;padding:4px 6px;font-size:10px;color:#aab8ca;background:#151e29}.codebox{width:min(380px,calc(100vw - 28px));margin:12vh auto;background:var(--panel);border:1px solid var(--line);padding:22px;border-radius:14px;box-shadow:0 24px 70px #0009}.codebox .brand{padding:0}.codebox input{width:100%;margin:12px 0;font-size:15px}.toast{position:fixed;right:14px;bottom:14px;z-index:10;background:#202b3b;border:1px solid #35445a;border-radius:9px;padding:9px 12px;max-width:min(360px,calc(100vw - 28px));font-size:11px;box-shadow:0 10px 35px #0009}.logs-toolbar{display:flex;align-items:center;gap:7px;min-width:0}.logs-toolbar select{max-width:min(440px,44vw);min-width:190px;font-size:11px;padding:7px 9px}.logs-toolbar input{width:min(210px,24vw);font-size:11px;padding:7px 9px}.log-card{display:flex;flex-direction:column;height:calc(100dvh - 125px);min-height:260px;padding:0!important;overflow:hidden}.log-card-head{flex:0 0 auto;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 11px;background:#151e29;border-bottom:1px solid var(--line);font-size:11px}.log-card-head strong{min-width:0;overflow-wrap:anywhere}.log-content{flex:1;min-height:0;overflow:auto;padding:8px;background:#0b1119;scrollbar-width:thin;scrollbar-color:#374354 transparent}.log-empty{height:100%;min-height:160px;display:grid;place-items:center;color:#667487;font-size:11px}.log-entry{padding:7px 6px;border-bottom:1px solid #1b2531}.log-entry:last-child{border-bottom:0}.log-entry-head{display:flex;align-items:flex-start;gap:8px;min-width:0}.log-time{flex:0 0 78px;color:#718096;font:10px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace}.log-level{flex:0 0 50px;text-align:center;border-radius:4px;padding:1px 4px;background:#202b39;color:#a8b7cc;font-size:9px}.log-entry.warn .log-level{background:#392e16;color:var(--amber)}.log-entry.error .log-level,.log-entry.fatal .log-level{background:#3a2028;color:#fda4af}.log-entry-main{min-width:0;overflow-wrap:anywhere;font-size:11px;line-height:1.5}.log-subsystem{color:#8ea0b8;margin-right:6px}.log-event{font-weight:700;color:#e5edf7}.log-detail{margin:5px 0 0 86px;color:#8998ab;font-size:10px}.log-detail summary{cursor:pointer;user-select:none}.log-detail-body{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px;padding:7px;background:#111923;border:1px solid #25303d;border-radius:6px;color:#b9c7d8;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}.danger{color:var(--red)}
 @media(max-width:980px){.shell{grid-template-columns:150px minmax(0,1fr)}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.console-grid{grid-template-columns:1fr 1fr}.page-subtitle{display:none}}
-@media(max-width:720px){.shell{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.side{padding:7px 10px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 4px 5px}.brand .mark{width:25px;height:25px;flex-basis:25px;border-radius:7px}.sub,.sidefoot{display:none}.nav{display:flex;gap:4px;overflow:auto}.nav button{padding:6px 8px;white-space:nowrap;font-size:11px}.main{height:auto;min-height:0;padding:8px 9px 9px}.top{flex-basis:37px;margin-bottom:8px}.pill{padding:4px 6px}.top-actions{gap:4px}.console-grid{grid-template-columns:1fr;grid-template-rows:minmax(170px,1fr) minmax(170px,1fr);gap:7px}.view.console-view{overflow:auto}.console-view .console-grid{height:calc(100dvh - 232px);min-height:350px;flex:0 0 auto}.console-card{min-height:170px}.command-dock{position:sticky;bottom:0}.split,.backup-layout{grid-template-columns:1fr}.grid{gap:6px}.stat{padding:8px}.value{font-size:17px}.card{padding:10px}.section-head{align-items:flex-start}.files-toolbar input{width:135px}.table-wrap{max-height:calc(100dvh - 180px)}}
+@media(max-width:720px){.shell{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.side{padding:7px 10px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 4px 5px}.brand .mark{width:25px;height:25px;flex-basis:25px;border-radius:7px}.sub,.sidefoot{display:none}.nav{display:flex;gap:4px;overflow:auto}.nav button{padding:6px 8px;white-space:nowrap;font-size:11px}.main{height:auto;min-height:0;padding:8px 9px 9px}.top{flex-basis:37px;margin-bottom:8px}.pill{padding:4px 6px}.top-actions{gap:4px}.console-grid{grid-template-columns:1fr;grid-template-rows:minmax(170px,1fr) minmax(170px,1fr);gap:7px}.view.console-view{overflow:auto}.console-view .console-grid{height:calc(100dvh - 232px);min-height:350px;flex:0 0 auto}.console-card{min-height:170px}.command-dock{position:sticky;bottom:0}.split,.backup-layout{grid-template-columns:1fr}.grid{gap:6px}.stat{padding:8px}.value{font-size:17px}.card{padding:10px}.section-head{align-items:flex-start}.files-toolbar input{width:135px}.logs-toolbar{flex-wrap:wrap;width:100%}.logs-toolbar select{max-width:100%;min-width:145px;flex:1}.logs-toolbar input{width:auto;flex:1;min-width:110px}.log-card{height:calc(100dvh - 205px);min-height:280px}.log-time{flex-basis:60px}.log-detail{margin-left:68px}.table-wrap{max-height:calc(100dvh - 180px)}}
 @media(max-width:400px){.page-title{font-size:14px}.top-actions .pill{max-width:92px;overflow:hidden}.console-form button{padding:7px 8px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.feed-time{flex-basis:49px}.chat-body,.event-body{font-size:10.5px}}
 </style></head><body>
 <div id="login" class="codebox"><div class="brand"><div class="mark">F</div><div>FILbot <span class="muted" style="font-weight:400">/ secure access</span></div></div><p class="muted" style="font-size:11px">Enter your panel password. When no password is configured, use the six-digit Owner access code.</p><form id="loginForm"><input id="credential" type="password" autocomplete="current-password" maxlength="256" placeholder="Panel password" required><button class="primary" style="width:100%">Unlock dashboard</button></form><p id="loginError" class="small danger"></p><p class="small">Five failed attempts trigger a 15-minute lockout.</p></div>
-<div id="app" class="shell hidden"><aside class="side"><div class="brand"><div class="mark">F</div><div>FILbot<span class="brand-sub">CONTROL CENTER</span></div></div><div class="sub">Workspace</div><nav class="nav"><button class="active" data-view="console"><span class="ico">⌘</span> Console</button><button data-view="overview"><span class="ico">◫</span> Overview</button><button data-view="files"><span class="ico">▤</span> Data & files</button><button data-view="backups"><span class="ico">⤓</span> Backups</button></nav><div class="sidefoot">REMOTE OPERATOR PANEL<br>AUTHENTICATED SESSION</div></aside>
+<div id="app" class="shell hidden"><aside class="side"><div class="brand"><div class="mark">F</div><div>FILbot<span class="brand-sub">CONTROL CENTER</span></div></div><div class="sub">Workspace</div><nav class="nav"><button class="active" data-view="console"><span class="ico">⌘</span> Console</button><button data-view="logs"><span class="ico">≋</span> Logs</button><button data-view="overview"><span class="ico">◫</span> Overview</button><button data-view="files"><span class="ico">▤</span> Data & files</button><button data-view="backups"><span class="ico">⤓</span> Backups</button></nav><div class="sidefoot">REMOTE OPERATOR PANEL<br>AUTHENTICATED SESSION</div></aside>
 <main class="main"><header class="top"><div class="top-left"><h1 id="pageTitle" class="page-title">Console</h1><div id="pageSubtitle" class="page-subtitle">Live server chat and runtime events</div></div><div class="top-actions"><span class="pill"><i class="dot" id="statusDot"></i><span id="connection">Checking…</span></span><button id="refresh" class="icon" title="Refresh current view" aria-label="Refresh current view">↻</button><button id="logout" title="Lock panel">Lock</button></div></header>
 <section id="console" class="view console-view"><div class="console-grid"><section class="console-card"><div class="console-head"><div class="console-heading"><span>Server chat</span><span id="chatCount" class="count">0</span></div><span class="small">Live messages</span></div><div id="consoleChat" class="feed" aria-live="polite"><div class="feed-empty">Waiting for chat…</div></div></section><section class="console-card"><div class="console-head"><div class="console-heading"><span>Events</span><span id="eventCount" class="count">0</span></div><div class="head-actions"><button class="filter active" data-event-filter="all">All</button><button class="filter" data-event-filter="warn">Warn</button><button class="filter" data-event-filter="error">Errors</button></div></div><div id="consoleLogs" class="feed" aria-live="polite"><div class="feed-empty">Waiting for events…</div></div></section></div><div class="command-dock"><form id="consoleForm" class="console-form"><input id="consoleCommand" type="text" autocomplete="off" maxlength="1024" placeholder="Command: help · agent status · force-lock status" required><button class="primary" type="submit">Run ↵</button></form><div class="command-hints"><span class="small">Quick:</span><button class="hint" data-command="help">help</button><button class="hint" data-command="agent status">agent status</button><button class="hint" data-command="force-lock status">force-lock status</button></div></div></section>
+<section id="logs" class="view hidden"><div class="section-head"><div><h2 class="section-title">Structured logs</h2><div class="section-note">Inspect diagnostics by subsystem: application, Minecraft, gameplay, AI, storage and security.</div></div><div class="logs-toolbar"><select id="logFileSelect" aria-label="Select log file"><option value="">Loading log files…</option></select><input id="logSearch" type="search" placeholder="Search in selected log…"><span id="logCount" class="count">0</span></div></div><div class="card log-card"><div class="log-card-head"><strong id="logActiveName">Select a log file</strong><span id="logMeta" class="small">Latest records</span></div><div id="logContent" class="log-content" aria-live="polite"><div class="log-empty">Loading structured logs…</div></div></div></section>
 <section id="overview" class="view hidden"><div class="section-head"><div><h2 class="section-title">Overview</h2><div class="section-note">Compact live snapshot of the bot process.</div></div><span class="small">Auto-updated</span></div><div class="grid"><div class="card stat"><div class="label">Connection</div><div class="value" id="sConnection">—</div><div class="small" id="sServer">Server not available</div></div><div class="card stat"><div class="label">Players online</div><div class="value" id="sPlayers">—</div><div class="small">Visible to Mineflayer</div></div><div class="card stat"><div class="label">Health / Food</div><div class="value" id="sVitals">—</div><div class="small" id="sDimension">Dimension —</div></div><div class="card stat"><div class="label">Position</div><div class="value" id="sPosition">—</div><div class="small">Server coordinates</div></div></div>
 <div class="split"><div class="card"><div class="section-head"><h3 class="section-title">Ambient movement</h3><span class="pill"><i class="dot" id="motionDot"></i><span id="motionState">Disabled</span></span></div><p class="motion-desc">Vanilla controls: short forward walk, retrace, then a 360° look cycle.</p><div class="row"><span>Cycle interval</span><strong>20 sec</strong></div><div class="row"><span>Movement distance</span><strong>5 + 5 blocks</strong></div><div class="row"><span>Last cycle</span><strong id="sLastCycle">Never</strong></div><div class="actions" style="margin-top:9px"><button class="primary" id="motionToggle">Enable motion</button><button id="motionStop">Stop now</button></div></div><div class="card"><div class="section-head"><h3 class="section-title">Runtime</h3><span class="small">Current process</span></div><div class="row"><span>Bot username</span><strong id="sUsername">—</strong></div><div class="row"><span>Uptime</span><strong id="sUptime">—</strong></div><div class="row"><span>Web panel</span><strong id="sPanel">Authenticated</strong></div></div></div><div class="card section"><div class="section-head"><h3 class="section-title">Quick actions</h3><span class="small">Local to this process</span></div><div class="actions"><button class="primary" id="downloadBackup">Create & download backup</button><button data-jump="console">Open console →</button><button data-jump="files">Browse data →</button></div></div></section>
 <section id="files" class="view hidden"><div class="section-head"><div><h2 class="section-title">Data & files</h2><div class="section-note">Approved runtime data only. Secrets and .env are excluded.</div></div><div class="files-toolbar"><input id="fileSearch" type="search" placeholder="Filter files…"><span id="fileCount" class="count">0</span></div></div><div class="card" style="padding:0"><div id="fileList" class="table-wrap"><div class="muted" style="padding:14px">Loading…</div></div></div></section>
 <section id="backups" class="view hidden"><div class="section-head"><div><h2 class="section-title">Backups</h2><div class="section-note">Download a compressed snapshot of approved runtime data.</div></div></div><div class="backup-layout"><div class="card backup-card"><h3>Runtime data archive</h3><p>Includes structured logs, offline chat, AI usage, agent memory and encrypted player/social profiles. Credentials and private environment configuration are never included.</p><div class="tag-list"><span class="tag">logs/structured</span><span class="tag">data/offline-logs</span><span class="tag">data/ai-usage</span><span class="tag">agent memory</span><span class="tag">encrypted profiles</span></div><button id="backup2" class="primary">Create backup archive</button></div><div class="card backup-card"><h3>Excluded by design</h3><p>The backup does not include credentials or plaintext secrets.</p><div class="tag-list"><span class="tag">.env</span><span class="tag">API keys</span><span class="tag">auth-data.json</span><span class="tag">plain passwords</span></div></div></div></section>
 </main></div><div id="toast" class="toast hidden"></div>
 <script>
-const $=id=>document.getElementById(id);let poll=null;let currentView="console";let eventFilter="all";let fileCache=[];
+const $=id=>document.getElementById(id);let poll=null;let currentView="console";let eventFilter="all";let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;
 function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>$("toast").classList.add("hidden"),3200)}
 async function api(url,options={}){const r=await fetch(url,{credentials:"same-origin",...options});if(r.status===401){showLogin();throw new Error("Session expired")}if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"Request failed")}return r}
 function showLogin(){$("app").classList.add("hidden");$("login").classList.remove("hidden");if(poll)clearInterval(poll)}
-function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden");view("console");refreshCurrent();if(poll)clearInterval(poll);poll=setInterval(()=>{refresh();if(currentView==="console")loadConsole();},2500)}
+function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden");view("console");refreshCurrent();if(poll)clearInterval(poll);poll=setInterval(()=>{refresh();if(currentView==="console")loadConsole();else if(currentView==="logs"&&Date.now()-logsLastLoaded>5000)loadLogs();},2500)}
 $("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").textContent="";try{await api("/api/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({credential:$("credential").value})});$("credential").value="";showApp()}catch(err){$("loginError").textContent=err.message;$("credential").select()}};
 $("logout").onclick=async()=>{try{await api("/api/logout",{method:"POST"})}catch(_){}showLogin()};
 document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>view(b.dataset.view));document.querySelectorAll("[data-jump]").forEach(b=>b.onclick=()=>view(b.dataset.jump));
-function view(name){currentView=name;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!==name));document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===name));const meta={console:["Console","Live server chat and runtime events"],overview:["Overview","Compact live snapshot of the bot process"],files:["Data & files","Browse and download approved runtime files"],backups:["Backups","Create a compressed runtime archive"]};$("pageTitle").textContent=meta[name][0];$("pageSubtitle").textContent=meta[name][1];if(name==="files")loadFiles();if(name==="console")loadConsole()}
+function view(name){currentView=name;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!==name));document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===name));const meta={console:["Console","Live server chat and runtime events"],logs:["Logs","Structured diagnostics from every subsystem"],overview:["Overview","Compact live snapshot of the bot process"],files:["Data & files","Browse and download approved runtime files"],backups:["Backups","Create a compressed runtime archive"]};$("pageTitle").textContent=meta[name][0];$("pageSubtitle").textContent=meta[name][1];if(name==="files")loadFiles();if(name==="console")loadConsole();if(name==="logs")loadLogs()}
 async function refresh(){try{const d=await(await api("/api/status")).json();$("connection").textContent=d.connected?"Connected":"Disconnected";$("statusDot").classList.toggle("live",d.connected);$("sConnection").textContent=d.connected?"Online":"Offline";$("sServer").textContent=d.server||"Server not available";$("sPlayers").textContent=d.players??"—";$("sVitals").textContent=d.health==null?"—":d.health+" / "+(d.food??"—");$("sDimension").textContent="Dimension "+(d.dimension||"—");$("sPosition").textContent=d.position||"—";$("sUsername").textContent=d.username||"—";$("sUptime").textContent=d.uptime||"—";const m=d.ambient||{};$("motionState").textContent=m.enabled?(m.state||"Enabled"):"Disabled";$("motionDot").classList.toggle("live",m.enabled);$("motionToggle").textContent=m.enabled?"Disable motion":"Enable motion";$("sLastCycle").textContent=m.lastCycleAt?new Date(m.lastCycleAt).toLocaleTimeString():"Never"}catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}}
-async function refreshCurrent(){const button=$("refresh");button.classList.add("refresh-spin");button.disabled=true;try{await refresh();if(currentView==="console")await loadConsole();else if(currentView==="files")await loadFiles()}finally{button.classList.remove("refresh-spin");button.disabled=false}}
+async function refreshCurrent(){const button=$("refresh");button.classList.add("refresh-spin");button.disabled=true;try{await refresh();if(currentView==="console")await loadConsole();else if(currentView==="files")await loadFiles();else if(currentView==="logs")await loadLogs()}finally{button.classList.remove("refresh-spin");button.disabled=false}}
 function splitTime(line){const match=/^\[([^\]]{4,24})\]\s*/u.exec(line);return match?{time:match[1],text:line.slice(match[0].length)}:{time:"",text:line}}
 function renderChat(lines){const box=$("consoleChat");const pinned=box.scrollHeight-box.scrollTop-box.clientHeight<48;box.replaceChildren();const safe=Array.isArray(lines)?lines.slice(-160):[];$("chatCount").textContent=String(safe.length);if(!safe.length){const empty=document.createElement("div");empty.className="feed-empty";empty.textContent="No chat messages yet";box.append(empty);return}for(const line of safe){const item=splitTime(String(line));const row=document.createElement("div");row.className="chat-row";const time=document.createElement("span");time.className="feed-time";time.textContent=item.time;const body=document.createElement("div");body.className="chat-body";const match=/^([^:]{1,24}):\s*(.*)$/u.exec(item.text);if(match){const speaker=document.createElement("span");speaker.className="chat-speaker";speaker.textContent=match[1];const message=document.createElement("span");message.textContent=match[2];body.append(speaker,message)}else body.textContent=item.text;row.append(time,body);box.append(row)}if(pinned)box.scrollTop=box.scrollHeight}
 function eventKind(text){if(/\[(?:ERROR|FATAL)\]|\b(?:error|fatal|exception|crash)\b/iu.test(text))return"error";if(/\[(?:WARN|WARNING)\]|\b(?:warning|blocked|timeout)\b/iu.test(text))return"warn";if(/\[(?:AUTH|CONNECTED|SUCCESS)\]|\b(?:connected|authenticated|ready|success)\b/iu.test(text))return"success";return"info"}
 function renderEvents(lines){const box=$("consoleLogs");const pinned=box.scrollHeight-box.scrollTop-box.clientHeight<48;box.replaceChildren();const safe=Array.isArray(lines)?lines.slice(-160):[];const filtered=safe.filter(line=>eventFilter==="all"||eventKind(String(line))===eventFilter);$("eventCount").textContent=String(safe.length);if(!filtered.length){const empty=document.createElement("div");empty.className="feed-empty";empty.textContent=safe.length?"No events match this filter":"No runtime events yet";box.append(empty);return}for(const line of filtered){const item=splitTime(String(line));const row=document.createElement("div");row.className="event-row "+eventKind(item.text);const time=document.createElement("span");time.className="feed-time";time.textContent=item.time;const tag=document.createElement("span");tag.className="event-tag";const label=/\[([A-Z_-]{2,12})\]/u.exec(item.text);tag.textContent=label?label[1]:eventKind(item.text).toUpperCase();const body=document.createElement("div");body.className="event-body";body.textContent=item.text.replace(/^\[[A-Z_-]{2,12}\]\s*/u,"");row.append(time,tag,body);box.append(row)}if(pinned)box.scrollTop=box.scrollHeight}
 async function loadConsole(){try{const d=await(await api("/api/console")).json();renderChat(d.chat);renderEvents(d.logs)}catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}}
+
+function logRequestUrl(file){return "/api/log-file?file="+encodeURIComponent(file)}
+function renderLogEntries(lines){
+ const box=$("logContent"),pinned=box.scrollHeight-box.scrollTop-box.clientHeight<48,query=$("logSearch").value.trim().toLowerCase();
+ box.replaceChildren();
+ const filtered=(Array.isArray(lines)?lines:[]).filter(line=>!query||String(line).toLowerCase().includes(query));
+ $("logCount").textContent=String(filtered.length);
+ if(!filtered.length){const empty=document.createElement("div");empty.className="log-empty";empty.textContent=lines&&lines.length?"No records match this search":"This log has no records yet";box.append(empty);return}
+ for(const raw of filtered.slice(-500)){
+  let record=null;try{record=JSON.parse(raw)}catch(_){}
+  const row=document.createElement("article");
+  const level=record&&typeof record.level==="string"?record.level.toLowerCase():"raw";
+  row.className="log-entry "+(["trace","debug","info","warn","error","fatal"].includes(level)?level:"");
+  const head=document.createElement("div");head.className="log-entry-head";
+  const time=document.createElement("span");time.className="log-time";
+  const timestamp=record&&record.timestamp?new Date(record.timestamp):null;
+  time.textContent=timestamp&&!Number.isNaN(timestamp.getTime())?timestamp.toLocaleTimeString():"—";
+  const badge=document.createElement("span");badge.className="log-level";badge.textContent=record&&record.level?String(record.level).toUpperCase():"RAW";
+  const main=document.createElement("div");main.className="log-entry-main";
+  const subsystem=document.createElement("span");subsystem.className="log-subsystem";subsystem.textContent=record&&record.subsystem?String(record.subsystem):"";
+  const event=document.createElement("span");event.className="log-event";event.textContent=record&&record.event?String(record.event):String(raw).slice(0,280);
+  main.append(subsystem,event);head.append(time,badge,main);row.append(head);
+  if(record){const detail=document.createElement("details");detail.className="log-detail";const summary=document.createElement("summary");summary.textContent="Record details";const body=document.createElement("div");body.className="log-detail-body";body.textContent=JSON.stringify(record,null,2);detail.append(summary,body);row.append(detail)}
+  else if(String(raw).length>280){const detail=document.createElement("details");detail.className="log-detail";const summary=document.createElement("summary");summary.textContent="Full line";const body=document.createElement("div");body.className="log-detail-body";body.textContent=String(raw);detail.append(summary,body);row.append(detail)}
+  box.append(row);
+ }
+ if(pinned)box.scrollTop=box.scrollHeight;
+}
+async function loadSelectedLog(){
+ const file=$("logFileSelect").value;
+ if(!file){selectedLogLines=[];$("logActiveName").textContent="No structured log files found";$("logMeta").textContent="";renderLogEntries([]);return}
+ selectedLog=file;
+ try{
+  const d=await(await api(logRequestUrl(file))).json();
+  selectedLogLines=Array.isArray(d.lines)?d.lines:[];
+  $("logActiveName").textContent=d.file||file;
+  $("logMeta").textContent=(d.truncated?"Showing latest records · ":"")+String(selectedLogLines.length)+" records";
+  renderLogEntries(selectedLogLines);
+ }catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}
+}
+async function loadLogs(){
+ if(logsLoading)return;
+ logsLoading=true;
+ try{
+  const d=await(await api("/api/log-files")).json();
+  logFiles=Array.isArray(d.files)?d.files:[];
+  const select=$("logFileSelect"),previous=selectedLog||select.value;
+  select.replaceChildren();
+  if(!logFiles.length){const option=document.createElement("option");option.value="";option.textContent="No structured logs found";select.append(option);selectedLog="";await loadSelectedLog();logsLastLoaded=Date.now();return}
+  const groups=new Map();
+  for(const file of logFiles){
+   const slash=file.path.lastIndexOf("/"),folder=slash>=0?file.path.slice(0,slash):"root";
+   if(!groups.has(folder))groups.set(folder,[]);
+   groups.get(folder).push(file);
+  }
+  for(const [folder,items] of groups){
+   const group=document.createElement("optgroup");group.label=folder;
+   for(const file of items){const option=document.createElement("option");option.value=file.path;option.textContent=file.path.slice(file.path.lastIndexOf("/")+1)+" · "+formatBytes(file.size);group.append(option)}
+   select.append(group);
+  }
+  select.value=logFiles.some(file=>file.path===previous)?previous:logFiles[0].path;
+  selectedLog=select.value;
+  await loadSelectedLog();
+  logsLastLoaded=Date.now();
+ }catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}
+ finally{logsLoading=false}
+}
+$("logFileSelect").addEventListener("change",()=>{selectedLog=$("logFileSelect").value;loadSelectedLog()});
+$("logSearch").addEventListener("input",()=>renderLogEntries(selectedLogLines));
+
 document.querySelectorAll("[data-event-filter]").forEach(b=>b.onclick=()=>{eventFilter=b.dataset.eventFilter;document.querySelectorAll("[data-event-filter]").forEach(x=>x.classList.toggle("active",x===b));loadConsole()});
 $("consoleForm").onsubmit=async e=>{e.preventDefault();const command=$("consoleCommand").value.trim();if(!command)return;const button=$("consoleForm").querySelector("button");button.disabled=true;try{await api("/api/command",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({command})});$("consoleCommand").value="";await loadConsole()}catch(err){toast(err.message)}finally{button.disabled=false;$("consoleCommand").focus()}};
 document.querySelectorAll("[data-command]").forEach(b=>b.onclick=()=>{$("consoleCommand").value=b.dataset.command;$("consoleCommand").focus()});
@@ -89,6 +161,7 @@ function createWebDashboard(options = {}) {
   const sessions = new Map();
   const failures = new Map();
   const allowedRoots = ['logs/structured', 'data/offline-logs', 'data/ai-usage', 'data/agent-memory', 'data/player-profiles', 'data/social-memory', 'social-memory'];
+  const logDirectory = path.resolve(options.logDirectory || path.join(root, 'logs', 'structured'));
   const sessionTtlMs = 8 * 60 * 60 * 1000;
   const maxAttempts = 5;
   const lockoutMs = 15 * 60 * 1000;
@@ -162,7 +235,8 @@ function createWebDashboard(options = {}) {
     if (typeof relative !== 'string' || relative.length > 512 || relative.includes('\\') || relative.includes('\0')) return null;
     const normalized = path.posix.normalize(relative).replace(/^\.\//, '');
     if (normalized !== relative || normalized.startsWith('../') || path.posix.isAbsolute(normalized)) return null;
-    const allowed = allowedRoots.some(base => normalized.startsWith(base + '/'));
+    const permittedRoots = dataRoots();
+    const allowed = permittedRoots.some(base => normalized.startsWith(base + '/'));
     if (!allowed) return null;
     const absolute = path.resolve(root, normalized);
     if (!absolute.startsWith(root + path.sep)) return null;
@@ -176,17 +250,91 @@ function createWebDashboard(options = {}) {
       if (index === segments.length - 1 && !segmentStat.isFile()) return null;
     }
     const stat = await fs.stat(absolute);
-    const allowedRoot = allowedRoots.find(base => normalized.startsWith(base + '/'));
+    const allowedRoot = permittedRoots.find(base => normalized.startsWith(base + '/'));
     const realRoot = await fs.realpath(path.join(root, allowedRoot));
     const realFile = await fs.realpath(absolute);
     if (!realFile.startsWith(realRoot + path.sep)) return null;
     return { absolute: realFile, stat };
   }
+  function dataRoots() {
+    const configured = path.relative(root, logDirectory);
+    const insideRoot = configured && configured !== '.' && !path.isAbsolute(configured) &&
+      configured !== '..' && !configured.startsWith('..' + path.sep);
+    return [...new Set([...allowedRoots, ...(insideRoot ? [configured.split(path.sep).join('/')] : [])])];
+  }
+  async function walkStructuredLogs(directory = logDirectory, relative = '', output = [], depth = 0) {
+    if (output.length >= 500 || depth > 10 || logDirectory === path.parse(logDirectory).root) return output;
+    let entries;
+    try {
+      const directoryStat = await fs.lstat(directory);
+      if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) return output;
+      entries = await fs.readdir(directory, { withFileTypes: true });
+    } catch (error) { if (error.code === 'ENOENT') return output; throw error; }
+    for (const entry of entries) {
+      if (output.length >= 500) break;
+      if (entry.isSymbolicLink()) continue;
+      const childRelative = relative ? path.posix.join(relative, entry.name) : entry.name;
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) await walkStructuredLogs(full, childRelative, output, depth + 1);
+      else if (entry.isFile() && /\.jsonl(?:\.gz)?$/u.test(entry.name)) {
+        const stat = await fs.lstat(full);
+        if (stat.isFile() && stat.nlink === 1) output.push({ path: childRelative, size: stat.size, modifiedAt: stat.mtime.toISOString() });
+      }
+    }
+    return output;
+  }
+  async function resolveStructuredLog(relative) {
+    if (typeof relative !== 'string' || relative.length > 512 || relative.includes('\\') || relative.includes('\0')) return null;
+    const normalized = path.posix.normalize(relative);
+    if (!normalized || normalized !== relative || normalized.startsWith('../') || path.posix.isAbsolute(normalized) ||
+        !/\.jsonl(?:\.gz)?$/u.test(normalized) || logDirectory === path.parse(logDirectory).root) return null;
+    const rootStat = await fs.lstat(logDirectory).catch(() => null);
+    if (!rootStat || !rootStat.isDirectory() || rootStat.isSymbolicLink()) return null;
+    let cursor = logDirectory;
+    const segments = normalized.split('/');
+    for (let index = 0; index < segments.length; index += 1) {
+      cursor = path.join(cursor, segments[index]);
+      const segmentStat = await fs.lstat(cursor).catch(() => null);
+      if (!segmentStat || segmentStat.isSymbolicLink()) return null;
+      if (index < segments.length - 1 && !segmentStat.isDirectory()) return null;
+      if (index === segments.length - 1 && (!segmentStat.isFile() || segmentStat.nlink !== 1)) return null;
+    }
+    const realRoot = await fs.realpath(logDirectory);
+    const realFile = await fs.realpath(cursor);
+    if (!realFile.startsWith(realRoot + path.sep)) return null;
+    return { absolute: realFile, stat: await fs.stat(realFile) };
+  }
+  async function readStructuredLog(relative) {
+    const file = await resolveStructuredLog(relative);
+    if (!file) return null;
+    const maxReadBytes = 2 * 1024 * 1024;
+    let contents = '';
+    if (relative.endsWith('.gz')) {
+      if (file.stat.size > 20 * 1024 * 1024) return { error: 'Compressed log exceeds the 20 MB viewer limit.' };
+      const compressed = await fs.readFile(file.absolute);
+      const expanded = zlib.gunzipSync(compressed, { maxOutputLength: 20 * 1024 * 1024 });
+      contents = expanded.toString('utf8');
+      if (Buffer.byteLength(contents, 'utf8') > maxReadBytes) contents = contents.slice(-maxReadBytes);
+    } else {
+      const handle = await fs.open(file.absolute, 'r');
+      try {
+        const start = Math.max(0, file.stat.size - maxReadBytes);
+        const buffer = Buffer.alloc(file.stat.size - start);
+        await handle.read(buffer, 0, buffer.length, start);
+        contents = buffer.toString('utf8');
+        if (start > 0) { const firstNewline = contents.indexOf('\n'); contents = firstNewline >= 0 ? contents.slice(firstNewline + 1) : ''; }
+      } finally { await handle.close(); }
+    }
+    const lines = contents.split(/\r?\n/u).filter(Boolean).slice(-500).map(line =>
+      line.replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, '').replace(/[\u0000-\u0008\u000b\u000c-\u001f\u007f]/gu, '').slice(0, 6000));
+    return { file: relative, lines, truncated: file.stat.size > maxReadBytes };
+  }
+
   async function createBackup(res) {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-backup-'));
     const archive = path.join(tempDir, 'filbot-backup.tar.gz');
     const included = [];
-    for (const relative of allowedRoots) {
+    for (const relative of dataRoots()) {
       const stat = await fs.lstat(path.join(root, relative)).catch(() => null);
       if (stat && stat.isDirectory() && !stat.isSymbolicLink()) included.push(relative);
     }
@@ -249,6 +397,17 @@ function createWebDashboard(options = {}) {
       const safeLines = value => Array.isArray(value) ? value.slice(-160).map(line => String(line).replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '').slice(0, 2000)) : [];
       return send(res, 200, { chat: safeLines(snapshot.chat), logs: safeLines(snapshot.logs) });
     }
+    if (req.method === 'GET' && url.pathname === '/api/log-files') {
+      const files = await walkStructuredLogs();
+      files.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
+      return send(res, 200, { files });
+    }
+    if (req.method === 'GET' && url.pathname === '/api/log-file') {
+      const file = await readStructuredLog(url.searchParams.get('file'));
+      if (!file) return send(res, 404, { error: 'Structured log not found or not permitted' });
+      if (file.error) return send(res, 413, { error: file.error });
+      return send(res, 200, file);
+    }
     if (req.method === 'POST' && url.pathname === '/api/command') {
       if (!onCommand) return send(res, 503, { error: 'Remote command execution is unavailable' });
       if (commandInFlight) return send(res, 429, { error: 'Another remote command is still running' });
@@ -277,7 +436,7 @@ function createWebDashboard(options = {}) {
     }
     if (req.method === 'GET' && url.pathname === '/api/files') {
       const files = [];
-      for (const relative of allowedRoots) await walkFiles(relative, files);
+      for (const relative of dataRoots()) await walkFiles(relative, files);
       files.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
       return send(res, 200, { files: files.slice(0, 1000) });
     }

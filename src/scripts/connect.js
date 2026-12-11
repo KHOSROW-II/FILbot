@@ -960,7 +960,7 @@ log('AUTH', ownerAuth.display());
 if (!terminalUiEnabled) log('INFO', 'Blessed terminal UI disabled because this process has no interactive TTY; use the authenticated Web Console.');
 if (webDashboardEnabled) {
   webDashboard = createWebDashboard({
-    root: process.cwd(), ownerAuth, host: webDashboardHost, port: webDashboardPort, password: webDashboardPassword,
+    root: process.cwd(), logDirectory: logConfig.directory, ownerAuth, host: webDashboardHost, port: webDashboardPort, password: webDashboardPassword,
     getConsole: () => ({ chat: chatLines, logs: logLines }),
     onCommand: command => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
