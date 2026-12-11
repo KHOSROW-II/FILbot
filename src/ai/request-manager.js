@@ -452,7 +452,17 @@ function createRequestManager({ invoke, tokenManager, diagnostics = null, modelL
     }
     if (signal && (typeof signal.addEventListener !== 'function' || typeof signal.removeEventListener !== 'function')) throw failure('AI_INVALID_REQUEST', 'Invalid cancellation signal.');
     if (signal && signal.aborted) throw failure('AI_CANCELLED', 'AI request was cancelled before admission.');
-    if (queue.length >= maxQueued || queue.filter(item => item.category === category).length >= maxPerCategory) {
+    // Keep a small, bounded slice of queue capacity available for profile
+    // analysis even when interactive/background traffic fills the normal limit.
+    // Profile jobs still have the ordinary per-category cap and a hard total cap.
+    const profileReserve = Math.min(8, Math.max(1, Math.ceil(maxQueued / 4)));
+    const profileQueued = queue.filter(item => item.category === 'profile_analysis').length;
+    const nonProfileQueued = queue.length - profileQueued;
+    const categoryQueued = queue.filter(item => item.category === category).length;
+    const totalQueueLimit = maxQueued + profileReserve;
+    const categoryFull = categoryQueued >= maxPerCategory;
+    const normalQueueFull = category !== 'profile_analysis' && nonProfileQueued >= maxQueued;
+    if (queue.length >= totalQueueLimit || categoryFull || normalQueueFull) {
       stats.rejected++;
       const error = failure('AI_QUEUE_FULL', 'AI request queue is full.');
       diagnostic('warn', 'AI_REQUEST_REJECTED', { reason: 'queue_full', error, queueDepth: queue.length });

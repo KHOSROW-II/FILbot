@@ -157,6 +157,39 @@ test('profile analysis always outranks aged interactive chat in the shared AI qu
   await manager.close();
 });
 
+test('profile analysis has reserved queue admission when interactive traffic fills the normal queue', async () => {
+  const order = [], gates = [];
+  const { manager } = fixture(async (_, input) => {
+    order.push(input.messages.at(-1).content);
+    await new Promise(resolve => gates.push(resolve));
+    return response();
+  }, { maxActive: 1, maxPerModel: 1, maxQueued: 2, maxPerCategory: 4, queueTimeoutMs: 5000 });
+
+  const active = manager.submit('ollama', request('active'));
+  await waitFor(() => gates.length === 1, 'active request did not dispatch');
+  const firstChat = manager.submit('ollama', request('chat-one'), { category: 'interactive_chat' });
+  const secondChat = manager.submit('ollama', request('chat-two'), { category: 'interactive_chat' });
+  assert.equal(manager.status().queued.length, 2);
+  assert.throws(() => manager.submit('ollama', request('chat-three'), { category: 'interactive_chat' }), { code: 'AI_QUEUE_FULL' });
+
+  const profile = manager.submit('ollama', request('profile'), { category: 'profile_analysis' });
+  assert.equal(manager.status().queued.length, 3, 'one extra bounded slot is reserved for profile analysis');
+
+  gates.shift()();
+  await active.promise;
+  await waitFor(() => gates.length === 1, 'reserved profile job did not dispatch');
+  assert.deepEqual(order, ['active', 'profile']);
+  gates.shift()();
+  await profile.promise;
+  await waitFor(() => gates.length === 1, 'first chat job did not dispatch');
+  gates.shift()();
+  await firstChat.promise;
+  await waitFor(() => gates.length === 1, 'second chat job did not dispatch');
+  gates.shift()();
+  await secondChat.promise;
+  await manager.close();
+});
+
 test('application-style generate path durably reserves, settles and hydrates token usage across restart', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-ai-accounting-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
