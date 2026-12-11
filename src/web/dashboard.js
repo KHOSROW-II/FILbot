@@ -53,17 +53,17 @@ input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #
 <section id="backups" class="view hidden"><div class="section-head"><div><h2 class="section-title">Backups</h2><div class="section-note">Download a compressed snapshot of approved runtime data.</div></div></div><div class="backup-layout"><div class="card backup-card"><h3>Runtime data archive</h3><p>Includes structured logs, offline chat, AI usage, agent memory and encrypted player/social profiles. Credentials and private environment configuration are never included.</p><div class="tag-list"><span class="tag">logs/structured</span><span class="tag">data/offline-logs</span><span class="tag">data/ai-usage</span><span class="tag">agent memory</span><span class="tag">encrypted profiles</span></div><button id="backup2" class="primary">Create backup archive</button></div><div class="card backup-card"><h3>Excluded by design</h3><p>The backup does not include credentials or plaintext secrets.</p><div class="tag-list"><span class="tag">.env</span><span class="tag">API keys</span><span class="tag">auth-data.json</span><span class="tag">plain passwords</span></div></div></div></section>
 </main></div><div id="toast" class="toast hidden"></div>
 <script>
-const $=id=>document.getElementById(id);let poll=null;let currentView="console";let eventFilter="all";let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;
+const $=id=>document.getElementById(id);let poll=null;let currentView="console";let eventFilter="all";let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;let toolCatalog=[];let currentToolName="";let toolsLoaded=false;let toolsLoadPromise=null;let toolSubmitting=false;
 function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>$("toast").classList.add("hidden"),3200)}
 async function api(url,options={}){const r=await fetch(url,{credentials:"same-origin",...options});if(r.status===401){showLogin();throw new Error("Session expired")}if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"Request failed")}return r}
 function showLogin(){$("app").classList.add("hidden");$("login").classList.remove("hidden");if(poll)clearInterval(poll)}
-function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden");view("console");refreshCurrent();if(poll)clearInterval(poll);poll=setInterval(()=>{refresh();if(currentView==="console")loadConsole();else if(currentView==="logs"&&Date.now()-logsLastLoaded>5000)loadLogs();},2500)}
+function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden");syncRoute();refreshCurrent();if(poll)clearInterval(poll);poll=setInterval(()=>{refresh();if(currentView==="console")loadConsole();else if(currentView==="logs"&&Date.now()-logsLastLoaded>5000)loadLogs();},2500)}
 $("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").textContent="";try{await api("/api/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({credential:$("credential").value})});$("credential").value="";showApp()}catch(err){$("loginError").textContent=err.message;$("credential").select()}};
 $("logout").onclick=async()=>{try{await api("/api/logout",{method:"POST"})}catch(_){}showLogin()};
 document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>view(b.dataset.view));document.querySelectorAll("[data-jump]").forEach(b=>b.onclick=()=>view(b.dataset.jump));
-function view(name){currentView=name;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!==name));document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===name));const meta={console:["Console","Live server chat and runtime events"],logs:["Logs","Structured diagnostics from every subsystem"],overview:["Overview","Compact live snapshot of the bot process"],files:["Data & files","Browse and download approved runtime files"],backups:["Backups","Create a compressed runtime archive"]};$("pageTitle").textContent=meta[name][0];$("pageSubtitle").textContent=meta[name][1];if(name==="files")loadFiles();if(name==="console")loadConsole();if(name==="logs")loadLogs()}
+function view(name,push=true){currentView=name;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!==name));document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===name));const meta={console:["Console","Live server chat and runtime events"],logs:["Logs","Structured diagnostics from every subsystem"],tools:["Tools","Dedicated pages for each Mineflayer tool"],overview:["Overview","Compact live snapshot of the bot process"],files:["Data & files","Browse and download approved runtime files"],backups:["Backups","Create a compressed runtime archive"]};const page=meta[name]||meta.console;$("pageTitle").textContent=page[0];$("pageSubtitle").textContent=page[1];if(name==="files")loadFiles();if(name==="console")loadConsole();if(name==="logs")loadLogs();if(name==="tools"){currentToolName="";$("toolCatalogView").classList.remove("hidden");$("toolDetailView").classList.add("hidden");loadTools()}if(push){const hash="#"+name;if(location.hash!==hash)history.pushState({view:name},"",hash)}}
 async function refresh(){try{const d=await(await api("/api/status")).json();$("connection").textContent=d.connected?"Connected":"Disconnected";$("statusDot").classList.toggle("live",d.connected);$("sConnection").textContent=d.connected?"Online":"Offline";$("sServer").textContent=d.server||"Server not available";$("sPlayers").textContent=d.players??"—";$("sVitals").textContent=d.health==null?"—":d.health+" / "+(d.food??"—");$("sDimension").textContent="Dimension "+(d.dimension||"—");$("sPosition").textContent=d.position||"—";$("sUsername").textContent=d.username||"—";$("sUptime").textContent=d.uptime||"—";const m=d.ambient||{};$("motionState").textContent=m.enabled?(m.state||"Enabled"):"Disabled";$("motionDot").classList.toggle("live",m.enabled);$("motionToggle").textContent=m.enabled?"Disable motion":"Enable motion";$("sLastCycle").textContent=m.lastCycleAt?new Date(m.lastCycleAt).toLocaleTimeString():"Never"}catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}}
-async function refreshCurrent(){const button=$("refresh");button.classList.add("refresh-spin");button.disabled=true;try{await refresh();if(currentView==="console")await loadConsole();else if(currentView==="files")await loadFiles();else if(currentView==="logs")await loadLogs()}finally{button.classList.remove("refresh-spin");button.disabled=false}}
+async function refreshCurrent(){const button=$("refresh");button.classList.add("refresh-spin");button.disabled=true;try{await refresh();if(currentView==="console")await loadConsole();else if(currentView==="files")await loadFiles();else if(currentView==="logs")await loadLogs();else if(currentView==="tools")await loadTools(true)}finally{button.classList.remove("refresh-spin");button.disabled=false}}
 function splitTime(line){const match=/^\[([^\]]{4,24})\]\s*/u.exec(line);return match?{time:match[1],text:line.slice(match[0].length)}:{time:"",text:line}}
 function renderChat(lines){const box=$("consoleChat");const pinned=box.scrollHeight-box.scrollTop-box.clientHeight<48;box.replaceChildren();const safe=Array.isArray(lines)?lines.slice(-160):[];$("chatCount").textContent=String(safe.length);if(!safe.length){const empty=document.createElement("div");empty.className="feed-empty";empty.textContent="No chat messages yet";box.append(empty);return}for(const line of safe){const item=splitTime(String(line));const row=document.createElement("div");row.className="chat-row";const time=document.createElement("span");time.className="feed-time";time.textContent=item.time;const body=document.createElement("div");body.className="chat-body";const match=/^([^:]{1,24}):\s*(.*)$/u.exec(item.text);if(match){const speaker=document.createElement("span");speaker.className="chat-speaker";speaker.textContent=match[1];const message=document.createElement("span");message.textContent=match[2];body.append(speaker,message)}else body.textContent=item.text;row.append(time,body);box.append(row)}if(pinned)box.scrollTop=box.scrollHeight}
 function eventKind(text){if(/\[(?:ERROR|FATAL)\]|\b(?:error|fatal|exception|crash)\b/iu.test(text))return"error";if(/\[(?:WARN|WARNING)\]|\b(?:warning|blocked|timeout)\b/iu.test(text))return"warn";if(/\[(?:AUTH|CONNECTED|SUCCESS)\]|\b(?:connected|authenticated|ready|success)\b/iu.test(text))return"success";return"info"}
@@ -148,6 +148,141 @@ async function loadLogs(){
  finally{logsLoading=false}
 }
 $("logFileSelect").addEventListener("change",()=>{selectedLog=$("logFileSelect").value;loadSelectedLog()});
+
+function toolCategory(name){
+ if(["inspect_world","list_players","inspect_inventory","locate_player","find_nearby_blocks","server_command_suggestions"].includes(name))return"World & inspection";
+ if(["navigate_to","follow_me","stop_following_me","look_at_me"].includes(name))return"Movement";
+ if(["run_server_command","build_blocks"].includes(name))return"Server actions";
+ return"Chat & social";
+}
+function toolLabel(name){return String(name||"").replace(/_/g," ").replace(/\b[a-z]/g,m=>m.toUpperCase())}
+function renderTools(){
+ const grid=$("toolGrid");grid.replaceChildren();
+ const query=$("toolSearch").value.trim().toLowerCase();
+ const filtered=toolCatalog.filter(tool=>(tool.name+" "+tool.description+" "+toolCategory(tool.name)).toLowerCase().includes(query));
+ $("toolCount").textContent=String(filtered.length)+" / "+String(toolCatalog.length);
+ if(!filtered.length){const empty=document.createElement("div");empty.className="tool-empty";empty.textContent=toolCatalog.length?"No tools match this search.":"No tools are available.";grid.append(empty);return}
+ for(const tool of filtered){
+  const card=document.createElement("button");card.type="button";card.className="tool-card";
+  const top=document.createElement("div");top.className="tool-card-top";
+  const title=document.createElement("code");title.className="tool-name";title.textContent=tool.name;
+  const badge=document.createElement("span");badge.className="tool-badge "+(tool.readOnly?"read":"action");badge.textContent=tool.readOnly?"Read-only":"Owner required";
+  top.append(title,badge);
+  const description=document.createElement("p");description.textContent=tool.description;
+  const category=document.createElement("span");category.className="small";category.textContent=toolCategory(tool.name);
+  card.append(top,description,category);card.onclick=()=>openToolPage(tool.name);grid.append(card);
+ }
+}
+async function loadTools(force=false){
+ if(toolsLoadPromise)return toolsLoadPromise;
+ if(toolsLoaded&&!force){renderTools();return}
+ toolsLoadPromise=(async()=>{
+  try{const data=await(await api("/api/tools")).json();toolCatalog=Array.isArray(data.tools)?data.tools:[];toolsLoaded=true;renderTools()}
+  catch(error){if(!String(error.message).includes("Session expired"))toast(error.message)}
+  finally{toolsLoadPromise=null}
+ })();
+ return toolsLoadPromise;
+}
+function openToolPage(name,push=true){
+ const tool=toolCatalog.find(entry=>entry.name===name);
+ if(!tool){toast("Tool not found");return}
+ currentView="tools";currentToolName=name;
+ document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!=="tools"));
+ document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view==="tools"));
+ $("toolCatalogView").classList.add("hidden");$("toolDetailView").classList.remove("hidden");
+ $("pageTitle").textContent=toolLabel(tool.name);$("pageSubtitle").textContent="Tools / "+toolCategory(tool.name);
+ $("toolPageTitle").textContent=tool.name;
+ $("toolDescription").textContent=tool.description;
+ $("toolAccess").textContent=tool.readOnly?"Read-only":"Action · Owner auth required";
+ $("toolAccess").className="tool-badge "+(tool.readOnly?"read":"action");
+ $("toolHint").textContent=tool.readOnly?"Reads current server state without changing the world.":"Requires an authenticated Minecraft Owner online; panel password alone is not enough.";
+ $("toolResultState").textContent="Not run";$("toolResult").textContent="Run the tool to see its result.";
+ renderToolForm(tool);
+ if(push)history.pushState({view:"tools",tool:name},"","#tools/"+encodeURIComponent(name));
+}
+function closeToolPage(push=true){
+ currentToolName="";
+ $("toolDetailView").classList.add("hidden");$("toolCatalogView").classList.remove("hidden");
+ $("pageTitle").textContent="Tools";$("pageSubtitle").textContent="Dedicated pages for each Mineflayer tool";
+ if(push)history.pushState({view:"tools"},"","#tools");
+}
+function syncRoute(){
+ const raw=location.hash.replace(/^#/,"");
+ if(raw.startsWith("tools/")){
+  const name=decodeURIComponent(raw.slice(6));
+  view("tools",false);
+  if(toolCatalog.length)openToolPage(name,false);
+  else loadTools().then(()=>{if(currentView==="tools")openToolPage(name,false)});
+  return;
+ }
+ const name=raw.split("/")[0];
+ if(["console","logs","tools","overview","files","backups"].includes(name))view(name,false);
+ else view("console",false);
+}
+window.addEventListener("popstate",syncRoute);
+$("toolBack").onclick=()=>closeToolPage();
+$("toolSearch").addEventListener("input",renderTools);
+function renderToolForm(tool){
+ const box=$("toolFields");box.replaceChildren();
+ const schema=tool.parameters||{},properties=schema.properties||{},required=new Set(schema.required||[]);
+ for(const [name,field] of Object.entries(properties)){
+  const wrapper=document.createElement("div");wrapper.className="tool-field";
+  const complex=field.type==="array"||field.type==="object";if(complex)wrapper.classList.add("wide");
+  const label=document.createElement("label");label.textContent=name+(required.has(name)?" *":"");
+  label.htmlFor="tool-param-"+name;
+  let input;
+  if(field.type==="array"||field.type==="object"){
+   input=document.createElement("textarea");input.value=field.type==="array"?"[]":"{}";
+   input.placeholder=field.type==="array"?"JSON array":"JSON object";
+  }else{
+   input=document.createElement("input");
+   input.type=field.type==="integer"||field.type==="number"?"number":field.type==="boolean"?"checkbox":"text";
+   if(field.type==="integer")input.step="1";else if(field.type==="number")input.step="any";
+   if(Number.isFinite(field.minimum))input.min=String(field.minimum);
+   if(Number.isFinite(field.maximum))input.max=String(field.maximum);
+   if(Number.isFinite(field.minLength))input.minLength=field.minLength;
+   if(Number.isFinite(field.maxLength))input.maxLength=field.maxLength;
+  }
+  input.id="tool-param-"+name;input.name=name;input.dataset.type=field.type||"string";
+  if(field.description)input.title=field.description;
+  if(required.has(name))input.required=true;
+  wrapper.append(label,input);
+  if(field.description){const note=document.createElement("span");note.className="small";note.textContent=field.description;wrapper.append(note)}
+  box.append(wrapper);
+ }
+ if(!Object.keys(properties).length){const note=document.createElement("div");note.className="tool-empty wide";note.textContent="This tool has no input parameters.";box.append(note)}
+}
+$("toolForm").onsubmit=async event=>{
+ event.preventDefault();if(toolSubmitting||!currentToolName)return;
+ const tool=toolCatalog.find(entry=>entry.name===currentToolName);if(!tool)return;
+ const args={};const required=new Set((tool.parameters&&tool.parameters.required)||[]);
+ try{
+  for(const [name,field] of Object.entries((tool.parameters&&tool.parameters.properties)||{})){
+   const input=$("tool-param-"+name);if(!input)continue;
+   const type=input.dataset.type;
+   if(type==="boolean"){args[name]=input.checked;continue}
+   const value=input.value.trim();
+   if(!value){if(required.has(name))throw new Error(name+" is required");continue}
+   if(type==="integer"||type==="number"){
+    const number=Number(value);if(!Number.isFinite(number)||(type==="integer"&&!Number.isInteger(number)))throw new Error(name+" must be a valid "+type);
+    if((Number.isFinite(field.minimum)&&number<field.minimum)||(Number.isFinite(field.maximum)&&number>field.maximum))throw new Error(name+" is outside the permitted range");
+    args[name]=number;
+   }else if(type==="array"||type==="object"){
+    const parsed=JSON.parse(value);if((type==="array"&&!Array.isArray(parsed))||(type==="object"&&(!parsed||Array.isArray(parsed)||typeof parsed!=="object")))throw new Error(name+" must be a JSON "+type);
+    args[name]=parsed;
+   }else args[name]=value;
+  }
+ }catch(error){toast(error.message);return}
+ toolSubmitting=true;$("toolRun").disabled=true;$("toolResultState").textContent="Running…";$("toolResult").textContent="Waiting for tool result…";
+ try{
+  const response=await(await api("/api/tools/execute",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:currentToolName,arguments:args})})).json();
+  $("toolResult").textContent=JSON.stringify(response.result,null,2);const status=response.result&&response.result.status||"completed";$("toolResultState").textContent=status;
+  if(status==="owner_auth_required")toast("Authenticate as Owner in Minecraft first.");
+  else toast("Tool finished: "+status);
+ }catch(error){$("toolResult").textContent=error.message;$("toolResultState").textContent="Failed";toast(error.message)}
+ finally{toolSubmitting=false;$("toolRun").disabled=false}
+};
+
 $("logSearch").addEventListener("input",()=>renderLogEntries(selectedLogLines));
 let commandDirectoryLoaded=false;
 $("toggleCommandDirectory").onclick=async()=>{
