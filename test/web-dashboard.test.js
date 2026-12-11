@@ -16,6 +16,7 @@ async function fixture(t, options = {}) {
   const commands = [];
   const toolCalls = [];
   const disabledTools = new Set();
+  const toolAccessModes = new Map();
   const toolCatalogSource = options.getTools || (() => [
     { function: { name: 'inspect_world', description: 'Read the live world', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, readOnly: true },
     { function: { name: 'look_at_me', description: 'Turn toward the Owner', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, readOnly: false }
@@ -23,7 +24,12 @@ async function fixture(t, options = {}) {
   const toolCatalog = () => (toolCatalogSource() || []).map(item => {
     const definition = item && item.function ? item.function : item;
     const name = definition && definition.name;
-    return { ...item, enabled: Boolean(name) && item.enabled !== false && !disabledTools.has(name) };
+    return {
+      ...item,
+      enabled: Boolean(name) && item.enabled !== false && !disabledTools.has(name),
+      access: name && toolAccessModes.has(name) ? toolAccessModes.get(name)
+        : item.access === 'owner_only' ? 'owner_only' : 'public'
+    };
   });
   const dashboard = createWebDashboard({
     root, logDirectory: directory, host: options.host || '127.0.0.1', port: 0,
@@ -62,6 +68,12 @@ async function fixture(t, options = {}) {
           if (enabled) disabledTools.delete(definition.name); else disabledTools.add(definition.name);
         }
       }
+      return true;
+    },
+    onToolAccessChange: async ({ name, access }) => {
+      if (options.onToolAccessChange) return options.onToolAccessChange({ name, access });
+      if (!toolCatalog().some(item => (item.function ? item.function.name : item.name) === name)) return false;
+      toolAccessModes.set(name, access);
       return true;
     },
     onCommand: async command => { commands.push(command); if (options.onCommand) await options.onCommand(command); }
@@ -369,4 +381,49 @@ test('dashboard follows the configured structured log directory under runtime da
   assert.ok((await files.json()).files.some(file => file.path === 'data/logs/structured/session.jsonl'));
   const download = await fetch(base + '/api/download?file=' + encodeURIComponent('data/logs/structured/session.jsonl'), { headers: { cookie } });
   assert.equal(download.status, 200);
+});
+
+
+test('dashboard exposes per-tool access mode and validates authenticated changes', async t => {
+  const accessChanges = [];
+  const { base } = await fixture(t, {
+    getTools: () => [
+      { function: { name: 'inspect_world', description: 'Read the live world', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, readOnly: true, enabled: true, access: 'public' },
+      { function: { name: 'run_server_command', description: 'Run a server command', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, readOnly: false, enabled: true, access: 'owner_only' }
+    ],
+    onToolAccessChange: async input => { accessChanges.push(input); return true; }
+  });
+  const login = await fetch(base + '/api/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+
+  const listed = await fetch(base + '/api/tools', { headers: { cookie } });
+  assert.equal(listed.status, 200);
+  const tools = (await listed.json()).tools;
+  assert.equal(tools.find(tool => tool.name === 'inspect_world').access, 'public');
+  assert.equal(tools.find(tool => tool.name === 'run_server_command').access, 'owner_only');
+
+  const invalid = await fetch(base + '/api/tools/access', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'run_server_command', access: 'everyone' })
+  });
+  assert.equal(invalid.status, 400);
+
+  const changed = await fetch(base + '/api/tools/access', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'run_server_command', access: 'public' })
+  });
+  assert.equal(changed.status, 200);
+  assert.deepEqual(await changed.json(), { ok: true, name: 'run_server_command', access: 'public' });
+  assert.deepEqual(accessChanges, [{ name: 'run_server_command', access: 'public' }]);
+
+  const unknown = await fetch(base + '/api/tools/access', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'not_a_tool', access: 'public' })
+  });
+  assert.equal(unknown.status, 404);
 });
