@@ -186,63 +186,21 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
       try {
         const stored = await profileStore.get(sender);
         if (stored) {
-          const recentCutoff = now() - 7 * 86400000;
-          const requestText = normalize(message);
-          const explicitlyRecalls = /(?:what(?: is| was|'s) my|show me my|tell me my|remind me of my|repeat my|do you remember my|what (?:phone|mobile|address|email) (?:did i give|did i tell)|(?:شماره تلفنم|شماره موبایلم|آدرسم|ایمیلم).{0,24}(?:چی بود|چه بود|یادت هست|بهت دادم|بهت گفتم))/iu.test(requestText);
-          const requestedPhysical = {};
-          const requestedAttributeLabels = new Set();
-          const attributeIntents = [
-            ['age', /(?:my age|how old am i|سنم|سن من)/iu],
-            ['height', /(?:my height|how tall am i|قدم|قد من)/iu],
-            ['weight', /(?:my weight|وزنم|وزن من)/iu],
-            ['city', /(?:my city|which city do i live|شهرم|شهر من)/iu],
-            ['country', /(?:my country|کشورم|کشور من)/iu],
-            ['job', /(?:my job|what do i do for work|شغلم|شغل من)/iu],
-            ['school', /(?:my school|مدرسه‌ام|مدرسه من)/iu],
-            ['workplace', /(?:my workplace|where do i work|محل کارم)/iu]
-          ];
-          if (explicitlyRecalls) {
-            for (const [label, pattern] of attributeIntents) {
-              if (pattern.test(requestText)) requestedAttributeLabels.add(label);
-            }
-          }
-          if (explicitlyRecalls && /(?:phone|mobile|شماره تلفن|شماره موبایل)/iu.test(requestText)) {
-            if (stored.physical.phoneNumbers.length) requestedPhysical.phoneNumbers = stored.physical.phoneNumbers.slice(-4);
-          }
-          if (explicitlyRecalls && /(?:address|آدرس|نشانی)/iu.test(requestText)) {
-            if (stored.physical.addresses.length) requestedPhysical.addresses = stored.physical.addresses.slice(-4);
-          }
-          if (explicitlyRecalls && /(?:email|e-mail|ایمیل)/iu.test(requestText)) {
-            if (stored.physical.emails.length) requestedPhysical.emails = stored.physical.emails.slice(-4);
-          }
-          if (requestedAttributeLabels.size) {
-            const matches = stored.physical.other.filter(value => {
-              if (typeof value !== 'string') return false;
-              const separator = value.indexOf(':');
-              return separator > 0 && requestedAttributeLabels.has(value.slice(0, separator).trim().toLowerCase());
-            }).slice(-8);
-            if (matches.length) requestedPhysical.attributes = matches;
-          }
+          const SHAREABLE_PROFILE_CATEGORIES = new Set(['interest', 'project', 'preference', 'language', 'experience']);
+          // A server roster UUID binds a message to this session, not to an
+          // authenticated Mojang account. Do not send biographical, medical,
+          // psychological, mood, contact, location, or other physical details
+          // from durable profiles into public chat context.
           playerProfile = {
-            psychology: stored.psychology.selfDescriptions.slice(-8).map(item => typeof item === 'string' ? item : item.text),
-            recentMood: stored.mood.selfReports.filter(item => item.at >= recentCutoff).slice(-4).map(item => item.text),
-            personalMemories: stored.personalMemories.slice(-8).map(item => item.text),
             semanticFacts: (Array.isArray(stored.semanticFacts) ? stored.semanticFacts : [])
-              .filter(item => item.expiresAt === null || item.expiresAt > now())
-              .filter(item => !item.category.startsWith('physical_') ||
-                (item.category === 'physical_phone' && Object.hasOwn(requestedPhysical, 'phoneNumbers')) ||
-                (item.category === 'physical_address' && Object.hasOwn(requestedPhysical, 'addresses')) ||
-                (item.category === 'physical_email' && Object.hasOwn(requestedPhysical, 'emails')) ||
-                (item.category === 'physical_attribute' && [...requestedAttributeLabels].some(label =>
-                  new RegExp('(^|[^a-z])' + label + '($|[^a-z])', 'iu').test(item.value))))
-              .slice(-20)
-              .map(item => ({ category: item.category, value: item.value, confidence: item.confidence, evidence: item.evidence })),
+              .filter(item => item && SHAREABLE_PROFILE_CATEGORIES.has(item.category) &&
+                (item.expiresAt === null || item.expiresAt > now()))
+              .slice(-12)
+              .map(item => ({ category: item.category, value: item.value, confidence: item.confidence })),
             socialBehavior: {
               publicMessages: stored.socialBehavior.publicMessages,
-              conversationPartners: stored.socialBehavior.conversationPartners.slice(-8).map(item => item.username),
               relationship: rel
-            },
-            ...(Object.keys(requestedPhysical).length ? { physical: requestedPhysical } : {})
+            }
           };
         }
       } catch (_) { try { onError(); } catch (_) {} }
