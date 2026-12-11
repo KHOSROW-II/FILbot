@@ -134,18 +134,19 @@ The local web control panel starts with the bot process by default:
 - The panel shows connection/player/vitals/position telemetry, can enable or stop ambient movement, lists approved runtime data files for download, and creates a compressed backup archive.
 - Backups include `logs/structured`, `data/offline-logs`, `data/ai-usage`, `data/agent-memory`, encrypted `data/player-profiles`, and `social-memory` data when present. They deliberately exclude `.env`, API keys, and plaintext `auth-data.json`.
 
-Ambient motion is an optional scripted test routine, not a way to make a bot look human. It is disabled by default; enable it only on servers where automation is explicitly permitted. When enabled, it waits 20 seconds between cycles, walks five blocks forward and five blocks back, then turns the head through 360 degrees. It pauses while following a player or while another movement task is active.
+Ambient idle behavior is optional and disabled by default. Enable it only on servers where automation is explicitly permitted. When enabled, it waits a newly randomized 20–40 seconds after each completed action, then chooses one brief action: a small eased head glance or a short directional input. Directional movement uses Mineflayer control states and its normal physics/collision handling; the routine does not set the bot's position or write custom movement packets. It pauses before acting while the bot is following, under manual movement control, pathfinding, in a vehicle, or not ready. Step inputs are skipped while airborne or in liquid.
 
 Configure these values in `.env`:
 
 ```dotenv
 FILBOT_AMBIENT_MOTION_ENABLED=false
-FILBOT_AMBIENT_MOTION_INTERVAL_MS=20000
-FILBOT_AMBIENT_MOTION_DISTANCE=5
-FILBOT_AMBIENT_MOTION_SPIN_MS=7000
-FILBOT_AMBIENT_MOTION_PITCH=0.022
-FILBOT_AMBIENT_MOTION_YAW_JITTER=0.0025
-FILBOT_AMBIENT_MOTION_PITCH_JITTER=0.0015
+FILBOT_AMBIENT_MOTION_MIN_INTERVAL_MS=20000
+FILBOT_AMBIENT_MOTION_MAX_INTERVAL_MS=40000
+FILBOT_AMBIENT_MOTION_MIN_STEP_MS=300
+FILBOT_AMBIENT_MOTION_MAX_STEP_MS=750
+FILBOT_AMBIENT_MOTION_LOOK_MS=500
+FILBOT_AMBIENT_MOTION_LOOK_YAW=0.42
+FILBOT_AMBIENT_MOTION_LOOK_PITCH=0.16
 
 FILBOT_WEB_DASHBOARD_ENABLED=true
 FILBOT_WEB_DASHBOARD_HOST=127.0.0.1
