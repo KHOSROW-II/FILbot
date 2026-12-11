@@ -462,8 +462,13 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
     player = player.toLowerCase();
     if (state === 'disabled') return null;
     if (state !== 'ready' || closed) throw fail('PROFILE_NOT_READY', 'Encrypted profile store is not ready.');
+    if (maintenance && maintenanceTask) {
+      try { await maintenanceTask; } catch (_) {}
+      if (maintenance || closed || state !== 'ready') throw fail('PROFILE_NOT_READY', 'Encrypted profile store is in maintenance.');
+    }
     const previous = chains.get(player);
     if (previous) await previous.catch(() => {});
+    if (maintenance || closed || state !== 'ready') throw fail('PROFILE_NOT_READY', 'Encrypted profile store is in maintenance.');
     await assertLock(); return readProfileFile(player);
   }
   function recordPublicMessage({ player, message, mentionedPlayers = [] } = {}) {
@@ -482,9 +487,8 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
         .filter(name => name !== player))].slice(0, 8);
       profile.recentMessages.push({ at: time, text, mentions: uniqueMentions });
       while (profile.recentMessages.length > 32) profile.recentMessages.shift();
-      for (const target of mentionedPlayers.slice(0, 8)) {
-        if (!PLAYER.test(target || '') || target.toLowerCase() === player.toLowerCase()) continue;
-        const entry = social.conversationPartners.find(item => item.username.toLowerCase() === target.toLowerCase());
+      for (const target of uniqueMentions) {
+        const entry = social.conversationPartners.find(item => item.username.toLowerCase() === target);
         if (entry) { entry.count = Math.min(10000000, entry.count + 1); entry.lastAt = time; }
         else appendBounded(social.conversationPartners, { username: target, count: 1, lastAt: time }, 32);
       }
@@ -536,15 +540,16 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
   function recordSemanticFacts({ player, facts } = {}) {
     if (!PLAYER.test(player || '') || !Array.isArray(facts) || facts.length > 16) return Promise.resolve({ saved: 0 });
     const time = now();
+    if (!Number.isSafeInteger(time) || time < 0) return Promise.resolve({ saved: 0 });
     const validated = [];
     for (const fact of facts) {
       if (!fact || typeof fact !== 'object' || Array.isArray(fact) ||
           Object.keys(fact).sort().join(',') !== 'at,category,confidence,evidence,expiresAt,value' ||
           !SEMANTIC_PROFILE_CATEGORIES.has(fact.category) || !SEMANTIC_CONFIDENCE.has(fact.confidence) ||
           !Number.isSafeInteger(fact.at) || Math.abs(time - fact.at) > 5 * 60000 ||
-          typeof fact.value !== 'string' || !cleanText(fact.value, 220) ||
+          typeof fact.value !== 'string' || !cleanText(fact.value, 220) || hasSensitiveCredential(fact.value) ||
           !Array.isArray(fact.evidence) || fact.evidence.length < 1 || fact.evidence.length > 3 ||
-          !fact.evidence.every(item => typeof item === 'string' && Boolean(cleanText(item, 180))) ||
+          !fact.evidence.every(item => typeof item === 'string' && Boolean(cleanText(item, 180)) && !hasSensitiveCredential(item)) ||
           (fact.expiresAt !== null && (!Number.isSafeInteger(fact.expiresAt) || fact.expiresAt <= fact.at))) continue;
       if (['psychology_self', 'personal_memory', 'physical_phone', 'physical_address', 'physical_email', 'physical_attribute'].includes(fact.category) && fact.confidence !== 'explicit') continue;
       if (['psychology_inferred', 'social_behavior'].includes(fact.category) && fact.evidence.length < 2) continue;
