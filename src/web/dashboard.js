@@ -335,7 +335,11 @@ function openDeveloperToolPage(name,push=true){
  $("developerToolTitle").textContent=tool.title;$("developerToolDescription").textContent=tool.description;
  $("developerToolTag").textContent=tool.sensitive?"Sensitive data":tool.category||"Utility";
  $("developerToolTag").classList.toggle("sensitive",Boolean(tool.sensitive));
- $("developerToolWarning").textContent=tool.warning||"";$("developerToolWarning").classList.toggle("hidden",!tool.warning);
+ let warning=tool.warning||"";
+ if(tool.id==="decrypt-player-profiles"&&developerToolContext.profileStorage&&developerToolContext.profileStorage.keyConfiguration!=="complete"){
+  warning+=(warning?"\n\n":"")+"Profile encryption keys are not fully configured in this runtime (status: "+String(developerToolContext.profileStorage.keyConfiguration||"unknown")+"). Decryption will fail until the original three keys are available.";
+ }
+ $("developerToolWarning").textContent=warning;$("developerToolWarning").classList.toggle("hidden",!warning);
  const server=developerToolContext.server||{};
  $("developerToolScope").textContent=server.host?("Server scope: "+server.host+":"+server.port):"";
  $("developerToolDisabled").textContent=tool.disabledReason||"";
