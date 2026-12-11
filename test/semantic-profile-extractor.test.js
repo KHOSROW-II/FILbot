@@ -317,3 +317,15 @@ test('model privacy indexes are bounded and private evidence cannot be reused as
   const malformed = JSON.stringify({ version: 1, privateMessageIndexes: [0, 0], items: [] });
   assert.deepEqual(parseSemanticProfileResponse(malformed, current, () => 3000), []);
 });
+
+
+test('semantic privacy classifier accepts Persian self-disclosure when model marks its source message', () => {
+  const current = [{ at: 1000, text: 'من نزدیک میدان آزادی زندگی می‌کنم.' }];
+  const raw = JSON.stringify({ version: 1, privateMessageIndexes: [0], items: [{
+    category: 'personal_memory', value: 'Lives near Azadi Square', confidence: 'explicit',
+    evidence: ['من نزدیک میدان آزادی زندگی می‌کنم.']
+  }] });
+  const result = parseSemanticProfileResponse(raw, current, () => 2000);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].category, 'personal_memory');
+});
