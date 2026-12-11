@@ -3688,6 +3688,9 @@ function connect() {
         isInterrupted: () => Boolean(!ready || shuttingDown || followUsername || movement ||
           (gtuiBridge && gtuiBridge.controlTimers && gtuiBridge.controlTimers.size > 0) ||
           (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving())),
+        shouldYieldControls: () => Boolean(followUsername || movement ||
+          (gtuiBridge && gtuiBridge.controlTimers && gtuiBridge.controlTimers.size > 0) ||
+          (bot && bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving())),
         onState: event => diagnostic('movement', 'info', 'AMBIENT_MOTION_STATE', event, { sessionId: connectionSessionId })
       });
       log('INFO', 'Optional vanilla ambient roaming ready (' + (ambientMotionRequested ? 'enabled' : 'disabled') + '): visible head turns plus short vanilla walking bursts, limited to a ' + ambientMotionOptions.maxRadiusBlocks + '-block radius around the enable point; random intervals ' + (ambientMotionOptions.minIntervalMs / 1000) + '–' + (ambientMotionOptions.maxIntervalMs / 1000) + ' seconds.');
