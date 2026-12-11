@@ -66,6 +66,7 @@ const { createOfflineChatControl } = require('../diagnostics/offline-chat-contro
 const { createAmbientMotion } = require('../behavior/ambient-motion');
 const { createWebDashboard } = require('../web/dashboard');
 const { getDeveloperToolCatalog, listStoredProfilePlayers, runDeveloperTool } = require('../web/developer-tools');
+const { createOfflineProfileRecovery } = require('../social/offline-profile-recovery');
 const { parseAgentConfig } = require('../agents/config');
 const { createFollowAgent } = require('../agents/follow-agent');
 const { createAiPauseState } = require('../agents/ai-pause-state');
@@ -1050,7 +1051,8 @@ if (webDashboardEnabled) {
     onDeveloperTool: ({ name, arguments: args = {} } = {}) => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
       return runDeveloperTool({
-        name, arguments: args, root: process.cwd(), host, port, env: process.env
+        name, arguments: args, root: process.cwd(), host, port, env: process.env,
+        recoverPlayerProfile: input => offlineProfileRecovery.recover(input)
       });
     },
     onTool: async ({ name, arguments: args = {} } = {}) => {
@@ -4329,6 +4331,14 @@ const semanticProfileExtractor = createSemanticProfileExtractor({
   // bot is replying to chat. It observes resolved public messages only.
   isAvailable: () => Boolean(aiGenerationAvailable() && activeProviderEndpoints.length && agentConfig.model),
   onError: error => diagnostic('social', 'warn', 'SEMANTIC_PROFILE_EXTRACTION_FAILED', { code: error && error.code || 'PROFILE_EXTRACTOR_ERROR' })
+});
+const offlineProfileRecovery = createOfflineProfileRecovery({
+  requestManager: aiRequestManager,
+  getProvider: () => primaryProviderId(),
+  getModel: () => agentConfig.model,
+  profileStore: playerProfileStore,
+  isAvailable: () => Boolean(aiGenerationAvailable() && activeProviderEndpoints.length && agentConfig.model),
+  maxOutputTokens: Math.min(512, agentConfig.modelLimits[agentConfig.model]?.maxOutput || 512)
 });
 const socialContext = createSocialContext({
   memory: socialMemory,
