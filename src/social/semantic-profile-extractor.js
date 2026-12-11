@@ -39,9 +39,9 @@ function parseSemanticProfileResponse(raw, messages, now = Date.now, previousFac
   if (!corpus.length || !Array.isArray(previousFacts)) return [];
   const previousEvidence = previousFacts.flatMap(item => Array.isArray(item && item.evidence)
     ? item.evidence.map(quote => ({ category: item.category, quote: normalized(quote) })) : [])
-    .filter(item => CATEGORIES.has(item.category) && item.quote).slice(-48);
+    .filter(item => SHAREABLE_CATEGORIES.has(item.category) && item.quote).slice(-48);
   const time = now();
-  if (!Number.isSafeInteger(time)) return [];
+  if (!Number.isSafeInteger(time) || time < 0 || time > 8.64e15) return [];
   const result = [];
   const seen = new Set();
 
@@ -239,7 +239,7 @@ function createSemanticProfileExtractor({
       const facts = parseSemanticProfileResponse(response && response.text, messages, now, existing);
       if (facts.length) {
         const stored = await profileStore.recordSemanticFacts({ player, facts });
-        extracted += stored && Number.isInteger(stored.saved) ? stored.saved : 0;
+        extracted += stored && Number.isInteger(stored.saved) ? stored.saved + (Number.isInteger(stored.updated) ? stored.updated : 0) : 0;
       }
       state.lastFingerprint = fingerprint;
       state.lastError = null;
@@ -262,7 +262,6 @@ function createSemanticProfileExtractor({
   function observe(player) {
     if (closed || typeof player !== 'string' || !PLAYER.test(player)) return false;
     return schedule(player.toLowerCase());
-    return true;
   }
   function runNow(player) {
     if (closed || typeof player !== 'string' || !PLAYER.test(player)) return Promise.resolve(false);
