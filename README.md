@@ -134,12 +134,12 @@ The local web control panel starts with the bot process by default:
 - The panel shows connection/player/vitals/position telemetry, can enable or stop ambient movement, lists approved runtime data files for download, and creates a compressed backup archive.
 - Backups include `logs/structured`, `data/offline-logs`, `data/ai-usage`, `data/agent-memory`, encrypted `data/player-profiles`, and `social-memory` data when present. They deliberately exclude `.env`, API keys, and plaintext `auth-data.json`.
 
-Ambient motion uses ordinary Mineflayer control states and server-side Minecraft physics. When enabled, it waits 20 seconds between cycles, walks five blocks forward and five blocks back, then turns the head through 360 degrees with very small yaw jitter and a subtle vertical pitch oscillation. It pauses while following a player or while another movement task is active.
+Ambient motion is an optional scripted test routine, not a way to make a bot look human. It is disabled by default; enable it only on servers where automation is explicitly permitted. When enabled, it waits 20 seconds between cycles, walks five blocks forward and five blocks back, then turns the head through 360 degrees. It pauses while following a player or while another movement task is active.
 
 Configure these values in `.env`:
 
 ```dotenv
-FILBOT_AMBIENT_MOTION_ENABLED=true
+FILBOT_AMBIENT_MOTION_ENABLED=false
 FILBOT_AMBIENT_MOTION_INTERVAL_MS=20000
 FILBOT_AMBIENT_MOTION_DISTANCE=5
 FILBOT_AMBIENT_MOTION_SPIN_MS=7000
