@@ -131,15 +131,16 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
   async function observePublicMessage({ sender, message, mentionedPlayers = [] } = {}) {
     if (!profileStore || !PLAYER.test(sender || '') || typeof message !== 'string' || !await waitUntilProfileReady()) return false;
     try {
+      let observation = null;
       if (typeof profileStore.observePublicMessage === 'function') {
-        await profileStore.observePublicMessage({ player: sender, message, mentionedPlayers });
+        observation = await profileStore.observePublicMessage({ player: sender, message, mentionedPlayers });
       } else {
-        await profileStore.recordPublicMessage({ player: sender, message, mentionedPlayers });
+        observation = await profileStore.recordPublicMessage({ player: sender, message, mentionedPlayers });
         if (typeof profileStore.recordPersonalData === 'function') {
           await profileStore.recordPersonalData({ player: sender, message });
         }
       }
-      if (semanticExtractor) semanticExtractor.observe(sender);
+      if (semanticExtractor && (!observation || observation.extractable !== false)) semanticExtractor.observe(sender);
       return true;
     } catch (error) {
       try { onError(error, { operation: 'profile_observation' }); } catch (_) {}
