@@ -76,7 +76,9 @@ player's encrypted semantic profile from that player's offline chat log when nor
 profile observation was unavailable. It reads only
 `data/offline-logs/<lowercase-player>.jsonl` for the currently configured host and
 port, keeps at most 32 eligible messages, rejects records for another player or
-server, and skips messages containing credential or payment-card patterns.
+server, and skips messages containing credential or payment-card patterns and locally
+recognized personal disclosures; contextual disclosures not caught by local
+rules may still be sent for semantic privacy classification.
 
 The dashboard requires an explicit confirmation because eligible public chat
 messages are sent to the configured AI provider. The request uses the running
