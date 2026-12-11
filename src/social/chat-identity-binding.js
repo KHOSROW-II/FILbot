@@ -210,28 +210,6 @@ function createChatIdentityBinding({ resolver, getPlayers, getBotName, isConvers
       return { event, reason: null };
     }
     const botName = getBotName();
-      if (!PLAYER.test(botName || '')) return reject('bot_not_ready');
-      let event = consumeMessage({ message, position, senderUuid, verified });
-      if (!event) {
-        let formattedText = '';
-        try { formattedText = typeof message === 'string' ? message : message.toString(); } catch (_) {}
-        const hasMention = new RegExp('(^|[^A-Za-z0-9_])@?' + escapeRegExp(botName) + '(?=$|[^A-Za-z0-9_])', 'iu').test(formattedText);
-        let active = false; try { active = !hasMention && isConversationActive(identity.username) === true; } catch (_) {}
-        if (active && formattedText) {
-          const body = extractAddressedMessage(formattedText + ' @' + botName, identity.username, botName);
-          if (body) event = { sender: identity.username, message: '@' + botName + ' ' + body,
-            translation: 'player_chat', identityContext: resolver.issue(identity, verified === true ? 'verified' : 'unsigned_or_unknown') };
-        }
-      }
-      if (!event) return reject('player_chat_unbound_or_unaddressed');
-      const player = players && players[event.sender];
-      if (!player || !identity || identity.username !== event.sender || !event.identityContext) return reject('sender_not_found');
-      event.senderUuid = identity.uuid; event.source = 'player_chat_packet';
-      event.identityResolution = 'protocol_uuid'; event.body = event.message.slice(getBotName().length + 2);
-      eventRefs.set(event, { player, sessionKey: identity.sessionKey });
-      return { event, reason: null };
-    }
-    const botName = getBotName();
     if (!PLAYER.test(botName || '')) return reject('bot_not_ready');
     let text;
     try {
