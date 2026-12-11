@@ -41,7 +41,7 @@ function parseSemanticProfileResponse(raw, messages, now = Date.now, previousFac
     ? item.evidence.map(quote => ({ category: item.category, quote: normalized(quote) })) : [])
     .filter(item => SHAREABLE_CATEGORIES.has(item.category) && item.quote).slice(-48);
   const time = now();
-  if (!Number.isSafeInteger(time) || time < 0 || time > 8.64e15) return [];
+  if (!Number.isSafeInteger(time) || time < 0 || time > 253402300799999) return [];
   const result = [];
   const seen = new Set();
 
@@ -53,7 +53,7 @@ function parseSemanticProfileResponse(raw, messages, now = Date.now, previousFac
         !Array.isArray(item.evidence) || item.evidence.length < 1 || item.evidence.length > 3) continue;
 
     const value = item.value.normalize('NFKC').replace(/[\x00-\x1f\x7f]/gu, ' ').replace(/\s+/gu, ' ').trim();
-    if (value.length < 2 || NEVER_INFER.test(value) || NEVER_INFER_FA.test(value)) continue;
+    if (value.length < 2 || !isSafeExtractionMessage(value) || NEVER_INFER.test(value) || NEVER_INFER_FA.test(value)) continue;
     if ((item.category === 'psychology_inferred' || item.category === 'social_behavior') &&
         PROTECTED_OR_MEDICAL.test(value)) continue;
     if (PRIVATE_EXPLICIT.has(item.category) && item.confidence !== 'explicit') continue;
