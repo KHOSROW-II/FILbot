@@ -186,12 +186,17 @@ function readBoundedNumberEnv(name, fallback, min, max) {
   if (!Number.isFinite(value) || value < min || value > max) throw new Error(name + ' must be between ' + min + ' and ' + max);
   return value;
 }
-let ambientMotionEnabled, webDashboardEnabled, webDashboardHost, webDashboardPort, ambientMotionOptions;
+let ambientMotionEnabled, webDashboardEnabled, webDashboardHost, webDashboardPort, webDashboardPassword, terminalUiEnabled, ambientMotionOptions;
 try {
   ambientMotionEnabled = readBooleanEnv('FILBOT_AMBIENT_MOTION_ENABLED', true);
   webDashboardEnabled = readBooleanEnv('FILBOT_WEB_DASHBOARD_ENABLED', true);
   webDashboardHost = String(process.env.FILBOT_WEB_DASHBOARD_HOST || '127.0.0.1').trim();
   webDashboardPort = readBoundedNumberEnv('FILBOT_WEB_DASHBOARD_PORT', 8765, 1, 65535);
+  webDashboardPassword = String(process.env.FILBOT_WEB_DASHBOARD_PASSWORD || '');
+  terminalUiEnabled = readBooleanEnv('FILBOT_TUI_ENABLED', Boolean(process.stdin.isTTY && process.stdout.isTTY));
+  const loopbackDashboard = webDashboardHost === 'localhost' || webDashboardHost === '::1' || webDashboardHost === '::ffff:127.0.0.1' || webDashboardHost.startsWith('127.');
+  if (webDashboardPassword && Buffer.byteLength(webDashboardPassword, 'utf8') < 16) throw new Error('FILBOT_WEB_DASHBOARD_PASSWORD must contain at least 16 bytes');
+  if (webDashboardEnabled && !loopbackDashboard && !webDashboardPassword) throw new Error('Set FILBOT_WEB_DASHBOARD_PASSWORD (at least 16 bytes) before exposing the dashboard beyond loopback');
   ambientMotionOptions = {
     intervalMs: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_INTERVAL_MS', 20000, 5000, 3600000),
     distance: readBoundedNumberEnv('FILBOT_AMBIENT_MOTION_DISTANCE', 5, 1, 16),
@@ -623,6 +628,9 @@ const screen = blessed.screen({
   fullUnicode: true,
   dockBorders: false
 });
+// Railway and other process supervisors do not provide an interactive TTY.
+// Keep the shared command/log model alive, but do not emit terminal escape sequences.
+if (!terminalUiEnabled) screen.render = () => {};
 
 const chatPanel = blessed.box({
   parent: screen,
@@ -897,6 +905,9 @@ function addLine(target, panel, prefix, message) {
   const line = `[${timestamp()}] ${prefix}${displayText}`;
   target.push(line);
   if (target.length > MAX_LINES) target.splice(0, target.length - MAX_LINES);
+  if (!terminalUiEnabled && target === logLines) {
+    try { process.stdout.write(line + '\n'); } catch (_) {}
+  }
   const outerWidth = panel === chatPanel ? panelWidths.chat : panelWidths.logs;
   queuePanelRender(target, panel, outerWidth);
 }
@@ -910,7 +921,12 @@ diagnostic('security', 'info', 'OWNER_AUTH_CODE_GENERATED', { code: ownerAuth.sn
 log('AUTH', ownerAuth.display());
 if (webDashboardEnabled) {
   webDashboard = createWebDashboard({
-    root: process.cwd(), ownerAuth, host: webDashboardHost, port: webDashboardPort,
+    root: process.cwd(), ownerAuth, host: webDashboardHost, port: webDashboardPort, password: webDashboardPassword,
+    getConsole: () => ({ chat: chatLines, logs: logLines }),
+    onCommand: command => {
+      if (shuttingDown) throw new Error('FILbot is shutting down');
+      return traced(() => executeCommand(command), { sessionId: connectionSessionId });
+    },
     getStatus: () => {
       const p = bot && bot.entity && bot.entity.position;
       const players = bot && bot.players ? Object.values(bot.players).filter(player => player.username.toLowerCase() !== username.toLowerCase()).length : 0;
@@ -936,7 +952,7 @@ if (webDashboardEnabled) {
   });
   webDashboard.start().then(address => {
     const shownHost = address.address === '::' ? '[::]' : address.address;
-    log('WEB', 'Control panel listening at http://' + shownHost + ':' + address.port + ' (Owner code required; 5 failed attempts = 15-minute lockout).');
+    log('WEB', 'Control panel listening at http://' + shownHost + ':' + address.port + ' (' + (webDashboardPassword ? 'panel password' : 'six-digit Owner code') + ' required; 5 failed attempts = 15-minute lockout).');
     if (address.address !== '127.0.0.1' && address.address !== '::1' && address.address !== '::ffff:127.0.0.1') {
       log('WARN', 'Web panel is bound beyond loopback. Use a firewall and HTTPS reverse proxy before remote exposure.');
     }
@@ -2964,7 +2980,7 @@ async function shutdown() {
     try { await structuredLog.close({ timeoutMs: 5000 }); }
     catch (_) { exitCode = 1; try { process.stderr.write('Structured logging shutdown incomplete.\n'); } catch (_) {} }
   }
-  try { screen.destroy(); } catch (_) {}
+  if (terminalUiEnabled) { try { screen.destroy(); } catch (_) {} }
   process.exitCode = exitCode;
   // Give terminal/log streams the same grace period as before. Never force
   // exit before storage has closed or its deadline has reported failure.
@@ -2981,30 +2997,31 @@ input.on('submit', value => {
   screen.render();
 });
 
-screen.key(['C-c'], () => shutdown());
 function handleGlobalCtrlC(ch, key) {
   if (isCtrlCKey(ch, key)) shutdown();
 }
-screen.program.on('keypress', handleGlobalCtrlC);
-input.on('keypress', (ch, key) => {
-  if (isCtrlCKey(ch, key)) shutdown();
-});
 function handleRawStdinForCtrlC(chunk) {
   const hasCtrlC = Buffer.isBuffer(chunk)
     ? chunk.includes(0x03)
     : String(chunk || '').includes('\u0003');
   if (hasCtrlC) shutdown();
 }
-process.stdin.on('data', handleRawStdinForCtrlC);
+if (terminalUiEnabled) {
+  screen.key(['C-c'], () => shutdown());
+  screen.program.on('keypress', handleGlobalCtrlC);
+  input.on('keypress', (ch, key) => {
+    if (isCtrlCKey(ch, key)) shutdown();
+  });
+  process.stdin.on('data', handleRawStdinForCtrlC);
+  // Escape stops movement in the interactive terminal.
+  screen.key(['escape'], () => {
+    aiPauseState.pauseManually(agent);
+    stopMovement();
+    log('INFO', 'Escape: movement stopped.');
+  });
+}
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
-// Tab is intercepted by the textbox listener below; a screen-level binding
-// allows the focused textbox to process the same key as text on some terminals.
-screen.key(['escape'], () => {
-  aiPauseState.pauseManually(agent);
-  stopMovement();
-  log('INFO', 'Escape: movement stopped.');
-});
 function attachNetworkDiagnostics() {
   const client = bot && bot._client;
   if (!client || networkPacketListener) return;
@@ -4311,7 +4328,7 @@ function switchAgentGoal(value) {
   agent.start();
 }
 agent = makeAgent(agentConfig);
-screen.on('resize', layoutPanels);
+if (terminalUiEnabled) screen.on('resize', layoutPanels);
 layoutPanels();
 input.focus();
 showHelp();
