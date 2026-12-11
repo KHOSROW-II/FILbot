@@ -273,5 +273,6 @@ test('clock rollback does not invent a returning visit or move profile timestamp
   const after = await f.store.get('Alice');
   assert.equal(after.socialBehavior.returnVisits, 0);
   assert.equal(after.socialBehavior.lastJoinAt, before.socialBehavior.lastJoinAt);
+  assert.deepEqual(after.socialBehavior.publicDays, before.socialBehavior.publicDays);
   assert.ok(after.updatedAt >= before.updatedAt);
 });
