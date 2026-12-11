@@ -226,7 +226,6 @@ function createChatIdentityBinding({ resolver, getPlayers, getBotName, isConvers
     text = text.replace(/§[0-9a-fk-orx]/giu, '').replace(/\s+/gu, ' ').trim();
     const escapedBot = botName.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
     const mention = new RegExp('(^|[^A-Za-z0-9_])(@?' + escapedBot + ')(?=$|[^A-Za-z0-9_])', 'iu');
-    const hasMention = mention.test(text);
     let leadingMention = false;
     const leading = new RegExp('^@' + escapedBot + '(?=$|[\\s,:!?])\\s*[, :!?]*\\s*', 'iu').exec(text);
     if (leading) { text = text.slice(leading[0].length); leadingMention = true; }
