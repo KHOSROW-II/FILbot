@@ -384,8 +384,8 @@ test('semantic profile extraction stores repeated non-clinical psychology and ob
 
 test('inferred psychology and social behavior require two distinct evidence messages', () => {
   const current = [
-    { at: 1000, text: 'I enjoy helping new players.' },
-    { at: 2000, text: 'I enjoy helping new players.' }
+    { at: 1000, text: 'I enjoy helping new players, especially when they get stuck.' },
+    { at: 2000, text: 'I am planning a redstone farm this weekend.' }
   ];
   const raw = JSON.stringify({
     version: 1,
@@ -394,8 +394,32 @@ test('inferred psychology and social behavior require two distinct evidence mess
       { category: 'psychology_inferred', value: 'Patient', confidence: 'strong',
         evidence: [current[0].text] },
       { category: 'social_behavior', value: 'Often helps players', confidence: 'strong',
-        evidence: [current[0].text, current[0].text] }
+        evidence: ['I enjoy helping new players', 'especially when they get stuck'] }
     ]
   });
   assert.deepEqual(parseSemanticProfileResponse(raw, current, () => 3000), []);
+});
+
+test('inferred psychology rejects sensitive Persian medical, religious, political and identity traits', () => {
+  const current = [
+    { at: 1000, text: 'I usually help new players when they need support.' },
+    { at: 2000, text: 'I enjoy explaining redstone to newcomers.' }
+  ];
+  for (const value of [
+    'دارای اختلال اضطراب است',
+    'مسلمان و متدین است',
+    'دارای گرایش سیاسی خاصی است',
+    'دارای گرایش جنسی خاصی است',
+    'متعلق به قومیت خاصی است'
+  ]) {
+    const raw = JSON.stringify({
+      version: 1,
+      privateMessageIndexes: [0, 1],
+      items: [{
+        category: 'psychology_inferred', value, confidence: 'strong',
+        evidence: [current[0].text, current[1].text]
+      }]
+    });
+    assert.deepEqual(parseSemanticProfileResponse(raw, current, () => 3000), [], value);
+  }
 });
