@@ -64,6 +64,7 @@ function createAmbientMotion(bot, options = {}) {
       const timer = setTimeout(resolve, ms);
       if (timer.unref) timer.unref();
     });
+  const now = typeof options.now === 'function' ? options.now : Date.now;
 
   let enabled = options.enabled === true;
   let closed = false;
@@ -133,10 +134,10 @@ function createAmbientMotion(bot, options = {}) {
   }
 
   async function waitWhileActive(ms, token) {
-    const deadline = Date.now() + ms;
-    while (Date.now() < deadline) {
+    const deadline = now() + ms;
+    while (now() < deadline) {
       if (!isActive(token)) return false;
-      const remaining = deadline - Date.now();
+      const remaining = deadline - now();
       await sleep(Math.min(settings.tickMs, remaining));
     }
     return isActive(token);
@@ -246,8 +247,8 @@ function createAmbientMotion(bot, options = {}) {
       if (!await waitWhileActive(100, token)) return false;
       bot.setControlState('forward', true);
 
-      const deadline = Date.now() + durationMs;
-      while (Date.now() < deadline) {
+      const deadline = now() + durationMs;
+      while (now() < deadline) {
         if (!isActive(token)) return false;
         const distance = distanceFromAnchor();
         if (!Number.isFinite(distance)) return false;
@@ -257,7 +258,7 @@ function createAmbientMotion(bot, options = {}) {
         if (!target.returningToRadius && distance >= target.stopDistance) return true;
         if (target.returningToRadius && distance <= target.stopDistance) return true;
 
-        const remaining = deadline - Date.now();
+        const remaining = deadline - now();
         await sleep(Math.min(settings.tickMs, remaining));
       }
       return isActive(token);
