@@ -123,8 +123,9 @@ function createProfileResponder({ getProfile, cooldownMs = 60000, now = Date.now
       const profile = getProfile();
       let text;
       if (explicitLanguageRequest) {
-        text = language === 'fa' ? 'حتماً، فارسی حرف می‌زنم.' :
-          language === 'en' ? "Sure, I'll use English." : "Sure, I'll match your language.";
+        text = wantsAuto
+          ? (inferred === 'fa' ? 'باشه، از این به بعد با زبونی که خودت حرف بزنی جواب می‌دم.' : "Sure, I'll match your language.")
+          : language === 'fa' ? 'حتماً، فارسی حرف می‌زنم.' : "Sure, I'll use English.";
       } else {
         const messageKey = greeting ? 'greeting' : 'response';
         text = language === 'fa'
