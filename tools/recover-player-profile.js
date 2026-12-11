@@ -145,6 +145,13 @@ async function readOfflineChatMessages({
       throw error;
     }
     buffer = await handle.readFile();
+    if (buffer.length > MAX_FILE_BYTES) {
+      buffer.fill(0);
+      buffer = null;
+      const error = new Error('Offline log file grew beyond the recovery size limit while it was being read.');
+      error.code = 'OFFLINE_LOG_UNSAFE';
+      throw error;
+    }
   } finally {
     if (handle) await handle.close();
   }
