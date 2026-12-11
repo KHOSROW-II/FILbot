@@ -3787,7 +3787,7 @@ function connect() {
         return;
       }
     }
-    const offlineLoggingAtMessageStart = offlineChatLoggingActive;
+    const offlineLoggingAtMessageStart = offlineChatControl.status().active;
     if ((position === 'chat' || position === 'system') && incomingIdentity && incomingIdentity.username &&
         incomingIdentity.username.toLowerCase() !== String(connectionBot.username || '').toLowerCase() &&
         offlineLoggingAtMessageStart && offlineChatLogger) {
