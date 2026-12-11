@@ -141,7 +141,7 @@ test('offline AI recovery uses the configured request manager and writes facts t
   assert.equal(storedPlayer, PLAYER);
   assert.equal(request.provider, 'primary-api');
   assert.equal(request.body.model, 'test-model');
-  assert.equal(request.options.category, 'background');
+  assert.equal(request.options.category, 'profile_analysis');
   assert.equal(request.body.maxOutputTokens, 512);
   assert.equal(request.body.messages[0].content.includes('psychology_inferred'), true);
 });

@@ -56,23 +56,16 @@ test('unsigned or unavailable signature remains separate from account assurance;
   assert.equal(h.emitChat('Alice', 'FILbot hi', ALICE, false), null);
   assert.equal(h.emitChat('Alice', 'FILbot hi', ALICE, true).identityContext.assurance, 'session_bound');
 });
-test('unmentioned player-chat follow-ups are accepted only from the same active player session', () => {
-  let active = false;
-  const h = harness({ isConversationActive: player => active && player === 'Alice' });
+test('unmentioned player-chat is routed after strict UUID binding without requiring an active conversation', () => {
+  const h = harness();
   h.join('Alice', ALICE);
-  const ignored = h.binding.consumeIncoming({
+  const result = h.binding.consumeIncoming({
     message: { toString: () => '<Alice> can you check what I am carrying?' },
     position: 'chat', senderUuid: ALICE, verified: true
   });
-  assert.equal(ignored.event, null);
-  active = true;
-  const resumed = h.binding.consumeIncoming({
-    message: { toString: () => '<Alice> can you check what I am carrying?' },
-    position: 'chat', senderUuid: ALICE, verified: true
-  });
-  assert.equal(resumed.event.sender, 'Alice');
-  assert.equal(resumed.event.message, '@FILbot can you check what I am carrying?');
-  assert.equal(resumed.event.identityContext.assurance, 'session_bound');
+  assert.equal(result.event.sender, 'Alice');
+  assert.equal(result.event.message, '@FILbot can you check what I am carrying?');
+  assert.equal(result.event.identityContext.assurance, 'session_bound');
 });
 
 test('missing sender is one-off only; malformed, unknown, spoofed and ambiguous UUIDs are rejected', () => {
@@ -298,6 +291,9 @@ test('resolves vanilla translated system-chat relays for unmentioned public prof
   const identity = h.binding.resolveIncomingSender({ message, position: 'system' });
   assert.equal(identity.username, 'Alice');
   assert.equal(identity.uuid, ALICE);
+  const routed = h.binding.consumeIncoming({ message, position: 'system' });
+  assert.equal(routed.event.sender, 'Alice');
+  assert.equal(routed.event.message, '@FILbot hello everyone without mentioning FILbot');
 });
 
 test('resolves a decorated system-chat sender only through a unique current roster match', () => {

@@ -93,7 +93,7 @@ test('semantic extractor batches recent messages, uses the background AI queue a
   });
   assert.equal(await extractor.runNow('Alice'), undefined);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].options.category, 'background');
+  assert.equal(calls[0].options.category, 'profile_analysis');
   assert.equal(calls[0].request.maxOutputTokens, 512);
   assert.equal(writes.length, 1);
   assert.equal(writes[0].player, 'Alice');

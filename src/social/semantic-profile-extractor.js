@@ -279,7 +279,7 @@ function createSemanticProfileExtractor({
         structured: true,
         temperature: 0.1,
         maxOutputTokens
-      }, { category: 'background', signal: state.controller.signal });
+      }, { category: 'profile_analysis', signal: state.controller.signal });
       if (closed || state.controller.signal.aborted) return;
       const facts = parseSemanticProfileResponse(response && response.text, messages, now, existing);
       if (facts.length) {

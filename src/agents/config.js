@@ -65,7 +65,7 @@ function validateTokenBudgets(value) {
     validateLimits(limits);
   }
   for (const [key, limits] of Object.entries(value.categories || {})) {
-    if (!['interactive_chat', 'agent_decision', 'background', 'maintenance'].includes(key)) throw new Error('Invalid AI request category budget');
+    if (!['profile_analysis', 'interactive_chat', 'agent_decision', 'background', 'maintenance'].includes(key)) throw new Error('Invalid AI request category budget');
     validateLimits(limits);
   }
 }

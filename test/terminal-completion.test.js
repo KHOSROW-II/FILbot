@@ -52,3 +52,16 @@ test('clean command aliases are available through local tab completion', () => {
   assert.ok(getLocalCompletions('.cl').includes('.clean'));
   assert.ok(getLocalCompletions('.cl').includes('.clear'));
 });
+
+
+test('completes Player Analyzer Full Focus on, off and status commands', () => {
+  assert.deepEqual(getLocalCompletions('player analyzer full focus '), [
+    'player analyzer full focus on',
+    'player analyzer full focus off',
+    'player analyzer full focus status'
+  ]);
+  assert.deepEqual(getLocalCompletions('.player analyzer full focus o'), [
+    '.player analyzer full focus on',
+    '.player analyzer full focus off'
+  ]);
+});

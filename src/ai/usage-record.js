@@ -1,5 +1,5 @@
 'use strict';
-const CATEGORIES = new Set(['interactive_chat', 'agent_decision', 'background', 'maintenance']);
+const CATEGORIES = new Set(['profile_analysis', 'interactive_chat', 'agent_decision', 'background', 'maintenance']);
 const STATES = new Set(['succeeded', 'failed', 'cancelled', 'timed_out', 'rejected', 'rate_limited', 'indeterminate']);
 const SOURCES = new Set(['provider_reported', 'tokenizer_exact', 'estimated', 'unknown']);
 const count = n => Number.isSafeInteger(n) && n >= 0;
