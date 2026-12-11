@@ -5,10 +5,10 @@
 async function routeAiChat({ event, binding, conversation, privacyGuard, botName, identityPolicy,
   isReady, isEnabled, getContext, send, log = () => {}, diagnostic = () => {} }) {
   if (!event || !binding.isCurrentMessage(event)) return { status: 'stale_identity' };
-  if (!isReady()) { diagnostic('chat', 'info', 'MESSAGE_REJECTED', { reason: 'bot_not_ready' }); log('WARN', 'Addressed chat ignored: bot is not ready.'); return { status: 'not_ready' }; }
+  if (!isReady()) { diagnostic('chat', 'info', 'MESSAGE_REJECTED', { reason: 'bot_not_ready' }); log('WARN', 'Public chat ignored: bot is not ready.'); return { status: 'not_ready' }; }
   if (!isEnabled()) return { status: 'disabled' };
   const identityContext = event.source === 'player_chat_packet' && identityPolicy === 'session' ? event.identityContext : null;
-  log('CHAT', 'Incoming addressed message');
+  log('CHAT', 'Incoming public player message');
   log('CHAT', 'Identity resolution: ' + event.source + (event.source === 'system_chat_roster_resolved' ? ' (sender UUID matched to the current server roster; Owner authentication is checked separately)' : ''));
   log('CHAT', 'Player: ' + event.sender);
   log('CHAT', 'UUID: ' + event.senderUuid);
@@ -48,8 +48,8 @@ async function routeAiChat({ event, binding, conversation, privacyGuard, botName
     diagnostic('chat', 'info', 'CONVERSATION_SKIPPED', { reason: skipReason });
     const explanations = {
       provider_error: 'AI provider request failed; inspect the AI diagnostics for HTTP status, provider code and request ID.',
-      input_cooldown: 'Addressed message ignored: this player is sending requests too quickly.',
-      global_rate_limit: 'Addressed message ignored: the global chat-to-AI request limit has been reached.',
+      input_cooldown: 'Public message ignored: this player is sending requests too quickly.',
+      global_rate_limit: 'Public message ignored: the global chat-to-AI request limit has been reached.',
       capacity: 'Addressed message ignored: the AI chat worker is at its concurrency limit.',
       invalid_provider_response: 'AI provider returned a response that did not satisfy the public-chat format.',
       provider_unavailable: 'AI provider is not configured or available.',
