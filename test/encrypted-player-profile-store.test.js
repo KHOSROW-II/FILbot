@@ -50,11 +50,21 @@ test('per-player JSON profiles are encrypted, private, durable and keyed to serv
     at: profileTime, category: 'social_behavior', value: 'Often helps other players',
     confidence: 'strong', evidence: ['hello @Bob', 'I help new players every day.'], expiresAt: null
   }, {
+    at: profileTime, category: 'psychology_inferred', value: 'Patient and collaborative',
+    confidence: 'strong', evidence: ['hello @Bob', 'I enjoy building together with new players.'], expiresAt: null
+  }, {
+    at: profileTime, category: 'psychology_inferred', value: 'Possibly impatient',
+    confidence: 'tentative', evidence: ['hello @Bob', 'I help new players every day.'], expiresAt: null
+  }, {
     at: profileTime, category: 'mood', value: 'happy', confidence: 'explicit',
     evidence: ['hello @Bob'], expiresAt: profileTime + 86400000
   }] });
-  assert.equal(semanticWrite.saved, 2);
-  assert.equal((await f.store.get('Alice')).semanticFacts.length, 2);
+  assert.equal(semanticWrite.saved, 3);
+  const profiled = await f.store.get('Alice');
+  assert.equal(profiled.semanticFacts.length, 3);
+  assert.equal(profiled.psychology.inferredTraits[0].text, 'Patient and collaborative');
+  assert.equal(profiled.psychology.inferredTraits[0].source, 'observed_interaction');
+  assert.equal(profiled.socialBehavior.patterns[0].text, 'Often helps other players');
   await f.store.recordPersonalData({ player: 'Alice', message: 'I have two dogs' });
   await f.store.recordPersonalData({ player: 'Alice', message: 'I am introverted' });
   await f.store.recordPersonalData({ player: 'Alice', message: 'I feel happy' });

@@ -67,3 +67,29 @@ It refuses symlinked profile paths, unsafe file permissions, oversized files,
 invalid keys, authentication failures, and invalid profile schemas.
 
 For the npm shortcut, use `npm run profiles:decrypt -- --host HOST --player USER`.
+
+
+## Emergency AI player-profile recovery
+
+The authenticated **Code tools → Emergency profile recovery** utility can rebuild a selected
+player's encrypted semantic profile from that player's offline chat log when normal
+profile observation was unavailable. It reads only
+`data/offline-logs/<lowercase-player>.jsonl` for the currently configured host and
+port, keeps at most 32 eligible messages, rejects records for another player or
+server, and skips messages containing credential or payment-card patterns and locally
+recognized personal disclosures; contextual disclosures not caught by local
+rules may still be sent for semantic privacy classification.
+
+The dashboard requires an explicit confirmation because eligible public chat
+messages are sent to the configured AI provider. The request uses the running
+bot's provider pool, model limits, rate limits and durable token budget. The
+result is merged through the live encrypted profile store; it does not start a
+second profile-store writer or modify/delete the original offline log. The
+profile store's AES-GCM encryption keys must be configured and the AI usage
+manager must be available. The recovered facts are evidence-backed; one or two
+messages are not enough to create inferred psychology or social-behavior traits.
+The selected player's offline log must already exist. Enable capture before the
+conversation with the dashboard command `offline logs on` (or rely on the
+configured automatic quota-triggered logging policy). This recovery tool cannot
+reconstruct messages that were never written to `data/offline-logs/`.
+

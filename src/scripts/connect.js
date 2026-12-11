@@ -66,6 +66,7 @@ const { createOfflineChatControl } = require('../diagnostics/offline-chat-contro
 const { createAmbientMotion } = require('../behavior/ambient-motion');
 const { createWebDashboard } = require('../web/dashboard');
 const { getDeveloperToolCatalog, listStoredProfilePlayers, runDeveloperTool } = require('../web/developer-tools');
+const { createOfflineProfileRecovery } = require('../social/offline-profile-recovery');
 const { parseAgentConfig } = require('../agents/config');
 const { createFollowAgent } = require('../agents/follow-agent');
 const { createAiPauseState } = require('../agents/ai-pause-state');
@@ -123,6 +124,7 @@ const {
 } = require('../behavior/follow-recovery');
 const { FollowTrailTracker, createTrailWaypointProgress, DEFAULT_FOLLOW_TRAIL_MAX_AGE_MS } = require('../behavior/follow-trail');
 const { flattenChatComponentText } = require('../behavior/chat-component-text');
+const { extractPublicPlayerMessage } = require('../social/public-chat-profile');
 const { parseIncomingTpaRequest, parseTpaAcceptFeedback, shouldAcceptIncomingTpa } = require('../behavior/tpa-requests');
 const { BotBridge } = require('../gtui/bot-bridge');
 const { wrapTerminalLine, terminalWidth } = require('../terminal/text-layout');
@@ -274,6 +276,7 @@ let bot = null;
 let agent = null;
 let ready = false;
 let shuttingDown = false;
+let operatorDisconnected = false;
 let statusTimer = null;
 let forceAuthTimer = null;
 let forceAuthTriggered = false;
@@ -1051,7 +1054,8 @@ if (webDashboardEnabled) {
     onDeveloperTool: ({ name, arguments: args = {} } = {}) => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
       return runDeveloperTool({
-        name, arguments: args, root: process.cwd(), host, port, env: process.env
+        name, arguments: args, root: process.cwd(), host, port, env: process.env,
+        recoverPlayerProfile: input => offlineProfileRecovery.recover(input)
       });
     },
     onTool: async ({ name, arguments: args = {} } = {}) => {
@@ -2598,6 +2602,7 @@ const COMMAND_CATALOG = [
   { command: '.entities', description: 'Print nearby mobs, players and entities', insert: '.entities' },
   { command: '.follow <player>', description: 'Follow a player using pathfinding', insert: '.follow ' },
   { command: '.unfollow / stop', description: 'Stop following and release movement', insert: '.unfollow' },
+  { command: '.disconnect', description: 'Disconnect from Minecraft but keep FILbot and the web panel running', insert: '.disconnect' },
   { command: 'reconnect / .reconnect', description: 'Reconnect and restore saved follow target', insert: 'reconnect' },
   { command: 'agent status', description: 'Inspect agent profile, goal and state', insert: 'agent status' },
   { command: 'agent profile list', description: 'List available profiles', insert: 'agent profile list' },
@@ -2757,7 +2762,30 @@ async function executeCommand(raw) {
   }
   if (command === '.help' || command === 'help') return showHelp();
   if (command === '.exit' || command === 'exit' || command === 'quit') return shutdown();
-  if (command.toLowerCase() === 'reconnect' || command.toLowerCase() === '.reconnect') {
+  if (cleanCommand === '.disconnect' || cleanCommand === 'disconnect') {
+    operatorDisconnected = true;
+    if (reconnectController) reconnectController.cancel();
+    if (ambientMotion) ambientMotion.close();
+    ambientMotion = null;
+    stopMovement('operator_disconnect');
+    const current = bot;
+    if (!current || !current._client || current._client.ended === true) {
+      log('INFO', 'Already disconnected from Minecraft. FILbot and the web panel remain running; use .reconnect to connect again.');
+      return;
+    }
+    try {
+      if (typeof current.quit === 'function') current.quit('Operator requested disconnect');
+      else if (typeof current._client.end === 'function') current._client.end('Operator requested disconnect');
+      else return log('WARN', 'The current bot connection cannot be closed safely.');
+      log('INFO', 'Disconnect requested. FILbot and the web panel remain running; use .reconnect to connect again.');
+    } catch (error) {
+      log('WARN', 'Could not disconnect cleanly: ' + (error && error.message || 'unknown error'));
+      try { current._client.end('Operator requested disconnect'); } catch (_) {}
+    }
+    return;
+  }
+  if (cleanCommand === 'reconnect' || cleanCommand === '.reconnect') {
+    operatorDisconnected = false;
     if (!reconnectController || !reconnectController.request()) {
       log('WARN', 'A reconnect request is already in progress or could not be started.');
     }
@@ -3388,7 +3416,7 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
 }
 
 function connect() {
-  if (shuttingDown || scheduleOffline) {
+  if (shuttingDown || scheduleOffline || operatorDisconnected) {
     log('SCHEDULE', 'Connection start skipped because FILbot is in its scheduled offline window.');
     return;
   }
@@ -3653,13 +3681,8 @@ function connect() {
         if (connectionBot !== bot || shuttingDown || !packet || typeof packet.message !== 'string') return;
         const identity = identityResolver.resolveUuid(packet.senderUuid, connectionBot.players);
         if (!identity || identity.username.toLowerCase() === String(connectionBot.username || '').toLowerCase()) return;
-        const mentionedPlayers = [...packet.message.matchAll(/@([A-Za-z0-9_]{1,16})/gu)].map(match => match[1]);
-        if (chatGameTools && typeof chatGameTools.notePublicMessage === 'function') {
-          chatGameTools.notePublicMessage(identity.username, packet.message);
-        }
-        void playerProfileReady.then(enabled => enabled && socialContext.observePublicMessage({
-          sender: identity.username, message: packet.message, mentionedPlayers
-        })).catch(() => diagnostic('social', 'warn', 'PUBLIC_CHAT_PROFILE_OBSERVATION_FAILED'));
+        // The normalized Mineflayer message event below is the canonical
+        // ingestion path. Do not count this protocol echo as a second message.
       },
       log
     });
@@ -3812,10 +3835,28 @@ function connect() {
         return;
       }
     }
+    const isResolvedPublicPlayerMessage = (position === 'chat' || position === 'system') &&
+      incomingIdentity && incomingIdentity.username &&
+      incomingIdentity.username.toLowerCase() !== String(connectionBot.username || '').toLowerCase();
+    if (isResolvedPublicPlayerMessage) {
+      const playerName = incomingIdentity.username;
+      const profileMessage = extractPublicPlayerMessage({
+        message, fallbackText: messageText, player: playerName
+      });
+      if (profileMessage && profileMessage.length <= 256) {
+        if (chatGameTools && typeof chatGameTools.notePublicMessage === 'function') {
+          chatGameTools.notePublicMessage(playerName, profileMessage);
+        }
+        void playerProfileReady.then(enabled => enabled && socialContext.observePublicMessage({
+          sender: playerName, message: profileMessage,
+          mentionedPlayers: [...profileMessage.matchAll(/@([A-Za-z0-9_]{1,16})/gu)].map(match => match[1])
+        })).catch(() => diagnostic('social', 'warn', 'PUBLIC_CHAT_PROFILE_OBSERVATION_FAILED'));
+      } else {
+        diagnostic('social', 'warn', 'PUBLIC_CHAT_PROFILE_MESSAGE_REJECTED', { reason: 'empty_or_too_long' });
+      }
+    }
     const offlineLoggingAtMessageStart = offlineChatControl.status().active;
-    if ((position === 'chat' || position === 'system') && incomingIdentity && incomingIdentity.username &&
-        incomingIdentity.username.toLowerCase() !== String(connectionBot.username || '').toLowerCase() &&
-        offlineLoggingAtMessageStart && offlineChatLogger) {
+    if (isResolvedPublicPlayerMessage && offlineLoggingAtMessageStart && offlineChatLogger) {
       void offlineChatLogger.record({ player: incomingIdentity.username, message: messageText,
         position, verified: Boolean(verified) }).then(result => {
         if (result.status === 'storage_failed') diagnostic('usage', 'warn', 'OFFLINE_CHAT_LOG_WRITE_FAILED', {});
@@ -4071,10 +4112,10 @@ function connect() {
     sonarCompatibility = null;
     log('DISCONNECTED', reason || 'Connection ended');
     renderStatus();
-    if (sonarReconnectPending && !shuttingDown && !scheduleOffline) {
+    if (sonarReconnectPending && !shuttingDown && !scheduleOffline && !operatorDisconnected) {
       sonarReconnectPending = false;
       setTimeout(() => {
-        if (reconnectController && !reconnectController.pending && !shuttingDown && !scheduleOffline) {
+        if (reconnectController && !reconnectController.pending && !shuttingDown && !scheduleOffline && !operatorDisconnected) {
           reconnectController.request();
         }
       }, 50);
@@ -4110,7 +4151,7 @@ reconnectController = createReconnectController({
   },
   onDiagnostic: (event, context) => diagnostic('connection', event.endsWith('_FAILED') || event.endsWith('_TIMEOUT') ? 'warn' : 'info', event, context, { sessionId: connectionSessionId }),
   log: (message, level = 'INFO') => log(level === 'WARN' ? 'WARN' : 'RECONNECT', message),
-  isActive: () => !shuttingDown && !scheduleOffline,
+  isActive: () => !shuttingDown && !scheduleOffline && !operatorDisconnected,
   delayMs: 1000,
   disconnectTimeoutMs: 3000
 });
@@ -4285,11 +4326,23 @@ const playerProfileReady = playerProfileStore.initialize().then(status => {
 });
 const semanticProfileExtractor = createSemanticProfileExtractor({
   requestManager: aiRequestManager,
-  getProvider: () => agentConfig.provider,
+  getProvider: () => primaryProviderId(),
   getModel: () => agentConfig.model,
   profileStore: playerProfileStore,
-  isAvailable: () => Boolean(aiGenerationAvailable() && agentConfig.chatMode === 'ai'),
+  maxOutputTokens: Math.min(512, agentConfig.modelLimits[agentConfig.model]?.maxOutput || 512),
+  // Player profiling is a bounded background task independent of whether the
+  // bot is replying to chat. It observes resolved public messages only.
+  isAvailable: () => Boolean(aiGenerationAvailable() && activeProviderEndpoints.length && agentConfig.model),
   onError: error => diagnostic('social', 'warn', 'SEMANTIC_PROFILE_EXTRACTION_FAILED', { code: error && error.code || 'PROFILE_EXTRACTOR_ERROR' })
+});
+const offlineProfileRecovery = createOfflineProfileRecovery({
+  requestManager: aiRequestManager,
+  getProvider: () => primaryProviderId(),
+  getModel: () => agentConfig.model,
+  profileStore: playerProfileStore,
+  profileReady: playerProfileReady,
+  isAvailable: () => Boolean(aiGenerationAvailable() && activeProviderEndpoints.length && agentConfig.model),
+  maxOutputTokens: Math.min(512, agentConfig.modelLimits[agentConfig.model]?.maxOutput || 512)
 });
 const socialContext = createSocialContext({
   memory: socialMemory,

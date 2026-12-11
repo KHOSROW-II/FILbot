@@ -344,3 +344,143 @@ test('repeated evidence quotes resolve to a source with the matching privacy cla
   const result = parseSemanticProfileResponse(raw, current, () => 3000);
   assert.deepEqual(result.map(item => item.category), ['interest', 'personal_memory']);
 });
+
+
+test('semantic profile extraction stores repeated non-clinical psychology and observable social behavior', () => {
+  const current = [
+    { at: 1000, text: 'I usually stop to help new players when they get stuck.' },
+    { at: 2000, text: 'I enjoy explaining redstone and server mechanics to newcomers.' },
+    { at: 3000, text: 'I prefer working together on community farms rather than building alone.' }
+  ];
+  const raw = JSON.stringify({
+    version: 1,
+    privateMessageIndexes: [0, 1, 2],
+    items: [
+      {
+        category: 'psychology_inferred',
+        value: 'Patient and collaborative in player interactions',
+        confidence: 'strong',
+        evidence: [current[0].text, current[2].text]
+      },
+      {
+        category: 'social_behavior',
+        value: 'Often helps newer players and explains game mechanics',
+        confidence: 'strong',
+        evidence: [current[0].text, current[1].text]
+      },
+      {
+        category: 'psychology_inferred',
+        value: 'Has ADHD',
+        confidence: 'strong',
+        evidence: [current[0].text, current[1].text]
+      }
+    ]
+  });
+  const result = parseSemanticProfileResponse(raw, current, () => 4000);
+  assert.deepEqual(result.map(item => item.category), ['psychology_inferred', 'social_behavior']);
+  assert.equal(result[0].evidence.length, 2);
+  assert.equal(result[1].evidence.length, 2);
+});
+
+test('inferred psychology and social behavior reject tentative model confidence', () => {
+  const messages = [
+    { at: 1000, text: 'I usually help new players when they get stuck.' },
+    { at: 2000, text: 'I enjoy explaining redstone and server mechanics to newcomers.' }
+  ];
+  const raw = JSON.stringify({
+    version: 1,
+    privateMessageIndexes: [0, 1],
+    items: [{
+      category: 'psychology_inferred',
+      value: 'Patient and collaborative',
+      confidence: 'tentative',
+      evidence: [messages[0].text, messages[1].text]
+    }]
+  });
+  assert.deepEqual(parseSemanticProfileResponse(raw, messages, () => 3000), []);
+});
+
+test('inferred psychology and social behavior require two distinct evidence messages', () => {
+  const current = [
+    { at: 1000, text: 'I enjoy helping new players, especially when they get stuck.' },
+    { at: 2000, text: 'I am planning a redstone farm this weekend.' }
+  ];
+  const raw = JSON.stringify({
+    version: 1,
+    privateMessageIndexes: [0, 1],
+    items: [
+      { category: 'psychology_inferred', value: 'Patient', confidence: 'strong',
+        evidence: [current[0].text] },
+      { category: 'social_behavior', value: 'Often helps players', confidence: 'strong',
+        evidence: ['I enjoy helping new players', 'especially when they get stuck'] }
+    ]
+  });
+  assert.deepEqual(parseSemanticProfileResponse(raw, current, () => 3000), []);
+});
+
+test('inferred psychology rejects sensitive Persian medical, religious, political and identity traits', () => {
+  const current = [
+    { at: 1000, text: 'I usually help new players when they need support.' },
+    { at: 2000, text: 'I enjoy explaining redstone to newcomers.' }
+  ];
+  for (const value of [
+    'دارای اختلال اضطراب است',
+    'مسلمان و متدین است',
+    'دارای گرایش سیاسی خاصی است',
+    'دارای گرایش جنسی خاصی است',
+    'متعلق به قومیت خاصی است'
+  ]) {
+    const raw = JSON.stringify({
+      version: 1,
+      privateMessageIndexes: [0, 1],
+      items: [{
+        category: 'psychology_inferred', value, confidence: 'strong',
+        evidence: [current[0].text, current[1].text]
+      }]
+    });
+    assert.deepEqual(parseSemanticProfileResponse(raw, current, () => 3000), [], value);
+  }
+});
+
+
+test('legacy recent messages with recognized private disclosures are filtered before AI requests', async () => {
+  const calls = [];
+  const time = 1700000000000;
+  const profile = {
+    recentMessages: [
+      { at: time - 3000, text: 'I usually help new players when they get stuck.', mentions: [] },
+      { at: time - 2000, text: 'I am Muslim.', mentions: [] },
+      { at: time - 1000, text: 'My address is 12 Private Street.', mentions: [] },
+      { at: time, text: 'I enjoy explaining redstone to newcomers.', mentions: [] }
+    ],
+    semanticFacts: []
+  };
+  const extractor = createSemanticProfileExtractor({
+    requestManager: {
+      async generate(provider, request) {
+        calls.push({ provider, request });
+        return { text: '{"version":1,"items":[]}' };
+      }
+    },
+    getProvider: () => 'mock',
+    getModel: () => 'test',
+    profileStore: {
+      async get() { return profile; },
+      async recordSemanticFacts() { return { saved: 0 }; }
+    },
+    isAvailable: () => true,
+    now: () => time,
+    debounceMs: 100,
+    perPlayerIntervalMs: 1000
+  });
+
+  await extractor.runNow('Alice');
+  assert.equal(calls.length, 1);
+  const payload = JSON.parse(calls[0].request.messages[1].content);
+  assert.deepEqual(payload.publicMessages.map(item => item.text), [
+    'I usually help new players when they get stuck.',
+    'I enjoy explaining redstone to newcomers.'
+  ]);
+  assert.doesNotMatch(calls[0].request.messages[1].content, /Muslim|Private Street/);
+  await extractor.close();
+});
