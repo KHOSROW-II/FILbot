@@ -54,7 +54,7 @@ test('profile decrypt runs the existing safe decrypt utility for one selected pl
   const fixture = await profileFixture(t);
   const result = await runDeveloperTool({
     name: 'decrypt-player-profiles',
-    arguments: { player: 'Alice' },
+    arguments: { player: 'Alice', confirmSensitive: true },
     root: fixture.root, host: HOST, port: PORT, env: KEYS
   });
   assert.equal(result.exitCode, 0);
@@ -84,7 +84,7 @@ test('developer tool invocations are allowlisted and log recovery stays read-onl
 test('decrypt tool rejects arbitrary player selectors and missing keys', async t => {
   const fixture = await profileFixture(t);
   await assert.rejects(runDeveloperTool({
-    name: 'decrypt-player-profiles', arguments: { player: '../Alice' },
+    name: 'decrypt-player-profiles', arguments: { player: '../Alice', confirmSensitive: true },
     root: fixture.root, host: HOST, port: PORT, env: KEYS
   }), /valid Minecraft player/);
   await assert.rejects(runDeveloperTool({
