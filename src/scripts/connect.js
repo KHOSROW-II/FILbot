@@ -2331,7 +2331,7 @@ async function addCreativeItem(itemName, countText, slotText) {
 
 function redactSensitiveChat(message) {
   const value = String(message || '');
-  const commandName = value.trim().replace(/^\\/+/, '').split(/\\s+/, 1)[0].toLowerCase();
+  const commandName = value.trim().replace(/^\/+/, '').split(/\s+/, 1)[0].toLowerCase();
   if ([loginCommand.toLowerCase(), registerCommand.toLowerCase()].includes(commandName)) return '/' + commandName + ' [PASSWORD REDACTED]';
   return value;
 }
