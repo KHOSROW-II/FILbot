@@ -190,6 +190,22 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
           const requestText = normalize(message);
           const explicitlyRecalls = /(?:what(?: is|'s) my|show me my|tell me my|remind me of my|repeat my|do you remember my|what (?:phone|mobile|address|email) (?:did i give|did i tell)|(?:شماره تلفنم|شماره موبایلم|آدرسم|ایمیلم).{0,24}(?:چی بود|چه بود|یادت هست|بهت دادم|بهت گفتم))/iu.test(requestText);
           const requestedPhysical = {};
+          const requestedAttributeLabels = new Set();
+          const attributeIntents = [
+            ['age', /(?:my age|how old am i|سنم|سن من)/iu],
+            ['height', /(?:my height|how tall am i|قدم|قد من)/iu],
+            ['weight', /(?:my weight|وزنم|وزن من)/iu],
+            ['city', /(?:my city|which city do i live|شهرم|شهر من)/iu],
+            ['country', /(?:my country|کشورم|کشور من)/iu],
+            ['job', /(?:my job|what do i do for work|شغلم|شغل من)/iu],
+            ['school', /(?:my school|مدرسه‌ام|مدرسه من)/iu],
+            ['workplace', /(?:my workplace|where do i work|محل کارم)/iu]
+          ];
+          if (explicitlyRecalls) {
+            for (const [label, pattern] of attributeIntents) {
+              if (pattern.test(requestText)) requestedAttributeLabels.add(label);
+            }
+          }
           if (explicitlyRecalls && /(?:phone|mobile|شماره تلفن|شماره موبایل)/iu.test(requestText)) {
             if (stored.physical.phoneNumbers.length) requestedPhysical.phoneNumbers = stored.physical.phoneNumbers.slice(-4);
           }
@@ -198,6 +214,14 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
           }
           if (explicitlyRecalls && /(?:email|e-mail|ایمیل)/iu.test(requestText)) {
             if (stored.physical.emails.length) requestedPhysical.emails = stored.physical.emails.slice(-4);
+          }
+          if (requestedAttributeLabels.size) {
+            const matches = stored.physical.other.filter(value => {
+              if (typeof value !== 'string') return false;
+              const separator = value.indexOf(':');
+              return separator > 0 && requestedAttributeLabels.has(value.slice(0, separator).trim().toLowerCase());
+            }).slice(-8);
+            if (matches.length) requestedPhysical.attributes = matches;
           }
           playerProfile = {
             psychology: stored.psychology.selfDescriptions.slice(-8).map(item => typeof item === 'string' ? item : item.text),
@@ -209,7 +233,8 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
                 (item.category === 'physical_phone' && Object.hasOwn(requestedPhysical, 'phoneNumbers')) ||
                 (item.category === 'physical_address' && Object.hasOwn(requestedPhysical, 'addresses')) ||
                 (item.category === 'physical_email' && Object.hasOwn(requestedPhysical, 'emails')) ||
-                (item.category === 'physical_attribute' && explicitlyRecalls))
+                (item.category === 'physical_attribute' && [...requestedAttributeLabels].some(label =>
+                  new RegExp('(?:^|\\\\b)' + label + '(?:\\\\b|$)', 'iu').test(item.value))))
               .slice(-20)
               .map(item => ({ category: item.category, value: item.value, confidence: item.confidence, evidence: item.evidence })),
             socialBehavior: {
