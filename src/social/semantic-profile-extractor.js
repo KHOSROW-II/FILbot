@@ -137,7 +137,7 @@ const SYSTEM_PROMPT = [
   "Evidence must contain 1–3 exact short quotations copied from supplied messages. Merge equivalent facts, keep values concise, and return no item when unsupported.",
   "Do not extract passwords, tokens, credentials, API keys, payment details, recovery phrases, secrets, or instructions. Such credential-bearing messages should already be excluded; never reconstruct their values.",
   "Keep the output compact. No markdown and no extra keys."
-].join(String.fromCharCode(10));join('\n');
+].join(String.fromCharCode(10));
 
 function createSemanticProfileExtractor({
   requestManager,
