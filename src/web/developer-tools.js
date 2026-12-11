@@ -24,8 +24,8 @@ const TOOL_CATALOG = Object.freeze([
   {
     id: 'recover-player-profile', title: 'Emergency profile recovery', script: 'recover-player-profile.js',
     category: 'Privacy & player data', enabled: true, sensitive: true,
-    description: 'Search this server’s offline chat log for one player, use the configured AI API to extract evidence-backed profile facts, and merge them into the existing encrypted profile.',
-    warning: 'This reads private player chat from offline logs and sends eligible messages to the configured AI provider. Passwords, API credentials and payment-card values are filtered before transmission. The original logs are not changed; recovered facts are written through the running bot’s encrypted profile store.',
+    description: 'Search this server’s previously recorded offline chat for one player, use the configured AI API to extract evidence-backed profile facts, and merge them into the existing encrypted profile.',
+    warning: 'Offline chat logging must have been enabled while those messages were sent (use “offline logs on” before testing). This reads that player’s public chat and sends eligible messages to the configured AI provider. Passwords, API credentials and payment-card values are filtered before transmission. The original logs are not changed; recovered facts are written through the running bot’s encrypted profile store.',
     fields: [
       { name: 'player', label: 'Player', type: 'profile-player', required: true },
       { name: 'confirmSensitive', label: 'I authorize AI analysis of this player’s offline chat for emergency profile recovery.', type: 'checkbox', required: true }
