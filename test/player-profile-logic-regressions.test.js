@@ -157,12 +157,12 @@ test('clear validates the complete profile set before deleting any encrypted fil
   assert.equal((await fs.readdir(f.profileDirectory)).filter(name => name.endsWith('.json.enc')).length, 0);
 });
 
-test('profile validation accepts reordered object keys but rejects non-string identities and negative timestamps', async t => {
+test('profile validation tolerates persisted key order and rejects non-string identities and negative timestamps', async t => {
   const f = await fixture(t);
   await f.store.recordJoin('Alice');
   const profile = await f.store.get('Alice');
-  profile.psychology = { selfDescriptions: profile.psychology.selfDescriptions };
-  profile.mood = { selfReports: profile.mood.selfReports };
+  profile.physical = Object.fromEntries(Object.entries(profile.physical).reverse());
+  profile.socialBehavior = Object.fromEntries(Object.entries(profile.socialBehavior).reverse());
   assert.equal(validateProfile(profile, 'alice'), true);
   assert.equal(validateProfile(profile, 42), false);
   assert.equal(await f.store.get(42).catch(error => error.name), 'TypeError');
