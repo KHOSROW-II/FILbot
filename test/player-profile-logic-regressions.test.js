@@ -105,6 +105,60 @@ test('explicit addresses and physical attributes are encrypted but not retained 
   assert.equal(profile.recentMessages.length, 0);
 });
 
+test('recognized personal disclosures remain encrypted and never enter the semantic extraction buffer', async t => {
+  const f = await fixture(t);
+  const disclosures = [
+    'I am introverted',
+    'I feel sad today',
+    'I have two dogs',
+    'I was born in Tehran'
+  ];
+  for (const message of disclosures) {
+    const result = await f.store.observePublicMessage({ player: 'Alice', message });
+    assert.equal(result.accepted, true);
+    assert.equal(result.extractable, false, message);
+  }
+  const profile = await f.store.get('Alice');
+  assert.equal(profile.recentMessages.length, 0);
+  assert.ok(profile.psychology.selfDescriptions.some(item => /introverted/i.test(item.text)));
+  assert.ok(profile.mood.selfReports.some(item => /sad/i.test(item.text)));
+  assert.ok(profile.personalMemories.some(item => /two dogs/i.test(item.text)));
+  assert.ok(profile.personalMemories.some(item => /Tehran/i.test(item.text)));
+});
+
+test('profile timestamp bounds match the JavaScript Date range', async t => {
+  const f = await fixture(t);
+  await f.store.recordJoin('Alice');
+  const valid = await f.store.get('Alice');
+  assert.equal(validateProfile(valid, 'alice'), true);
+  valid.createdAt = 8.64e15 + 1;
+  assert.equal(validateProfile(valid, 'alice'), false);
+
+  const untilInvalid = (8.64e15 + 1) - f.now();
+  f.advance(untilInvalid);
+  await assert.rejects(f.store.recordJoin('TooLate'), { code: 'PROFILE_WRITE_FAILED' });
+  assert.equal(await f.store.get('TooLate'), null);
+});
+
+test('semantic fact updates are reported separately from newly-created facts', async t => {
+  const f = await fixture(t);
+  const at = f.now();
+  const first = await f.store.recordSemanticFacts({ player: 'Alice', facts: [{
+    at, category: 'interest', value: 'redstone', confidence: 'strong',
+    evidence: ['I like redstone farms.'], expiresAt: null
+  }] });
+  const second = await f.store.recordSemanticFacts({ player: 'Alice', facts: [{
+    at: at + 1000, category: 'interest', value: 'Redstone', confidence: 'explicit',
+    evidence: ['I build redstone farms every week.'], expiresAt: null
+  }] });
+  assert.equal(first.saved, 1);
+  assert.equal(second.saved, 0);
+  assert.equal(second.updated, 1);
+  const profile = await f.store.get('Alice');
+  assert.equal(profile.semanticFacts.length, 1);
+  assert.equal(profile.semanticFacts[0].confidence, 'explicit');
+});
+
 test('unrecognized personal-data statements do not create an empty profile or rewrite an existing profile', async t => {
   const f = await fixture(t);
   const ignored = await f.store.recordPersonalData({ player: 'Alice', message: 'hello there' });
