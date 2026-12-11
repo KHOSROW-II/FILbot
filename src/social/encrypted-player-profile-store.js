@@ -684,7 +684,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
           saved++;
         }
       }
-      if (!saved && !updated) return skipWrite({ saved: 0, updated: 0, total: profile.semanticFacts.length });
+      if (!saved && !updated) return { saved: 0, updated: 0, total: profile.semanticFacts.length };
       return { saved, updated, total: profile.semanticFacts.length };
     });
   }
