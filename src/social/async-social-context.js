@@ -191,29 +191,9 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
     const curiosity = asksClans && !existing && status !== 'open' && status !== 'declined'
       ? 'The clan mechanic is unknown; ask one brief relevant question if appropriate.' : null;
     const rel = await relationship(sender);
-    let playerProfile = null;
-    if (profileStore && await waitUntilProfileReady()) {
-      try {
-        const stored = await profileStore.get(sender);
-        if (stored) {
-          // A server roster UUID binds a message to this session, not to an
-          // authenticated Mojang account. Share only allowlisted, sanitized facts.
-          playerProfile = {
-            semanticFacts: (Array.isArray(stored.semanticFacts) ? stored.semanticFacts : [])
-              .filter(isSafeShareableProfileFact)
-              .filter(item => item.expiresAt === null || item.expiresAt > now())
-              .slice(-12)
-              .map(item => ({ category: item.category, value: item.value, confidence: item.confidence })),
-            socialBehavior: {
-              publicMessages: stored.socialBehavior.publicMessages,
-              relationship: rel
-            }
-          };
-        }
-      } catch (_) { try { onError(); } catch (_) {} }
-    }
-    return { version: 1, facts: selected, curiosity, ...(rel.distinctTopics || rel.level === 'close' ? { relationship: rel } : {}),
-      ...(playerProfile ? { playerProfile } : {}) };
+    // Player profiles are a separate background product. Never load or attach
+    // the encrypted profile to an ordinary interactive chat turn.
+    return { version: 1, facts: selected, curiosity, ...(rel.distinctTopics || rel.level === 'close' ? { relationship: rel } : {}) };
   }
 
   async function proposeMemory({ sender, category, content, evidence, message } = {}) {
