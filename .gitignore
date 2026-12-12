@@ -58,6 +58,9 @@ social-memory/
 # Persistent AI usage accounting database and lock files
 data/ai-usage/
 
+# Operator-managed AI prompt context switches
+/data/ai/chat-context-settings.json
+
 # Private per-player server chat captured while all AI API quotas are exhausted
 /data/offline-logs/
 
