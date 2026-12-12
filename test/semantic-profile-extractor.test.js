@@ -330,7 +330,7 @@ test('incremental profile analysis sends only unprocessed message IDs and persis
   assert.equal(calls.length, 2);
   payload = JSON.parse(calls[1].request.messages[1].content);
   assert.deepEqual(payload.publicMessages.map(item => item.id), [4]);
-  assert.doesNotMatch(calls[1].request.messages[1].content, /I play survival|I like Minecraft|I prefer survival mode/);
+  assert.deepEqual(payload.publicMessages.map(item => item.text), ['I also enjoy redstone.']);
   assert.deepEqual(marked, [3, 4]);
   assert.equal(profile.lastAnalyzedMessageId, 4);
   assert.ok(calls.every(call => call.options.category === 'profile_analysis'));
