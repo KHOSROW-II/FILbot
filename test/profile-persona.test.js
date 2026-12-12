@@ -12,13 +12,13 @@ test('built-in profiles compile to concise identity and voice guidance without s
     const profile = registry.get(id);
     assert.equal(validateProfile(profile).valid, true, id);
     assert.equal(profile.character, undefined, id);
-    assert.ok(profile.prompt.text.length <= 2000, id);
+    assert.ok(profile.prompt.text.length <= 400, id);
     const compiled = compileCommunicationPrompt(profile);
     assert.match(compiled.core, new RegExp('Persona: ' + profile.displayName));
     assert.match(compiled.core, /Profile guidance:/);
     assert.ok(compiled.core.length < 7000, id + ' prompt should remain compact');
     assert.ok(compiled.personality.length < 600, id + ' metadata should remain compact');
-    assert.doesNotMatch(compiled.core, /Voice calibration examples|Signature behaviors|Character motivation/);
+    assert.doesNotMatch(compiled.core, /Voice calibration examples|Signature behaviors|Character motivation|Personality traits|Communication style/);
   }
 });
 

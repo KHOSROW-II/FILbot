@@ -73,17 +73,14 @@ function compilePersonaPrompt(profile, basePrompt = '') {
     throw new TypeError('Invalid persona profile: ' + validation.errors.join('; '));
   }
 
-  const personality = profile.personality;
   const speech = profile.speech;
   const boundaries = profile.boundaries;
   const sections = [
     isNonEmptyString(basePrompt) ? basePrompt.trim() : '',
     'Persona: ' + profile.displayName + ' (' + profile.id + ').',
     'Identity: ' + profile.identity.summary,
-    'Traits: ' + personality.traits.slice(0, 6).join(', ') + '.',
-    'Communication: ' + personality.communicationStyle,
     'Profile guidance: ' + profile.prompt.text,
-    'Speech: ' + speech.tone + '; humor=' + (speech.humor || 'low') + '; length=' + (speech.responseLength || 'short') + '.',
+    'Voice: ' + speech.tone + '; humor=' + (speech.humor || 'low') + '; length=' + (speech.responseLength || 'short') + '.',
     'Never do: ' + boundaries.neverDo.join('; ') + '.',
     'Requires approval: ' + boundaries.requiresApproval.join('; ') + '.'
   ];
