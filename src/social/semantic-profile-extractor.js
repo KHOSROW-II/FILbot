@@ -161,6 +161,7 @@ function createSemanticProfileExtractor({
   requestManager,
   getProvider,
   getModel,
+  getEndpointId = () => null,
   profileStore,
   isAvailable = () => true,
   onError = () => {},
@@ -175,7 +176,7 @@ function createSemanticProfileExtractor({
 } = {}) {
   if (!requestManager || typeof requestManager.generate !== 'function' ||
       typeof getProvider !== 'function' || typeof getModel !== 'function' ||
-      !profileStore || typeof profileStore.get !== 'function' ||
+      typeof getEndpointId !== 'function' || !profileStore || typeof profileStore.get !== 'function' ||
       typeof profileStore.recordSemanticFacts !== 'function' ||
       typeof isAvailable !== 'function' || typeof onError !== 'function' ||
       typeof now !== 'function' || typeof setTimeoutImpl !== 'function' ||
@@ -295,6 +296,13 @@ function createSemanticProfileExtractor({
         throw Object.assign(new Error('Semantic extraction provider is unavailable.'), { code: 'PROFILE_EXTRACTOR_UNAVAILABLE' });
       }
       const payload = JSON.stringify({ player, previousProfileFacts: existing, publicMessages: messages });
+      const endpointId = getEndpointId();
+      if (endpointId !== null && endpointId !== undefined &&
+          (typeof endpointId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/u.test(endpointId))) {
+        throw Object.assign(new Error('Profile analysis endpoint selector is invalid.'), {
+          code: 'PROFILE_ENDPOINT_INVALID'
+        });
+      }
       const response = await requestManager.generate(provider, {
         model,
         messages: [
@@ -304,7 +312,8 @@ function createSemanticProfileExtractor({
         structured: true,
         temperature: 0.1,
         maxOutputTokens
-      }, { category: 'profile_analysis', signal: state.controller.signal });
+      }, { category: 'profile_analysis', signal: state.controller.signal,
+        ...(endpointId ? { endpointId } : {}) });
       if (closed || state.controller.signal.aborted) return;
       if (!isValidSemanticProfileEnvelope(response && response.text, messages)) {
         throw Object.assign(new Error('Semantic profile provider returned an invalid response envelope.'), {
