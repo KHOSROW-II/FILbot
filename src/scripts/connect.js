@@ -4564,7 +4564,7 @@ const chatGameTools = createGameTools({
   canBuild: () => !emergencyLocks.actions,
   navigateTo: navigateToCoordinate,
   sendPublicMessage: (message, callbacks = {}) => {
-    const target = typeof message === 'string' ? /^@([A-Za-z0-9_]{1,16})\\s/u.exec(message) : null;
+    const target = typeof message === 'string' ? /^@([A-Za-z0-9_]{1,16})\s/u.exec(message) : null;
     return sendChat(message, callbacks.onConfirmed, callbacks.onFailure, callbacks.onSubmitted,
       target ? { cooldownKey: target[1] } : null);
   },
