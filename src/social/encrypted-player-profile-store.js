@@ -8,7 +8,8 @@ const crypto = require('node:crypto');
 const PLAYER = /^[A-Za-z0-9_]{1,16}$/u;
 const isPlayerName = value => typeof value === 'string' && PLAYER.test(value);
 const HASH = /^[a-f0-9]{64}$/u;
-const MAX_PROFILE_BYTES = 256 * 1024;
+// Covers the 256-message pending-analysis window plus bounded semantic/profile fields.
+const MAX_PROFILE_BYTES = 512 * 1024;
 // Day counters and ISO date keys are stored as four-digit YYYY-MM-DD values.
 const MAX_DATE_TIMESTAMP = 253402300799999;
 const isProfileTimestamp = value => Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_TIMESTAMP;
