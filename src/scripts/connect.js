@@ -3961,10 +3961,21 @@ function connect() {
         if (chatGameTools && typeof chatGameTools.notePublicMessage === 'function') {
           chatGameTools.notePublicMessage(playerName, profileMessage);
         }
-        void playerProfileReady.then(enabled => enabled && socialContext.observePublicMessage({
-          sender: playerName, message: profileMessage,
-          mentionedPlayers: [...profileMessage.matchAll(/@([A-Za-z0-9_]{1,16})/gu)].map(match => match[1])
-        })).catch(() => diagnostic('social', 'warn', 'PUBLIC_CHAT_PROFILE_OBSERVATION_FAILED'));
+        void playerProfileReady.then(async enabled => {
+          if (!enabled) return false;
+          const accepted = await socialContext.observePublicMessage({
+            sender: playerName, message: profileMessage,
+            mentionedPlayers: [...profileMessage.matchAll(/@([A-Za-z0-9_]{1,16})/gu)].map(match => match[1])
+          });
+          if (!accepted) {
+            diagnostic('social', 'warn', 'PUBLIC_CHAT_PROFILE_OBSERVATION_FAILED', {
+              reason: 'observation_rejected', position
+            });
+          }
+          return accepted;
+        }).catch(() => diagnostic('social', 'warn', 'PUBLIC_CHAT_PROFILE_OBSERVATION_FAILED', {
+          reason: 'observation_error', position
+        }));
         if (playerAnalyzerFocus.isEnabled() && typeof socialContext.control === 'function') {
           try {
             void Promise.resolve(socialContext.control({ sender: playerName, message: profileMessage }))
