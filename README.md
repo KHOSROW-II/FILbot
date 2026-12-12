@@ -16,12 +16,14 @@ Each operator must review `DATA_POLICY.txt` and acknowledge it for their own dep
 
 ## Quick start
 
+### Linux and macOS
+
 Clone the repository, enter it, and run the installer:
 
 ```bash
 git clone https://github.com/KHOSROW-II/FILbot.git
 cd FILbot
-npm run setup
+bash ./install.sh
 ```
 
 Configure the exact server endpoint you are authorized to use automation on, then start the bot:
@@ -31,7 +33,29 @@ export FILBOT_ALLOWED_SERVERS="mc.example.net:25565"
 ./start --host mc.example.net --port 25565 --username FILbot --version 1.20.4
 ```
 
-The installer (run with `npm run setup` or `bash ./install.sh`):
+### Windows 10/11 (PowerShell)
+
+Open PowerShell in the folder where you want FILbot installed:
+
+```powershell
+git clone https://github.com/KHOSROW-II/FILbot.git
+Set-Location FILbot
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+The Windows installer checks for Node.js 22.13+ and Git for Windows. When either is missing, it uses `winget` to install Node.js LTS or Git; install those tools manually from their official sites when `winget` is unavailable. It installs the locked npm dependencies and creates `.env` from `.env.example` only when `.env` does not already exist.
+
+Edit `.env` before connecting: replace the example `FILBOT_ALLOWED_SERVERS` entry with the exact host and port you are authorized to use, and configure a working AI provider/API key when using AI mode. Review `DATA_POLICY.txt` and replace `[REPLACE WITH TRUE]` with a standalone `TRUE` line only after accepting the policy. Publish `SERVER_NOTICE.txt` for players before collecting player data. The installer does not accept the policy or configure server permissions.
+
+Start the bot from PowerShell:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 --host mc.example.net --port 25565 --username FILbot --version 1.20.4
+```
+
+The Windows launcher accepts the same connection, authentication, agent, profile, and AI options as the Unix launcher. Use `--check`, `--diagnose`, or `--help` in the same way.
+
+The Unix installer (run with `bash ./install.sh`):
 1. Checks the operating system and required commands.
 2. Selects Node.js 22 or installs it with the pinned NVM installer if needed.
 3. Installs the dependencies declared in `package.json`.
@@ -203,6 +227,8 @@ Run its tests with `npm test`; `npm run check` also validates the GTUI source an
 FILbot/
 ├── install.sh
 ├── start
+├── install.ps1
+├── start.ps1
 ├── package.json
 ├── .nvmrc
 ├── src/scripts/connect.js

@@ -37,9 +37,12 @@ Options:
   --profile ID      default, boy, cool-girl, man, cool-boy, russian-man, or a custom profile
   --profile-dir DIR Load additional validated JSON profiles from DIR
   --chat-cooldown MS  Minimum reply interval (10000–600000; default 10000)
-  --chat-input-cooldown MS  Per-player incoming request cooldown (1000–60000; default 5000)
   --chat-max-requests-per-minute N  Global AI-chat request cap (default 20)
   --chat-max-concurrent-requests N  Maximum concurrent AI-chat requests (default 4)
+  --chat-send-interval MS  Global spacing between outgoing chat packets
+  --schedule-online-time HH:MM  Scheduled start time
+  --schedule-offline-time HH:MM  Scheduled stop time
+  --schedule-timezone ZONE  IANA time zone or system
   --chat-mode MODE   off, canned, or ai (default: canned; ai requires a model)
   --social-identity-policy POLICY  disabled (default) or session-only
   --chat-control-users LIST  Explicit trusted usernames allowed to use chat movement tools (comma-separated)
@@ -51,6 +54,10 @@ Options:
   --ai-model MODEL  Model identifier for AI modes (models are not downloaded)
   --ai-base-url URL Provider base (Ollama default: http://127.0.0.1:11434)
   --ai-api-key-env NAME  Environment variable holding the key; never pass the key itself
+  --ai-secondary-provider ID / --ai-secondary-model MODEL / --ai-secondary-base-url URL
+  --ai-secondary-api-key-env NAME  Environment variable holding the secondary key
+  --ai-endpoints JSON  JSON array of configured AI endpoints
+  --ai-profile-analysis-endpoint ID  Endpoint ID for profile analysis
   --ai-timeout MS   Individual provider execution timeout (100–60000; default 10000)
   --ai-queue-timeout MS  AI queue/rate-window wait timeout (1000–120000; default 90000)
   --ai-turn-timeout MS  Complete multi-step turn deadline (1000–600000; default 300000)
@@ -119,7 +126,7 @@ else
       --post-login-interval)
         (($# >= 2)) || { echo "Missing value for --post-login-interval" >&2; exit 2; }
         POST_LOGIN_INTERVAL="$2"; shift 2 ;;
-      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-input-cooldown|--chat-max-requests-per-minute|--chat-max-concurrent-requests|--chat-mode|--social-identity-policy|--chat-control-users|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-timeout|--ai-queue-timeout|--ai-turn-timeout|--ai-reasoning-effort|--ai-max-queued|--ai-max-active|--ai-max-per-model|--ai-max-per-category|--ai-chat-max-output-tokens|--ai-tool-max-output-tokens|--ai-model-limits|--ai-rate-limits|--ai-budget-mode|--ai-usage-dir|--decision-interval)
+      --agent|--goal|--profile|--profile-dir|--chat-cooldown|--chat-max-requests-per-minute|--chat-max-concurrent-requests|--chat-send-interval|--schedule-online-time|--schedule-offline-time|--schedule-timezone|--chat-mode|--social-identity-policy|--chat-control-users|--social-mode|--memory-shutdown-timeout|--social-memory-dir|--agent-config|--ai-provider|--ai-model|--ai-base-url|--ai-api-key-env|--ai-secondary-provider|--ai-secondary-model|--ai-secondary-base-url|--ai-secondary-api-key-env|--ai-endpoints|--ai-profile-analysis-endpoint|--ai-timeout|--ai-queue-timeout|--ai-turn-timeout|--ai-reasoning-effort|--ai-max-queued|--ai-max-active|--ai-max-per-model|--ai-max-per-category|--ai-chat-max-output-tokens|--ai-tool-max-output-tokens|--ai-model-limits|--ai-rate-limits|--ai-budget-mode|--ai-usage-dir|--decision-interval)
         (($# >= 2)) && [[ "$2" != --* ]] || { echo "Missing value for $1" >&2; exit 2; }
         AGENT_ARGS+=("$1" "$2"); shift 2 ;;
       --allow-world-changes|--allow-creative-follow-flight|--owner-only) AGENT_ARGS+=("$1"); shift ;;
