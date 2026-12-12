@@ -70,22 +70,17 @@ function compileCommunicationPrompt(profile) {
   return {
     core,
     personality: JSON.stringify({
-      humor: profile.speech.humor, length: profile.speech.responseLength, social: profile.speech.social,
-      promptVersion: profile.prompt.version, instructions: profile.prompt.text,
-      identity: profile.identity.summary,
-      personality: { traits: profile.personality.traits, communicationStyle: profile.personality.communicationStyle },
-      character: profile.character || null,
-      behavior: profile.behavior,
-      speech: { language: profile.speech.language, tone: profile.speech.tone, humor: profile.speech.humor,
-        length: profile.speech.responseLength, social: profile.speech.social }
+      profile: profile.displayName,
+      guidance: profile.prompt.text,
+      tone: profile.speech.tone,
+      humor: profile.speech.humor,
+      length: profile.speech.responseLength
     })
   };
 }
 
-function createProfileResponder({ getProfile, cooldownMs = 60000, now = Date.now } = {}) {
-  if (typeof getProfile !== 'function' || !Number.isInteger(cooldownMs) || cooldownMs < 10000 || cooldownMs > 600000) throw new TypeError('Invalid responder configuration');
-  let lastSentAt = null;
-  const bySender = new Map();
+function createProfileResponder({ getProfile } = {}) {
+  if (typeof getProfile !== 'function') throw new TypeError('Invalid responder configuration');
   const languageBySender = new Map();
   return {
     respond({ sender, botName, message, ready = false } = {}) {
@@ -117,9 +112,6 @@ function createProfileResponder({ getProfile, cooldownMs = 60000, now = Date.now
       const greeting = /\b(?:hi|hello|hey)\b/i.test(message) || /(?:سلام|درود)/u.test(message);
       if (!explicitLanguageRequest && !greeting && !message.includes('?') && !message.includes('؟')) return null;
 
-      const time = now();
-      if (!Number.isFinite(time) || (lastSentAt !== null && (time < lastSentAt || time - lastSentAt < cooldownMs)) ||
-          (bySender.has(senderKey) && time - bySender.get(senderKey) < cooldownMs * 2)) return null;
       const profile = getProfile();
       let text;
       if (explicitLanguageRequest) {
@@ -132,9 +124,6 @@ function createProfileResponder({ getProfile, cooldownMs = 60000, now = Date.now
           ? (profile.messages[messageKey + 'Fa'] || (greeting ? 'سلام، چه خبر؟' : 'خب، بگو ببینم چی شده؟'))
           : profile.messages[messageKey];
       }
-      lastSentAt = time;
-      bySender.delete(senderKey); bySender.set(senderKey, time);
-      while (bySender.size > 128) bySender.delete(bySender.keys().next().value);
       while (languageBySender.size > 128) languageBySender.delete(languageBySender.keys().next().value);
       return text;
     }

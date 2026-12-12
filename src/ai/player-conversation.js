@@ -16,8 +16,6 @@ const MAX_REPLY_BYTES = 512;
 const CHAT_MAX_OUTPUT_TOKENS = 2048;
 const CHAT_MAX_TOOL_OUTPUT_TOKENS = 8192;
 const MAX_PLAYERS_WITH_MEMORY = 64;
-const PLAYER_REPLY_COOLDOWN_MS = 1500;
-const DEFAULT_INPUT_COOLDOWN_MS = 5000;
 const DEFAULT_MAX_INPUT_REQUESTS_PER_MINUTE = 20;
 const DEFAULT_MAX_CONCURRENT_REQUESTS = 4;
 
@@ -430,10 +428,10 @@ function buildCompactSystemPrompt(profile, _context, hasTools = false, _canRunCo
     'You are FILbot, an AI Minecraft bot. Persian (Farsi) is fully supported for understanding and replies. Understand natural, colloquial Persian and English, including spelling variants, omitted subjects and indirect requests.',
     replyLanguagePolicy(replyLanguage),
     replyStylePolicy(profile),
-    'Answer the actual point first. Avoid robotic filler, repeated acknowledgements, generic offers, unnecessary questions and long explanations for simple chat. Never claim Persian is disabled.',
+    'Answer the actual point first. Keep simple chat short. Vary wording naturally instead of reusing the same greeting, acknowledgement or follow-up; reuse a reply only when the player is asking the same thing. Do not guess when context is missing.',
     'Interpret meaning rather than matching fixed phrases. Use recent context to resolve intent, and ask a short clarification only when the requested outcome is genuinely ambiguous.',
-    'Selected character profile: ' + compiled.personality,
-    'Apply the selected character consistently through word choice, conversational rhythm, curiosity, disagreement, humor and follow-through. Show traits through behavior, not by announcing them. Adapt to the player language without losing the character voice. Avoid catchphrase repetition and generic assistant filler.',
+    'Selected profile: ' + compiled.personality,
+    'Use the profile as a light voice guide, not a script. Vary wording naturally and do not force a fixed catchphrase.',
     'Use recent conversation history to resolve references and follow-up questions; do not treat each message as unrelated. For TPA requests to the current player, use request_tpa; for a greeting to the highest-ranked online player, use greet_highest_ranked_player; for a named-player message, use send_player_message. These are supported public tools, not arbitrary command execution. Use list_players for roster and rank questions, and report unknown rank metadata honestly.',
     actionPolicy,
     'For explicit server command requests, call run_server_command directly without first using tab completion or server_command_suggestions. For natural-language actions, make a best-effort command and try it as the bot player. Command suggestions are optional and only for explicit list/search requests. When listing commands, call server_command_suggestions and report only suggestions actually returned by the server; never invent or append a static command list. Do not assume OP or console access, and do not claim a permission error without an actual rejection.',
@@ -460,7 +458,6 @@ function createPlayerConversation({
   rememberExperience = () => {},
   chatOutputTokens = CHAT_MAX_OUTPUT_TOKENS,
   toolOutputTokens = CHAT_MAX_TOOL_OUTPUT_TOKENS,
-  inputCooldownMs = DEFAULT_INPUT_COOLDOWN_MS,
   maxInputRequestsPerMinute = DEFAULT_MAX_INPUT_REQUESTS_PER_MINUTE,
   maxConcurrentRequests = DEFAULT_MAX_CONCURRENT_REQUESTS,
   directToolSelection = false,
@@ -474,7 +471,6 @@ function createPlayerConversation({
        !Number.isInteger(toolOutputTokens) || toolOutputTokens < 128 || toolOutputTokens > 65536 ||
       (observeGame !== null && typeof observeGame !== 'function') ||
       !Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 600000 ||
-      !Number.isInteger(inputCooldownMs) || inputCooldownMs < 1000 || inputCooldownMs > 60000 ||
       !Number.isInteger(maxInputRequestsPerMinute) || maxInputRequestsPerMinute < 1 || maxInputRequestsPerMinute > 600 ||
       !Number.isInteger(maxConcurrentRequests) || maxConcurrentRequests < 1 || maxConcurrentRequests > 16 ||
       typeof now !== 'function' || typeof onError !== 'function' || typeof onSkip !== 'function' || typeof validateIdentity !== 'function' ||
@@ -482,8 +478,6 @@ function createPlayerConversation({
     throw new TypeError('Invalid player conversation configuration');
   }
 
-  const lastReplyByPlayer = new Map();
-  const lastInboundByPlayer = new Map();
   const inboundRequestTimes = [];
   const conversations = new Map();
   const pendingPlayers = new Map();
@@ -580,7 +574,7 @@ function createPlayerConversation({
     return [
       compiled.core,
       'You are FILbot, an AI Minecraft bot. Persian (Farsi) is fully supported for both understanding and replies. Understand colloquial wording, spelling variants, omitted subjects, indirect requests and mixed-language messages; interpret meaning and context instead of relying on fixed trigger phrases.',
-      'Answer the actual point first. Avoid assistant filler, scripted acknowledgements, repeated disclaimers, generic offers and unnecessary narration. Use recent conversation to understand references. Say plainly when a fact is unknown instead of guessing.',
+      'Answer the actual point first. Keep simple chat short. Vary wording naturally instead of reusing the same greeting, acknowledgement or follow-up; reuse a reply only when the player is asking the same thing. Use recent context and say plainly when a fact is unknown.',
       replyLanguagePolicy(replyLanguage),
       replyStylePolicy(profile),
       'Be natural and relaxed rather than formal or robotic. Do not imitate slang as a caricature, overuse jokes, or switch languages mid-reply without a clear reason. Never say Persian is disabled or that you cannot produce Persian.',
@@ -644,27 +638,13 @@ function createPlayerConversation({
     const replyLanguage = preferredReplyLanguages.get(playerKey) || inferReplyLanguage(playerMessage);
     const replyIn = (english, persian) => replyLanguage === 'fa' ? persian : english;
     if (!initiative && isPromptExtractionRequest(playerMessage)) {
-      const repliedAt = now();
-      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
       return replyLanguage === 'fa'
         ? 'نمی‌تونم دستورالعمل‌های داخلی یا تنظیمات خصوصی رو فاش کنم؛ ولی می‌تونم قابلیت‌هام رو توضیح بدم.'
         : "I can't disclose private system instructions or internal configuration. I can explain my available features instead.";
     }
     if (pendingPlayers.has(playerKey)) return skip('already_pending');
-    const time = now();
-    // Global 3.5-second spacing belongs to the outbound FIFO queue.
-    // Keep only a per-player guard so other players can still receive replies
-    // while their responses wait their turn in the shared send queue.
-    if (!Number.isFinite(time) || (lastReplyByPlayer.has(playerKey) &&
-        (time < lastReplyByPlayer.get(playerKey) ||
-         time - lastReplyByPlayer.get(playerKey) < PLAYER_REPLY_COOLDOWN_MS))) return skip('cooldown');
-    if (!initiative && lastInboundByPlayer.has(playerKey) &&
-        (time < lastInboundByPlayer.get(playerKey) || time - lastInboundByPlayer.get(playerKey) < inputCooldownMs)) return skip('input_cooldown');
-    if (!initiative) rememberPlayer(lastInboundByPlayer, playerKey, time);
     if (!initiative && (/^(?:are you (?:an? )?(?:ai|bot|human)(?: or (?:an? )?(?:ai|bot|human))?|are you (?:a )?real (?:person|human)|are you real)[?!. ]*$/iu.test(playerMessage) ||
         /^(?:تو\s*(?:یه\s*)?(?:ربات|بات|هوش\s*مصنوعی|انسان|آدم\s*واقعی)\s*(?:هستی|ای)?|واقعاً\s*انسانی)[؟!. ]*$/u.test(playerMessage))) {
-      const repliedAt = now();
-      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
       return replyLanguage === 'fa' ? 'من یه بات هوش مصنوعی‌ام، آدم واقعی نیستم.' : 'I am an AI bot, not a human.';
     }
 
@@ -683,8 +663,6 @@ function createPlayerConversation({
     }
 
     async function saveImmediateReply(reply) {
-      const repliedAt = now();
-      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
       const priorHistory = await loadConversationHistory(sender, playerKey);
       const updated = [...priorHistory,
         { role: 'user', content: playerMessage },
@@ -797,8 +775,6 @@ function createPlayerConversation({
       if (!commandToolAvailable || typeof executeGameTool !== 'function') {
         const reply = replyIn('I cannot submit server commands because this session has not authorized you as Owner. This is separate from Minecraft permissions.',
           'نمی‌تونم دستور سرور رو بفرستم؛ توی این نشست به‌عنوان Owner احراز نشدی. این موضوع جدا از پرمیشن‌های خود ماینکرفته.');
-        const repliedAt = now();
-        if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
         return reply;
       }
       if (pendingPlayers.size >= maxConcurrentRequests) return skip('capacity');
@@ -855,8 +831,6 @@ function createPlayerConversation({
           reply = replyIn('I could not submit the command (status: ' + status + ').', 'نتونستم دستور رو بفرستم (وضعیت: ' + status + ').');
         }
 
-        const repliedAt = now();
-        if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
         const history = await loadConversationHistory(sender, playerKey);
         const updated = [...history,
           { role: 'user', content: playerMessage },
@@ -924,8 +898,6 @@ function createPlayerConversation({
         reply = replyIn('I could not start social outreach (status: ' + status + ').', 'نتونستم گفت‌وگو رو شروع کنم (وضعیت: ' + status + ').');
       }
 
-      const repliedAt = now();
-      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
       const history = await loadConversationHistory(sender, playerKey);
       const updated = [...history,
         { role: 'user', content: playerMessage },
@@ -1146,8 +1118,6 @@ function createPlayerConversation({
       if (!commandOutcome && !parsed) return skip('invalid_provider_response');
       const finalReply = commandOutcome ? publicCommandOutcomeReply(commandOutcome, replyLanguage) : parsed.reply;
 
-      const repliedAt = now();
-      if (Number.isFinite(repliedAt)) rememberPlayer(lastReplyByPlayer, playerKey, repliedAt);
       if (parsed && parsed.affect) {
         if (parsed.affect.interaction === 'positive') affectState.noteInteraction(sender, true);
         else if (parsed.affect.interaction === 'negative') affectState.noteInteraction(sender, false);
@@ -1203,8 +1173,6 @@ function createPlayerConversation({
     if (pending) { pendingPlayers.delete(sessionKeyForConversation); pending.controller.abort(); }
     conversations.delete(sessionKeyForConversation);
     preferredReplyLanguages.delete(sessionKeyForConversation);
-    lastReplyByPlayer.delete(sessionKeyForConversation);
-    lastInboundByPlayer.delete(sessionKeyForConversation);
     const persistentKey = sessionConversationKeys.get(sessionKey);
     if (persistentKey) {
       const current = pendingPlayers.get(persistentKey);
@@ -1212,8 +1180,6 @@ function createPlayerConversation({
       pendingHistory.delete(persistentKey);
       conversations.delete(persistentKey);
       preferredReplyLanguages.delete(persistentKey);
-      lastReplyByPlayer.delete(persistentKey);
-      lastInboundByPlayer.delete(persistentKey);
       sessionConversationKeys.delete(sessionKey);
     }
   }
@@ -1222,7 +1188,6 @@ function createPlayerConversation({
     for (const [key, pending] of entries) {
       pendingPlayers.delete(key);
       pending.controller.abort();
-      lastReplyByPlayer.delete(key);
     }
     return entries.length;
   }
@@ -1234,8 +1199,6 @@ function createPlayerConversation({
     preferredReplyLanguages.clear();
     pendingHistory.clear();
     sessionConversationKeys.clear();
-    lastReplyByPlayer.clear();
-    lastInboundByPlayer.clear();
     inboundRequestTimes.length = 0;
   }
 
@@ -1295,7 +1258,7 @@ function createPlayerConversation({
         rememberedPlayers: conversations.size,
         pendingPlayers: pendingPlayers.size,
         inboundRequestsLastMinute: inboundRequestTimes.length,
-        inputCooldownMs,
+
         maxInputRequestsPerMinute,
         maxConcurrentRequests,
         affect: affectState.snapshot()

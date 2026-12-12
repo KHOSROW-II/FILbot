@@ -28,13 +28,14 @@ test('AI reply is queued with the addressed player username before the reply tex
     isReady: () => true,
     isEnabled: () => true,
     getContext: () => ({}),
-    send: (message, onConfirmed) => { sent.push({ message, onConfirmed }); return true; },
+    send: (message, onConfirmed, onFailure, onSubmitted, metadata) => { sent.push({ message, onConfirmed, metadata }); return true; },
     log: (_level, message) => logs.push(message)
   });
 
   assert.equal(result.status, 'queued');
   assert.equal(sent.length, 1);
   assert.equal(sent[0].message, 'WahramV: Hello, how can I help?');
+  assert.equal(sent[0].metadata.cooldownKey, 'WahramV');
   assert.ok(logs.some(message => /Owner authentication is checked separately/.test(message)));
   assert.ok(!logs.some(message => /roster match, not authenticated/.test(message)));
 });
@@ -65,6 +66,7 @@ test('profile-only mode runs privacy handling but never calls the chat model', a
 test('unexpected conversation errors retain a diagnostic code instead of becoming opaque', async () => {
   const events = [];
   const logs = [];
+  const sent = [];
   const event = {
     source: 'system_chat_roster_resolved',
     sender: 'WahramV',
@@ -82,18 +84,19 @@ test('unexpected conversation errors retain a diagnostic code instead of becomin
     isReady: () => true,
     isEnabled: () => true,
     getContext: () => ({}),
-    send: () => true,
+    send: (...args) => { sent.push(args); return true; },
     log: (_level, message) => logs.push(message),
     diagnostic: (...args) => events.push(args)
   });
   assert.equal(result.status, 'provider_failed');
   assert.equal(result.code, 'CONVERSATION_INTERNAL_FAILED');
+  assert.deepEqual(sent, [], 'an internal routing failure must never become public chat');
   assert.ok(logs.some(message => message.includes('CONVERSATION_INTERNAL_FAILED')));
   assert.ok(events.some(([, , eventName, context]) => eventName === 'AI_CONVERSATION_ROUTING_FAILED' && context.code === 'CONVERSATION_INTERNAL_FAILED'));
 });
 
 
-test('provider failures acknowledge message receipt without exposing console diagnostics', async () => {
+test('provider failures are logged internally and never sent to players', async () => {
   const sent = [];
   const event = {
     source: 'system_chat_roster_resolved',
@@ -117,11 +120,9 @@ test('provider failures acknowledge message receipt without exposing console dia
     diagnostic: () => {}
   });
   assert.equal(result.status, 'provider_error');
-  assert.equal(sent.length, 1);
-  assert.match(sent[0], /Your message was received/u);
-  assert.match(sent[0], /could not prepare a reply/u);
-  assert.doesNotMatch(sent[0], /HTTP|provider|request ID/i);
+  assert.deepEqual(sent, []);
 });
+
 
 test('daily API quota exhaustion is reported to the caller without repeating a global notice', async () => {
   const sent = [];

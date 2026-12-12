@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createChatSendQueue } = require('../src/behavior/chat-send-queue');
-function fixture({ send = message => sent.push(message), maxQueued = 8 } = {}) {
+function fixture({ send = message => sent.push(message), maxQueued = 8, playerCooldownMs = 0 } = {}) {
   let time = 1000, nextId = 0;
   const timers = [], sent = [], failures = [], dropped = [], events = [];
   function setTimeoutImpl(fn, delay) {
@@ -19,7 +19,7 @@ function fixture({ send = message => sent.push(message), maxQueued = 8 } = {}) {
     }
   }
   const queue = createChatSendQueue({
-    send, intervalMs: 3500, maxQueued, now: () => time, setTimeoutImpl, clearTimeoutImpl,
+    send, intervalMs: 3500, playerCooldownMs, maxQueued, now: () => time, setTimeoutImpl, clearTimeoutImpl,
     onEvent: (event, context) => events.push({ event, context }),
     onFailure: (item, error) => failures.push({ item, error }),
     onDrop: (item, reason) => dropped.push({ item, reason })
@@ -81,4 +81,40 @@ test('queued metadata is retained through the dispatch lifecycle', () => {
   const h = fixture(); const callback = () => {};
   assert.equal(h.queue.enqueue('reply', { onConfirmed: callback }), true);
   h.advance(0); assert.equal(h.events.at(-1).event, 'submitted'); assert.equal(h.queue.status().sent, 1);
+});
+
+
+test('per-player cooldown is checked at dispatch and blocked replies are dropped, not delayed', () => {
+  const h = fixture({ playerCooldownMs: 10000 });
+  h.queue.enqueue('alice-first', { cooldownKey: 'Alice' });
+  h.queue.enqueue('alice-too-soon', { cooldownKey: 'alice' });
+  h.queue.enqueue('bob-reply', { cooldownKey: 'Bob' });
+
+  h.advance(0);
+  assert.deepEqual(h.sent, ['alice-first']);
+
+  // The Alice reply is dropped at its send slot. It does not consume a global
+  // send slot, so Bob can still be dispatched immediately afterwards.
+  h.advance(3500);
+  assert.deepEqual(h.sent, ['alice-first', 'bob-reply']);
+  assert.deepEqual(h.dropped.map(item => item.reason), ['player_cooldown']);
+  assert.equal(h.queue.status().dropped, 1);
+
+  h.advance(6500);
+  h.queue.enqueue('alice-after-cooldown', { cooldownKey: 'ALICE' });
+  h.advance(0);
+  assert.deepEqual(h.sent, ['alice-first', 'bob-reply', 'alice-after-cooldown']);
+});
+
+
+test('a player already in cooldown is rejected at enqueue and never enters the FIFO', () => {
+  const h = fixture({ playerCooldownMs: 10000 });
+  h.queue.enqueue('first', { cooldownKey: 'Alice' });
+  h.advance(0);
+  assert.deepEqual(h.sent, ['first']);
+
+  assert.equal(h.queue.enqueue('blocked', { cooldownKey: 'alice' }), false);
+  assert.equal(h.queue.status().queued, 0);
+  assert.equal(h.queue.status().dropped, 1);
+  assert.deepEqual(h.dropped.map(item => item.reason), ['player_cooldown']);
 });
