@@ -13,6 +13,7 @@ const MAX_PROFILE_BYTES = 256 * 1024;
 const MAX_DATE_TIMESTAMP = 253402300799999;
 const isProfileTimestamp = value => Number.isSafeInteger(value) && value >= 0 && value <= MAX_DATE_TIMESTAMP;
 const MAX_ITEMS = 32;
+const MAX_RECENT_MESSAGES = 256;
 const MAX_TEXT = 320;
 const SEMANTIC_PROFILE_CATEGORIES = new Set(['interest', 'project', 'preference', 'language', 'experience', 'psychology_self', 'psychology_inferred', 'social_behavior', 'mood', 'personal_memory', 'physical_phone', 'physical_address', 'physical_email', 'physical_attribute']);
 const SEMANTIC_CONFIDENCE = new Set(['explicit', 'strong', 'tentative']);
@@ -101,6 +102,19 @@ function decryptProfileBytes(bytes, player, server, key) {
       if (!validateProfile(profile, player)) throw fail('PROFILE_CORRUPT', 'Decrypted player-profile schema is invalid.');
       if (!Array.isArray(profile.recentMessages)) profile.recentMessages = [];
       if (!Array.isArray(profile.semanticFacts)) profile.semanticFacts = [];
+      let highestMessageId = 0;
+      profile.recentMessages = profile.recentMessages.map(item => {
+        const id = Number.isSafeInteger(item.id) && item.id > 0 ? item.id : highestMessageId + 1;
+        highestMessageId = Math.max(highestMessageId, id);
+        return item.id === id ? item : { ...item, id };
+      });
+      if (!Number.isSafeInteger(profile.nextMessageId) || profile.nextMessageId <= highestMessageId) {
+        profile.nextMessageId = highestMessageId + 1;
+      }
+      if (!Number.isSafeInteger(profile.lastAnalyzedMessageId) ||
+          profile.lastAnalyzedMessageId < 0 || profile.lastAnalyzedMessageId >= profile.nextMessageId) {
+        profile.lastAnalyzedMessageId = 0;
+      }
       syncProfileDerivedFields(profile);
       return profile;
     } catch (error) {
@@ -360,6 +374,7 @@ function applyPersonalData(profile, rawMessage, time) {
 function createEmptyProfile(player, now) {
   return {
     version: 1, player, createdAt: now, updatedAt: now,
+    nextMessageId: 1, lastAnalyzedMessageId: 0,
     recentMessages: [], semanticFacts: [],
     psychology: { selfDescriptions: [], inferredTraits: [] }, mood: { selfReports: [] }, personalMemories: [],
     physical: { phoneNumbers: [], addresses: [], emails: [], other: [] },
@@ -373,8 +388,13 @@ function createEmptyProfile(player, now) {
 }
 function validateProfile(profile, player) {
   if (!isPlayerName(player) || !profile || typeof profile !== 'object' || Array.isArray(profile) ||
-      !['createdAt','mood','personalMemories','physical','player','psychology','socialBehavior','updatedAt','version','recentMessages','semanticFacts'].every(key => Object.hasOwn(profile, key) || ['recentMessages','semanticFacts'].includes(key)) ||
-      Object.keys(profile).some(key => !['createdAt','mood','personalMemories','physical','player','psychology','socialBehavior','updatedAt','version','recentMessages','semanticFacts'].includes(key)) ||
+      !['createdAt','mood','personalMemories','physical','player','psychology','socialBehavior','updatedAt','version','recentMessages','semanticFacts','nextMessageId','lastAnalyzedMessageId'].every(key =>
+        Object.hasOwn(profile, key) || ['recentMessages','semanticFacts','nextMessageId','lastAnalyzedMessageId'].includes(key)) ||
+      Object.keys(profile).some(key => !['createdAt','mood','personalMemories','physical','player','psychology','socialBehavior','updatedAt','version','recentMessages','semanticFacts','nextMessageId','lastAnalyzedMessageId'].includes(key)) ||
+      (profile.nextMessageId !== undefined && (!Number.isSafeInteger(profile.nextMessageId) || profile.nextMessageId < 1)) ||
+      (profile.lastAnalyzedMessageId !== undefined && (!Number.isSafeInteger(profile.lastAnalyzedMessageId) || profile.lastAnalyzedMessageId < 0)) ||
+      (profile.nextMessageId !== undefined && profile.lastAnalyzedMessageId !== undefined &&
+        profile.lastAnalyzedMessageId >= profile.nextMessageId) ||
       profile.version !== 1 || profile.player !== player || player !== player.toLowerCase() ||
       !isProfileTimestamp(profile.createdAt) || !isProfileTimestamp(profile.updatedAt) || profile.updatedAt < profile.createdAt) return false;
   const p = profile.psychology, m = profile.mood, phy = profile.physical, s = profile.socialBehavior;
@@ -388,8 +408,10 @@ function validateProfile(profile, player) {
   if (!p || !['selfDescriptions', 'inferredTraits,selfDescriptions'].includes(Object.keys(p).sort().join(',')) ||
       !list(p.selfDescriptions, 16) || (p.inferredTraits !== undefined && !list(p.inferredTraits, 16))) return false;
   if (!m || Object.keys(m).sort().join(',') !== 'selfReports' || !list(m.selfReports, 16)) return false;
-  if (profile.recentMessages !== undefined && (!Array.isArray(profile.recentMessages) || profile.recentMessages.length > 32 ||
-      !profile.recentMessages.every(item => item && Object.keys(item).sort().join(',') === 'at,mentions,text' &&
+  if (profile.recentMessages !== undefined && (!Array.isArray(profile.recentMessages) || profile.recentMessages.length > MAX_RECENT_MESSAGES ||
+      !profile.recentMessages.every(item => item &&
+        ['at,mentions,text', 'at,id,mentions,text'].includes(Object.keys(item).sort().join(',')) &&
+        (item.id === undefined || (Number.isSafeInteger(item.id) && item.id > 0)) &&
         isProfileTimestamp(item.at) && Boolean(cleanText(item.text, 256)) &&
         Array.isArray(item.mentions) && item.mentions.length <= 8 && item.mentions.every(name => typeof name === 'string' && PLAYER.test(name))))) return false;
   if (profile.semanticFacts !== undefined && (!Array.isArray(profile.semanticFacts) || profile.semanticFacts.length > 64 ||
@@ -654,8 +676,9 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       // Credentials and payment-card numbers are never sent to the provider.
       const blockedFromExtraction = hasHighRiskProfileSecret(text) || hasPrivateProfileDisclosure(text);
       if (!blockedFromExtraction) {
-        profile.recentMessages.push({ at: eventTime, text, mentions: uniqueMentions });
-        while (profile.recentMessages.length > 32) profile.recentMessages.shift();
+        const messageId = profile.nextMessageId++;
+        profile.recentMessages.push({ id: messageId, at: eventTime, text, mentions: uniqueMentions });
+        while (profile.recentMessages.length > MAX_RECENT_MESSAGES) profile.recentMessages.shift();
       }
       for (const target of uniqueMentions) {
         const entry = social.conversationPartners.find(item => item.username.toLowerCase() === target);
@@ -710,6 +733,22 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       return accepted ? { accepted: true } : NO_PROFILE_CHANGE;
     }).then(result => result || { accepted: false });
   }
+  function markSemanticMessagesAnalyzed({ player, throughMessageId } = {}) {
+    if (!isPlayerName(player) || !Number.isSafeInteger(throughMessageId) || throughMessageId < 1) {
+      return Promise.resolve({ accepted: false });
+    }
+    return enqueue(player, profile => {
+      const highestIssuedId = profile.nextMessageId - 1;
+      if (throughMessageId > highestIssuedId) return { accepted: false };
+      const nextCursor = Math.max(profile.lastAnalyzedMessageId || 0, throughMessageId);
+      if (nextCursor === profile.lastAnalyzedMessageId) {
+        return { accepted: true, unchanged: true, lastAnalyzedMessageId: nextCursor };
+      }
+      profile.lastAnalyzedMessageId = nextCursor;
+      return { accepted: true, lastAnalyzedMessageId: nextCursor };
+    });
+  }
+
   function recordSemanticFacts({ player, facts } = {}) {
     if (!isPlayerName(player) || !Array.isArray(facts) || facts.length > 16) return Promise.resolve({ saved: 0, updated: 0 });
     const time = now();
@@ -870,7 +909,7 @@ function createEncryptedPlayerProfileStore({ directory, server, env = process.en
       if (state !== 'disabled' && state !== 'failed') state = 'closed';
     }
   }
-  return { initialize, get, recordPublicMessage, observePublicMessage, recordJoin, recordBotInteraction, recordPersonalData, recordSemanticFacts,
+  return { initialize, get, recordPublicMessage, observePublicMessage, recordJoin, recordBotInteraction, recordPersonalData, recordSemanticFacts, markSemanticMessagesAnalyzed,
     relationship, forget, clear, status, close, enabled: () => state === 'ready' };
 }
 
