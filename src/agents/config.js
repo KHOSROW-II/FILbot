@@ -8,7 +8,6 @@ const FIELDS = {
   '--profile': ['profile', 'FILBOT_PROFILE'],
   '--profile-dir': ['profileDir', 'FILBOT_PROFILE_DIR'],
   '--chat-cooldown': ['chatCooldownMs', 'FILBOT_CHAT_COOLDOWN'],
-  '--chat-input-cooldown': ['chatInputCooldownMs', 'FILBOT_CHAT_INPUT_COOLDOWN'],
   '--chat-max-requests-per-minute': ['chatMaxRequestsPerMinute', 'FILBOT_CHAT_MAX_REQUESTS_PER_MINUTE'],
   '--chat-max-concurrent-requests': ['chatMaxConcurrentRequests', 'FILBOT_CHAT_MAX_CONCURRENT_REQUESTS'],
   '--chat-send-interval': ['chatSendIntervalMs', 'FILBOT_CHAT_SEND_INTERVAL_MS'],
@@ -101,7 +100,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     const allowed = new Set([...Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'), 'mirrorCreativeFlight', 'ownerOnly', 'directToolSelection', 'aiBudgets', 'aiRateLimits']);
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, directToolSelection: true, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 10000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatSendIntervalMs: 1500, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', endpoints: [], profileAnalysisEndpointId: '', scheduleEnabled: false, scheduleOnlineTime: '12:00', scheduleOfflineTime: '00:00', scheduleTimeZone: 'system', offlineChatLoggingEnabled: true, timeoutMs: 10000, queueTimeoutMs: 90000, turnTimeoutMs: 300000, reasoningEffort: '', maxQueued: 128, maxActive: 8, maxPerModel: 4, maxPerCategory: 64, chatMaxOutputTokens: 2048, chatToolMaxOutputTokens: 2048, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
+  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, directToolSelection: true, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 10000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatSendIntervalMs: 1500, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', endpoints: [], profileAnalysisEndpointId: '', scheduleEnabled: false, scheduleOnlineTime: '12:00', scheduleOfflineTime: '00:00', scheduleTimeZone: 'system', offlineChatLoggingEnabled: true, timeoutMs: 10000, queueTimeoutMs: 90000, turnTimeoutMs: 300000, reasoningEffort: '', maxQueued: 128, maxActive: 8, maxPerModel: 4, maxPerCategory: 64, chatMaxOutputTokens: 2048, chatToolMaxOutputTokens: 2048, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
   Object.assign(settings, file);
   if (env.FILBOT_MIRROR_CREATIVE_FLIGHT !== undefined) {
     const value = String(env.FILBOT_MIRROR_CREATIVE_FLIGHT).trim().toLowerCase();
@@ -164,11 +163,9 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
   if (typeof settings.profileDir !== 'string' || settings.profileDir.length > 1024) throw new Error('Invalid profile directory');
   settings.chatCooldownMs = Number(settings.chatCooldownMs);
   if (!Number.isInteger(settings.chatCooldownMs) || settings.chatCooldownMs < 10000 || settings.chatCooldownMs > 600000) throw new Error('Chat cooldown must be 10000–600000 ms');
-  settings.chatInputCooldownMs = Number(settings.chatInputCooldownMs);
   settings.chatMaxRequestsPerMinute = Number(settings.chatMaxRequestsPerMinute);
   settings.chatMaxConcurrentRequests = Number(settings.chatMaxConcurrentRequests);
   settings.chatSendIntervalMs = Number(settings.chatSendIntervalMs);
-  if (!Number.isInteger(settings.chatInputCooldownMs) || settings.chatInputCooldownMs < 1000 || settings.chatInputCooldownMs > 60000) throw new Error('Chat input cooldown must be 1000–60000 ms');
   if (!Number.isInteger(settings.chatMaxRequestsPerMinute) || settings.chatMaxRequestsPerMinute < 1 || settings.chatMaxRequestsPerMinute > 600) throw new Error('Chat maximum requests per minute must be 1–600');
   if (!Number.isInteger(settings.chatMaxConcurrentRequests) || settings.chatMaxConcurrentRequests < 1 || settings.chatMaxConcurrentRequests > 16) throw new Error('Chat maximum concurrent requests must be 1–16');
   if (!Number.isInteger(settings.chatSendIntervalMs) || settings.chatSendIntervalMs < 500 || settings.chatSendIntervalMs > 60000) throw new Error('Chat send interval must be 500–60000 ms');

@@ -62,7 +62,6 @@ test('Persian is a supported reply language and explicit language preference per
   let clock = 100000;
   const { instance, requests } = makeConversation({
     now: () => (clock += 2000),
-    inputCooldownMs: 1000,
     generate: async () => ({ text: JSON.stringify({ version: 1, reply: 'حتماً، فارسی حرف می‌زنم.' }) })
   });
   const first = await instance.respond({
@@ -946,23 +945,26 @@ test('unavailable tool selections are repaired into a natural reply and never ex
   assert.equal(executed, 0);
 });
 
-test('conversation history is local, per-player, bounded by the player cooldown and clearable', async () => {
+test('conversation history is local, per-player, bounded and clearable', async () => {
   let time = 100000;
   const resolver = createIdentityResolver({ server: scopeForServer('example.test', 25565), now: () => time });
   const player = { username: 'Alice', uuid: '12345678-1234-4234-8234-123456789abc' };
   const identity = resolver.issue(resolver.observeJoin(player), 'verified');
   const { instance, requests } = makeConversation({ now: () => time, validateIdentity: resolver.isCurrent });
-  assert.equal(await instance.respond({ sender: 'Alice', identityContext: identity, botName: 'FILbot', message: '@FILbot hi', ready: true }), 'Hello! I am FILbot.');
+  const input = message => ({ sender: 'Alice', identityContext: identity, botName: 'FILbot', message, ready: true });
+  assert.equal(await instance.respond(input('@FILbot hi')), 'Hello! I am FILbot.');
   assert.equal(instance.snapshot().rememberedPlayers, 1);
   time += 1000;
-  assert.equal(await instance.respond({ sender: 'Alice', identityContext: identity, botName: 'FILbot', message: '@FILbot again', ready: true }), null);
+  assert.equal(await instance.respond(input('@FILbot again')), 'Hello! I am FILbot.');
   time += 20000;
-  assert.equal(await instance.respond({ sender: 'Alice', identityContext: identity, botName: 'FILbot', message: '@FILbot again', ready: true }), 'Hello! I am FILbot.');
+  assert.equal(await instance.respond(input('@FILbot one more time')), 'Hello! I am FILbot.');
+  assert.equal(requests.length, 3);
   assert.equal(requests[1].request.messages.filter(message => message.role !== 'system').length, 3);
+  assert.equal(requests[2].request.messages.filter(message => message.role !== 'system').length, 5);
   instance.clear();
   assert.deepEqual(instance.snapshot(), {
     rememberedPlayers: 0, pendingPlayers: 0, inboundRequestsLastMinute: 0,
-    inputCooldownMs: 5000, maxInputRequestsPerMinute: 20, maxConcurrentRequests: 4,
+    maxInputRequestsPerMinute: 20, maxConcurrentRequests: 4,
     affect: {
       version: 1, kind: 'simulated_affective_state', mood: 'calm',
       valence: 0, arousal: 0.18, curiosity: 0.5, frustration: 0, socialEnergy: 0.65,
@@ -972,18 +974,19 @@ test('conversation history is local, per-player, bounded by the player cooldown 
 });
 
 
-test('different players can obtain replies concurrently while each player has a 5-second incoming cooldown', async () => {
+test('same-player messages reach the model immediately; outbound cooldown is enforced by the send queue', async () => {
   let time = 100000;
   const { instance, requests } = makeConversation({ now: () => time });
-  assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot hello', ready: true }), 'Hello! I am FILbot.');
-  assert.equal(await instance.respond({ sender: 'Bob', botName: 'FILbot', message: '@FILbot hello', ready: true }), 'Hello! I am FILbot.');
-  assert.equal(requests.length, 2);
-  time += 4999;
-  assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot again', ready: true }), null);
-  time += 1;
-  assert.equal(await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot again', ready: true }), 'Hello! I am FILbot.');
-  assert.equal(requests.length, 3);
+  const input = player => ({ sender: player, botName: 'FILbot', message: '@FILbot hello', ready: true });
+  assert.equal(await instance.respond(input('Alice')), 'Hello! I am FILbot.');
+  assert.equal(await instance.respond(input('Bob')), 'Hello! I am FILbot.');
+  time += 1000;
+  assert.equal(await instance.respond(input('Alice')), 'Hello! I am FILbot.');
+  time += 1000;
+  assert.equal(await instance.respond(input('Alice')), 'Hello! I am FILbot.');
+  assert.equal(requests.length, 4);
 });
+
 
 test('invalid model output and provider errors fail closed without sending chat', async () => {
   const invalid = makeConversation({ generate: async () => ({ text: '{"version":1,"reply":"/gamemode creative"}' }) });
@@ -1185,7 +1188,7 @@ test('cancelPending aborts in-flight chat without erasing unrelated conversation
   assert.equal(instance.cancelPending(), 0);
 });
 
-test('provider failures still consume per-player incoming cooldown to prevent repeated API calls', async () => {
+test('provider failures do not start an inbound or outbound cooldown', async () => {
   let calls = 0, time = 100000;
   const { instance } = makeConversation({
     now: () => time,
@@ -1197,12 +1200,10 @@ test('provider failures still consume per-player incoming cooldown to prevent re
   });
   const input = { sender: 'Alice', botName: 'FILbot', message: '@FILbot hello', ready: true };
   assert.equal(await instance.respond(input), null);
-  assert.equal(await instance.respond(input), null);
-  assert.equal(calls, 1);
-  time += 5000;
   assert.equal(await instance.respond(input), 'Recovered.');
   assert.equal(calls, 2);
 });
+
 
 test('preflight social-context failures are contained and reported with their stage', async () => {
   let reported = null;
@@ -1405,7 +1406,7 @@ test('ordinary chat remains a one-request text response when gameplay actions ar
 test('global inbound provider request cap is shared by players and expires after one minute', async () => {
   let time = 100000;
   const { instance, requests } = makeConversation({
-    now: () => time, inputCooldownMs: 1000, maxInputRequestsPerMinute: 2
+    now: () => time, maxInputRequestsPerMinute: 2
   });
   const input = player => ({ sender: player, botName: 'FILbot', message: '@FILbot hello', ready: true });
   assert.equal(await instance.respond(input('Alice')), 'Hello! I am FILbot.');
@@ -1443,10 +1444,11 @@ test('compact fallback keeps the selected profile character and its behavioral a
   const { createProfileRegistry } = require('../src/ai/profile-registry');
   const profile = createProfileRegistry().get('man');
   const prompt = buildCompactSystemPrompt(profile, {}, false);
-  assert.match(prompt, /Selected character profile/);
+  assert.match(prompt, /Persona: Man/);
   assert.match(prompt, /mature, self-respecting teammate/);
-  assert.match(prompt, /Challenge a bad assumption plainly/);
-  assert.match(prompt, /voiceExamples/);
+  assert.match(prompt, /Disagree plainly when needed/);
+  assert.doesNotMatch(prompt, /voiceExamples|signatureBehaviors|Voice calibration examples/);
+  assert.ok(prompt.length < 7000, 'compact fallback prompt should stay small');
   assert.match(prompt, /Character initiative never authorizes unsolicited messages/);
 });
 

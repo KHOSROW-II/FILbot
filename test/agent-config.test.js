@@ -233,7 +233,6 @@ test('parses configurable operating hours and faster chat outbox pacing', () => 
     FILBOT_SCHEDULE_TIMEZONE: 'Europe/Stockholm',
     FILBOT_OFFLINE_CHAT_LOGGING_ENABLED: 'true',
     FILBOT_CHAT_SEND_INTERVAL_MS: '1200',
-    FILBOT_CHAT_INPUT_COOLDOWN: '1000'
   });
   assert.equal(settings.scheduleEnabled, true);
   assert.equal(settings.scheduleOnlineTime, '12:00');
@@ -241,7 +240,6 @@ test('parses configurable operating hours and faster chat outbox pacing', () => 
   assert.equal(settings.scheduleTimeZone, 'Europe/Stockholm');
   assert.equal(settings.offlineChatLoggingEnabled, true);
   assert.equal(settings.chatSendIntervalMs, 1200);
-  assert.equal(settings.chatInputCooldownMs, 1000);
   assert.throws(() => parseAgentConfig([], { FILBOT_SCHEDULE_ENABLED: 'sometimes' }), /FILBOT_SCHEDULE_ENABLED/u);
   assert.throws(() => parseAgentConfig([], { FILBOT_SCHEDULE_ONLINE_TIME: '25:00' }), /Schedule times/u);
 });

@@ -244,7 +244,7 @@ try {
   console.error('Invalid profile configuration: ' + error.message);
   process.exit(2);
 }
-const profileResponder = createProfileResponder({ getProfile: () => activeProfile, cooldownMs: agentConfig.chatCooldownMs });
+const profileResponder = createProfileResponder({ getProfile: () => activeProfile });
 let serverAuthorization;
 try {
   serverAuthorization = authorizeServer(host, port, process.env[ALLOWLIST_ENVIRONMENT_VARIABLE]);
@@ -2473,11 +2473,12 @@ function redactSensitiveChat(message) {
   return value;
 }
 
-function sendChat(message, onConfirmed = null, onFailure = null, onSubmitted = null) {
+function sendChat(message, onConfirmed = null, onFailure = null, onSubmitted = null, queueOptions = null) {
   if (emergencyLocks.chat) { log('WARN', 'Chat is emergency-locked; outgoing chat/commands are blocked.'); return false; }
   if (!ready || !bot || shuttingDown) { log('WARN', 'Cannot send chat: bot is not connected.'); return false; }
   if (typeof message !== 'string' || !message) return false;
-  const queued = Boolean(chatSendQueue && chatSendQueue.enqueue(message, { onConfirmed, onFailure, onSubmitted }));
+  const metadata = queueOptions && typeof queueOptions === 'object' && !Array.isArray(queueOptions) ? queueOptions : {};
+  const queued = Boolean(chatSendQueue && chatSendQueue.enqueue(message, { ...metadata, onConfirmed, onFailure, onSubmitted }));
   if (!queued) {
     diagnostic('chat', 'warn', 'CHAT_OUTBOX_REJECTED', {
       category: message.startsWith('/') ? 'operator' : 'public', messageLength: message.length
@@ -3681,7 +3682,7 @@ function connect() {
   const connectionBot = bot;
   chatProtocolWriteCount = 0;
   chatSendQueue = createChatSendQueue({
-    intervalMs: agentConfig.chatSendIntervalMs, maxQueued: 128,
+    intervalMs: agentConfig.chatSendIntervalMs, playerCooldownMs: agentConfig.chatCooldownMs, maxQueued: 128,
     send(message, metadata) {
       if (connectionBot !== bot || !ready || shuttingDown) {
         throw Object.assign(new Error('Minecraft connection is no longer available'), { code: 'CHAT_SESSION_UNAVAILABLE' });
@@ -3714,7 +3715,7 @@ function connect() {
         queueDepth: details.queueDepth, messageLength: details.messageLength
       }, { sessionId: connectionSessionId });
       else if (event === 'dropped') diagnostic('chat', 'warn', 'CHAT_OUTBOX_ITEM_DROPPED', {
-        queueDepth: details.queueDepth, messageLength: details.messageLength
+        queueDepth: details.queueDepth, messageLength: details.messageLength, reason: details.reason
       }, { sessionId: connectionSessionId });
     },
     onFailure(item, error) {
@@ -3739,7 +3740,7 @@ function connect() {
       }
     }
   });
-  log('INFO', 'Outgoing chat queue enabled: FIFO, one Mineflayer bot.chat() call every 3.5 seconds.');
+  log('INFO', `Outgoing chat queue enabled: one Mineflayer bot.chat() call every ${agentConfig.chatSendIntervalMs} ms; per-player reply cooldown ${agentConfig.chatCooldownMs} ms.`);
   attachNetworkDiagnostics();
   behaviorMonitor = vanillaClient.attach(bot, {
     maxEvents: 256,
@@ -3894,13 +3895,13 @@ function connect() {
     }
     diagnostic('chat', 'info', 'MESSAGE_RECEIVED', { category: 'public', messageLength: typeof message === 'string' ? message.length : 0 });
     const privacy = privacyGuard.handle({ sender, botName: connectionBot.username, message, translation, ready: chatReady });
-    if (privacy.handled) { if (privacy.reply) sendChat(`${sender}: ${privacy.reply}`); return; }
+    if (privacy.handled) { if (privacy.reply) sendChat(`${sender}: ${privacy.reply}`, null, null, null, { cooldownKey: sender }); return; }
     if (playerAnalyzerFocus.isEnabled()) {
       diagnostic('chat', 'info', 'PLAYER_ANALYZER_FOCUS_SKIPPED_REPLY', { mode: 'profile_only' });
       return;
     }
     const reply = profileResponder.respond({ sender, botName: connectionBot.username, message, ready: chatReady });
-    if (reply) sendChat(`${sender}: ${reply}`);
+    if (reply) sendChat(`${sender}: ${reply}`, null, null, null, { cooldownKey: sender });
   }, { sessionId: connectionSessionId }));
 
   bot.on('message', (message, position, sender, verified) => {
@@ -4562,7 +4563,11 @@ const chatGameTools = createGameTools({
   canSocialize: () => true,
   canBuild: () => !emergencyLocks.actions,
   navigateTo: navigateToCoordinate,
-  sendPublicMessage: (message, callbacks = {}) => sendChat(message, callbacks.onConfirmed, callbacks.onFailure, callbacks.onSubmitted),
+  sendPublicMessage: (message, callbacks = {}) => {
+    const target = typeof message === 'string' ? /^@([A-Za-z0-9_]{1,16})\\s/u.exec(message) : null;
+    return sendChat(message, callbacks.onConfirmed, callbacks.onFailure, callbacks.onSubmitted,
+      target ? { cooldownKey: target[1] } : null);
+  },
   sendServerCommand: (command, metadata) => sendServerCommand(command, metadata),
   withBuildLock: async operation => {
     const currentAgent = agent;
@@ -4598,7 +4603,6 @@ const playerConversation = createPlayerConversation({
   getModel: () => agentConfig.model,
   getProfile: () => activeProfile,
   timeoutMs: agentConfig.turnTimeoutMs,
-  inputCooldownMs: agentConfig.chatInputCooldownMs,
   maxInputRequestsPerMinute: agentConfig.chatMaxRequestsPerMinute,
   maxConcurrentRequests: agentConfig.chatMaxConcurrentRequests,
   directToolSelection: agentConfig.directToolSelection,
@@ -4683,7 +4687,7 @@ const socialInitiative = createSocialInitiative({
       name.toLowerCase() !== String(bot && bot.username || '').toLowerCase()),
   send: (player, reply, onConfirmed) => {
     if (playerAnalyzerFocus.isEnabled() || !ready || shuttingDown || !bot || !bot.players || !bot.players[player] || agentConfig.chatMode !== 'ai') return false;
-    const queued = sendChat(`@${player} ${reply}`, null, null, onConfirmed);
+    const queued = sendChat(`@${player} ${reply}`, null, null, onConfirmed, { cooldownKey: player });
     if (queued) {
       diagnostic('social', 'info', 'PROACTIVE_SOCIAL_MESSAGE_QUEUED', {});
       log('CHAT', 'Proactive social message queued locally; server delivery is not confirmed.');

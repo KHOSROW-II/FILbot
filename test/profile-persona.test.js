@@ -4,65 +4,48 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createProfileRegistry, compileCommunicationPrompt, validateProfile } = require('../src/ai/profile-registry');
 
-test('russian-man personality, behavioral anchors and boundaries reach the model', () => {
-  const registry = createProfileRegistry();
-  assert.ok(registry.list().includes('russian-man'));
-  const profile = registry.get('russian-man');
-  assert.equal(profile.speech.humor, 'medium');
-  assert.equal(profile.speech.social, 'social');
-  assert.equal(profile.version, 2);
-  assert.equal(profile.character.initiativeStyle.includes('conversational initiative'), true);
-  const compiled = compileCommunicationPrompt(profile);
-  assert.match(compiled.core, /Russian Man/);
-  assert.match(compiled.core, /Character motivation:/);
-  assert.match(compiled.core, /Disagreement and boundaries:/);
-  assert.match(compiled.core, /Persona consistency:/);
-  assert.match(compiled.core, /Voice calibration examples/);
-  assert.match(compiled.personality, /self-assured/);
-  assert.match(compiled.personality, /servile/);
-  assert.match(compiled.personality, /initiative/);
-  assert.match(compiled.personality, /riskTolerance/);
-  assert.match(compiled.personality, /sharp, clever and non-abusive comeback/);
-  assert.match(compiled.personality, /signatureBehaviors/);
-  assert.match(compiled.personality, /voiceExamples/);
-});
-
-test('every built-in profile has distinct, operational character guidance', () => {
+test('built-in profiles compile to concise identity and voice guidance without scripted examples', () => {
   const registry = createProfileRegistry();
   const ids = registry.list();
   assert.deepEqual(ids, ['boy', 'cool-boy', 'cool-girl', 'default', 'man', 'russian-man']);
-  const motivations = new Set();
-  const socialStyles = new Set();
   for (const id of ids) {
     const profile = registry.get(id);
-    assert.equal(profile.version, 2, id);
     assert.equal(validateProfile(profile).valid, true, id);
-    assert.equal(profile.character.signatureBehaviors.length >= 3, true, id);
-    assert.equal(profile.character.avoidPatterns.length >= 3, true, id);
-    assert.equal(profile.character.voiceExamples.length, 3, id);
-    assert.ok(profile.character.motivation.length > 40, id);
-    motivations.add(profile.character.motivation);
-    socialStyles.add(profile.character.socialStyle);
+    assert.equal(profile.character, undefined, id);
+    assert.ok(profile.prompt.text.length <= 2000, id);
     const compiled = compileCommunicationPrompt(profile);
-    assert.match(compiled.core, /Conversation rhythm:/, id);
-    assert.match(compiled.core, /Humor:/, id);
-    assert.match(compiled.core, /Initiative:/, id);
-    assert.match(compiled.core, /Voice calibration examples/, id);
-    assert.match(compiled.personality, /"character":\{/u, id);
+    assert.match(compiled.core, new RegExp('Persona: ' + profile.displayName));
+    assert.match(compiled.core, /Profile guidance:/);
+    assert.ok(compiled.core.length < 7000, id + ' prompt should remain compact');
+    assert.ok(compiled.personality.length < 600, id + ' metadata should remain compact');
+    assert.doesNotMatch(compiled.core, /Voice calibration examples|Signature behaviors|Character motivation/);
   }
-  assert.equal(motivations.size, ids.length);
-  assert.equal(socialStyles.size, ids.length);
 });
 
-test('legacy custom profiles remain compatible, but incomplete character extensions are rejected', () => {
+test('legacy custom profiles remain compatible without a character extension', () => {
   const registry = createProfileRegistry();
-  const legacy = registry.get('default');
-  delete legacy.character;
-  assert.equal(validateProfile(legacy).valid, true);
-  const incomplete = registry.get('default');
-  delete incomplete.character.disagreementStyle;
-  assert.equal(validateProfile(incomplete).valid, false);
-  const invalidExamples = registry.get('default');
-  invalidExamples.character.voiceExamples = [{ situation: 'hello', response: '' }];
-  assert.equal(validateProfile(invalidExamples).valid, false);
+  const minimal = registry.get('default');
+  delete minimal.character;
+  assert.equal(validateProfile(minimal).valid, true);
+  assert.ok(compileCommunicationPrompt(minimal).core.length < 7000);
+
+  const malformed = registry.get('default');
+  malformed.character = [];
+  assert.equal(validateProfile(malformed).valid, false);
+
+  const invalidPrompt = registry.get('default');
+  invalidPrompt.prompt.text = '';
+  assert.equal(validateProfile(invalidPrompt).valid, false);
+});
+
+
+test('legacy canned responder does not apply its own pre-send cooldown', () => {
+  const { createProfileResponder } = require('../src/ai/profile-registry');
+  const registry = createProfileRegistry();
+  const responder = createProfileResponder({ getProfile: () => registry.get('default') });
+  const input = { sender: 'Alice', botName: 'FILbot', message: '@FILbot hello', ready: true };
+  const first = responder.respond(input);
+  const second = responder.respond(input);
+  assert.equal(typeof first, 'string');
+  assert.equal(second, first);
 });
