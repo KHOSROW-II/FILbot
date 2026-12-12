@@ -87,6 +87,82 @@ test('compact conversation prompt keeps Persian output and concise reply rules',
   assert.doesNotMatch(prompt, /may answer in English while understanding Persian/);
 });
 
+test('encrypted player profile data is never included in an interactive chat request', async () => {
+  const requests = [];
+  const socialContext = {
+    async getConversationHistory() { return []; },
+    async saveConversationHistory() { return true; },
+    async prepare() {
+      return {
+        facts: [{ category: 'player_interest', content: 'redstone', confidence: 'explicit' }],
+        playerProfile: {
+          personalMemories: ['PRIVATE_PROFILE_MARKER'],
+          psychology: ['PRIVATE_PSYCHOLOGY_MARKER'],
+          semanticFacts: [{ category: 'personal_memory', value: 'PRIVATE_PERSONAL_FACT_MARKER' }]
+        }
+      };
+    }
+  };
+  const { instance } = makeConversation({
+    socialContext,
+    generate: async (_provider, request) => {
+      requests.push(request);
+      return { text: JSON.stringify({ version: 1, reply: 'Hi.' }) };
+    }
+  });
+  await instance.respond({ sender: 'Alice', botName: 'FILbot', message: '@FILbot hi', ready: true });
+  const serialized = JSON.stringify(requests[0].messages);
+  assert.doesNotMatch(serialized, /PRIVATE_PROFILE_MARKER|PRIVATE_PSYCHOLOGY_MARKER|PRIVATE_PERSONAL_FACT_MARKER/);
+  const userPayload = JSON.parse(requests[0].messages.at(-1).content);
+  assert.equal(Object.hasOwn(userPayload.social, 'playerProfile'), false);
+});
+
+test('chat context switches independently omit disabled prompt sections', async () => {
+  const requests = [];
+  const socialContext = {
+    async getConversationHistory() { return [{ role: 'user', content: 'OLD_HISTORY_MUST_NOT_BE_SENT' }]; },
+    async saveConversationHistory() { return true; },
+    async prepare() {
+      return { facts: [{ category: 'player_interest', content: 'OLD_SOCIAL_FACT_MUST_NOT_BE_SENT' }],
+        curiosity: 'OLD_CURIOSITY_MUST_NOT_BE_SENT',
+        playerProfile: { personalMemories: ['PRIVATE_PROFILE_MUST_NOT_BE_SENT'] } };
+    }
+  };
+  const tool = { type: 'function', function: {
+    name: 'inspect_world', description: 'Read the current world.', parameters: {
+      type: 'object', properties: {}, required: [], additionalProperties: false
+    }
+  } };
+  const { instance } = makeConversation({
+    socialContext,
+    getGameTools: () => [tool],
+    getChatContextSettings: () => ({
+      conversationHistory: false, socialMemory: false, gameContext: false,
+      capabilities: false, botAffect: false
+    }),
+    generate: async (_provider, request) => {
+      requests.push(request);
+      return { text: JSON.stringify({ version: 1, reply: 'I can answer without the extra context.' }) };
+    }
+  });
+  const reply = await instance.respond({
+    sender: 'Alice', botName: 'FILbot', message: '@FILbot what is up?', ready: true,
+    context: { gameMode: 'creative', dimension: 'overworld', onlinePlayers: 23 }
+  });
+  assert.equal(reply, 'I can answer without the extra context.');
+  const serialized = JSON.stringify(requests[0].messages);
+  for (const marker of ['OLD_HISTORY_MUST_NOT_BE_SENT', 'OLD_SOCIAL_FACT_MUST_NOT_BE_SENT',
+    'OLD_CURIOSITY_MUST_NOT_BE_SENT', 'PRIVATE_PROFILE_MUST_NOT_BE_SENT', 'inspect_world']) {
+    assert.doesNotMatch(serialized, new RegExp(marker));
+  }
+  const system = requests[0].messages[0].content;
+  assert.doesNotMatch(system, /Bounded game context:/);
+  const payload = JSON.parse(requests[0].messages.at(-1).content);
+  for (const key of ['game', 'availableCapabilities', 'social', 'botAffect']) {
+    assert.equal(Object.hasOwn(payload, key), false, key);
+  }
+});
+
 test('friend-finding intent is recognized in English and Persian without matching ordinary discussion', () => {
   for (const phrase of ['make friends', 'go find some new friends', 'talk to other players', 'meet new players', 'find people to play with',
     'دوست پیدا کن', 'برو با بقیه حرف بزن', 'با پلیرها آشنا شو', 'با بازیکنان ارتباط برقرار کن']) {
