@@ -7,6 +7,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const zlib = require('node:zlib');
+const { DEFAULT_CHAT_CONTEXT_SETTINGS, CHAT_CONTEXT_SETTING_KEYS, normalizeChatContextSettings } = require('../ai/chat-context-settings');
 
 const PAGE = String.raw`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -57,7 +58,7 @@ input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #
 @media(max-width:400px){.dev-tool-grid{grid-template-columns:1fr}}
 </style></head><body>
 <div id="login" class="codebox"><div class="brand"><div class="mark">F</div><div>FILbot <span class="muted" style="font-weight:400">/ secure access</span></div></div><p class="muted" style="font-size:11px">Enter your panel password. When no password is configured, use the six-digit Owner access code.</p><form id="loginForm"><input id="credential" type="password" autocomplete="current-password" maxlength="256" placeholder="Panel password" required><button class="primary" style="width:100%">Unlock dashboard</button></form><p id="loginError" class="small danger"></p><p class="small">Five failed attempts trigger a 15-minute lockout.</p></div>
-<div id="app" class="shell hidden"><aside class="side"><div class="brand"><div class="mark">F</div><div>FILbot<span class="brand-sub">CONTROL CENTER</span></div></div><div class="sub">Workspace</div><nav class="nav"><button class="active" data-view="console"><span class="ico">⌘</span> Console</button><button data-view="logs"><span class="ico">≋</span> Logs</button><button data-view="tools"><span class="ico">⚒</span> Tools</button><button data-view="developer-tools"><span class="ico">⌘</span> Code tools</button><button data-view="overview"><span class="ico">◫</span> Overview</button><button data-view="files"><span class="ico">▤</span> Data & files</button><button data-view="backups"><span class="ico">⤓</span> Backups</button></nav><div class="sidefoot">REMOTE OPERATOR PANEL<br>AUTHENTICATED SESSION</div></aside>
+<div id="app" class="shell hidden"><aside class="side"><div class="brand"><div class="mark">F</div><div>FILbot<span class="brand-sub">CONTROL CENTER</span></div></div><div class="sub">Workspace</div><nav class="nav"><button class="active" data-view="console"><span class="ico">⌘</span> Console</button><button data-view="logs"><span class="ico">≋</span> Logs</button><button data-view="tools"><span class="ico">⚒</span> Tools</button><button data-view="ai-context"><span class="ico">◉</span> AI context</button><button data-view="developer-tools"><span class="ico">⌘</span> Code tools</button><button data-view="overview"><span class="ico">◫</span> Overview</button><button data-view="files"><span class="ico">▤</span> Data & files</button><button data-view="backups"><span class="ico">⤓</span> Backups</button></nav><div class="sidefoot">REMOTE OPERATOR PANEL<br>AUTHENTICATED SESSION</div></aside>
 <main class="main"><header class="top"><div class="top-left"><h1 id="pageTitle" class="page-title">Console</h1><div id="pageSubtitle" class="page-subtitle">Live server chat and runtime events</div></div><div class="top-actions"><span class="pill"><i class="dot" id="statusDot"></i><span id="connection">Checking…</span></span><button id="playerAnalyzerFocusToggle" type="button" title="Toggle profile-only analysis">Profile focus: OFF</button><button id="refresh" class="icon" title="Refresh current view" aria-label="Refresh current view">↻</button><button id="logout" title="Lock panel">Lock</button></div></header>
 <section id="console" class="view console-view"><div class="console-grid"><section class="console-card"><div class="console-head"><div class="console-heading"><span>Server chat</span><span id="chatCount" class="count">0</span></div><span class="small">Live messages</span></div><div id="consoleChat" class="feed" aria-live="polite"><div class="feed-empty">Waiting for chat…</div></div></section><section class="console-card"><div class="console-head"><div class="console-heading"><span>Events</span><span id="eventCount" class="count">0</span></div><div class="head-actions"><button class="filter active" data-event-filter="all">All</button><button class="filter" data-event-filter="warn">Warn</button><button class="filter" data-event-filter="error">Errors</button></div></div><div id="consoleLogs" class="feed" aria-live="polite"><div class="feed-empty">Waiting for events…</div></div></section></div><div class="command-dock"><form id="consoleForm" class="console-form"><input id="consoleCommand" type="text" autocomplete="off" maxlength="1024" placeholder="Command: help · agent status · force-lock status" required><button class="primary" type="submit">Run ↵</button></form><div class="command-hints"><span class="small">Quick:</span><button class="hint" data-command="help">help</button><button class="hint" data-command="agent status">agent status</button><button class="hint" data-command="force-lock status">force-lock status</button><button class="hint" id="toggleCommandDirectory" type="button">All commands ▾</button></div><div id="commandDirectory" class="command-directory hidden"></div></div></section>
 <section id="logs" class="view hidden"><div class="section-head"><div><h2 class="section-title">Structured logs</h2><div class="section-note">Inspect diagnostics by subsystem: application, Minecraft, gameplay, AI, storage and security.</div></div><div class="logs-toolbar"><select id="logFileSelect" aria-label="Select log file"><option value="">Loading log files…</option></select><input id="logSearch" type="search" placeholder="Search in selected log…"><span id="logCount" class="count">0</span></div></div><div class="card log-card"><div class="log-card-head"><strong id="logActiveName">Select a log file</strong><span id="logMeta" class="small">Latest records</span></div><div id="logContent" class="log-content" aria-live="polite"><div class="log-empty">Loading structured logs…</div></div></div></section>
@@ -73,6 +74,18 @@ input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #
     <div class="card tool-panel"><div class="section-head"><h3>Execution result</h3><span id="toolResultState" class="small">Not run</span></div><pre id="toolResult" class="tool-result">Run the tool to see its result.</pre></div>
    </div>
   </div>
+ </section>
+
+ <section id="ai-context" class="view hidden">
+  <div class="section-head">
+   <div><h2 class="section-title">AI context</h2><div class="section-note">Choose which optional context sections are sent with ordinary interactive chat requests.</div></div>
+   <button id="aiContextRefresh" type="button">Refresh</button>
+  </div>
+  <div class="card" style="margin-bottom:10px;padding:13px">
+   <div class="section-head"><h3 class="section-title">Player profiles</h3><span class="tool-badge read">Separate pipeline · always on</span></div>
+   <p class="section-note" style="margin:0">Encrypted player profiles are captured, built and updated independently through the high-priority profile-analysis queue. Player-profile contents are never attached to ordinary chat requests.</p>
+  </div>
+  <div id="aiContextGrid" class="tool-grid"><div class="tool-empty">Loading AI context settings…</div></div>
  </section>
 
  <section id="developer-tools" class="view hidden">
@@ -117,10 +130,10 @@ function showApp(){$("login").classList.add("hidden");$("app").classList.remove(
 $("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").textContent="";try{await api("/api/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({credential:$("credential").value})});$("credential").value="";showApp()}catch(err){$("loginError").textContent=err.message;$("credential").select()}};
 $("logout").onclick=async()=>{try{await api("/api/logout",{method:"POST"})}catch(_){}showLogin()};
 document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>view(b.dataset.view));document.querySelectorAll("[data-jump]").forEach(b=>b.onclick=()=>view(b.dataset.jump));
-function view(name,push=true){currentView=name;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!==name));document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===name));const meta={console:["Console","Live server chat and runtime events"],logs:["Logs","Structured diagnostics from every subsystem"],tools:["Tools","Dedicated pages for each Mineflayer tool"],"developer-tools":["Code tools","Approved utilities from the repository tools/ folder"],overview:["Overview","Compact live snapshot of the bot process"],files:["Data & files","Browse and download approved runtime files"],backups:["Backups","Create a compressed runtime archive"]};const page=meta[name]||meta.console;$("pageTitle").textContent=page[0];$("pageSubtitle").textContent=page[1];if(name==="files")loadFiles();if(name==="console")loadConsole();if(name==="logs")loadLogs();if(name==="tools"){currentToolName="";$("toolCatalogView").classList.remove("hidden");$("toolDetailView").classList.add("hidden");loadTools()}if(name==="developer-tools"){currentDeveloperToolId="";$("developerToolCatalogView").classList.remove("hidden");$("developerToolDetailView").classList.add("hidden");loadDeveloperTools()}if(push){const hash="#"+name;if(location.hash!==hash)history.pushState({view:name},"",hash)}}
+function view(name,push=true){currentView=name;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!==name));document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===name));const meta={console:["Console","Live server chat and runtime events"],logs:["Logs","Structured diagnostics from every subsystem"],tools:["Tools","Dedicated pages for each Mineflayer tool"],"ai-context":["AI context","Control which optional context sections reach interactive chat"],"developer-tools":["Code tools","Approved utilities from the repository tools/ folder"],overview:["Overview","Compact live snapshot of the bot process"],files:["Data & files","Browse and download approved runtime files"],backups:["Backups","Create a compressed runtime archive"]};const page=meta[name]||meta.console;$("pageTitle").textContent=page[0];$("pageSubtitle").textContent=page[1];if(name==="files")loadFiles();if(name==="console")loadConsole();if(name==="logs")loadLogs();if(name==="ai-context")loadAiContextSettings();if(name==="tools"){currentToolName="";$("toolCatalogView").classList.remove("hidden");$("toolDetailView").classList.add("hidden");loadTools()}if(name==="developer-tools"){currentDeveloperToolId="";$("developerToolCatalogView").classList.remove("hidden");$("developerToolDetailView").classList.add("hidden");loadDeveloperTools()}if(push){const hash="#"+name;if(location.hash!==hash)history.pushState({view:name},"",hash)}}
 let playerAnalyzerFullFocus=false;
 async function refresh(){try{const d=await(await api("/api/status")).json();playerAnalyzerFullFocus=d.playerAnalyzerFullFocus===true;const focusButton=$("playerAnalyzerFocusToggle");focusButton.textContent=playerAnalyzerFullFocus?"Profile focus: ON":"Profile focus: OFF";focusButton.classList.toggle("primary",playerAnalyzerFullFocus);focusButton.setAttribute("aria-pressed",String(playerAnalyzerFullFocus));$("connection").textContent=d.connected?"Connected":"Disconnected";$("statusDot").classList.toggle("live",d.connected);$("sConnection").textContent=d.connected?"Online":"Offline";$("sServer").textContent=d.server||"Server not available";$("sPlayers").textContent=d.players??"—";$("sVitals").textContent=d.health==null?"—":d.health+" / "+(d.food??"—");$("sDimension").textContent="Dimension "+(d.dimension||"—");$("sPosition").textContent=d.position||"—";$("sUsername").textContent=d.username||"—";$("sUptime").textContent=d.uptime||"—";const m=d.ambient||{};$("motionState").textContent=m.enabled?(m.state||"Enabled"):"Disabled";$("motionDot").classList.toggle("live",m.enabled);$("motionToggle").textContent=m.enabled?"Disable motion":"Enable motion";$("sMotionRadius").textContent=(Number.isFinite(m.maxRadiusBlocks)?m.maxRadiusBlocks:5)+" blocks";$("sMotionDistance").textContent=Number.isFinite(m.distanceFromAnchor)?m.distanceFromAnchor.toFixed(2)+" / "+(Number.isFinite(m.maxRadiusBlocks)?m.maxRadiusBlocks:5)+" blocks":"—";$("sMotionInterval").textContent=((m.minIntervalMs||20000)/1000)+"–"+((m.maxIntervalMs||40000)/1000)+" sec";$("sMotionStep").textContent=(m.minStepMs||800)+"–"+(m.maxStepMs||1600)+" ms";$("sLastCycle").textContent=m.lastActionAt?new Date(m.lastActionAt).toLocaleTimeString():"Never"}catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}}
-async function refreshCurrent(){const button=$("refresh");button.classList.add("refresh-spin");button.disabled=true;try{await refresh();if(currentView==="console")await loadConsole();else if(currentView==="files")await loadFiles();else if(currentView==="logs")await loadLogs();else if(currentView==="tools")await loadTools(true)}finally{button.classList.remove("refresh-spin");button.disabled=false}}
+async function refreshCurrent(){const button=$("refresh");button.classList.add("refresh-spin");button.disabled=true;try{await refresh();if(currentView==="console")await loadConsole();else if(currentView==="files")await loadFiles();else if(currentView==="logs")await loadLogs();else if(currentView==="tools")await loadTools(true);else if(currentView==="ai-context")await loadAiContextSettings(true)}finally{button.classList.remove("refresh-spin");button.disabled=false}}
 function splitTime(line){const match=/^\[([^\]]{4,24})\]\s*/u.exec(line);return match?{time:match[1],text:line.slice(match[0].length)}:{time:"",text:line}}
 function renderChat(lines){const box=$("consoleChat");const pinned=box.scrollHeight-box.scrollTop-box.clientHeight<48;box.replaceChildren();const safe=Array.isArray(lines)?lines.slice(-160):[];$("chatCount").textContent=String(safe.length);if(!safe.length){const empty=document.createElement("div");empty.className="feed-empty";empty.textContent="No chat messages yet";box.append(empty);return}for(const line of safe){const item=splitTime(String(line));const row=document.createElement("div");row.className="chat-row";const time=document.createElement("span");time.className="feed-time";time.textContent=item.time;const body=document.createElement("div");body.className="chat-body";const match=/^([^:]{1,24}):\s*(.*)$/u.exec(item.text);if(match){const speaker=document.createElement("span");speaker.className="chat-speaker";speaker.textContent=match[1];const message=document.createElement("span");message.textContent=match[2];body.append(speaker,message)}else body.textContent=item.text;row.append(time,body);box.append(row)}if(pinned)box.scrollTop=box.scrollHeight}
 function eventKind(text){if(/\[(?:ERROR|FATAL)\]|\b(?:error|fatal|exception|crash)\b/iu.test(text))return"error";if(/\[(?:WARN|WARNING)\]|\b(?:warning|blocked|timeout)\b/iu.test(text))return"warn";if(/\[(?:AUTH|CONNECTED|SUCCESS)\]|\b(?:connected|authenticated|ready|success)\b/iu.test(text))return"success";return"info"}
@@ -205,6 +218,58 @@ async function loadLogs(){
  finally{logsLoading=false}
 }
 $("logFileSelect").addEventListener("change",()=>{selectedLog=$("logFileSelect").value;loadSelectedLog()});
+
+const aiContextDefinitions=[
+ ["conversationHistory","Conversation history","Send recent turns so the model can understand follow-ups and references."],
+ ["socialMemory","Social memory","Send relevant saved facts, relationship context and contextual reminders. Does not include encrypted player profiles."],
+ ["gameContext","Game state","Send the bounded game-mode, dimension, online-player and fresh observation context."],
+ ["capabilities","Minecraft capabilities","Send available gameplay tool names and schemas. Turning this off also hides action tools from the model."],
+ ["botAffect","Bot affect state","Send the bot's lightweight simulated interaction/curiosity state."]
+];
+let aiContextSettings={conversationHistory:true,socialMemory:true,gameContext:true,capabilities:true,botAffect:true,playerProfile:false};
+let aiContextLoaded=false;
+let aiContextLoadPromise=null;
+function renderAiContextSettings(){
+ const grid=$("aiContextGrid");if(!grid)return;grid.replaceChildren();
+ for(const [key,title,description] of aiContextDefinitions){
+  const card=document.createElement("article");card.className="tool-card"+(aiContextSettings[key]?"":" tool-disabled");
+  const top=document.createElement("div");top.className="tool-card-top";
+  const heading=document.createElement("strong");heading.className="tool-name";heading.textContent=title;
+  const toggle=document.createElement("button");toggle.type="button";toggle.className="tool-toggle "+(aiContextSettings[key]?"on":"off");
+  toggle.textContent=aiContextSettings[key]?"Enabled":"Disabled";toggle.setAttribute("aria-pressed",String(Boolean(aiContextSettings[key])));
+  toggle.onclick=()=>setAiContextSetting(key,!aiContextSettings[key]);
+  top.append(heading,toggle);
+  const detail=document.createElement("p");detail.textContent=description;detail.className="tool-description";
+  card.append(top,detail);grid.append(card);
+ }
+ const profileCard=document.createElement("article");profileCard.className="tool-card tool-disabled";
+ const profileTop=document.createElement("div");profileTop.className="tool-card-top";
+ const profileTitle=document.createElement("strong");profileTitle.className="tool-name";profileTitle.textContent="Player profile payload";
+ const profileState=document.createElement("span");profileState.className="tool-badge read";profileState.textContent="Always OFF";
+ profileTop.append(profileTitle,profileState);
+ const profileDescription=document.createElement("p");profileDescription.className="tool-description";profileDescription.textContent="The profile builder and encrypted storage continue independently. Profile contents are not sent with player chat, and this switch cannot be enabled.";
+ profileCard.append(profileTop,profileDescription);grid.append(profileCard);
+}
+async function loadAiContextSettings(force=false){
+ if(aiContextLoadPromise)return aiContextLoadPromise;
+ if(aiContextLoaded&&!force){renderAiContextSettings();return}
+ aiContextLoadPromise=(async()=>{
+  try{
+   const data=await(await api("/api/ai-context")).json();
+   aiContextSettings={...data.settings,playerProfile:false};aiContextLoaded=true;renderAiContextSettings();
+  }catch(error){toast(error.message)}
+  finally{aiContextLoadPromise=null}
+ })();
+ return aiContextLoadPromise;
+}
+async function setAiContextSetting(key,enabled){
+ try{
+  const response=await(await api("/api/ai-context",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({key,enabled})})).json();
+  aiContextSettings={...response.settings,playerProfile:false};renderAiContextSettings();
+  toast((aiContextDefinitions.find(item=>item[0]===key)||[key])[1]+" "+(enabled?"enabled":"disabled"));
+ }catch(error){toast(error.message);await loadAiContextSettings(true)}
+}
+$("aiContextRefresh").onclick=()=>loadAiContextSettings(true);
 
 function toolCategory(name){
  if(["inspect_world","list_players","inspect_inventory","locate_player","find_nearby_blocks","server_command_suggestions"].includes(name))return"World & inspection";
@@ -573,8 +638,18 @@ fetch("/api/session",{credentials:"same-origin"}).then(r=>r.ok?showApp():showLog
 
 function createWebDashboard(options = {}) {
   const root = path.resolve(options.root || process.cwd());
+  const getAiContextSettings = typeof options.getAiContextSettings === 'function'
+    ? options.getAiContextSettings : () => ({ ...DEFAULT_CHAT_CONTEXT_SETTINGS, playerProfile: false });
+  const onAiContextSettingChange = typeof options.onAiContextSettingChange === 'function'
+    ? options.onAiContextSettingChange : null;
   const ownerAuth = options.ownerAuth;
   const getStatus = typeof options.getStatus === 'function' ? options.getStatus : () => ({});
+  const getAiContextSettingsSafe = () => {
+    try {
+      const value = normalizeChatContextSettings(getAiContextSettings());
+      return { ...value, playerProfile: false };
+    } catch (_) { return { ...DEFAULT_CHAT_CONTEXT_SETTINGS, playerProfile: false }; }
+  };
   const getAmbientMotion = typeof options.getAmbientMotion === 'function' ? options.getAmbientMotion : () => null;
   const getConsole = typeof options.getConsole === 'function' ? options.getConsole : () => ({ chat: [], logs: [] });
   const getCommands = typeof options.getCommands === 'function' ? options.getCommands : () => [];
@@ -826,6 +901,23 @@ function createWebDashboard(options = {}) {
       clearSession(req, res); return send(res, 200, { ok: true });
     }
     if (!authenticated(req)) return send(res, 401, { error: 'Authentication required' });
+    if (req.method === 'GET' && url.pathname === '/api/ai-context') {
+      return send(res, 200, { settings: getAiContextSettingsSafe() });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/ai-context') {
+      if (!onAiContextSettingChange) return send(res, 503, { error: 'AI context settings are read-only' });
+      let body;
+      try { body = await bodyJson(req); } catch (error) { return send(res, 400, { error: error.message }); }
+      if (typeof body.key !== 'string' || !CHAT_CONTEXT_SETTING_KEYS.includes(body.key) || typeof body.enabled !== 'boolean') {
+        return send(res, 400, { error: 'A known AI context key and boolean enabled value are required' });
+      }
+      try {
+        await onAiContextSettingChange({ key: body.key, enabled: body.enabled });
+        return send(res, 200, { ok: true, settings: getAiContextSettingsSafe() });
+      } catch (error) {
+        return send(res, 400, { error: 'Could not save AI context setting: ' + String(error && error.message || 'unknown error').slice(0, 200) });
+      }
+    }
     if (req.method === 'GET' && url.pathname === '/api/status') {
       let snapshot = {};
       try { snapshot = getStatus() || {}; } catch (_) {}
