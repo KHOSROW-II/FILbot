@@ -304,6 +304,34 @@ test('private observations skip semantic extraction while clean observations sti
   assert.equal(fallbacks, 0, 'combined storage does not perform duplicate per-field operations');
 });
 
+test('rejected encrypted public observations are reported and never scheduled for semantic extraction', async t => {
+  const f = await fixture(t);
+  const observed = [];
+  const errors = [];
+  const profileStore = {
+    async observePublicMessage() { return null; },
+    async relationship() { return { score: 0, level: 'new', evidence: {} }; },
+    async get() { return null; }
+  };
+  const semanticExtractor = { observe(player) { observed.push(player); } };
+  const social = createSocialContext({
+    memory: f.memory,
+    profileStore,
+    profileReady: Promise.resolve(true),
+    semanticExtractor,
+    now: f.now,
+    onError: (error, details) => errors.push({ error, details })
+  });
+
+  assert.equal(await social.observePublicMessage({
+    sender: 'Alice', message: 'A valid public message'
+  }), false);
+  assert.deepEqual(observed, []);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].error.code, 'PROFILE_OBSERVATION_REJECTED');
+  assert.equal(errors[0].details.operation, 'profile_observation_rejected');
+});
+
 test('public player messages are handed to semantic profiling after encrypted retention', async t => {
   const f = await fixture(t);
   const saved = [];

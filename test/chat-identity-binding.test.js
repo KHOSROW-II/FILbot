@@ -296,6 +296,38 @@ test('resolves vanilla translated system-chat relays for unmentioned public prof
   assert.equal(routed.event.message, '@FILbot hello everyone without mentioning FILbot');
 });
 
+test('resolves typed NBT-wrapped system chat so public profile observation can identify the sender', () => {
+  const h = harness();
+  h.join('Alice', ALICE);
+  const component = {
+    type: 'compound',
+    value: {
+      text: { type: 'string', value: '' },
+      extra: {
+        type: 'list',
+        value: {
+          type: 'compound',
+          value: [
+            { text: { type: 'string', value: '[VIP] Alice: ' }, color: { type: 'string', value: 'gold' } },
+            { text: { type: 'string', value: 'hello everyone' } }
+          ]
+        }
+      }
+    }
+  };
+  const message = {
+    json: component,
+    toString: () => '[VIP] Alice: hello everyone'
+  };
+
+  const identity = h.binding.resolveIncomingSender({ message, position: 'system' });
+  assert.equal(identity.username, 'Alice');
+  assert.equal(identity.uuid, ALICE);
+  const routed = h.binding.consumeIncoming({ message, position: 'system' });
+  assert.equal(routed.event.sender, 'Alice');
+  assert.equal(routed.event.message, '@FILbot hello everyone');
+});
+
 test('resolves a decorated system-chat sender only through a unique current roster match', () => {
   const h = harness();
   h.join('Alice', ALICE);
