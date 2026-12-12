@@ -104,14 +104,29 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
   }
 
   async function generate(_provider, request, options = {}) {
-    if (!request || typeof request !== 'object' || Array.isArray(request)) {
+    if (!request || typeof request !== 'object' || Array.isArray(request) ||
+        !options || typeof options !== 'object' || Array.isArray(options)) {
       throw failure('AI_INVALID_REQUEST', 'Invalid AI generation request.');
+    }
+    const requestedEndpointId = options.endpointId === undefined ? null : options.endpointId;
+    if (requestedEndpointId !== null &&
+        (typeof requestedEndpointId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/u.test(requestedEndpointId))) {
+      throw failure('AI_INVALID_REQUEST', 'Invalid AI endpoint selector.');
     }
     resetDailyExhaustionIfNeeded();
     const configuredEndpoints = endpointList();
+    const scopedEndpoints = requestedEndpointId
+      ? configuredEndpoints.filter(endpoint => endpoint.id === requestedEndpointId)
+      : configuredEndpoints;
+    if (requestedEndpointId && !scopedEndpoints.length) {
+      throw failure('AI_PROFILE_ENDPOINT_UNAVAILABLE', 'The selected profile-analysis endpoint is not registered.');
+    }
     const day = utcDay();
-    const eligibleEndpoints = configuredEndpoints.filter(endpoint => dailyBlocked.get(endpoint.id) !== day);
-    if (configuredEndpoints.length && !eligibleEndpoints.length) {
+    const eligibleEndpoints = scopedEndpoints.filter(endpoint => dailyBlocked.get(endpoint.id) !== day);
+    if (scopedEndpoints.length && !eligibleEndpoints.length) {
+      if (requestedEndpointId) {
+        throw failure('AI_DAILY_QUOTA_EXHAUSTED', 'The selected profile-analysis endpoint daily budget is exhausted.');
+      }
       if (exhaustedDay !== day) {
         exhaustedDay = day;
         try { onDailyQuotaExhausted({ day, endpointIds: configuredEndpoints.map(endpoint => endpoint.id) }); } catch (_) {}
@@ -155,12 +170,15 @@ function createProviderBalancer({ requestManager, getEndpoints, diagnostics = nu
         });
       }
     }
-    if (configuredEndpoints.length > 0 && configuredEndpoints.every(endpoint => dailyBlocked.get(endpoint.id) === day)) {
+    if (scopedEndpoints.length > 0 && scopedEndpoints.every(endpoint => dailyBlocked.get(endpoint.id) === day)) {
+      if (requestedEndpointId) {
+        throw failure('AI_DAILY_QUOTA_EXHAUSTED', 'The selected profile-analysis endpoint daily budget is exhausted.');
+      }
       if (exhaustedDay !== day) {
         const wasAwaitingReset = pendingResetNotice;
         exhaustedDay = day;
         if (!wasAwaitingReset) {
-          const endpointIds = configuredEndpoints.map(endpoint => endpoint.id);
+          const endpointIds = scopedEndpoints.map(endpoint => endpoint.id);
           try { onDailyQuotaExhausted({ day, endpointIds }); } catch (_) {}
           emit('warn', 'AI_DAILY_QUOTA_EXHAUSTED', { day, endpointCount: endpointIds.length });
         }
