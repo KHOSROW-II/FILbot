@@ -105,9 +105,19 @@ test('per-player JSON profiles are encrypted, private, durable and keyed to serv
   assert.equal(await f.store.get('Bob'), null);
   assert.equal((await f.store.get('alice')).player, 'alice');
 
+  const firstMessageId = publicProfile.recentMessages[0].id;
+  assert.equal(firstMessageId, 1);
+  const marked = await f.store.markSemanticMessagesAnalyzed({ player: 'Alice', throughMessageId: firstMessageId });
+  assert.equal(marked.accepted, true);
+  await f.store.recordPublicMessage({ player: 'Alice', message: 'I like redstone.' });
+  assert.equal((await f.store.get('Alice')).recentMessages.at(-1).id, 2);
+
   await f.reopen();
-  assert.equal((await f.store.get('Alice')).physical.phoneNumbers[0], '+1 202 555 0142');
-  assert.ok((await f.store.get('Alice')).semanticFacts.some(item => item.value === 'Often helps other players'));
+  const reopened = await f.store.get('Alice');
+  assert.equal(reopened.physical.phoneNumbers[0], '+1 202 555 0142');
+  assert.ok(reopened.semanticFacts.some(item => item.value === 'Often helps other players'));
+  assert.equal(reopened.lastAnalyzedMessageId, 1, 'the analysis cursor survives restart');
+  assert.deepEqual(reopened.recentMessages.map(item => item.id), [1, 2]);
 });
 test('closeness requires long-term reciprocal interaction across multiple days', async t => {
   const f = await fixture(t);
