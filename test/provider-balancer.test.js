@@ -79,6 +79,22 @@ test('fails over on explicit unavailable responses and returns the successful en
   assert.equal(manager.calls.length, 2);
 });
 
+test('profile-analysis endpoint selection stays isolated from the normal chat failover pool', async () => {
+  const manager = fakeRequestManager();
+  const balancer = createProviderBalancer({ requestManager: manager, getEndpoints: () => endpoints });
+  const result = await balancer.generate('ignored', {
+    model: 'model-a', messages: [{ role: 'user', content: 'profile batch' }], maxOutputTokens: 128
+  }, { category: 'profile_analysis', endpointId: 'openai-compatible-secondary' });
+  assert.equal(result.provider, 'openai-compatible-secondary');
+  assert.equal(result.model, 'model-b');
+  assert.deepEqual(manager.calls.map(call => call.provider), ['openai-compatible-secondary']);
+
+  await assert.rejects(balancer.generate('ignored', {
+    model: 'model-a', messages: [{ role: 'user', content: 'invalid profile route' }]
+  }, { category: 'profile_analysis', endpointId: 'missing-endpoint' }),
+  { code: 'AI_PROFILE_ENDPOINT_UNAVAILABLE' });
+});
+
 test('does not replay an ambiguous network failure, but routes later requests to the healthy endpoint', async () => {
   let fail = true;
   const manager = fakeRequestManager({ behavior: async (provider, request) => {

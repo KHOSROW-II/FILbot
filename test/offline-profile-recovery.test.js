@@ -111,6 +111,7 @@ test('offline AI recovery uses the configured request manager and writes facts t
     },
     getProvider: () => 'primary-api',
     getModel: () => 'test-model',
+    getEndpointId: () => 'profile-engine',
     profileStore: {
       async recordSemanticFacts({ player, facts: incoming }) {
         storedPlayer = player;
@@ -142,6 +143,7 @@ test('offline AI recovery uses the configured request manager and writes facts t
   assert.equal(request.provider, 'primary-api');
   assert.equal(request.body.model, 'test-model');
   assert.equal(request.options.category, 'profile_analysis');
+  assert.equal(request.options.endpointId, 'profile-engine');
   assert.equal(request.body.maxOutputTokens, 512);
   assert.equal(request.body.messages[0].content.includes('psychology_inferred'), true);
 });

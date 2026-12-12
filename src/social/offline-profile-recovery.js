@@ -9,6 +9,7 @@ function createOfflineProfileRecovery({
   requestManager,
   getProvider,
   getModel,
+  getEndpointId = () => null,
   profileStore,
   profileReady = Promise.resolve(true),
   isAvailable = () => true,
@@ -18,7 +19,7 @@ function createOfflineProfileRecovery({
 } = {}) {
   if (!requestManager || typeof requestManager.generate !== 'function' ||
       typeof getProvider !== 'function' || typeof getModel !== 'function' ||
-      !profileStore || typeof profileStore.get !== 'function' ||
+      typeof getEndpointId !== 'function' || !profileStore || typeof profileStore.get !== 'function' ||
       typeof profileStore.recordSemanticFacts !== 'function' ||
       !profileReady || typeof profileReady.then !== 'function' ||
       typeof isAvailable !== 'function' || typeof readMessages !== 'function' ||
@@ -69,6 +70,11 @@ function createOfflineProfileRecovery({
         return { status: 'ai_unavailable', messages: messages.length };
       }
 
+      const endpointId = getEndpointId();
+      if (endpointId !== null && endpointId !== undefined &&
+          (typeof endpointId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/u.test(endpointId))) {
+        return { status: 'profile_endpoint_invalid', messages: messages.length };
+      }
       const response = await requestManager.generate(provider, {
         model,
         messages: [
@@ -83,7 +89,7 @@ function createOfflineProfileRecovery({
         structured: true,
         temperature: 0.1,
         maxOutputTokens
-      }, { category: 'profile_analysis' });
+      }, { category: 'profile_analysis', ...(endpointId ? { endpointId } : {}) });
 
       const timestamp = now();
       if (!Number.isSafeInteger(timestamp) || timestamp < 0) return { status: 'invalid_clock', messages: messages.length };

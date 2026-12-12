@@ -34,10 +34,12 @@ function createInteractionOrchestrator({ proposeMemory = null, maxCapabilities =
       !Number.isInteger(maxMemoryProposals) || maxMemoryProposals < 0 || maxMemoryProposals > 4) {
     throw new TypeError('Invalid interaction orchestrator configuration');
   }
-  function initialize(actor, available) {
-    if (!actor || typeof actor !== 'object' || !Array.isArray(available) || available.length > 12) {
+  function initialize(actor, available, { includeMemory = true } = {}) {
+    if (!actor || typeof actor !== 'object' || !Array.isArray(available) || available.length > 12 ||
+        typeof includeMemory !== 'boolean') {
       throw new TypeError('Invalid interaction actor or capability catalog');
     }
+    actor.includeMemoryTool = includeMemory;
     const seen = new Set();
     actor.availableCapabilities = available.map(cleanTool).filter(Boolean).filter(tool => {
       const name = tool.function.name;
@@ -77,7 +79,7 @@ function createInteractionOrchestrator({ proposeMemory = null, maxCapabilities =
     };
   }
   function memoryTool(actor) {
-    if (!proposeMemory || actor.initiative || actor.memoryProposalCount >= maxMemoryProposals) return null;
+    if (!proposeMemory || actor.includeMemoryTool === false || actor.initiative || actor.memoryProposalCount >= maxMemoryProposals) return null;
     return {
       type: 'function',
       function: {

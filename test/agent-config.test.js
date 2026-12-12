@@ -181,6 +181,34 @@ test('parses a multi-endpoint pool with the same model and independent API crede
   assert.equal(settings.endpoints[1].model, 'model-a');
 });
 
+test('selects a dedicated profile-analysis endpoint independently from the primary chat endpoint', () => {
+  const endpoints = [
+    { id: 'chat-gateway', provider: 'openai-compatible', model: 'model-a', baseUrl: 'https://chat.example/v1', apiKeyEnv: 'CHAT_KEY' },
+    { id: 'profile-engine', provider: 'ollama', model: 'model-b', baseUrl: 'http://127.0.0.1:11434', apiKeyEnv: '' }
+  ];
+  const env = {
+    FILBOT_AI_ENDPOINTS: JSON.stringify(endpoints),
+    FILBOT_AI_MODEL_LIMITS: modelLimits,
+    FILBOT_AI_PROFILE_ANALYSIS_ENDPOINT: 'profile-engine',
+    CHAT_KEY: 'chat-secret'
+  };
+  const settings = parseAgentConfig([], env);
+  assert.equal(settings.endpoints[0].id, 'chat-gateway');
+  assert.equal(settings.profileAnalysisEndpointId, 'profile-engine');
+
+  const cli = parseAgentConfig(['--ai-profile-analysis-endpoint', 'profile-engine'], {
+    ...env,
+    FILBOT_AI_PROFILE_ANALYSIS_ENDPOINT: undefined
+  });
+  assert.equal(cli.profileAnalysisEndpointId, 'profile-engine');
+
+  assert.throws(() => parseAgentConfig([], { ...env, FILBOT_AI_PROFILE_ANALYSIS_ENDPOINT: 'missing' }),
+    /must match an ID in FILBOT_AI_ENDPOINTS/u);
+  assert.throws(() => parseAgentConfig([], {
+    FILBOT_AI_PROFILE_ANALYSIS_ENDPOINT: 'profile-engine'
+  }), /must match an ID in FILBOT_AI_ENDPOINTS/u);
+});
+
 test('rejects duplicate endpoint IDs, missing credentials and mixed legacy endpoint config', () => {
   const base = {
     FILBOT_AI_MODEL_LIMITS: modelLimits,

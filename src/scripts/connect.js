@@ -80,9 +80,13 @@ const { createWorldModel } = require('../cognition/world-model');
 const { createExperienceMemory } = require('../cognition/experience-memory');
 const { createProfileRegistry, createProfileResponder } = require('../ai/profile-registry');
 const { createPlayerConversation } = require('../ai/player-conversation');
+const { createChatContextSettings } = require('../ai/chat-context-settings');
 const { createGameTools, parseRankPriorityOverrides, ALL_TOOLS, READ_ONLY_TOOL_NAMES } = require('../ai/game-tools');
 const { createToolControls } = require('../ai/tool-controls');
 const toolControls = createToolControls({ tools: ALL_TOOLS });
+const chatContextSettings = createChatContextSettings({
+  filePath: path.resolve(process.cwd(), 'data', 'ai', 'chat-context-settings.json')
+});
 const { scopeForServer } = require('../social/memory-store');
 const { createAsyncMemoryStore } = require('../social/async-memory-store');
 const { runMemoryCommand } = require('../social/memory-commands');
@@ -1003,6 +1007,11 @@ if (webDashboardEnabled) {
   webDashboard = createWebDashboard({
     root: process.cwd(), logDirectory: logConfig.directory, ownerAuth, host: webDashboardHost, port: webDashboardPort, password: webDashboardPassword,
     getConsole: () => ({ chat: chatLines, logs: logLines }),
+    getAiContextSettings: () => chatContextSettings.get(),
+    onAiContextSettingChange: ({ key, enabled } = {}) => {
+      if (shuttingDown) throw new Error('FILbot is shutting down');
+      return chatContextSettings.set(key, enabled);
+    },
     getCommands: () => COMMAND_CATALOG,
     getTools: () => ALL_TOOLS.map(tool => ({
       function: tool.function,
@@ -4458,25 +4467,47 @@ const playerProfileReady = playerProfileStore.initialize().then(status => {
   log('WARN', 'Encrypted player-profile storage unavailable (' + (error.code || 'PROFILE_ERROR') + ').');
   return false;
 });
+function getProfileAnalysisEndpoint() {
+  if (agentConfig.profileAnalysisEndpointId) {
+    return activeProviderEndpoints.find(endpoint => endpoint && endpoint.id === agentConfig.profileAnalysisEndpointId) || null;
+  }
+  return activeProviderEndpoints.find(endpoint => endpoint && endpoint.id === primaryProviderId()) ||
+    activeProviderEndpoints[0] || null;
+}
+function getProfileAnalysisProvider() {
+  const endpoint = getProfileAnalysisEndpoint();
+  return endpoint ? endpoint.id : primaryProviderId();
+}
+function getProfileAnalysisModel() {
+  const endpoint = getProfileAnalysisEndpoint();
+  return endpoint ? endpoint.model : agentConfig.model;
+}
+function getProfileAnalysisMaxOutputTokens() {
+  const model = getProfileAnalysisModel();
+  return Math.min(512, agentConfig.modelLimits[model]?.maxOutput || 512);
+}
 const semanticProfileExtractor = createSemanticProfileExtractor({
   requestManager: aiRequestManager,
-  getProvider: () => primaryProviderId(),
-  getModel: () => agentConfig.model,
+  getProvider: getProfileAnalysisProvider,
+  getModel: getProfileAnalysisModel,
+  getEndpointId: () => agentConfig.profileAnalysisEndpointId || null,
   profileStore: playerProfileStore,
-  maxOutputTokens: Math.min(512, agentConfig.modelLimits[agentConfig.model]?.maxOutput || 512),
-  // Player profiling is a bounded background task independent of whether the
-  // bot is replying to chat. It observes resolved public messages only.
-  isAvailable: () => Boolean(aiGenerationAvailable() && activeProviderEndpoints.length && agentConfig.model),
+  maxOutputTokens: getProfileAnalysisMaxOutputTokens(),
+  // Profile analysis remains a separate, highest-priority background category.
+  // It is never injected into interactive chat, and it continues observing
+  // newly captured public messages when ordinary chat context switches are off.
+  isAvailable: () => Boolean(aiGenerationAvailable() && getProfileAnalysisEndpoint() && getProfileAnalysisModel()),
   onError: error => diagnostic('social', 'warn', 'SEMANTIC_PROFILE_EXTRACTION_FAILED', { code: error && error.code || 'PROFILE_EXTRACTOR_ERROR' })
 });
 const offlineProfileRecovery = createOfflineProfileRecovery({
   requestManager: aiRequestManager,
-  getProvider: () => primaryProviderId(),
-  getModel: () => agentConfig.model,
+  getProvider: getProfileAnalysisProvider,
+  getModel: getProfileAnalysisModel,
+  getEndpointId: () => agentConfig.profileAnalysisEndpointId || null,
   profileStore: playerProfileStore,
   profileReady: playerProfileReady,
-  isAvailable: () => Boolean(aiGenerationAvailable() && activeProviderEndpoints.length && agentConfig.model),
-  maxOutputTokens: Math.min(512, agentConfig.modelLimits[agentConfig.model]?.maxOutput || 512)
+  isAvailable: () => Boolean(aiGenerationAvailable() && getProfileAnalysisEndpoint() && getProfileAnalysisModel()),
+  maxOutputTokens: getProfileAnalysisMaxOutputTokens()
 });
 const socialContext = createSocialContext({
   memory: socialMemory,
@@ -4573,6 +4604,7 @@ const playerConversation = createPlayerConversation({
   directToolSelection: agentConfig.directToolSelection,
   chatOutputTokens: agentConfig.chatMaxOutputTokens,
   socialContext,
+  getChatContextSettings: () => chatContextSettings.get(),
   validateIdentity: identity => agentConfig.socialIdentityPolicy === 'session' && identityResolver.isCurrent(identity),
   getGameTools: ({ sender, bound, message }) =>
     toolControls.filterDefinitions(chatGameTools.definitions({ sender, bound, message }), {

@@ -17,6 +17,7 @@ async function fixture(t, options = {}) {
   const toolCalls = [];
   const disabledTools = new Set();
   const toolAccessModes = new Map();
+  const aiContextSettings = { conversationHistory: true, socialMemory: true, gameContext: true, capabilities: true, botAffect: true };
   const toolCatalogSource = options.getTools || (() => [
     { function: { name: 'inspect_world', description: 'Read the live world', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, readOnly: true },
     { function: { name: 'look_at_me', description: 'Turn toward the Owner', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, readOnly: false }
@@ -36,6 +37,13 @@ async function fixture(t, options = {}) {
     password: options.password,
     ownerAuth: { snapshot: () => ({ code: '123456' }) },
     getStatus: () => ({ connected: true, username: 'testbot' }),
+    getAiContextSettings: () => ({ ...aiContextSettings, playerProfile: false }),
+    onAiContextSettingChange: async ({ key, enabled }) => {
+      if (options.onAiContextSettingChange) return options.onAiContextSettingChange({ key, enabled });
+      if (!Object.hasOwn(aiContextSettings, key)) throw new Error('Unknown setting');
+      aiContextSettings[key] = enabled;
+      return { ...aiContextSettings, playerProfile: false };
+    },
     getConsole: options.getConsole || (() => ({ chat: ['[12:00:00] hello'], logs: ['[12:00:01] [INFO] ready'] })),
     getCommands: options.getCommands || (() => [{ command: 'help', description: 'Show help', insert: 'help' }, { command: '.exit', description: 'Disconnect', insert: '.exit' }]),
     getTools: toolCatalog,
@@ -145,6 +153,43 @@ test('dashboard requires the per-run code and exposes status only after login', 
     assert.equal(response.status, 202);
   }
   assert.deepEqual(commands, ['agent status', 'show-code', 'regenerate-code', '.exit']);
+});
+
+test('AI context controls are authenticated, persistent through callbacks and cannot enable player profiles', async t => {
+  const { base } = await fixture(t);
+  const denied = await fetch(base + '/api/ai-context');
+  assert.equal(denied.status, 401);
+
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+
+  let settings = await (await fetch(base + '/api/ai-context', { headers: { cookie } })).json();
+  assert.equal(settings.settings.playerProfile, false);
+  assert.equal(settings.settings.conversationHistory, true);
+
+  const disabled = await fetch(base + '/api/ai-context', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ key: 'conversationHistory', enabled: false })
+  });
+  assert.equal(disabled.status, 200);
+  settings = await disabled.json();
+  assert.equal(settings.settings.conversationHistory, false);
+  assert.equal(settings.settings.playerProfile, false);
+
+  const forbidden = await fetch(base + '/api/ai-context', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ key: 'playerProfile', enabled: true })
+  });
+  assert.equal(forbidden.status, 400);
+
+  const invalid = await fetch(base + '/api/ai-context', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ key: 'gameContext', enabled: 'off' })
+  });
+  assert.equal(invalid.status, 400);
 });
 
 test('dashboard exposes a protected tool catalogue and executes known tools', async t => {
@@ -338,6 +383,9 @@ test('dashboard defaults to the compact chat and events console', async t => {
   assert.match(html, /id="consoleLogs" class="feed"/);
   assert.match(html, /data-view="logs"/);
   assert.match(html, /data-view="tools"/);
+  assert.match(html, /data-view="ai-context"/);
+  assert.match(html, /id="ai-context" class="view hidden"/);
+  assert.match(html, /Player-profile contents are never attached to ordinary chat requests/);
   assert.match(html, /data-view="developer-tools"/);
   assert.match(html, /id="developer-tools" class="view hidden"/);
   assert.match(html, /id="developerToolCatalogView"/);

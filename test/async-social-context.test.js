@@ -226,7 +226,7 @@ test('async proactive greetings use prior player facts, respect social mode and 
 });
 
 
-test('private and biographical profile data never enter public AI context, even when requested', async t => {
+test('encrypted player profiles are not loaded into or attached to ordinary chat context', async t => {
   const f = await fixture(t);
   const stored = {
     player: 'alice',
@@ -256,8 +256,9 @@ test('private and biographical profile data never enter public AI context, even 
       other: ['age: 21']
     }
   };
+  let profileReads = 0;
   const profileStore = {
-    async get(player) { assert.equal(player, 'Alice'); return stored; },
+    async get(player) { assert.equal(player, 'Alice'); profileReads++; return stored; },
     async relationship() { return { score: 0, level: 'new', evidence: {} }; }
   };
   const social = createSocialContext({
@@ -274,10 +275,9 @@ test('private and biographical profile data never enter public AI context, even 
     'Do you remember my childhood?'
   ]) {
     const prepared = await social.prepare({ sender: 'Alice', message });
-    const serialized = JSON.stringify(prepared.playerProfile || {});
-    assert.doesNotMatch(serialized, /phone|address|email|202 555|Private Street|alice@example|age: 21|Shiraz|introverted|sad/i, message);
-    assert.deepEqual((prepared.playerProfile.semanticFacts || []).map(item => item.category), ['interest', 'project']);
+    assert.equal(Object.hasOwn(prepared, 'playerProfile'), false, message);
   }
+  assert.equal(profileReads, 0, 'ordinary chat preparation must not decrypt or read the player profile');
 });
 
 test('private observations skip semantic extraction while clean observations still trigger it', async t => {
