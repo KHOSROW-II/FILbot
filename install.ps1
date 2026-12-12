@@ -76,20 +76,22 @@ Write-Step 'Installing exact dependency versions from package-lock.json.'
 # to HTTPS for this process only, so an SSH key is not required and the
 # operator's global Git configuration remains untouched.
 $SavedGitConfig = @{}
-foreach ($Name in @('GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0')) {
+foreach ($Name in @('GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_1')) {
     $SavedGitConfig[$Name] = [Environment]::GetEnvironmentVariable($Name, 'Process')
 }
 try {
-    $env:GIT_CONFIG_COUNT = '1'
+    $env:GIT_CONFIG_COUNT = '2'
     $env:GIT_CONFIG_KEY_0 = 'url.https://github.com/.insteadOf'
     $env:GIT_CONFIG_VALUE_0 = 'git@github.com:'
+    $env:GIT_CONFIG_KEY_1 = 'url.https://github.com/.insteadOf'
+    $env:GIT_CONFIG_VALUE_1 = 'ssh://git@github.com/'
     & npm.cmd ci --no-audit --no-fund
     if ($LASTEXITCODE -ne 0) {
         Stop-Install "npm ci failed with exit code $LASTEXITCODE. Check the network connection and npm output above."
     }
 }
 finally {
-    foreach ($Name in @('GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0')) {
+    foreach ($Name in @('GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_1')) {
         $OldValue = $SavedGitConfig[$Name]
         if ($null -eq $OldValue) { Remove-Item -Path ("Env:" + $Name) -ErrorAction SilentlyContinue }
         else { [Environment]::SetEnvironmentVariable($Name, $OldValue, 'Process') }
