@@ -270,6 +270,96 @@ test('repeated low-sensitivity interests can use validated prior evidence plus a
   assert.deepEqual(parseSemanticProfileResponse(oldEvidenceOnly, current, () => 10000, prior), []);
 });
 
+test('incremental profile analysis sends only unprocessed message IDs and persists the cursor', async () => {
+  let time = 1700000000000;
+  const profile = {
+    lastAnalyzedMessageId: 2,
+    nextMessageId: 4,
+    recentMessages: [
+      { id: 1, at: time - 3000, text: 'I play survival.', mentions: [] },
+      { id: 2, at: time - 2000, text: 'I like Minecraft.', mentions: [] },
+      { id: 3, at: time - 1000, text: 'I prefer survival mode.', mentions: [] }
+    ],
+    semanticFacts: []
+  };
+  const calls = [], marked = [];
+  const extractor = createSemanticProfileExtractor({
+    requestManager: {
+      async generate(provider, request, options) {
+        calls.push({ provider, request, options });
+        if (calls.length === 1) {
+          return { text: JSON.stringify({ version: 1, items: [{
+            category: 'preference', value: 'Prefers survival mode', confidence: 'explicit',
+            evidence: ['I prefer survival mode.']
+          }] }) };
+        }
+        return { text: '{"version":1,"items":[]}' };
+      }
+    },
+    getProvider: () => 'profile-route',
+    getModel: () => 'profile-model',
+    profileStore: {
+      async get() { return profile; },
+      async recordSemanticFacts({ facts }) {
+        profile.semanticFacts.push(...facts);
+        return { saved: facts.length, updated: 0 };
+      },
+      async markSemanticMessagesAnalyzed({ throughMessageId }) {
+        profile.lastAnalyzedMessageId = Math.max(profile.lastAnalyzedMessageId, throughMessageId);
+        marked.push(throughMessageId);
+        return { accepted: true, lastAnalyzedMessageId: profile.lastAnalyzedMessageId };
+      }
+    },
+    isAvailable: () => true,
+    now: () => time,
+    debounceMs: 100,
+    perPlayerIntervalMs: 1000
+  });
+
+  await extractor.runNow('Alice');
+  assert.equal(calls.length, 1);
+  let payload = JSON.parse(calls[0].request.messages[1].content);
+  assert.deepEqual(payload.publicMessages.map(item => item.id), [3]);
+  assert.deepEqual(marked, [3]);
+  assert.equal(profile.lastAnalyzedMessageId, 3);
+
+  time += 1000;
+  profile.nextMessageId = 5;
+  profile.recentMessages.push({ id: 4, at: time, text: 'I also enjoy redstone.', mentions: [] });
+  await extractor.runNow('Alice');
+  assert.equal(calls.length, 2);
+  payload = JSON.parse(calls[1].request.messages[1].content);
+  assert.deepEqual(payload.publicMessages.map(item => item.id), [4]);
+  assert.doesNotMatch(calls[1].request.messages[1].content, /I play survival|I like Minecraft|I prefer survival mode/);
+  assert.deepEqual(marked, [3, 4]);
+  assert.equal(profile.lastAnalyzedMessageId, 4);
+  assert.ok(calls.every(call => call.options.category === 'profile_analysis'));
+  await extractor.close();
+});
+
+test('behavioral profile facts can cite validated evidence from earlier analysis batches', () => {
+  const prior = [{
+    category: 'psychology_inferred',
+    value: 'Patient and supportive',
+    confidence: 'strong',
+    evidence: ['I stayed to help the new player understand the rules.']
+  }];
+  const current = [{ at: 9000, text: 'I do not mind explaining the same thing again.' }];
+  const raw = JSON.stringify({ version: 1, privateMessageIndexes: [0], items: [{
+    category: 'psychology_inferred',
+    value: 'Patient and supportive',
+    confidence: 'strong',
+    evidence: [
+      'I stayed to help the new player understand the rules.',
+      'I do not mind explaining the same thing again.'
+    ]
+  }] });
+  const result = parseSemanticProfileResponse(raw, current, () => 10000, prior);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].category, 'psychology_inferred');
+  assert.equal(result[0].evidence.length, 2);
+});
+
 test('legacy private facts are never accepted as reusable semantic evidence', () => {
   const prior = [{ category: 'personal_memory', value: 'Born in Shiraz', confidence: 'explicit',
     evidence: ['I was born in Shiraz.'] }];
