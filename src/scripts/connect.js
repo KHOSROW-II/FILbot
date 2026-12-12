@@ -4468,7 +4468,10 @@ const playerProfileReady = playerProfileStore.initialize().then(status => {
   return false;
 });
 function getProfileAnalysisEndpoint() {
-  return activeProviderEndpoints.find(endpoint => endpoint && endpoint.profileAnalysis === true) ||
+  if (agentConfig.profileAnalysisEndpointId) {
+    return activeProviderEndpoints.find(endpoint => endpoint && endpoint.id === agentConfig.profileAnalysisEndpointId) || null;
+  }
+  return activeProviderEndpoints.find(endpoint => endpoint && endpoint.id === primaryProviderId()) ||
     activeProviderEndpoints[0] || null;
 }
 function getProfileAnalysisProvider() {
@@ -4487,6 +4490,7 @@ const semanticProfileExtractor = createSemanticProfileExtractor({
   requestManager: aiRequestManager,
   getProvider: getProfileAnalysisProvider,
   getModel: getProfileAnalysisModel,
+  getEndpointId: () => agentConfig.profileAnalysisEndpointId || null,
   profileStore: playerProfileStore,
   maxOutputTokens: getProfileAnalysisMaxOutputTokens(),
   // Profile analysis remains a separate, highest-priority background category.
@@ -4499,6 +4503,7 @@ const offlineProfileRecovery = createOfflineProfileRecovery({
   requestManager: aiRequestManager,
   getProvider: getProfileAnalysisProvider,
   getModel: getProfileAnalysisModel,
+  getEndpointId: () => agentConfig.profileAnalysisEndpointId || null,
   profileStore: playerProfileStore,
   profileReady: playerProfileReady,
   isAvailable: () => Boolean(aiGenerationAvailable() && getProfileAnalysisEndpoint() && getProfileAnalysisModel()),
