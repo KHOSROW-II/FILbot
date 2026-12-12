@@ -135,8 +135,17 @@ function createAsyncSocialContext({ memory, profileStore = null, profileReady = 
       let observation = null;
       if (typeof profileStore.observePublicMessage === 'function') {
         observation = await profileStore.observePublicMessage({ player: sender, message, mentionedPlayers });
+        if (!observation || observation.accepted !== true) {
+          const error = Object.assign(
+            new Error('Encrypted public profile observation was not accepted by the profile store.'),
+            { code: 'PROFILE_OBSERVATION_REJECTED' }
+          );
+          try { onError(error, { operation: 'profile_observation_rejected' }); } catch (_) {}
+          return false;
+        }
       } else {
-        observation = await profileStore.recordPublicMessage({ player: sender, message, mentionedPlayers });
+        if (typeof profileStore.recordPublicMessage !== 'function') return false;
+        await profileStore.recordPublicMessage({ player: sender, message, mentionedPlayers });
         if (typeof profileStore.recordPersonalData === 'function') {
           await profileStore.recordPersonalData({ player: sender, message });
         }
