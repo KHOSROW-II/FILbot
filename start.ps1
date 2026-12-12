@@ -6,6 +6,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# StrictMode treats LASTEXITCODE as undefined until the first native process runs.
+$global:LASTEXITCODE = 0
 $Root = $PSScriptRoot
 Set-Location -LiteralPath $Root
 
