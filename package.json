@@ -22,7 +22,9 @@
     "logs:movement": "node tools/follow-log.js",
     "logs:recover": "node tools/logs-admin.js recover",
     "logs:verify": "node tools/logs-admin.js verify",
-    "logs:cleanup": "node tools/logs-admin.js cleanup"
+    "logs:cleanup": "node tools/logs-admin.js cleanup",
+    "setup:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\\\install.ps1",
+    "start:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\\\start.ps1"
   },
   "engines": {
     "node": ">=22.13.0"

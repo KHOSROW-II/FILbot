@@ -21,3 +21,20 @@ jobs:
       - run: npm run check
       - run: npm test
 
+  windows-launcher:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install FILbot on Windows
+        shell: pwsh
+        run: .\install.ps1
+      - name: Check Windows launcher help
+        shell: pwsh
+        run: .\start.ps1 --help
+      - name: Check Windows runtime
+        shell: pwsh
+        run: .\start.ps1 --check
+
