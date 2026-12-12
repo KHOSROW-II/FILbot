@@ -30,6 +30,7 @@ const FIELDS = {
   '--ai-secondary-base-url': ['secondaryBaseUrl', 'FILBOT_AI_SECONDARY_BASE_URL'],
   '--ai-secondary-api-key-env': ['secondaryApiKeyEnv', 'FILBOT_AI_SECONDARY_API_KEY_ENV'],
   '--ai-endpoints': ['endpoints', 'FILBOT_AI_ENDPOINTS'],
+  '--ai-profile-analysis-endpoint': ['profileAnalysisEndpointId', 'FILBOT_AI_PROFILE_ANALYSIS_ENDPOINT'],
   '--ai-timeout': ['timeoutMs', 'FILBOT_AI_TIMEOUT'],
   '--ai-queue-timeout': ['queueTimeoutMs', 'FILBOT_AI_QUEUE_TIMEOUT'],
   '--ai-turn-timeout': ['turnTimeoutMs', 'FILBOT_AI_TURN_TIMEOUT'],
@@ -100,7 +101,7 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     const allowed = new Set([...Object.values(FIELDS).map(field => field[0]).filter(field => field !== 'configPath'), 'mirrorCreativeFlight', 'ownerOnly', 'directToolSelection', 'aiBudgets', 'aiRateLimits']);
     if (Object.keys(file).some(key => !allowed.has(key))) throw new Error('Unknown agent configuration field');
   }
-  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, directToolSelection: true, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 10000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatSendIntervalMs: 1500, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', endpoints: [], scheduleEnabled: false, scheduleOnlineTime: '12:00', scheduleOfflineTime: '00:00', scheduleTimeZone: 'system', offlineChatLoggingEnabled: true, timeoutMs: 10000, queueTimeoutMs: 90000, turnTimeoutMs: 300000, reasoningEffort: '', maxQueued: 128, maxActive: 8, maxPerModel: 4, maxPerCategory: 64, chatMaxOutputTokens: 2048, chatToolMaxOutputTokens: 2048, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
+  const settings = { allowWorldChanges: false, mirrorCreativeFlight: false, ownerOnly: false, directToolSelection: true, mode: 'default', goal: 'auto', profile: 'default', profileDir: '', chatCooldownMs: 10000, chatInputCooldownMs: 5000, chatMaxRequestsPerMinute: 20, chatMaxConcurrentRequests: 4, chatSendIntervalMs: 1500, chatMode: 'canned', socialMode: 'balanced', socialIdentityPolicy: 'disabled', memoryShutdownTimeoutMs: 10000, socialMemoryDir: '', chatControlUsers: [], provider: 'ollama', model: '', baseUrl: '', apiKeyEnv: '', secondaryProvider: '', secondaryModel: '', secondaryBaseUrl: '', secondaryApiKeyEnv: '', endpoints: [], profileAnalysisEndpointId: '', scheduleEnabled: false, scheduleOnlineTime: '12:00', scheduleOfflineTime: '00:00', scheduleTimeZone: 'system', offlineChatLoggingEnabled: true, timeoutMs: 10000, queueTimeoutMs: 90000, turnTimeoutMs: 300000, reasoningEffort: '', maxQueued: 128, maxActive: 8, maxPerModel: 4, maxPerCategory: 64, chatMaxOutputTokens: 2048, chatToolMaxOutputTokens: 2048, intervalMs: 10000, modelLimits: {}, aiBudgetMode: 'warn', aiBudgets: {}, aiRateLimits: {}, aiUsageDir: '' };
   Object.assign(settings, file);
   if (env.FILBOT_MIRROR_CREATIVE_FLIGHT !== undefined) {
     const value = String(env.FILBOT_MIRROR_CREATIVE_FLIGHT).trim().toLowerCase();
@@ -218,6 +219,14 @@ function parseAgentConfig(args = [], env = process.env, readFile = fs.readFileSy
     return { id, provider, model, baseUrl: url.toString().replace(/\\/+$/u, ''), apiKeyEnv };
   });
   const endpointsConfigured = settings.endpoints.length > 0;
+  if (typeof settings.profileAnalysisEndpointId !== 'string' ||
+      (settings.profileAnalysisEndpointId && !/^[a-z0-9][a-z0-9._-]{1,63}$/u.test(settings.profileAnalysisEndpointId))) {
+    throw new Error('Invalid profile analysis endpoint ID');
+  }
+  if (settings.profileAnalysisEndpointId &&
+      (!endpointsConfigured || !endpointIds.has(settings.profileAnalysisEndpointId))) {
+    throw new Error('FILBOT_AI_PROFILE_ANALYSIS_ENDPOINT must match an ID in FILBOT_AI_ENDPOINTS');
+  }
   if (endpointsConfigured) {
     settings.provider = settings.endpoints[0].provider;
     settings.model = settings.endpoints[0].model;
