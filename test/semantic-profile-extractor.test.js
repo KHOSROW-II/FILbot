@@ -298,6 +298,7 @@ test('incremental profile analysis sends only unprocessed message IDs and persis
     },
     getProvider: () => 'profile-route',
     getModel: () => 'profile-model',
+    getEndpointId: () => 'profile-engine',
     profileStore: {
       async get() { return profile; },
       async recordSemanticFacts({ facts }) {
@@ -334,6 +335,7 @@ test('incremental profile analysis sends only unprocessed message IDs and persis
   assert.deepEqual(marked, [3, 4]);
   assert.equal(profile.lastAnalyzedMessageId, 4);
   assert.ok(calls.every(call => call.options.category === 'profile_analysis'));
+  assert.ok(calls.every(call => call.options.endpointId === 'profile-engine'));
   await extractor.close();
 });
 
