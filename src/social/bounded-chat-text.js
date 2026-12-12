@@ -1,8 +1,8 @@
 'use strict';
 
 // Flatten literal display text with strict node/depth/character budgets.
-// Only the vanilla public-chat translation is interpreted; arbitrary
-// translations, selectors, scores, keybinds and interactive metadata are not.
+// Vanilla public-chat translations and protocol-typed NBT wrappers are supported;
+// arbitrary translations, selectors, scores, keybinds and interactive metadata are not.
 function inspectChatText(component, { maxNodes = 256, maxDepth = 16, maxChars = 2048 } = {}) {
   let nodes = 0;
   const active = new Set();
@@ -13,6 +13,18 @@ function inspectChatText(component, { maxNodes = 256, maxDepth = 16, maxChars = 
       if (length > maxChars) throw Error('formatted_text_too_long');
     }
     return parts.join('');
+  }
+  function isTypedValue(value) {
+    return Boolean(value && typeof value === 'object' && !Array.isArray(value) &&
+      typeof value.type === 'string' && Object.hasOwn(value, 'value'));
+  }
+  function hasArrayPayload(value) {
+    let wrappers = 0;
+    while (isTypedValue(value)) {
+      if (++wrappers > maxDepth + 1) return false;
+      value = value.value;
+    }
+    return Array.isArray(value);
   }
   function visit(value, depth) {
     if (++nodes > maxNodes) throw Error('component_node_limit');
@@ -26,7 +38,12 @@ function inspectChatText(component, { maxNodes = 256, maxDepth = 16, maxChars = 
     if (active.has(value)) throw Error('invalid_component');
     active.add(value);
     let output = '';
-    if (Array.isArray(value)) {
+    if (isTypedValue(value)) {
+      // Mineflayer can expose protocol chat JSON as typed NBT nodes
+      // (compound/list/string). Unwrap through this same bounded visitor so
+      // wrapper depth, node count, and cycles remain subject to the limits.
+      output = visit(value.value, depth + 1);
+    } else if (Array.isArray(value)) {
       if (value.length > maxNodes) throw Error('component_node_limit');
       output = join(value.map(item => visit(item, depth + 1)));
     } else if (Object.hasOwn(value, 'translate') && typeof value.translate === 'string') {
@@ -45,16 +62,18 @@ function inspectChatText(component, { maxNodes = 256, maxDepth = 16, maxChars = 
       // legacy empty-string key are valid component payloads. An unusable
       // text value may coexist with a valid extra array, so ignore the value
       // rather than rejecting the entire component.
-      const literal = typeof value.text === 'string' || (typeof value.text === 'number' && Number.isFinite(value.text))
+      const literal = typeof value.text === 'string' || (typeof value.text === 'number' && Number.isFinite(value.text)) ||
+        isTypedValue(value.text)
         ? value.text
-        : typeof value[''] === 'string' || (typeof value[''] === 'number' && Number.isFinite(value['']))
+        : typeof value[''] === 'string' || (typeof value[''] === 'number' && Number.isFinite(value[''])) ||
+          isTypedValue(value[''])
           ? value[''] : null;
       if (literal !== null) output = visit(literal, depth + 1);
       if (Object.hasOwn(value, 'selector') || Object.hasOwn(value, 'score') || Object.hasOwn(value, 'keybind')) {
-        if (literal === null && !Array.isArray(value.extra)) throw Error('unsupported_component');
+        if (literal === null && !hasArrayPayload(value.extra)) throw Error('unsupported_component');
       }
       if (Object.hasOwn(value, 'extra')) {
-        if (!Array.isArray(value.extra)) throw Error('invalid_component');
+        if (!hasArrayPayload(value.extra)) throw Error('invalid_component');
         output = join([output, visit(value.extra, depth + 1)]);
       } else if (literal === null) {
         throw Error('invalid_component');
