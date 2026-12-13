@@ -15,7 +15,7 @@ const VALUE_FLAGS = new Set([
   '--chat-send-interval', '--schedule-online-time', '--schedule-offline-time',
   '--schedule-timezone', '--chat-mode', '--social-identity-policy',
   '--chat-control-users', '--social-mode', '--memory-shutdown-timeout',
-  '--social-memory-dir', '--ai-provider', '--ai-model', '--ai-base-url',
+  '--social-memory-dir', '--agent-config', '--ai-provider', '--ai-model', '--ai-base-url',
   '--ai-api-key-env', '--ai-secondary-provider', '--ai-secondary-model',
   '--ai-secondary-base-url', '--ai-secondary-api-key-env', '--ai-endpoints',
   '--ai-profile-analysis-endpoint', '--ai-timeout', '--ai-queue-timeout',
@@ -222,6 +222,7 @@ function createBotFleetManager(options = {}) {
       FILBOT_TUI_ENABLED: 'false',
       FILBOT_AUTH_FILE: path.join(authDirectory, 'auth-data.json')
     };
+    if (!config.autoAuthAttempts || !config.forceAuthMode) delete childEnv.FILBOT_AUTH_PASSWORD;
     const args = [
       config.host, String(config.port), config.username, config.version,
       '0', String(config.autoAuthAttempts), config.forceAuthMode,
@@ -243,6 +244,9 @@ function createBotFleetManager(options = {}) {
     bots.set(id, bot);
 
     child.on('message', message => handleMessage(bot, message));
+    // Drain stdout even though application logs are forwarded over IPC. A full
+    // child stdout pipe would otherwise back-pressure the Mineflayer process.
+    if (child.stdout) child.stdout.on('data', () => {});
     child.on('error', error => {
       bot.state = 'failed';
       publishLine(bot, 'logs', '[FLEET] Process error: ' + (error && error.message || 'unknown error'));
@@ -368,10 +372,17 @@ function createBotFleetManager(options = {}) {
     if (closed) return false;
     closed = true;
     await Promise.all([...bots.keys()].map(async id => {
-      try { await request(id, 'stop', {}, 1000); } catch (_) {}
       const bot = bots.get(id);
-      if (bot && bot.child && bot.child.exitCode === null) {
-        try { bot.child.kill('SIGTERM'); } catch (_) {}
+      if (!bot || !bot.child || bot.child.exitCode !== null) return;
+      try { await request(id, 'stop', {}, 1500); } catch (_) {}
+      if (bot.child.exitCode === null) {
+        await new Promise(resolve => {
+          const timer = setTimeout(() => {
+            try { bot.child.kill('SIGTERM'); } catch (_) {}
+            resolve();
+          }, 2500);
+          bot.child.once('exit', () => { clearTimeout(timer); resolve(); });
+        });
       }
     }));
     return true;
