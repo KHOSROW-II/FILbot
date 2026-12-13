@@ -91,6 +91,7 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   const manager = createBotFleetManager({
     root,
     maxBots: 2,
+    primary: { host: 'mc.example.net', port: 25565, username: 'Primary' },
     env: { FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565' },
     fork: (script, args, options) => {
       const child = new FakeChild();
@@ -112,6 +113,9 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   assert.equal(children[0].args[7], '--profile');
   assert.equal(children[0].options.env.FILBOT_WEB_DASHBOARD_ENABLED, 'false');
   assert.equal(children[0].options.env.FILBOT_FLEET_CHILD, '1');
+  assert.throws(() => manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'Primary', version: '1.20.4'
+  }), /primary bot/);
 
   children[0].emit('message', {
     type: 'fleet:status',
