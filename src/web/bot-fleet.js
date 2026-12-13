@@ -223,7 +223,10 @@ function createBotFleetManager(options = {}) {
     }
 
     const id = 'bot-' + crypto.randomBytes(6).toString('hex');
-    const authDirectory = path.join(root, 'data', 'fleet', id);
+    const identityKey = crypto.createHash('sha256')
+      .update(config.host + ':' + config.port + '|' + config.username.toLowerCase())
+      .digest('hex').slice(0, 24);
+    const authDirectory = path.join(root, 'data', 'fleet', identityKey);
     fs.mkdirSync(authDirectory, { recursive: true, mode: 0o700 });
     const childEnv = {
       ...env,
