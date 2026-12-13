@@ -155,6 +155,12 @@ function createBotFleetManager(options = {}) {
   const env = options.env || process.env;
   const forkProcess = options.fork || fork;
   const maxBots = Number.isInteger(options.maxBots) ? Math.max(1, Math.min(8, options.maxBots)) : MAX_BOTS;
+  const primaryConfig = options.primary && typeof options.primary === 'object'
+    ? {
+      host: normalizeHost(options.primary.host),
+      port: normalizePort(options.primary.port),
+      username: String(options.primary.username || '').toLowerCase()
+    } : null;
   const bots = new Map();
   let nextRequestId = 0;
   let closed = false;
@@ -203,6 +209,11 @@ function createBotFleetManager(options = {}) {
   function spawnBot(config) {
     if (closed) throw new Error('Bot fleet is shutting down');
     if (bots.size + 1 >= maxBots) throw new Error('The panel supports up to ' + maxBots + ' bots including the primary session');
+    if (primaryConfig && primaryConfig.host === config.host &&
+        primaryConfig.port === config.port &&
+        primaryConfig.username === config.username.toLowerCase()) {
+      throw new Error('That username is already used by the primary bot on this server');
+    }
     for (const current of bots.values()) {
       if (current.config.host === config.host && current.config.port === config.port &&
           current.config.username.toLowerCase() === config.username.toLowerCase() &&
