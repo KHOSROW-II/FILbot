@@ -612,6 +612,19 @@ test('dashboard routes authenticated bot-session and packet actions to the selec
   assert.equal((await packet.json()).status.id, child.id);
   assert.deepEqual(calls.shift(), ['packet', child.id, 'send', 'custom_payload']);
 
+  const largePacket = await fetch(base + '/api/packet/send', {
+    method: 'POST', headers,
+    body: JSON.stringify({
+      name: 'custom_payload',
+      payload: { data: 'x'.repeat(12_000) },
+      bytesPerSecond: 2_000_000,
+      packetsPerSecond: 20
+    })
+  });
+  assert.equal(largePacket.status, 200,
+    'the packet API should accept payload bodies larger than the former 8 KiB request limit');
+  assert.deepEqual(calls.shift(), ['packet', child.id, 'send', 'custom_payload']);
+
   const packetStatus = await fetch(base + '/api/packet/status', {
     headers: { cookie, 'x-filbot-active-bot': child.id }
   });
@@ -640,7 +653,9 @@ test('dashboard renders the multi-bot sidebar and bounded packet editor', async 
   assert.match(html, /id="packetPayload"/);
   assert.match(html, /id="packetBytesPerSecond"/);
   assert.match(html, /id="packetPacketsPerSecond"/);
-  assert.match(html, /Hard limits: 2,048 estimated bytes per packet/);
+  assert.match(html, /Hard limits: 2,000,000 estimated bytes per packet, 2,000,000 estimated bytes\/sec and 20 packets\/sec/);
+  assert.match(html, /max="2000000" step="1" value="1024"/);
+  assert.match(html, /id="packetPacketsPerSecond" type="number" min="1" max="20"/);
   const inlineScript = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gu)][0]?.[1];
   assert.ok(inlineScript, 'dashboard should include its interactive script');
   assert.doesNotThrow(() => new vm.Script(inlineScript), 'inline dashboard JavaScript should parse');
