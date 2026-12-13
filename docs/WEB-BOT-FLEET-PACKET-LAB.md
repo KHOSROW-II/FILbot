@@ -2,7 +2,7 @@
 
 The authenticated Web Control Dashboard adds two operator workspaces:
 
-- **Bot sessions** in the sidebar: keep the primary FILbot process and add up to seven additional processes. Select a row to route status, chat, logs and operator commands to that bot. Each extra bot has a separate Mineflayer process and a separate `data/fleet/<id>/auth-data.json` file.
+- **Bot sessions** in the sidebar: keep the primary FILbot process and add up to seven additional processes. Select a row to route status, chat, logs and operator commands to that bot. Each extra bot has a separate Mineflayer process, a persistent per-server/per-username private auth store under `data/fleet/`, and an isolated structured-log directory. Removing and re-adding the same bot identity reuses its auth store.
 - **Packet Lab**: choose a protocol packet name, provide its JSON object body, set the approximate byte budget per second and packet count per second, then send once or start/stop a repeating sender.
 
 ## Adding a bot
