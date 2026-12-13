@@ -65,6 +65,8 @@ const { createOfflineChatLogger } = require('../diagnostics/offline-chat-logger'
 const { createOfflineChatControl } = require('../diagnostics/offline-chat-control');
 const { createAmbientMotion } = require('../behavior/ambient-motion');
 const { createWebDashboard } = require('../web/dashboard');
+const { createBotFleetManager } = require('../web/bot-fleet');
+const { CustomPacketSender } = require('../web/custom-packet-sender');
 const { getDeveloperToolCatalog, listStoredProfilePlayers, runDeveloperTool } = require('../web/developer-tools');
 const { createOfflineProfileRecovery } = require('../social/offline-profile-recovery');
 const { parseAgentConfig } = require('../agents/config');
@@ -343,6 +345,17 @@ let ambientMotion = null;
 let ambientMotionRequested = ambientMotionEnabled;
 let playerAnalyzerFollowTarget = null;
 let webDashboard = null;
+let botFleet = null;
+const isFleetChild = process.env.FILBOT_FLEET_CHILD === '1' && typeof process.send === 'function';
+let fleetStatusTimer = null;
+const customPacketSender = new CustomPacketSender({
+  getClient: () => bot && bot._client,
+  isReady: () => Boolean(ready && !shuttingDown)
+});
+function sendFleetIpc(message, callback) {
+  if (!isFleetChild || !process.connected || typeof process.send !== 'function') return false;
+  try { process.send(message, typeof callback === 'function' ? callback : undefined); return true; } catch (_) { return false; }
+}
 const processStartedAt = Date.now();
 let chatTransportMonitor = null;
 let chatSendQueue = null;
@@ -359,7 +372,7 @@ let lastKeepAlivePacketAt = 0;
 let lastEventLoopWarningAt = 0;
 const eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
 const kickAnalyzer = createKickAnalyzer();
-const authFile = path.resolve(process.cwd(), 'auth-data.json');
+const authFile = path.resolve(process.env.FILBOT_AUTH_FILE || path.join(process.cwd(), 'auth-data.json'));
 const authKey = host + ':' + port + '|' + username;
 const serverKey = authEngine.normalizeServerKey(host, port);
 let authStore = { version: 2, accounts: {}, serverProfiles: {} };
@@ -983,6 +996,11 @@ function addLine(target, panel, prefix, message) {
   const displayText = toFinglish(compact);
   const line = `[${timestamp()}] ${prefix}${displayText}`;
   target.push(line);
+  if (isFleetChild) sendFleetIpc({
+    type: 'fleet:line',
+    channel: target === chatLines ? 'chat' : 'logs',
+    line
+  });
   if (target.length > MAX_LINES) target.splice(0, target.length - MAX_LINES);
   if (!terminalUiEnabled && target === logLines) {
     try { process.stdout.write(line + '\n'); } catch (_) {}
@@ -1004,9 +1022,14 @@ if (postLoginCommands.length) {
 }
 if (!terminalUiEnabled) log('INFO', 'Blessed terminal UI disabled because this process has no interactive TTY; use the authenticated Web Console.');
 if (webDashboardEnabled) {
+  botFleet = createBotFleetManager({
+    root: process.cwd(), env: process.env, maxBots: 8,
+    primary: { host, port, username }
+  });
   webDashboard = createWebDashboard({
+    botFleet,
     root: process.cwd(), logDirectory: logConfig.directory, ownerAuth, host: webDashboardHost, port: webDashboardPort, password: webDashboardPassword,
-    getConsole: () => ({ chat: chatLines, logs: logLines }),
+    getConsole: botId => botFleet ? botFleet.getConsole(botId, { chat: chatLines, logs: logLines }) : ({ chat: chatLines, logs: logLines }),
     getAiContextSettings: () => chatContextSettings.get(),
     onAiContextSettingChange: ({ key, enabled } = {}) => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
@@ -1088,9 +1111,22 @@ if (webDashboardEnabled) {
         name, arguments: args, sender, bound, message: 'Authenticated web dashboard tool invocation'
       }), { sessionId: connectionSessionId });
     },
-    onCommand: command => {
+    onCommand: (command, botId) => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
+      if (botId && botId !== 'primary') return botFleet.sendCommand(botId, command);
       return traced(() => executeCommand(command), { sessionId: connectionSessionId });
+    },
+    onCustomPacket: (action, payload, botId) => {
+      if (shuttingDown) throw new Error('FILbot is shutting down');
+      if (botId && botId !== 'primary') return botFleet.sendPacket(botId, 'packet:' + action, payload);
+      if (action === 'send') return customPacketSender.sendOnce(payload);
+      if (action === 'start') return customPacketSender.start(payload);
+      if (action === 'stop') return customPacketSender.stop();
+      throw new Error('Unsupported custom packet action');
+    },
+    getPacketStatus: botId => {
+      if (botId && botId !== 'primary') return botFleet.packetStatus(botId);
+      return customPacketSender.status();
     },
     onPlayerAnalyzerFocus: enabled => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
@@ -1099,13 +1135,13 @@ if (webDashboardEnabled) {
         return playerAnalyzerFocus.status();
       }, { sessionId: connectionSessionId });
     },
-    getStatus: () => {
+    getStatus: botId => {
       const p = bot && bot.entity && bot.entity.position;
       const players = bot && bot.players ? Object.values(bot.players).filter(player => player.username.toLowerCase() !== username.toLowerCase()).length : 0;
       const uptimeSeconds = Math.max(0, Math.floor((Date.now() - processStartedAt) / 1000));
       const uptime = [Math.floor(uptimeSeconds / 3600), Math.floor((uptimeSeconds % 3600) / 60), uptimeSeconds % 60]
         .map(value => String(value).padStart(2, '0')).join(':');
-      return {
+      const primarySnapshot = {
         connected: Boolean(ready && bot && bot._client && bot._client.state === 'play'),
         server: host + ':' + port, username, players,
         health: bot && Number.isFinite(bot.health) ? bot.health : null,
@@ -1115,6 +1151,7 @@ if (webDashboardEnabled) {
         uptime,
         playerAnalyzerFullFocus: playerAnalyzerFocus.isEnabled()
       };
+      return botFleet ? botFleet.getStatus(botId, primarySnapshot) : primarySnapshot;
     },
     getAmbientMotion: () => ambientMotion ? ambientMotion.status() : { enabled: ambientMotionRequested && !playerAnalyzerFocus.isEnabled(), state: 'waiting_for_spawn' },
     onAmbientToggle: enabled => {
@@ -1143,7 +1180,9 @@ function chat(message) {
   // colors and formatting (bold/italic/underline/strikethrough). Keep these
   // SGR spans only in this chat panel; all other panels stay plain text.
   const formatted = toFinglishAnsi(chatMessageToAnsi(message), toFinglish);
-  chatLines.push(`[${timestamp()}] ${formatted}`);
+  const chatLine = `[${timestamp()}] ${formatted}`;
+  chatLines.push(chatLine);
+  if (isFleetChild) sendFleetIpc({ type: 'fleet:line', channel: 'chat', line: chatLine });
   if (chatLines.length > MAX_LINES) chatLines.splice(0, chatLines.length - MAX_LINES);
   queuePanelRender(chatLines, chatPanel, panelWidths.chat);
 }
@@ -3199,6 +3238,68 @@ async function executeCommand(raw) {
   sendChat(text);
 }
 
+
+function startFleetChildReporting() {
+  if (!isFleetChild) return;
+  const reportStatus = () => {
+    const position = bot && bot.entity && bot.entity.position;
+    const uptimeSeconds = Math.max(0, Math.floor((Date.now() - processStartedAt) / 1000));
+    const uptime = [Math.floor(uptimeSeconds / 3600), Math.floor((uptimeSeconds % 3600) / 60), uptimeSeconds % 60]
+      .map(value => String(value).padStart(2, '0')).join(':');
+    sendFleetIpc({
+      type: 'fleet:status',
+      status: {
+        connected: Boolean(ready && bot && bot._client && bot._client.state === 'play'),
+        state: shuttingDown ? 'stopping' : (ready ? 'connected' : 'starting'),
+        username, server: host + ':' + port,
+        players: bot && bot.players ? Object.values(bot.players).filter(player => player && player.username && player.username.toLowerCase() !== username.toLowerCase()).length : 0,
+        health: bot && Number.isFinite(bot.health) ? bot.health : null,
+        food: bot && Number.isFinite(bot.food) ? bot.food : null,
+        dimension: bot && bot.game ? bot.game.dimension : null,
+        position: position && [position.x, position.y, position.z].every(Number.isFinite)
+          ? [position.x, position.y, position.z].map(value => value.toFixed(2)).join(', ') : null,
+        uptime
+      }
+    });
+  };
+  process.on('message', message => {
+    if (!message || message.type !== 'fleet:request') return;
+    const requestId = message.requestId;
+    const respond = (ok, result, error, callback) => sendFleetIpc({
+      type: 'fleet:response', requestId, ok,
+      ...(ok ? { result: result === undefined ? null : result } : { error: String(error && error.message || error || 'Request failed').slice(0, 240) })
+    }, callback);
+    if (message.action === 'stop') {
+      const queued = respond(true, { stopping: true }, null, () => {
+        setImmediate(() => { shutdown().catch(() => {}).finally(() => process.exit(0)); });
+      });
+      if (!queued) setImmediate(() => { shutdown().catch(() => {}).finally(() => process.exit(0)); });
+      return;
+    }
+    Promise.resolve().then(async () => {
+      if (message.action === 'command') {
+        if (!ready) throw new Error('Bot is not connected');
+        const command = message.payload && typeof message.payload.command === 'string'
+          ? message.payload.command : '';
+        if (!command || command.length > 1024 || /[\u0000-\u001f\u007f]/u.test(command)) {
+          throw new Error('Invalid command');
+        }
+        await executeCommand(command);
+        return { accepted: true };
+      }
+      if (message.action === 'packet:status') return customPacketSender.status();
+      if (message.action === 'packet:send') return customPacketSender.sendOnce(message.payload || {});
+      if (message.action === 'packet:start') return customPacketSender.start(message.payload || {});
+      if (message.action === 'packet:stop') return customPacketSender.stop();
+      throw new Error('Unsupported bot request');
+    }).then(result => respond(true, result), error => respond(false, null, error));
+  });
+  reportStatus();
+  fleetStatusTimer = setInterval(reportStatus, 1500);
+  if (typeof fleetStatusTimer.unref === 'function') fleetStatusTimer.unref();
+}
+startFleetChildReporting();
+
 function startGtuiBridge() {
   if (!ready || !bot || !bot.entity || shuttingDown || gtuiBridge) return;
   const bridge = new BotBridge(bot, {
@@ -3235,7 +3336,12 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   if (operatingSchedule) operatingSchedule.close();
+  if (fleetStatusTimer) clearInterval(fleetStatusTimer);
+  fleetStatusTimer = null;
+  customPacketSender.close();
   if (webDashboard) await webDashboard.close().catch(() => {});
+  if (botFleet) await botFleet.close().catch(() => {});
+  botFleet = null;
   webDashboard = null;
   if (ambientMotion) ambientMotion.close();
   ambientMotion = null;

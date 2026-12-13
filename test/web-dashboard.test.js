@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { createWebDashboard } = require('../src/web/dashboard');
 
 async function fixture(t, options = {}) {
@@ -36,7 +37,8 @@ async function fixture(t, options = {}) {
     root, logDirectory: directory, host: options.host || '127.0.0.1', port: 0,
     password: options.password,
     ownerAuth: { snapshot: () => ({ code: '123456' }) },
-    getStatus: () => ({ connected: true, username: 'testbot' }),
+    botFleet: options.botFleet,
+    getStatus: botId => options.getStatus ? options.getStatus(botId) : ({ connected: true, username: 'testbot' }),
     getAiContextSettings: () => ({ ...aiContextSettings, playerProfile: false }),
     onAiContextSettingChange: async ({ key, enabled }) => {
       if (options.onAiContextSettingChange) return options.onAiContextSettingChange({ key, enabled });
@@ -45,6 +47,8 @@ async function fixture(t, options = {}) {
       return { ...aiContextSettings, playerProfile: false };
     },
     getConsole: options.getConsole || (() => ({ chat: ['[12:00:00] hello'], logs: ['[12:00:01] [INFO] ready'] })),
+    onCustomPacket: options.onCustomPacket,
+    getPacketStatus: options.getPacketStatus,
     getCommands: options.getCommands || (() => [{ command: 'help', description: 'Show help', insert: 'help' }, { command: '.exit', description: 'Disconnect', insert: '.exit' }]),
     getTools: toolCatalog,
     getDeveloperTools: options.getDeveloperTools || (() => [
@@ -84,7 +88,7 @@ async function fixture(t, options = {}) {
       toolAccessModes.set(name, access);
       return true;
     },
-    onCommand: async command => { commands.push(command); if (options.onCommand) await options.onCommand(command); },
+    onCommand: async (command, botId) => { commands.push(command); if (options.onCommand) await options.onCommand(command, botId); },
     onPlayerAnalyzerFocus: async enabled => options.onPlayerAnalyzerFocus
       ? options.onPlayerAnalyzerFocus(enabled) : { enabled }
   });
@@ -412,7 +416,7 @@ test('dashboard defaults to the compact chat and events console', async t => {
   assert.match(html, /id="refresh" class="icon"/);
   assert.equal((html.match(/id="refresh"/g) || []).length, 1, "there should be one compact refresh control");
   assert.match(html, /id="consoleForm" class="console-form"/);
-  assert.equal(html.includes("<pre"), false);
+  assert.doesNotMatch(html, /<pre id="packetStatus"/);
 });
 
 
@@ -516,4 +520,144 @@ test('dashboard exposes an authenticated direct Player Analyzer Full Focus contr
   });
   assert.equal(invalid.status, 400);
   assert.deepEqual(values, [true, false]);
+});
+
+
+test('dashboard routes authenticated bot-session and packet actions to the selected session', async t => {
+  const calls = [];
+  const child = {
+    id: 'bot-0123456789ab', primary: false, username: 'BotTwo',
+    server: 'mc.example.net:25565', connected: true, state: 'connected',
+    status: { connected: true, username: 'BotTwo', server: 'mc.example.net:25565' }
+  };
+  const botFleet = {
+    list(primaryStatus) {
+      return [
+        { id: 'primary', primary: true, username: primaryStatus.username || 'Main', server: 'main:25565', connected: true },
+        child
+      ];
+    },
+    addBot(input) {
+      calls.push(['add', input.username]);
+      return child;
+    },
+    async removeBot(id) {
+      calls.push(['remove', id]);
+      return { ok: true, id };
+    },
+    getStatus(id, primaryStatus) {
+      return id === 'primary' ? primaryStatus : { ...child.status, id, primary: false };
+    },
+    getConsole(id, primaryConsole) {
+      return id === 'primary' ? primaryConsole : { chat: ['[12:00:00] child chat'], logs: ['[12:00:01] [INFO] child ready'] };
+    }
+  };
+  const onCommand = async (command, id) => calls.push(['command', id, command]);
+  const onCustomPacket = async (action, payload, id) => {
+    calls.push(['packet', id, action, payload.name || null]);
+    return { sent: action === 'send' };
+  };
+  const getPacketStatus = async id => ({ running: false, id });
+  const { base } = await fixture(t, {
+    botFleet, onCommand, onCustomPacket, getPacketStatus,
+    getStatus: id => id === 'primary'
+      ? { connected: true, username: 'MainBot' }
+      : { connected: true, username: 'BotTwo', id, primary: false },
+    getConsole: id => id === 'primary'
+      ? { chat: ['primary chat'], logs: ['primary log'] }
+      : { chat: ['child chat'], logs: ['child log'] }
+  });
+  const unauthenticated = await fetch(base + '/api/bots');
+  assert.equal(unauthenticated.status, 401);
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const headers = { cookie, 'content-type': 'application/json', 'x-filbot-active-bot': child.id };
+
+  const listed = await fetch(base + '/api/bots', { headers: { cookie } });
+  assert.equal(listed.status, 200);
+  assert.deepEqual((await listed.json()).bots.map(bot => bot.id), ['primary', child.id]);
+
+  const created = await fetch(base + '/api/bots', {
+    method: 'POST', headers,
+    body: JSON.stringify({ host: 'mc.example.net', port: 25565, username: 'BotTwo' })
+  });
+  assert.equal(created.status, 201);
+  assert.equal((await created.json()).bot.id, child.id);
+  assert.deepEqual(calls.shift(), ['add', 'BotTwo']);
+
+  const primaryOnly = await fetch(base + '/api/tools', { headers: { cookie, 'x-filbot-active-bot': child.id } });
+  assert.equal(primaryOnly.status, 409);
+
+  const childStatus = await fetch(base + '/api/status', { headers: { cookie, 'x-filbot-active-bot': child.id } });
+  assert.equal(childStatus.status, 200);
+  assert.equal((await childStatus.json()).username, 'BotTwo');
+  const childConsole = await fetch(base + '/api/console', { headers: { cookie, 'x-filbot-active-bot': child.id } });
+  assert.deepEqual(await childConsole.json(), { chat: ['child chat'], logs: ['child log'] });
+
+  const command = await fetch(base + '/api/command', {
+    method: 'POST', headers,
+    body: JSON.stringify({ command: 'agent status' })
+  });
+  assert.equal(command.status, 202);
+  assert.deepEqual(calls.shift(), ['command', child.id, 'agent status']);
+
+  const packet = await fetch(base + '/api/packet/send', {
+    method: 'POST', headers,
+    body: JSON.stringify({ name: 'custom_payload', payload: { channel: 'test:ping' }, bytesPerSecond: 1024, packetsPerSecond: 1 })
+  });
+  assert.equal(packet.status, 200);
+  assert.equal((await packet.json()).status.id, child.id);
+  assert.deepEqual(calls.shift(), ['packet', child.id, 'send', 'custom_payload']);
+
+  const largePacket = await fetch(base + '/api/packet/send', {
+    method: 'POST', headers,
+    body: JSON.stringify({
+      name: 'custom_payload',
+      payload: { data: 'x'.repeat(12_000) },
+      bytesPerSecond: 2_000_000,
+      packetsPerSecond: 20
+    })
+  });
+  assert.equal(largePacket.status, 200,
+    'the packet API should accept payload bodies larger than the former 8 KiB request limit');
+  assert.deepEqual(calls.shift(), ['packet', child.id, 'send', 'custom_payload']);
+
+  const packetStatus = await fetch(base + '/api/packet/status', {
+    headers: { cookie, 'x-filbot-active-bot': child.id }
+  });
+  assert.deepEqual(await packetStatus.json(), { status: { running: false, id: child.id } });
+
+  const removed = await fetch(base + '/api/bots/' + child.id, { method: 'DELETE', headers: { cookie } });
+  assert.equal(removed.status, 200);
+  assert.deepEqual(calls.shift(), ['remove', child.id]);
+
+  const invalidSession = await fetch(base + '/api/status', {
+    headers: { cookie, 'x-filbot-active-bot': 'not-valid' }
+  });
+  assert.equal(invalidSession.status, 400);
+});
+
+test('dashboard renders the multi-bot sidebar and bounded packet editor', async t => {
+  const { base } = await fixture(t);
+  const response = await fetch(base + '/');
+  const html = await response.text();
+  assert.match(html, /id="botSessionList"/);
+  assert.match(html, /id="addBotButton"/);
+  assert.match(html, /id="botForm"/);
+  assert.match(html, /id="botAgentFlags"/);
+  assert.match(html, /data-view="packets"/);
+  assert.match(html, /id="packetName"/);
+  assert.match(html, /id="packetPayload"/);
+  assert.match(html, /id="packetBytesPerSecond"/);
+  assert.match(html, /id="packetPacketsPerSecond"/);
+  assert.match(html, /Hard limits: 2,000,000 estimated bytes per packet, 2,000,000 estimated bytes\/sec and 20 packets\/sec/);
+  assert.match(html, /max="2000000" step="1" value="1024"/);
+  assert.match(html, /id="packetPacketsPerSecond" type="number" min="1" max="20"/);
+  const inlineScript = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gu)][0]?.[1];
+  assert.ok(inlineScript, 'dashboard should include its interactive script');
+  assert.doesNotThrow(() => new vm.Script(inlineScript), 'inline dashboard JavaScript should parse');
+  assert.doesNotMatch(html, /<pre id="packetStatus"/);
 });

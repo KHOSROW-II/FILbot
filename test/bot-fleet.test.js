@@ -1,0 +1,176 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const {
+  tokenizeFlags, parseAgentFlags, normalizeBotConfig, createBotFleetManager
+} = require('../src/web/bot-fleet');
+
+test('agent flags support quoted values without invoking a shell', () => {
+  assert.deepEqual(tokenizeFlags('--profile "cool-boy" --owner-only'), [
+    '--profile', 'cool-boy', '--owner-only'
+  ]);
+  assert.deepEqual(parseAgentFlags('--profile "cool-boy" --owner-only'), [
+    '--profile', 'cool-boy', '--owner-only'
+  ]);
+});
+
+test('agent flag parser rejects unknown flags and malformed quoting', () => {
+  assert.throws(() => parseAgentFlags('--profile man; touch /tmp/pwned'), /Unsupported agent flag/);
+  assert.throws(() => parseAgentFlags('--profile "man'), /Unclosed quote/);
+  assert.throws(() => parseAgentFlags('--auth-password secret'), /Unsupported agent flag/);
+});
+
+test('bot configuration requires an exact allowlisted server', () => {
+  const env = { FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565' };
+  const bot = normalizeBotConfig({
+    host: 'mc.example.net',
+    port: 25565,
+    username: 'Bot_2',
+    version: '1.20.4',
+    agentFlags: '--profile man --owner-only'
+  }, { env, root: process.cwd() });
+  assert.equal(bot.host, 'mc.example.net');
+  assert.equal(bot.username, 'Bot_2');
+  assert.deepEqual(bot.agentFlags, ['--profile', 'man', '--owner-only']);
+  assert.throws(() => normalizeBotConfig({
+    host: 'other.example.net', port: 25565, username: 'Bot_3', version: '1.20.4'
+  }, { env }), /not listed/);
+});
+
+test('bot configuration validates username, version and auth options', () => {
+  const options = { env: { FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565' }, root: process.cwd() };
+  const base = { host: 'mc.example.net', port: 25565, username: 'Bot', version: '1.20.4' };
+  assert.throws(() => normalizeBotConfig({ ...base, username: 'too-long-username-123' }, options), /Username/);
+  assert.throws(() => normalizeBotConfig({ ...base, version: 'latest' }, options), /version/);
+  assert.throws(() => normalizeBotConfig({ ...base, forceAuthMode: 'login' }, options), /requires auto-auth/);
+});
+
+
+test('bot fleet spawns an independent process, forwards status, commands and removes it', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-fleet-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const children = [];
+  class FakeChild extends EventEmitter {
+    constructor() {
+      super();
+      this.stdout = new PassThrough();
+      this.stderr = new PassThrough();
+      this.exitCode = null;
+      this.connected = true;
+      this.sent = [];
+    }
+    send(message, callback) {
+      this.sent.push(message);
+      if (callback) callback(null);
+      setImmediate(() => {
+        if (message.action === 'stop') {
+          this.emit('message', { type: 'fleet:response', requestId: message.requestId, ok: true, result: { stopping: true } });
+          this.exitCode = 0;
+          this.connected = false;
+          this.emit('exit', 0, null);
+        } else if (message.requestId) {
+          this.emit('message', { type: 'fleet:response', requestId: message.requestId, ok: true, result: { accepted: true } });
+        }
+      });
+      return true;
+    }
+    kill() {
+      if (this.exitCode !== null) return false;
+      this.exitCode = 0;
+      this.connected = false;
+      this.emit('exit', 0, null);
+      return true;
+    }
+  }
+  const manager = createBotFleetManager({
+    root,
+    maxBots: 2,
+    primary: { host: 'mc.example.net', port: 25565, username: 'Primary' },
+    env: { FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565' },
+    fork: (script, args, options) => {
+      const child = new FakeChild();
+      child.script = script;
+      child.args = args;
+      child.options = options;
+      children.push(child);
+      return child;
+    }
+  });
+  const primary = { username: 'Primary', server: 'mc.example.net:25565', connected: true };
+  assert.throws(() => manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'Primary', version: '1.20.4'
+  }), /primary bot/);
+  const bot = manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'Secondary',
+    version: '1.20.4', agentFlags: '--profile man --owner-only'
+  });
+  assert.equal(bot.state, 'starting');
+  assert.equal(children.length, 1);
+  assert.equal(children[0].args[2], 'Secondary');
+  assert.equal(children[0].args[7], '--profile');
+  assert.equal(children[0].options.env.FILBOT_WEB_DASHBOARD_ENABLED, 'false');
+  assert.equal(children[0].options.env.FILBOT_FLEET_CHILD, '1');
+
+  children[0].emit('message', {
+    type: 'fleet:status',
+    status: { connected: true, username: 'Secondary', server: 'mc.example.net:25565' }
+  });
+  children[0].emit('message', { type: 'fleet:line', channel: 'chat', line: '[12:00:00] hello' });
+  assert.equal(manager.list(primary)[1].connected, true);
+  assert.deepEqual(manager.getConsole(bot.id).chat, ['[12:00:00] hello']);
+
+  assert.deepEqual(await manager.sendCommand(bot.id, 'agent status'), { accepted: true });
+  assert.equal(children[0].sent.at(-1).action, 'command');
+  assert.throws(() => manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'Third',
+    version: '1.20.4'
+  }), /up to 2 bots/);
+
+  const authFile = children[0].options.env.FILBOT_AUTH_FILE;
+  await manager.removeBot(bot.id);
+  assert.equal(manager.list(primary).length, 1);
+  const recreated = manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'Secondary',
+    version: '1.20.4', agentFlags: '--profile man --owner-only'
+  });
+  assert.equal(children[1].options.env.FILBOT_AUTH_FILE, authFile,
+    'removing and re-adding the same bot identity should reuse its private auth store');
+  await manager.removeBot(recreated.id);
+  await manager.close();
+});
+
+test('bot fleet rejects a duplicate live username on the same server', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-fleet-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.exitCode = null;
+  child.connected = true;
+  child.send = (message, callback) => {
+    if (callback) callback(null);
+    if (message.action === 'stop') setImmediate(() => {
+      child.emit('message', { type: 'fleet:response', requestId: message.requestId, ok: true, result: { stopping: true } });
+      child.exitCode = 0;
+      child.emit('exit', 0, null);
+    });
+    return true;
+  };
+  child.kill = () => { child.exitCode = 0; child.emit('exit', 0, null); return true; };
+  const manager = createBotFleetManager({
+    root,
+    env: { FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565' },
+    fork: () => child
+  });
+  manager.addBot({ host: 'mc.example.net', port: 25565, username: 'SameName', version: '1.20.4' });
+  assert.throws(() => manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'samename', version: '1.20.4'
+  }), /already assigned/);
+  await manager.close();
+});
