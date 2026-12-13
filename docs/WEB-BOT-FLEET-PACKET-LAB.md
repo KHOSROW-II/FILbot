@@ -35,7 +35,7 @@ Current hard bounds:
 | JSON nodes | 512 |
 | Object fields / array items | 64 each |
 
-The byte estimate is calculated from the JSON payload plus packet name and a small overhead allowance. It is not a measurement of the actual encoded/compressed/encrypted wire frame. The sender uses token buckets to enforce the configured estimated byte and packet rates over time. A stream is stopped when the bot disconnects or packet serialization fails.
+The byte estimate is calculated from the JSON payload plus packet name and a small overhead allowance. It is not a measurement of the actual encoded/compressed/encrypted wire frame. The sender enforces the configured estimated byte and packet limits over a rolling one-second window; changing rate settings does not clear recent sends. A stream is stopped when the bot disconnects or packet serialization fails.
 
 Use Packet Lab only against servers where you own the environment or have explicit permission to perform protocol testing. A valid packet can still trigger server-side actions, disconnect a client, or expose bugs. Start with a low rate and a harmless packet supported by the exact Minecraft protocol version. Never use it to flood public servers, evade limits, or bypass verification.
 
