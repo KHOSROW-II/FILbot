@@ -769,6 +769,9 @@ function createWebDashboard(options = {}) {
   const onAiContextSettingChange = typeof options.onAiContextSettingChange === 'function'
     ? options.onAiContextSettingChange : null;
   const ownerAuth = options.ownerAuth;
+  const dashboardBase = options.dashboardBase === true;
+  const getDashboardSettings = typeof options.getDashboardSettings === 'function' ? options.getDashboardSettings : null;
+  const onDashboardSettingsChange = typeof options.onDashboardSettingsChange === 'function' ? options.onDashboardSettingsChange : null;
   const botFleet = options.botFleet && typeof options.botFleet.list === 'function' ? options.botFleet : null;
   const onCustomPacket = typeof options.onCustomPacket === 'function' ? options.onCustomPacket : null;
   const getPacketStatus = typeof options.getPacketStatus === 'function' ? options.getPacketStatus : null;
@@ -1025,7 +1028,7 @@ function createWebDashboard(options = {}) {
       sessions.set(token, Date.now() + sessionTtlMs);
       return send(res, 200, { ok: true }, { 'set-cookie': 'filbot_session=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + Math.floor(sessionTtlMs / 1000) });
     }
-    if (req.method === 'GET' && url.pathname === '/api/session') return authenticated(req) ? send(res, 200, { ok: true }) : send(res, 401, { error: 'Authentication required' });
+    if (req.method === 'GET' && url.pathname === '/api/session') return authenticated(req) ? send(res, 200, { ok: true, dashboardBase }) : send(res, 401, { error: 'Authentication required' });
     if (req.method === 'POST' && url.pathname === '/api/logout') {
       clearSession(req, res); return send(res, 200, { ok: true });
     }
@@ -1043,6 +1046,22 @@ function createWebDashboard(options = {}) {
       url.pathname === route || url.pathname.startsWith(route + '/')
     )) {
       return send(res, 409, { error: 'This dashboard workspace belongs to the primary bot session' });
+    }
+    if (req.method === 'GET' && url.pathname === '/api/dashboard-settings') {
+      if (!dashboardBase || !getDashboardSettings) return send(res, 404, { error: 'Dashboard-first settings are unavailable' });
+      try { return send(res, 200, { settings: await getDashboardSettings() }); }
+      catch (error) { return send(res, 500, { error: 'Could not load dashboard settings: ' + String(error && error.message || 'unknown error').slice(0, 180) }); }
+    }
+    if (req.method === 'POST' && url.pathname === '/api/dashboard-settings') {
+      if (!dashboardBase || !onDashboardSettingsChange || !getDashboardSettings) return send(res, 404, { error: 'Dashboard-first settings are unavailable' });
+      let body;
+      try { body = await bodyJson(req, 32 * 1024); } catch (error) { return send(res, 400, { error: error.message }); }
+      try {
+        await onDashboardSettingsChange(body);
+        return send(res, 200, { ok: true, settings: await getDashboardSettings() });
+      } catch (error) {
+        return send(res, 400, { error: String(error && error.message || 'Invalid dashboard settings').slice(0, 240) });
+      }
     }
     if (req.method === 'GET' && url.pathname === '/api/bots') {
       if (!botFleet) return send(res, 503, { error: 'Bot session manager is unavailable' });
