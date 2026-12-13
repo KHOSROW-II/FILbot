@@ -1,0 +1,391 @@
+'use strict';
+
+const path = require('node:path');
+const fs = require('node:fs');
+const crypto = require('node:crypto');
+const { fork } = require('node:child_process');
+const { authorizeServer, normalizeHost, normalizePort, formatAuthorizationFailure } = require('../behavior/server-authorization');
+const { parseAgentConfig } = require('../agents/config');
+
+const MAX_BOTS = 8;
+const MAX_FLAGS_LENGTH = 8192;
+const VALUE_FLAGS = new Set([
+  '--agent', '--goal', '--profile', '--profile-dir', '--chat-cooldown',
+  '--chat-max-requests-per-minute', '--chat-max-concurrent-requests',
+  '--chat-send-interval', '--schedule-online-time', '--schedule-offline-time',
+  '--schedule-timezone', '--chat-mode', '--social-identity-policy',
+  '--chat-control-users', '--social-mode', '--memory-shutdown-timeout',
+  '--social-memory-dir', '--ai-provider', '--ai-model', '--ai-base-url',
+  '--ai-api-key-env', '--ai-secondary-provider', '--ai-secondary-model',
+  '--ai-secondary-base-url', '--ai-secondary-api-key-env', '--ai-endpoints',
+  '--ai-profile-analysis-endpoint', '--ai-timeout', '--ai-queue-timeout',
+  '--ai-turn-timeout', '--ai-reasoning-effort', '--ai-max-queued',
+  '--ai-max-active', '--ai-max-per-model', '--ai-max-per-category',
+  '--ai-chat-max-output-tokens', '--ai-tool-max-output-tokens',
+  '--ai-model-limits', '--ai-rate-limits', '--ai-budget-mode',
+  '--ai-usage-dir', '--decision-interval'
+]);
+const BOOLEAN_FLAGS = new Set([
+  '--allow-world-changes', '--allow-creative-follow-flight', '--owner-only'
+]);
+
+function tokenizeFlags(value) {
+  if (Array.isArray(value)) {
+    if (value.length > 80 || value.some(item => typeof item !== 'string')) {
+      throw new TypeError('Agent flags must be a string or an array of at most 80 strings');
+    }
+    return value.slice();
+  }
+  const input = value === undefined || value === null ? '' : String(value);
+  if (input.length > MAX_FLAGS_LENGTH || /[\u0000-\u001f\u007f]/u.test(input)) {
+    throw new TypeError('Agent flags are too long or contain control characters');
+  }
+  const result = [];
+  let token = '';
+  let quote = '';
+  let escaped = false;
+  let active = false;
+  for (const char of input) {
+    if (escaped) {
+      token += char;
+      escaped = false;
+      active = true;
+      continue;
+    }
+    if (char === '\\' && quote) {
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      if (char === quote) quote = '';
+      else token += char;
+      active = true;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      active = true;
+      continue;
+    }
+    if (/\s/u.test(char)) {
+      if (active) {
+        result.push(token);
+        token = '';
+        active = false;
+      }
+      continue;
+    }
+    token += char;
+    active = true;
+  }
+  if (escaped || quote) throw new TypeError('Unclosed quote or escape in agent flags');
+  if (active) result.push(token);
+  if (result.length > 80) throw new TypeError('At most 40 agent flag/value pairs are accepted');
+  return result;
+}
+
+function parseAgentFlags(value, options = {}) {
+  const args = tokenizeFlags(value);
+  const normalized = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const flag = args[index];
+    if (BOOLEAN_FLAGS.has(flag)) {
+      normalized.push(flag);
+      continue;
+    }
+    if (!VALUE_FLAGS.has(flag)) throw new TypeError('Unsupported agent flag: ' + String(flag).slice(0, 80));
+    const argument = args[index + 1];
+    if (typeof argument !== 'string' || !argument || argument.startsWith('--') ||
+        argument.length > 2048 || /[\u0000-\u001f\u007f]/u.test(argument)) {
+      throw new TypeError('Missing or invalid value for ' + flag);
+    }
+    if (flag === '--agent-config') {
+      const root = path.resolve(options.root || process.cwd());
+      const target = path.resolve(root, argument);
+      if (target !== root && !target.startsWith(root + path.sep)) {
+        throw new TypeError('--agent-config must stay inside the project directory');
+      }
+    }
+    normalized.push(flag, argument);
+    index += 1;
+  }
+  parseAgentConfig(normalized, options.env || process.env);
+  return normalized;
+}
+
+function normalizeBotConfig(input, options = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError('Bot configuration must be an object');
+  }
+  const host = normalizeHost(input.host);
+  const port = normalizePort(input.port === undefined || input.port === '' ? 25565 : input.port);
+  const username = String(input.username || '').trim();
+  if (!/^[A-Za-z0-9_]{1,16}$/u.test(username)) {
+    throw new TypeError('Username must contain 1–16 letters, numbers or underscores');
+  }
+  const version = String(input.version || '1.20.4').trim();
+  if (!/^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?$/u.test(version)) {
+    throw new TypeError('Minecraft version must look like 1.20.4');
+  }
+  const env = options.env || process.env;
+  const authorization = authorizeServer(host, port, env.FILBOT_ALLOWED_SERVERS);
+  if (!authorization.allowed) throw new Error(formatAuthorizationFailure(authorization));
+  const autoAuthAttempts = input.autoAuthAttempts === undefined || input.autoAuthAttempts === ''
+    ? 0 : Number(input.autoAuthAttempts);
+  if (!Number.isInteger(autoAuthAttempts) || autoAuthAttempts < 0 || autoAuthAttempts > 10) {
+    throw new RangeError('Auto-auth attempts must be between 0 and 10');
+  }
+  const forceAuthMode = String(input.forceAuthMode || '').trim().toLowerCase();
+  if (forceAuthMode && !['login', 'register'].includes(forceAuthMode)) {
+    throw new TypeError('Force-auth mode must be login or register');
+  }
+  if (forceAuthMode && autoAuthAttempts === 0) {
+    throw new TypeError('Force-auth requires auto-auth attempts');
+  }
+  const agentFlags = parseAgentFlags(input.agentFlags || '', { root: options.root, env });
+  return { host, port, username, version, autoAuthAttempts, forceAuthMode, agentFlags };
+}
+
+function safeLine(value) {
+  return String(value || '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '').slice(0, 2000);
+}
+
+function createBotFleetManager(options = {}) {
+  const root = path.resolve(options.root || process.cwd());
+  const env = options.env || process.env;
+  const forkProcess = options.fork || fork;
+  const maxBots = Number.isInteger(options.maxBots) ? Math.max(1, Math.min(8, options.maxBots)) : MAX_BOTS;
+  const bots = new Map();
+  let nextRequestId = 0;
+  let closed = false;
+
+  function snapshot(bot) {
+    return {
+      id: bot.id,
+      primary: false,
+      username: bot.config.username,
+      server: bot.config.host + ':' + bot.config.port,
+      connected: Boolean(bot.status && bot.status.connected),
+      state: bot.state,
+      status: bot.status || {},
+      createdAt: bot.createdAt,
+      agentFlags: bot.config.agentFlags.slice()
+    };
+  }
+
+  function publishLine(bot, channel, line) {
+    const target = channel === 'chat' ? bot.chat : bot.logs;
+    target.push(safeLine(line));
+    if (target.length > 160) target.splice(0, target.length - 160);
+  }
+
+  function handleMessage(bot, message) {
+    if (!message || typeof message !== 'object') return;
+    if (message.type === 'fleet:status') {
+      bot.status = message.status && typeof message.status === 'object' ? message.status : {};
+      bot.state = bot.status.connected ? 'connected' : (bot.state === 'starting' ? 'starting' : 'disconnected');
+      return;
+    }
+    if (message.type === 'fleet:line') {
+      publishLine(bot, message.channel, message.line);
+      return;
+    }
+    if (message.type === 'fleet:response') {
+      const pending = bot.pending.get(message.requestId);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      bot.pending.delete(message.requestId);
+      if (message.ok) pending.resolve(message.result);
+      else pending.reject(new Error(safeLine(message.error || 'Bot request failed')));
+    }
+  }
+
+  function spawnBot(config) {
+    if (closed) throw new Error('Bot fleet is shutting down');
+    if (bots.size + 1 >= maxBots) throw new Error('The panel supports up to ' + maxBots + ' bots including the primary session');
+    for (const current of bots.values()) {
+      if (current.config.host === config.host && current.config.port === config.port &&
+          current.config.username.toLowerCase() === config.username.toLowerCase() &&
+          current.state !== 'stopped' && current.state !== 'failed') {
+        throw new Error('That username is already assigned to an active bot on this server');
+      }
+    }
+
+    const id = 'bot-' + crypto.randomBytes(6).toString('hex');
+    const authDirectory = path.join(root, 'data', 'fleet', id);
+    fs.mkdirSync(authDirectory, { recursive: true, mode: 0o700 });
+    const childEnv = {
+      ...env,
+      FILBOT_FLEET_CHILD: '1',
+      FILBOT_FLEET_BOT_ID: id,
+      FILBOT_WEB_DASHBOARD_ENABLED: 'false',
+      FILBOT_TUI_ENABLED: 'false',
+      FILBOT_AUTH_FILE: path.join(authDirectory, 'auth-data.json')
+    };
+    const args = [
+      config.host, String(config.port), config.username, config.version,
+      '0', String(config.autoAuthAttempts), config.forceAuthMode,
+      ...config.agentFlags
+    ];
+    const child = forkProcess(path.join(root, 'src', 'scripts', 'connect.js'), args, {
+      cwd: root,
+      env: childEnv,
+      silent: true,
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc']
+    });
+    const bot = {
+      id, config, child, state: 'starting', status: {
+        connected: false, username: config.username,
+        server: config.host + ':' + config.port, state: 'starting'
+      },
+      chat: [], logs: [], pending: new Map(), createdAt: new Date().toISOString()
+    };
+    bots.set(id, bot);
+
+    child.on('message', message => handleMessage(bot, message));
+    child.on('error', error => {
+      bot.state = 'failed';
+      publishLine(bot, 'logs', '[FLEET] Process error: ' + (error && error.message || 'unknown error'));
+    });
+    child.on('exit', (code, signal) => {
+      bot.state = 'stopped';
+      bot.status = { ...(bot.status || {}), connected: false, state: 'stopped', exitCode: code, signal };
+      publishLine(bot, 'logs', '[FLEET] Bot process exited (' + (signal || code || 0) + ')');
+      for (const pending of bot.pending.values()) {
+        clearTimeout(pending.timer);
+        pending.reject(new Error('Bot process exited'));
+      }
+      bot.pending.clear();
+    });
+    if (child.stderr) {
+      let pendingText = '';
+      child.stderr.on('data', chunk => {
+        pendingText += chunk.toString('utf8');
+        const lines = pendingText.split(/\r?\n/u);
+        pendingText = lines.pop() || '';
+        for (const line of lines) if (line.trim()) publishLine(bot, 'logs', '[STDERR] ' + line);
+        if (pendingText.length > 4000) {
+          publishLine(bot, 'logs', '[STDERR] ' + pendingText.slice(0, 4000));
+          pendingText = '';
+        }
+      });
+      child.stderr.on('end', () => {
+        if (pendingText.trim()) publishLine(bot, 'logs', '[STDERR] ' + pendingText);
+      });
+    }
+    return snapshot(bot);
+  }
+
+  function getBot(id) {
+    if (id === 'primary' || id === undefined || id === null || id === '') return null;
+    const bot = bots.get(String(id));
+    if (!bot) throw new Error('Unknown bot session');
+    return bot;
+  }
+
+  function request(id, action, payload = {}, timeoutMs = 5000) {
+    const bot = getBot(id);
+    if (!bot || !bot.child || bot.child.exitCode !== null || !bot.child.connected) {
+      return Promise.reject(new Error('Bot process is not running'));
+    }
+    const requestId = ++nextRequestId;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        bot.pending.delete(requestId);
+        reject(new Error('Bot request timed out'));
+      }, timeoutMs);
+      bot.pending.set(requestId, { resolve, reject, timer });
+      bot.child.send({ type: 'fleet:request', requestId, action, payload }, error => {
+        if (!error) return;
+        const pending = bot.pending.get(requestId);
+        if (!pending) return;
+        clearTimeout(pending.timer);
+        bot.pending.delete(requestId);
+        reject(error);
+      });
+    });
+  }
+
+  function addBot(input) {
+    const config = normalizeBotConfig(input, { root, env });
+    return spawnBot(config);
+  }
+
+  async function removeBot(id) {
+    const bot = getBot(id);
+    try { await request(bot.id, 'stop', {}, 1500); } catch (_) {}
+    if (bot.child && bot.child.exitCode === null) {
+      await new Promise(resolve => {
+        const timer = setTimeout(() => {
+          try { bot.child.kill('SIGTERM'); } catch (_) {}
+          resolve();
+        }, 1200);
+        bot.child.once('exit', () => { clearTimeout(timer); resolve(); });
+      });
+    }
+    bots.delete(bot.id);
+    return { ok: true, id: bot.id };
+  }
+
+  function list(primaryStatus = {}) {
+    const primary = {
+      id: 'primary',
+      primary: true,
+      username: String(primaryStatus.username || 'Main session'),
+      server: String(primaryStatus.server || '—'),
+      connected: Boolean(primaryStatus.connected),
+      state: primaryStatus.connected ? 'connected' : 'disconnected',
+      status: primaryStatus
+    };
+    return [primary, ...[...bots.values()].map(snapshot)];
+  }
+
+  function getStatus(id, primaryStatus = {}) {
+    if (!id || id === 'primary') return { ...primaryStatus, id: 'primary', primary: true };
+    const bot = getBot(id);
+    return { ...(bot.status || {}), id: bot.id, primary: false, username: bot.config.username, server: bot.config.host + ':' + bot.config.port, connected: Boolean(bot.status && bot.status.connected), state: bot.state };
+  }
+
+  function getConsole(id, primaryConsole = {}) {
+    if (!id || id === 'primary') return primaryConsole;
+    const bot = getBot(id);
+    return { chat: bot.chat.slice(-160), logs: bot.logs.slice(-160) };
+  }
+
+  function packetStatus(id, primaryStatus = {}) {
+    if (!id || id === 'primary') return primaryStatus;
+    return request(id, 'packet:status', {}, 3000);
+  }
+
+  function sendPacket(id, action, payload = {}) {
+    if (!['packet:send', 'packet:start', 'packet:stop'].includes(action)) {
+      return Promise.reject(new Error('Unsupported packet action'));
+    }
+    return request(id, action, payload, 4000);
+  }
+
+  async function close() {
+    if (closed) return false;
+    closed = true;
+    await Promise.all([...bots.keys()].map(async id => {
+      try { await request(id, 'stop', {}, 1000); } catch (_) {}
+      const bot = bots.get(id);
+      if (bot && bot.child && bot.child.exitCode === null) {
+        try { bot.child.kill('SIGTERM'); } catch (_) {}
+      }
+    }));
+    return true;
+  }
+
+  return Object.freeze({ addBot, removeBot, request, sendCommand: (id, command) => request(id, 'command', { command }), sendPacket, packetStatus, list, getStatus, getConsole, close });
+}
+
+module.exports = {
+  MAX_BOTS,
+  VALUE_FLAGS,
+  BOOLEAN_FLAGS,
+  tokenizeFlags,
+  parseAgentFlags,
+  normalizeBotConfig,
+  createBotFleetManager
+};
