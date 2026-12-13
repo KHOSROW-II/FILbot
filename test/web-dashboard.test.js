@@ -587,6 +587,9 @@ test('dashboard routes authenticated bot-session and packet actions to the selec
   assert.equal((await created.json()).bot.id, child.id);
   assert.deepEqual(calls.shift(), ['add', 'BotTwo']);
 
+  const primaryOnly = await fetch(base + '/api/tools', { headers: { cookie, 'x-filbot-active-bot': child.id } });
+  assert.equal(primaryOnly.status, 409);
+
   const childStatus = await fetch(base + '/api/status', { headers: { cookie, 'x-filbot-active-bot': child.id } });
   assert.equal(childStatus.status, 200);
   assert.equal((await childStatus.json()).username, 'BotTwo');
