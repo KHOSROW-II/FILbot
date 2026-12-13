@@ -54,18 +54,24 @@ test('sender applies a per-second packet cap', () => {
   sender.close();
 });
 
-test('sender can submit protocol-valid probes in login state after Mineflayer starts the identity handshake', () => {
+test('sender permits login-stage probes only after Mineflayer submits the configured username', () => {
   const client = createFakeClient('login');
+  let identitySubmitted = false;
   const sender = new CustomPacketSender({
     getClient: () => client,
     isReady: () => true,
-    getIdentity: () => ({ username: 'ProbeBot', server: 'mc.example.net:25565' })
+    getIdentity: () => ({ username: 'ProbeBot', server: 'mc.example.net:25565' }),
+    isIdentitySubmitted: () => identitySubmitted
   });
-  const result = sender.sendOnce({
+  const probe = {
     stage: 'login',
     name: 'custom_payload',
     payload: { channel: 'test:probe' }
-  });
+  };
+  assert.throws(() => sender.sendOnce(probe), /Waiting for Mineflayer to submit/);
+  assert.equal(client.writes.length, 0);
+  identitySubmitted = true;
+  const result = sender.sendOnce(probe);
   assert.equal(client.writes.length, 1);
   assert.equal(result.protocolState, 'login');
   assert.equal(result.username, 'ProbeBot');
