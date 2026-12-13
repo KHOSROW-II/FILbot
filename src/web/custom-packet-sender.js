@@ -99,18 +99,29 @@ class CustomPacketSender {
       this.windowPackets = 0;
     }
     const rateConfigKey = spec.bytesPerSecond + ':' + spec.packetsPerSecond;
-    if (this.rateConfigKey !== rateConfigKey) {
+    if (!this.rateConfigKey) {
       this.rateConfigKey = rateConfigKey;
       this.byteTokens = spec.bytesPerSecond;
       this.packetTokens = spec.packetsPerSecond;
+      this.byteTokenCapacity = spec.bytesPerSecond;
+      this.packetTokenCapacity = spec.packetsPerSecond;
       this.lastTokenRefillAt = now;
     } else {
       const elapsedMs = Math.max(0, now - this.lastTokenRefillAt);
-      this.byteTokens = Math.min(spec.bytesPerSecond,
-        this.byteTokens + elapsedMs * spec.bytesPerSecond / 1000);
-      this.packetTokens = Math.min(spec.packetsPerSecond,
-        this.packetTokens + elapsedMs * spec.packetsPerSecond / 1000);
+      // Refill using the rate that was active during the elapsed interval.
+      // Changing the requested rate cannot mint a fresh full token bucket.
+      this.byteTokens = Math.min(this.byteTokenCapacity,
+        this.byteTokens + elapsedMs * this.byteTokenCapacity / 1000);
+      this.packetTokens = Math.min(this.packetTokenCapacity,
+        this.packetTokens + elapsedMs * this.packetTokenCapacity / 1000);
       this.lastTokenRefillAt = now;
+      if (this.rateConfigKey !== rateConfigKey) {
+        this.byteTokens = Math.min(this.byteTokens, spec.bytesPerSecond);
+        this.packetTokens = Math.min(this.packetTokens, spec.packetsPerSecond);
+        this.rateConfigKey = rateConfigKey;
+        this.byteTokenCapacity = spec.bytesPerSecond;
+        this.packetTokenCapacity = spec.packetsPerSecond;
+      }
     }
     if (this.packetTokens < 1) {
       throw new Error('Packet rate limit reached; wait for the next token');
