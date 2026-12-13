@@ -1,16 +1,16 @@
 'use strict';
 
 const DEFAULT_BYTES_PER_SECOND = 1024;
-const MAX_BYTES_PER_SECOND = 8192;
-const MAX_PACKET_BYTES = 2048;
-const MAX_PACKETS_PER_SECOND = 5;
+const MAX_BYTES_PER_SECOND = 2_000_000;
+const MAX_PACKET_BYTES = 2_000_000;
+const MAX_PACKETS_PER_SECOND = 20;
 
 function inspectJson(value, depth = 0, counters = { nodes: 0 }) {
   counters.nodes += 1;
   if (counters.nodes > 512 || depth > 8) throw new TypeError('Packet payload is too complex');
   if (value === null || typeof value === 'boolean') return;
   if (typeof value === 'string') {
-    if (Buffer.byteLength(value, 'utf8') > 1024) throw new TypeError('Packet strings must be at most 1024 bytes');
+    if (Buffer.byteLength(value, 'utf8') > MAX_PACKET_BYTES) throw new TypeError('Packet strings must be at most 2000000 bytes');
     return;
   }
   if (typeof value === 'number') {
@@ -46,8 +46,8 @@ function materializeBinaryFields(value) {
       throw new TypeError('Binary packet fields must use canonical Base64 in $bytesBase64');
     }
     const decoded = Buffer.from(encoded, 'base64');
-    if (decoded.length > 1024 || decoded.toString('base64') !== encoded) {
-      throw new RangeError('Decoded binary packet fields may not exceed 1024 bytes');
+    if (decoded.length > MAX_PACKET_BYTES || decoded.toString('base64') !== encoded) {
+      throw new RangeError('Decoded binary packet fields may not exceed 2000000 bytes');
     }
     return decoded;
   }
@@ -74,14 +74,14 @@ function normalizePacketSpec(input = {}) {
   const packetsPerSecond = input.packetsPerSecond === undefined || input.packetsPerSecond === ''
     ? 1 : Number(input.packetsPerSecond);
   if (!Number.isInteger(bytesPerSecond) || bytesPerSecond < 128 || bytesPerSecond > MAX_BYTES_PER_SECOND) {
-    throw new RangeError('Packet bandwidth must be 128–8192 bytes per second');
+    throw new RangeError('Packet bandwidth must be 128–2000000 bytes per second');
   }
   if (!Number.isInteger(packetsPerSecond) || packetsPerSecond < 1 || packetsPerSecond > MAX_PACKETS_PER_SECOND) {
-    throw new RangeError('Packet rate must be 1–5 packets per second');
+    throw new RangeError('Packet rate must be 1–20 packets per second');
   }
   const estimatedBytes = Buffer.byteLength(JSON.stringify(payload), 'utf8') + Buffer.byteLength(name, 'utf8') + 8;
   if (estimatedBytes > MAX_PACKET_BYTES) {
-    throw new RangeError('A custom packet may not exceed 2048 estimated bytes');
+    throw new RangeError('A custom packet may not exceed 2000000 estimated bytes');
   }
   if (estimatedBytes > bytesPerSecond) {
     throw new RangeError('The selected bytes-per-second limit is lower than one packet');
