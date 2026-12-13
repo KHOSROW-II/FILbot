@@ -352,9 +352,9 @@ const customPacketSender = new CustomPacketSender({
   getClient: () => bot && bot._client,
   isReady: () => Boolean(ready && !shuttingDown)
 });
-function sendFleetIpc(message) {
+function sendFleetIpc(message, callback) {
   if (!isFleetChild || !process.connected || typeof process.send !== 'function') return false;
-  try { process.send(message); return true; } catch (_) { return false; }
+  try { process.send(message, typeof callback === 'function' ? callback : undefined); return true; } catch (_) { return false; }
 }
 const processStartedAt = Date.now();
 let chatTransportMonitor = null;
@@ -3261,13 +3261,15 @@ function startFleetChildReporting() {
   process.on('message', message => {
     if (!message || message.type !== 'fleet:request') return;
     const requestId = message.requestId;
-    const respond = (ok, result, error) => sendFleetIpc({
+    const respond = (ok, result, error, callback) => sendFleetIpc({
       type: 'fleet:response', requestId, ok,
       ...(ok ? { result: result === undefined ? null : result } : { error: String(error && error.message || error || 'Request failed').slice(0, 240) })
-    });
+    }, callback);
     if (message.action === 'stop') {
-      respond(true, { stopping: true });
-      setImmediate(() => { shutdown().catch(() => {}).finally(() => process.exit(0)); });
+      const queued = respond(true, { stopping: true }, null, () => {
+        setImmediate(() => { shutdown().catch(() => {}).finally(() => process.exit(0)); });
+      });
+      if (!queued) setImmediate(() => { shutdown().catch(() => {}).finally(() => process.exit(0)); });
       return;
     }
     Promise.resolve().then(async () => {
@@ -3275,7 +3277,7 @@ function startFleetChildReporting() {
         if (!ready) throw new Error('Bot is not connected');
         const command = message.payload && typeof message.payload.command === 'string'
           ? message.payload.command : '';
-        if (!command || command.length > 1024 || /[\\u0000-\\u001f\\u007f]/u.test(command)) {
+        if (!command || command.length > 1024 || /[\u0000-\u001f\u007f]/u.test(command)) {
           throw new Error('Invalid command');
         }
         await executeCommand(command);
