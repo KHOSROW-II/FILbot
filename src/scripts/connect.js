@@ -1022,7 +1022,10 @@ if (postLoginCommands.length) {
 }
 if (!terminalUiEnabled) log('INFO', 'Blessed terminal UI disabled because this process has no interactive TTY; use the authenticated Web Console.');
 if (webDashboardEnabled) {
-  botFleet = createBotFleetManager({ root: process.cwd(), env: process.env, maxBots: 8 });
+  botFleet = createBotFleetManager({
+    root: process.cwd(), env: process.env, maxBots: 8,
+    primary: { host, port, username }
+  });
   webDashboard = createWebDashboard({
     botFleet,
     root: process.cwd(), logDirectory: logConfig.directory, ownerAuth, host: webDashboardHost, port: webDashboardPort, password: webDashboardPassword,
