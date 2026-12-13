@@ -1,9 +1,24 @@
 # Web dashboard: multiple bots and Packet Lab
 
-The authenticated Web Control Dashboard adds two operator workspaces:
+The authenticated Web Control Dashboard adds Bot sessions, Packet Lab and (in Dashboard-First mode) a Dashboard settings workspace:
 
 - **Bot sessions** in the sidebar: keep the primary FILbot process and add up to seven additional processes. Select a row to route status, chat, logs and operator commands to that bot. Each extra bot has a separate Mineflayer process, a persistent per-server/per-username private auth store under `data/fleet/`, and an isolated structured-log directory. Removing and re-adding the same bot identity reuses its auth store.
-- **Packet Lab**: choose a protocol packet name, provide its JSON object body, set the approximate byte budget per second and packet count per second, then send once or start/stop a repeating sender.
+- **Packet Lab**: choose the protocol stage (`auto`, `login`, `configuration` or `play`), packet name and JSON object body, set the approximate byte budget per second and packet count per second, then send once or start/stop a repeating sender.
+
+
+## Dashboard-First mode
+
+Start the control plane without opening a Minecraft connection:
+
+```bash
+./start --dashboard-base
+```
+
+Open the dashboard at the configured `FILBOT_WEB_DASHBOARD_HOST` and `FILBOT_WEB_DASHBOARD_PORT` (defaults: `127.0.0.1:8765`). With no panel password configured on loopback, use the temporary Owner code printed by the launcher. Set a strong `FILBOT_WEB_DASHBOARD_PASSWORD` before binding to a non-loopback interface.
+
+There is no primary bot in this mode. Add the first bot from the sidebar, then manage all sessions from the panel. **Dashboard settings** stores exact authorized `host:port` targets and default Minecraft version, auto-auth options and agent flags. Settings are persisted in `data/dashboard-base/settings.json` with private file permissions. Bot credentials and authentication state remain in each bot's separate private auth store; secrets are never returned by the settings API.
+
+The environment file remains the source for deployment-level secrets such as AI API keys and `FILBOT_WEB_DASHBOARD_PASSWORD`. Those secrets are intentionally not displayed or editable in the browser. The dashboard can control supported per-bot agent flags, but it does not expose arbitrary shell commands or arbitrary environment mutation.
 
 ## Adding a bot
 
@@ -21,7 +36,7 @@ The primary process keeps its current settings. Extra bots inherit the deploymen
 
 ## Packet Lab
 
-The sender calls Mineflayer's protocol client's `write(packetName, payload)` method while the selected bot is in Minecraft `play` state. The protocol serializer still validates the packet name and its version-specific fields and performs normal packet framing/encryption. This is not a raw TCP frame editor; unsupported packet names and invalid field layouts are rejected. JSON bodies may include binary fields using a single-key object such as `{"$bytesBase64":"AAECAw=="}`; the marker is converted to a Node.js `Buffer` before serialization. Base64 must be canonical, and decoded binary fields are capped at 2,000,000 bytes (the enclosing estimated packet-size limit is usually tighter).
+The sender calls Mineflayer's protocol client's `write(packetName, payload)` method while the selected bot is in `login`, `configuration` or `play` state. The `login` stage is available only after TCP has connected and Mineflayer has sent its normal login-start identity packet. `auto` selects the current state; an explicit stage must match the client's live state. The protocol serializer still validates the packet name and its version-specific fields and performs normal packet framing/encryption. This is not a raw TCP frame editor; unsupported packet names and invalid field layouts are rejected. The username is taken from the selected bot session and submitted by Mineflayer's normal login flow; the Packet Lab cannot spoof another username or override handshake/login identity packets. Sending before a TCP connection exists is technically impossible; pre-play probes mean after the connection starts but before play/spawn. JSON bodies may include binary fields using a single-key object such as `{"$bytesBase64":"AAECAw=="}`; the marker is converted to a Node.js `Buffer` before serialization. Base64 must be canonical, and decoded binary fields are capped at 2,000,000 bytes (the enclosing estimated packet-size limit is usually tighter).
 
 Current hard bounds:
 
@@ -32,7 +47,7 @@ Current hard bounds:
 | Estimated byte rate | 128–2,000,000 bytes/sec |
 | Packet rate | 1–20 packets/sec |
 
-The packet-count ceiling is deliberately limited to 20 packets/sec. It is not raised to millions of packets per second, which would turn the feature into a packet-flooding tool. The packet-rate ceiling is separate from the byte-rate ceiling; both are enforced over a rolling one-second window.
+The packet-count ceiling is enforced in the sender itself at 20 packets/sec per bot. It is not raised to millions of packets per second, which would turn the feature into a packet-flooding tool. The packet-rate ceiling is separate from the byte-rate ceiling; both are enforced over a rolling one-second window.
 | JSON nesting | 8 levels |
 | JSON nodes | 512 |
 | Object fields / array items | 64 each |
@@ -48,3 +63,9 @@ Use Packet Lab only against servers where you own the environment or have explic
 - All bot-management and packet endpoints require an authenticated dashboard session.
 - The dashboard should remain on loopback or behind HTTPS and a strong `FILBOT_WEB_DASHBOARD_PASSWORD`.
 - The manager and packet sender are process-local. Restarting the primary process stops all extra bot sessions and any active packet stream.
+
+## Packet identity and connection phases
+
+A server cannot receive a packet before a TCP connection exists. For a normal Minecraft login, Mineflayer performs the handshake and submits the bot's configured username through the protocol's login-start flow. Packet Lab then permits selected protocol-serializer writes in the active `login`, `configuration` or `play` state. The client must be in the requested stage; `handshake`, `login_start` and encryption identity/control packets are not user-overridable. The UI displays the selected bot identity so a probe is attributable to that session.
+
+This makes login-stage testing possible without pretending packets can be sent before the network connection. It does not provide raw TCP crafting, identity spoofing, handshake bypass, or unbounded packet throughput.
