@@ -141,7 +141,7 @@ class CustomPacketSender {
         this._write(spec);
       } catch (error) {
         this.lastError = String(error && error.message || 'Packet stream failed').slice(0, 200);
-        if (!this.isReady()) this.stop();
+        if (!this.isReady() || !/rate limit reached|bandwidth limit reached/iu.test(this.lastError)) this.stop();
       }
     }, Math.ceil(intervalMs));
     if (typeof this.timer.unref === 'function') this.timer.unref();
