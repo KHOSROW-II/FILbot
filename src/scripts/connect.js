@@ -3252,6 +3252,7 @@ function startFleetChildReporting() {
         connected: Boolean(ready && bot && bot._client && bot._client.state === 'play'),
         state: shuttingDown ? 'stopping' : (ready ? 'connected' : 'starting'),
         username, server: host + ':' + port,
+        players: bot && bot.players ? Object.values(bot.players).filter(player => player && player.username && player.username.toLowerCase() !== username.toLowerCase()).length : 0,
         health: bot && Number.isFinite(bot.health) ? bot.health : null,
         food: bot && Number.isFinite(bot.food) ? bot.food : null,
         dimension: bot && bot.game ? bot.game.dimension : null,
