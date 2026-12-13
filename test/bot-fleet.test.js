@@ -13,10 +13,10 @@ const {
 
 test('agent flags support quoted values without invoking a shell', () => {
   assert.deepEqual(tokenizeFlags('--profile "cool-boy" --owner-only'), [
-    '--profile', 'cool-boy', '--chat-mode', 'ai', '--owner-only'
+    '--profile', 'cool-boy', '--owner-only'
   ]);
   assert.deepEqual(parseAgentFlags('--profile "cool-boy" --owner-only'), [
-    '--profile', 'cool-boy', '--chat-mode', 'ai', '--owner-only'
+    '--profile', 'cool-boy', '--owner-only'
   ]);
 });
 
