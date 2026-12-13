@@ -54,12 +54,42 @@ test('sender applies a per-second packet cap', () => {
   sender.close();
 });
 
-test('sender refuses sends unless the bot is connected in play state', () => {
+test('sender can submit protocol-valid probes in login state after Mineflayer starts the identity handshake', () => {
   const client = createFakeClient('login');
-  const sender = new CustomPacketSender({ getClient: () => client, isReady: () => true });
-  assert.throws(() => sender.sendOnce({ name: 'custom_payload', payload: {} }), /play state/);
-  assert.equal(client.writes.length, 0);
+  const sender = new CustomPacketSender({
+    getClient: () => client,
+    isReady: () => true,
+    getIdentity: () => ({ username: 'ProbeBot', server: 'mc.example.net:25565' })
+  });
+  const result = sender.sendOnce({
+    stage: 'login',
+    name: 'custom_payload',
+    payload: { channel: 'test:probe' }
+  });
+  assert.equal(client.writes.length, 1);
+  assert.equal(result.protocolState, 'login');
+  assert.equal(result.username, 'ProbeBot');
+  assert.equal(sender.status().username, 'ProbeBot');
   sender.close();
+});
+
+test('sender refuses writes before a Minecraft protocol session or into a mismatched stage', () => {
+  const handshaking = createFakeClient('handshaking');
+  const sender = new CustomPacketSender({ getClient: () => handshaking, isReady: () => true });
+  assert.throws(() => sender.sendOnce({ name: 'custom_payload', payload: {} }), /active Minecraft login/);
+  assert.equal(handshaking.writes.length, 0);
+
+  const login = createFakeClient('login');
+  const loginSender = new CustomPacketSender({ getClient: () => login, isReady: () => true });
+  assert.throws(() => loginSender.sendOnce({
+    stage: 'play', name: 'custom_payload', payload: {}
+  }), /stage mismatch/);
+  assert.throws(() => loginSender.sendOnce({
+    name: 'login_start', payload: {}
+  }), /managed by Mineflayer/);
+  assert.equal(login.writes.length, 0);
+  sender.close();
+  loginSender.close();
 });
 
 test('packet stream starts immediately and can be stopped', () => {
