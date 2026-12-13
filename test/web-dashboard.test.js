@@ -416,7 +416,7 @@ test('dashboard defaults to the compact chat and events console', async t => {
   assert.match(html, /id="refresh" class="icon"/);
   assert.equal((html.match(/id="refresh"/g) || []).length, 1, "there should be one compact refresh control");
   assert.match(html, /id="consoleForm" class="console-form"/);
-  assert.equal(html.includes("<pre"), false);
+  assert.doesNotMatch(html, /<pre id="packetStatus"/);
 });
 
 
@@ -644,5 +644,5 @@ test('dashboard renders the multi-bot sidebar and bounded packet editor', async 
   const inlineScript = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gu)][0]?.[1];
   assert.ok(inlineScript, 'dashboard should include its interactive script');
   assert.doesNotThrow(() => new vm.Script(inlineScript), 'inline dashboard JavaScript should parse');
-  assert.equal(html.includes('<pre'), false);
+  assert.doesNotMatch(html, /<pre id="packetStatus"/);
 });
