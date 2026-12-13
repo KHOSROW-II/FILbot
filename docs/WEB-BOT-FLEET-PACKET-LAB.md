@@ -12,10 +12,10 @@ The bot form accepts a Minecraft host, port, username, version, auto-auth attemp
 Examples of agent flags:
 
 ```text
---profile man --chat-mode ai --social-mode off --ai-provider ollama
+--profile man --chat-mode ai --ai-provider ollama --ai-model qwen2.5:7b --ai-base-url http://127.0.0.1:11434 --social-mode off
 ```
 
-Only recognized agent options are accepted. Values may be quoted; they are parsed as arguments and never passed through a shell. `--auth-password` is not accepted as an extra flag. When auto-auth and force-auth are enabled, a configured `FILBOT_AUTH_PASSWORD` from the parent deployment environment may be inherited by the child process. No password is shown in the browser.
+Only recognized agent options are accepted. Values may be quoted; they are parsed as arguments and never passed through a shell. When AI chat is enabled, `--ai-model` and `--ai-base-url` must be available either from the inherited environment or from the flags supplied here. `--auth-password` is not accepted as an extra flag. When auto-auth and force-auth are enabled, a configured `FILBOT_AUTH_PASSWORD` from the parent deployment environment may be inherited by the child process. No password is shown in the browser.
 
 The primary process keeps its current settings. Extra bots inherit the deployment environment, but can override supported agent options in the form. They do not start their own dashboard or terminal UI. Chat, logs, status and operator commands are routed independently. The deeper Tools, AI-context, Code tools, Files, Logs and Backups pages remain attached to the primary process.
 
