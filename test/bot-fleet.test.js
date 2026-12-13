@@ -132,8 +132,16 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
     version: '1.20.4'
   }), /up to 2 bots/);
 
+  const authFile = children[0].options.env.FILBOT_AUTH_FILE;
   await manager.removeBot(bot.id);
   assert.equal(manager.list(primary).length, 1);
+  const recreated = manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'Secondary',
+    version: '1.20.4', agentFlags: '--profile man --chat-mode ai'
+  });
+  assert.equal(children[1].options.env.FILBOT_AUTH_FILE, authFile,
+    'removing and re-adding the same bot identity should reuse its private auth store');
+  await manager.removeBot(recreated.id);
   await manager.close();
 });
 
