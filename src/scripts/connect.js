@@ -346,6 +346,7 @@ let ambientMotionRequested = ambientMotionEnabled;
 let playerAnalyzerFollowTarget = null;
 let webDashboard = null;
 let botFleet = null;
+let loginIdentitySubmitted = false;
 const isFleetChild = process.env.FILBOT_FLEET_CHILD === '1' && typeof process.send === 'function';
 let fleetStatusTimer = null;
 const customPacketSender = new CustomPacketSender({
@@ -353,7 +354,8 @@ const customPacketSender = new CustomPacketSender({
   // Permit protocol-valid login/configuration probes after TCP and Minecraft
   // login have started, even before the bot reaches the play/spawn state.
   isReady: () => Boolean(!shuttingDown && bot && bot._client && bot._client.ended !== true),
-  getIdentity: () => ({ username, server: host + ':' + port })
+  getIdentity: () => ({ username, server: host + ':' + port }),
+  isIdentitySubmitted: () => loginIdentitySubmitted
 });
 function sendFleetIpc(message, callback) {
   if (!isFleetChild || !process.connected || typeof process.send !== 'function') return false;
@@ -3644,7 +3646,26 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   bot = null;
 }
 
+function trackMineflayerLoginIdentity(client) {
+  loginIdentitySubmitted = false;
+  if (!client || typeof client.write !== 'function') return false;
+  const originalWrite = client.write;
+  try {
+    client.write = function filbotTrackedProtocolWrite(name, ...args) {
+      const result = originalWrite.call(this, name, ...args);
+      if (name === 'login_start') loginIdentitySubmitted = true;
+      return result;
+    };
+    return client.write !== originalWrite;
+  } catch (_) {
+    // Fail closed: Packet Lab will refuse login-state probes if identity
+    // submission cannot be observed. Play-state testing remains available.
+    return false;
+  }
+}
+
 function connect() {
+  loginIdentitySubmitted = false;
   if (shuttingDown || scheduleOffline || operatorDisconnected) {
     log('SCHEDULE', 'Connection start skipped because FILbot is in its scheduled offline window.');
     return;
@@ -3677,6 +3698,7 @@ function connect() {
       username,
       version
     }));
+    trackMineflayerLoginIdentity(bot && bot._client);
     sonarCompatibility = attachSonarCompatibility(bot, {
       version,
       onEvent(event) {
