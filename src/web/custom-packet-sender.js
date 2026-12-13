@@ -104,6 +104,7 @@ class CustomPacketSender {
     this.getClient = typeof options.getClient === 'function' ? options.getClient : () => null;
     this.isReady = typeof options.isReady === 'function' ? options.isReady : () => false;
     this.getIdentity = typeof options.getIdentity === 'function' ? options.getIdentity : () => ({});
+    this.isIdentitySubmitted = typeof options.isIdentitySubmitted === 'function' ? options.isIdentitySubmitted : () => false;
     this.timer = null;
     this.spec = null;
     this.windowHistory = [];
@@ -129,6 +130,9 @@ class CustomPacketSender {
     }
     if (spec.stage !== 'auto' && spec.stage !== actualStage) {
       throw new Error('Packet stage mismatch: selected ' + spec.stage + ', current protocol state is ' + actualStage);
+    }
+    if (actualStage === 'login' && this.isIdentitySubmitted() !== true) {
+      throw new Error('Waiting for Mineflayer to submit the configured bot username in login_start');
     }
     const identity = this.getIdentity() || {};
     const now = Date.now();
