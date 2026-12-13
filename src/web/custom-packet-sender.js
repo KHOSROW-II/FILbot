@@ -35,6 +35,27 @@ function inspectJson(value, depth = 0, counters = { nodes: 0 }) {
   }
 }
 
+function materializeBinaryFields(value) {
+  if (Array.isArray(value)) return value.map(materializeBinaryFields);
+  if (!value || typeof value !== 'object') return value;
+  const keys = Object.keys(value);
+  if (keys.length === 1 && keys[0] === '$bytesBase64') {
+    const encoded = value.$bytesBase64;
+    if (typeof encoded !== 'string' ||
+        !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(encoded)) {
+      throw new TypeError('Binary packet fields must use canonical Base64 in $bytesBase64');
+    }
+    const decoded = Buffer.from(encoded, 'base64');
+    if (decoded.length > 1024 || decoded.toString('base64') !== encoded) {
+      throw new RangeError('Decoded binary packet fields may not exceed 1024 bytes');
+    }
+    return decoded;
+  }
+  const output = {};
+  for (const [key, item] of Object.entries(value)) output[key] = materializeBinaryFields(item);
+  return output;
+}
+
 function normalizePacketSpec(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new TypeError('Packet settings must be an object');
@@ -65,7 +86,7 @@ function normalizePacketSpec(input = {}) {
   if (estimatedBytes > bytesPerSecond) {
     throw new RangeError('The selected bytes-per-second limit is lower than one packet');
   }
-  return { name, payload, bytesPerSecond, packetsPerSecond, estimatedBytes };
+  return { name, payload: materializeBinaryFields(payload), bytesPerSecond, packetsPerSecond, estimatedBytes };
 }
 
 class CustomPacketSender {
@@ -213,6 +234,7 @@ module.exports = {
   MAX_PACKET_BYTES,
   MAX_PACKETS_PER_SECOND,
   inspectJson,
+  materializeBinaryFields,
   normalizePacketSpec,
   CustomPacketSender
 };
