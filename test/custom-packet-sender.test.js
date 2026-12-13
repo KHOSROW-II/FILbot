@@ -68,3 +68,15 @@ test('packet stream starts immediately and can be stopped', () => {
   assert.equal(sender.status().running, false);
   sender.close();
 });
+
+
+test('changing configured rate limits does not refill the token bucket', () => {
+  const client = createFakeClient();
+  const sender = new CustomPacketSender({ getClient: () => client, isReady: () => true });
+  sender.sendOnce({ name: 'custom_payload', payload: {}, bytesPerSecond: 128, packetsPerSecond: 1 });
+  assert.throws(() => sender.sendOnce({
+    name: 'custom_payload', payload: {}, bytesPerSecond: 8192, packetsPerSecond: 5
+  }), /rate limit/);
+  assert.equal(client.writes.length, 1);
+  sender.close();
+});
