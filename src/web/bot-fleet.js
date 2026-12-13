@@ -231,8 +231,7 @@ function createBotFleetManager(options = {}) {
     const child = forkProcess(path.join(root, 'src', 'scripts', 'connect.js'), args, {
       cwd: root,
       env: childEnv,
-      silent: true,
-      stdio: ['ignore', 'pipe', 'pipe', 'ipc']
+      silent: true
     });
     const bot = {
       id, config, child, state: 'starting', status: {
