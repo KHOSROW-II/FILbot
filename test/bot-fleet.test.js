@@ -102,7 +102,10 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
       return child;
     }
   });
-  const primary = { username: 'Primary', server: 'primary:25565', connected: true };
+  const primary = { username: 'Primary', server: 'mc.example.net:25565', connected: true };
+  assert.throws(() => manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'Primary', version: '1.20.4'
+  }), /primary bot/);
   const bot = manager.addBot({
     host: 'mc.example.net', port: 25565, username: 'Secondary',
     version: '1.20.4', agentFlags: '--profile man --owner-only'
@@ -113,9 +116,6 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   assert.equal(children[0].args[7], '--profile');
   assert.equal(children[0].options.env.FILBOT_WEB_DASHBOARD_ENABLED, 'false');
   assert.equal(children[0].options.env.FILBOT_FLEET_CHILD, '1');
-  assert.throws(() => manager.addBot({
-    host: 'mc.example.net', port: 25565, username: 'Primary', version: '1.20.4'
-  }), /primary bot/);
 
   children[0].emit('message', {
     type: 'fleet:status',
