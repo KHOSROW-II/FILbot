@@ -3,7 +3,8 @@
 const DEFAULT_BYTES_PER_SECOND = 1024;
 const MAX_BYTES_PER_SECOND = 2_000_000;
 const MAX_PACKET_BYTES = 2_000_000;
-const MAX_PACKETS_PER_SECOND = 2_000_000;
+const MAX_PACKETS_PER_SECOND = 20;
+const ALLOWED_PROTOCOL_STAGES = new Set(['auto', 'login', 'configuration', 'play']);
 
 function inspectJson(value, depth = 0, counters = { nodes: 0 }) {
   counters.nodes += 1;
@@ -64,6 +65,11 @@ function normalizePacketSpec(input = {}) {
   if (!/^[a-z][a-z0-9_]{0,63}$/u.test(name)) {
     throw new TypeError('Packet name must be a protocol identifier such as player_info_update');
   }
+  const stage = input.stage === undefined || input.stage === '' ? 'auto' : String(input.stage).trim().toLowerCase();
+  if (!ALLOWED_PROTOCOL_STAGES.has(stage)) throw new TypeError('Packet stage must be auto, login, configuration or play');
+  if (['handshake', 'login_start', 'encryption_begin'].includes(name)) {
+    throw new TypeError('Connection identity and handshake packets are managed by Mineflayer and cannot be overridden');
+  }
   const payload = input.payload === undefined ? {} : input.payload;
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.getPrototypeOf(payload) !== Object.prototype) {
     throw new TypeError('Packet payload must be a JSON object');
@@ -90,13 +96,14 @@ function normalizePacketSpec(input = {}) {
   for (const [key, value] of Object.entries(payload)) {
     materializedPayload[key] = materializeBinaryFields(value);
   }
-  return { name, payload: materializedPayload, bytesPerSecond, packetsPerSecond, estimatedBytes };
+  return { name, stage, payload: materializedPayload, bytesPerSecond, packetsPerSecond, estimatedBytes };
 }
 
 class CustomPacketSender {
   constructor(options = {}) {
     this.getClient = typeof options.getClient === 'function' ? options.getClient : () => null;
     this.isReady = typeof options.isReady === 'function' ? options.isReady : () => false;
+    this.getIdentity = typeof options.getIdentity === 'function' ? options.getIdentity : () => ({});
     this.timer = null;
     this.spec = null;
     this.windowHistory = [];
@@ -116,9 +123,14 @@ class CustomPacketSender {
 
   _write(spec) {
     const client = this.getClient();
-    if (!client || !this.isReady() || client.state !== 'play') {
-      throw new Error('The selected bot must be connected and in Minecraft play state');
+    const actualStage = client && String(client.state || '').toLowerCase();
+    if (!client || !this.isReady() || !['login', 'configuration', 'play'].includes(actualStage)) {
+      throw new Error('The selected bot must have an active Minecraft login, configuration or play connection');
     }
+    if (spec.stage !== 'auto' && spec.stage !== actualStage) {
+      throw new Error('Packet stage mismatch: selected ' + spec.stage + ', current protocol state is ' + actualStage);
+    }
+    const identity = this.getIdentity() || {};
     const now = Date.now();
     this._refreshWindow(now);
     if (this.windowPackets >= spec.packetsPerSecond) {
@@ -143,6 +155,9 @@ class CustomPacketSender {
     this.lastError = null;
     return {
       packet: spec.name,
+      protocolState: actualStage,
+      username: typeof identity.username === 'string' ? identity.username : null,
+      server: typeof identity.server === 'string' ? identity.server : null,
       estimatedBytes: spec.estimatedBytes,
       bytesThisSecond: this.windowBytes,
       packetsThisSecond: this.windowPackets
@@ -189,6 +204,9 @@ class CustomPacketSender {
     return {
       running: Boolean(this.timer),
       packet: this.spec ? this.spec.name : null,
+      stage: this.spec ? this.spec.stage : null,
+      username: (this.getIdentity() || {}).username || null,
+      server: (this.getIdentity() || {}).server || null,
       bytesPerSecond: this.spec ? this.spec.bytesPerSecond : null,
       packetsPerSecond: this.spec ? this.spec.packetsPerSecond : null,
       sentBytes: this.sentBytes,
@@ -210,6 +228,7 @@ module.exports = {
   MAX_BYTES_PER_SECOND,
   MAX_PACKET_BYTES,
   MAX_PACKETS_PER_SECOND,
+  ALLOWED_PROTOCOL_STAGES,
   inspectJson,
   materializeBinaryFields,
   normalizePacketSpec,
