@@ -77,6 +77,10 @@ class CustomPacketSender {
     this.windowStartedAt = 0;
     this.windowBytes = 0;
     this.windowPackets = 0;
+    this.rateConfigKey = '';
+    this.byteTokens = 0;
+    this.packetTokens = 0;
+    this.lastTokenRefillAt = 0;
     this.sentBytes = 0;
     this.sentPackets = 0;
     this.lastSentAt = null;
@@ -94,11 +98,25 @@ class CustomPacketSender {
       this.windowBytes = 0;
       this.windowPackets = 0;
     }
-    if (this.windowPackets >= spec.packetsPerSecond) {
-      throw new Error('Packet rate limit reached for this one-second window');
+    const rateConfigKey = spec.bytesPerSecond + ':' + spec.packetsPerSecond;
+    if (this.rateConfigKey !== rateConfigKey) {
+      this.rateConfigKey = rateConfigKey;
+      this.byteTokens = spec.bytesPerSecond;
+      this.packetTokens = spec.packetsPerSecond;
+      this.lastTokenRefillAt = now;
+    } else {
+      const elapsedMs = Math.max(0, now - this.lastTokenRefillAt);
+      this.byteTokens = Math.min(spec.bytesPerSecond,
+        this.byteTokens + elapsedMs * spec.bytesPerSecond / 1000);
+      this.packetTokens = Math.min(spec.packetsPerSecond,
+        this.packetTokens + elapsedMs * spec.packetsPerSecond / 1000);
+      this.lastTokenRefillAt = now;
     }
-    if (this.windowBytes + spec.estimatedBytes > spec.bytesPerSecond) {
-      throw new Error('Packet bandwidth limit reached for this one-second window');
+    if (this.packetTokens < 1) {
+      throw new Error('Packet rate limit reached; wait for the next token');
+    }
+    if (this.byteTokens < spec.estimatedBytes) {
+      throw new Error('Packet bandwidth limit reached; wait for byte tokens');
     }
     try {
       // Mineflayer's protocol client performs state-specific packet lookup,
@@ -107,6 +125,8 @@ class CustomPacketSender {
     } catch (error) {
       throw new Error('Protocol rejected packet: ' + String(error && error.message || 'invalid packet').slice(0, 180));
     }
+    this.byteTokens -= spec.estimatedBytes;
+    this.packetTokens -= 1;
     this.windowBytes += spec.estimatedBytes;
     this.windowPackets += 1;
     this.sentBytes += spec.estimatedBytes;
