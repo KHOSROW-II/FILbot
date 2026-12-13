@@ -21,7 +21,7 @@ The primary process keeps its current settings. Extra bots inherit the deploymen
 
 ## Packet Lab
 
-The sender calls Mineflayer's protocol client's `write(packetName, payload)` method while the selected bot is in Minecraft `play` state. The protocol serializer still validates the packet name and its version-specific fields and performs normal packet framing/encryption. This is not a raw TCP frame editor; unsupported packet names and invalid field layouts are rejected.
+The sender calls Mineflayer's protocol client's `write(packetName, payload)` method while the selected bot is in Minecraft `play` state. The protocol serializer still validates the packet name and its version-specific fields and performs normal packet framing/encryption. This is not a raw TCP frame editor; unsupported packet names and invalid field layouts are rejected. JSON bodies may include binary fields using a single-key object such as `{"$bytesBase64":"AAECAw=="}`; the marker is converted to a Node.js `Buffer` before serialization. Base64 must be canonical, and decoded binary fields are capped at 1,024 bytes (the enclosing estimated packet-size limit is usually tighter).
 
 Current hard bounds:
 
