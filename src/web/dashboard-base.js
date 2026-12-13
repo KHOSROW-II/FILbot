@@ -1,0 +1,189 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { createOwnerAuth } = require('../auth/owner-auth');
+const {
+  parseServerEndpoint,
+  formatServerEndpoint
+} = require('../behavior/server-authorization');
+const { createBotFleetManager, parseAgentFlags } = require('../web/bot-fleet');
+const { createWebDashboard } = require('../web/dashboard');
+
+const DEFAULT_SETTINGS = Object.freeze({
+  schemaVersion: 1,
+  allowedServers: [],
+  defaults: {
+    version: '1.20.4',
+    autoAuthAttempts: 0,
+    forceAuthMode: '',
+    agentFlags: ''
+  }
+});
+
+function normalizeSettings(input, env = process.env) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError('Dashboard settings must be an object');
+  }
+  const rawServers = input.allowedServers === undefined ? [] : input.allowedServers;
+  if (!Array.isArray(rawServers) || rawServers.length > 64 ||
+      rawServers.some(value => typeof value !== 'string')) {
+    throw new TypeError('Authorized servers must be an array of at most 64 endpoint strings');
+  }
+  const servers = new Map();
+  for (const raw of rawServers) {
+    const endpoint = parseServerEndpoint(raw);
+    const formatted = formatServerEndpoint(endpoint);
+    servers.set(formatted.toLowerCase(), formatted);
+  }
+  const defaults = input.defaults && typeof input.defaults === 'object' && !Array.isArray(input.defaults)
+    ? input.defaults : {};
+  const version = String(defaults.version || '1.20.4').trim();
+  if (!/^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?$/u.test(version)) {
+    throw new TypeError('Default Minecraft version must look like 1.20.4');
+  }
+  const autoAuthAttempts = defaults.autoAuthAttempts === undefined || defaults.autoAuthAttempts === ''
+    ? 0 : Number(defaults.autoAuthAttempts);
+  if (!Number.isInteger(autoAuthAttempts) || autoAuthAttempts < 0 || autoAuthAttempts > 10) {
+    throw new RangeError('Default auto-auth attempts must be between 0 and 10');
+  }
+  const forceAuthMode = String(defaults.forceAuthMode || '').trim().toLowerCase();
+  if (forceAuthMode && !['login', 'register'].includes(forceAuthMode)) {
+    throw new TypeError('Default force-auth mode must be login or register');
+  }
+  if (forceAuthMode && autoAuthAttempts === 0) {
+    throw new TypeError('Default force-auth requires auto-auth attempts');
+  }
+  const agentFlags = String(defaults.agentFlags || '');
+  const candidateEnv = {
+    ...env,
+    FILBOT_ALLOWED_SERVERS: [...servers.values()].join(',')
+  };
+  const normalizedFlags = parseAgentFlags(agentFlags, { root: process.cwd(), env: candidateEnv });
+  return {
+    schemaVersion: 1,
+    allowedServers: [...servers.values()].sort(),
+    defaults: { version, autoAuthAttempts, forceAuthMode, agentFlags: normalizedFlags.join(' ') }
+  };
+}
+
+function readSettings(filePath) {
+  try {
+    const stat = fs.lstatSync(filePath);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 64 * 1024) {
+      throw new Error('Dashboard settings file is not a safe regular file');
+    }
+    const value = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return normalizeSettings(value);
+  } catch (error) {
+    if (error.code === 'ENOENT') return normalizeSettings(DEFAULT_SETTINGS);
+    throw error;
+  }
+}
+
+function writeSettings(filePath, value) {
+  const directory = path.dirname(filePath);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(directory, 0o700); } catch (_) {}
+  const temporary = filePath + '.tmp-' + process.pid;
+  const descriptor = fs.openSync(temporary, 'w', 0o600);
+  try {
+    fs.writeFileSync(descriptor, JSON.stringify(value, null, 2) + '\n');
+    fs.fsyncSync(descriptor);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+  fs.renameSync(temporary, filePath);
+  try { fs.chmodSync(filePath, 0o600); } catch (_) {}
+}
+
+function createDashboardBase(options = {}) {
+  const root = path.resolve(options.root || process.cwd());
+  const env = options.env || process.env;
+  const dataDirectory = path.resolve(root, 'data', 'dashboard-base');
+  const settingsPath = path.join(dataDirectory, 'settings.json');
+  fs.mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
+  let settings = readSettings(settingsPath);
+  env.FILBOT_ALLOWED_SERVERS = settings.allowedServers.join(',');
+
+  const ownerAuth = options.ownerAuth || createOwnerAuth();
+  const botFleet = createBotFleetManager({
+    root,
+    env,
+    maxBots: 8,
+    includePrimary: false,
+    fork: options.fork
+  });
+  const host = String(options.host || env.FILBOT_WEB_DASHBOARD_HOST || '127.0.0.1').trim();
+  const port = Number(options.port === undefined ? env.FILBOT_WEB_DASHBOARD_PORT || 8765 : options.port);
+  const password = options.password === undefined
+    ? String(env.FILBOT_WEB_DASHBOARD_PASSWORD || '') : String(options.password || '');
+
+  function getSettings() {
+    return JSON.parse(JSON.stringify(settings));
+  }
+
+  function updateSettings(input) {
+    const next = normalizeSettings(input, env);
+    writeSettings(settingsPath, next);
+    settings = next;
+    env.FILBOT_ALLOWED_SERVERS = settings.allowedServers.join(',');
+    return getSettings();
+  }
+
+  const dashboard = createWebDashboard({
+    root,
+    host,
+    port,
+    password,
+    ownerAuth,
+    dashboardBase: true,
+    botFleet,
+    getStatus: botId => botId === 'primary'
+      ? { connected: false, username: 'Dashboard host', server: 'No bot selected' }
+      : botFleet.getStatus(botId),
+    getConsole: botId => botId === 'primary' ? { chat: [], logs: [] } : botFleet.getConsole(botId),
+    getCommands: () => [],
+    onCommand: (command, botId) => {
+      if (!botId || botId === 'primary') throw new Error('Select a bot session first');
+      return botFleet.sendCommand(botId, command);
+    },
+    onCustomPacket: (action, payload, botId) => {
+      if (!botId || botId === 'primary') throw new Error('Select a bot session first');
+      if (action === 'send') return botFleet.sendPacket(botId, 'packet:send', payload);
+      if (action === 'start') return botFleet.sendPacket(botId, 'packet:start', payload);
+      if (action === 'stop') return botFleet.sendPacket(botId, 'packet:stop');
+      throw new Error('Unsupported packet action');
+    },
+    getPacketStatus: botId => {
+      if (!botId || botId === 'primary') throw new Error('Select a bot session first');
+      return botFleet.packetStatus(botId);
+    },
+    getDashboardSettings: getSettings,
+    onDashboardSettingsChange: updateSettings
+  });
+
+  let started = false;
+  async function start() {
+    if (started) return dashboard.address();
+    const address = await dashboard.start();
+    started = true;
+    return address;
+  }
+  async function close() {
+    if (!started) return false;
+    started = false;
+    await dashboard.close();
+    await botFleet.close();
+    return true;
+  }
+  return Object.freeze({ start, close, ownerAuth, botFleet, getSettings, updateSettings, address: dashboard.address });
+}
+
+module.exports = {
+  DEFAULT_SETTINGS,
+  normalizeSettings,
+  readSettings,
+  writeSettings,
+  createDashboardBase
+};
