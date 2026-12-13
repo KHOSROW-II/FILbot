@@ -19,6 +19,14 @@ test('custom packet settings enforce bounded protocol names and JSON payloads', 
     packetsPerSecond: 2
   });
   assert.equal(spec.name, 'player_info_update');
+  const binary = normalizePacketSpec({
+    name: 'custom_payload', payload: { data: { $bytesBase64: 'AAECAw==' } }
+  });
+  assert.equal(Buffer.isBuffer(binary.payload.data), true);
+  assert.deepEqual([...binary.payload.data], [0, 1, 2, 3]);
+  assert.throws(() => normalizePacketSpec({
+    name: 'custom_payload', payload: { data: { $bytesBase64: 'not valid!' } }
+  }), /canonical Base64/);
   assert.ok(spec.estimatedBytes <= MAX_PACKET_BYTES);
   assert.throws(() => normalizePacketSpec({ name: '../raw', payload: {} }), /Packet name/);
   assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: { first: 'x'.repeat(1020), second: 'y'.repeat(1020) } }), /2048/);
