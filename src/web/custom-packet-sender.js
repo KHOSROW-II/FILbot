@@ -99,17 +99,19 @@ class CustomPacketSender {
     this.isReady = typeof options.isReady === 'function' ? options.isReady : () => false;
     this.timer = null;
     this.spec = null;
-    this.windowStartedAt = 0;
+    this.windowHistory = [];
     this.windowBytes = 0;
     this.windowPackets = 0;
-    this.rateConfigKey = '';
-    this.byteTokens = 0;
-    this.packetTokens = 0;
-    this.lastTokenRefillAt = 0;
     this.sentBytes = 0;
     this.sentPackets = 0;
     this.lastSentAt = null;
     this.lastError = null;
+  }
+
+  _refreshWindow(now = Date.now()) {
+    this.windowHistory = this.windowHistory.filter(sample => now - sample.at < 1000);
+    this.windowBytes = this.windowHistory.reduce((total, sample) => total + sample.bytes, 0);
+    this.windowPackets = this.windowHistory.length;
   }
 
   _write(spec) {
@@ -118,41 +120,12 @@ class CustomPacketSender {
       throw new Error('The selected bot must be connected and in Minecraft play state');
     }
     const now = Date.now();
-    if (!this.windowStartedAt || now - this.windowStartedAt >= 1000) {
-      this.windowStartedAt = now;
-      this.windowBytes = 0;
-      this.windowPackets = 0;
+    this._refreshWindow(now);
+    if (this.windowPackets >= spec.packetsPerSecond) {
+      throw new Error('Packet rate limit reached for the rolling one-second window');
     }
-    const rateConfigKey = spec.bytesPerSecond + ':' + spec.packetsPerSecond;
-    if (!this.rateConfigKey) {
-      this.rateConfigKey = rateConfigKey;
-      this.byteTokens = spec.bytesPerSecond;
-      this.packetTokens = spec.packetsPerSecond;
-      this.byteTokenCapacity = spec.bytesPerSecond;
-      this.packetTokenCapacity = spec.packetsPerSecond;
-      this.lastTokenRefillAt = now;
-    } else {
-      const elapsedMs = Math.max(0, now - this.lastTokenRefillAt);
-      // Refill using the rate that was active during the elapsed interval.
-      // Changing the requested rate cannot mint a fresh full token bucket.
-      this.byteTokens = Math.min(this.byteTokenCapacity,
-        this.byteTokens + elapsedMs * this.byteTokenCapacity / 1000);
-      this.packetTokens = Math.min(this.packetTokenCapacity,
-        this.packetTokens + elapsedMs * this.packetTokenCapacity / 1000);
-      this.lastTokenRefillAt = now;
-      if (this.rateConfigKey !== rateConfigKey) {
-        this.byteTokens = Math.min(this.byteTokens, spec.bytesPerSecond);
-        this.packetTokens = Math.min(this.packetTokens, spec.packetsPerSecond);
-        this.rateConfigKey = rateConfigKey;
-        this.byteTokenCapacity = spec.bytesPerSecond;
-        this.packetTokenCapacity = spec.packetsPerSecond;
-      }
-    }
-    if (this.packetTokens < 1) {
-      throw new Error('Packet rate limit reached; wait for the next token');
-    }
-    if (this.byteTokens < spec.estimatedBytes) {
-      throw new Error('Packet bandwidth limit reached; wait for byte tokens');
+    if (this.windowBytes + spec.estimatedBytes > spec.bytesPerSecond) {
+      throw new Error('Packet bandwidth limit reached for the rolling one-second window');
     }
     try {
       // Mineflayer's protocol client performs state-specific packet lookup,
@@ -161,8 +134,7 @@ class CustomPacketSender {
     } catch (error) {
       throw new Error('Protocol rejected packet: ' + String(error && error.message || 'invalid packet').slice(0, 180));
     }
-    this.byteTokens -= spec.estimatedBytes;
-    this.packetTokens -= 1;
+    this.windowHistory.push({ at: now, bytes: spec.estimatedBytes });
     this.windowBytes += spec.estimatedBytes;
     this.windowPackets += 1;
     this.sentBytes += spec.estimatedBytes;
@@ -213,6 +185,7 @@ class CustomPacketSender {
   }
 
   status() {
+    this._refreshWindow();
     return {
       running: Boolean(this.timer),
       packet: this.spec ? this.spec.name : null,
