@@ -2,8 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
 const {
-  tokenizeFlags, parseAgentFlags, normalizeBotConfig
+  tokenizeFlags, parseAgentFlags, normalizeBotConfig, createBotFleetManager
 } = require('../src/web/bot-fleet');
 
 test('agent flags support quoted values without invoking a shell', () => {
@@ -44,4 +46,102 @@ test('bot configuration validates username, version and auth options', () => {
   assert.throws(() => normalizeBotConfig({ ...base, username: 'too-long-username-123' }, options), /Username/);
   assert.throws(() => normalizeBotConfig({ ...base, version: 'latest' }, options), /version/);
   assert.throws(() => normalizeBotConfig({ ...base, forceAuthMode: 'login' }, options), /requires auto-auth/);
+});
+
+
+test('bot fleet spawns an independent process, forwards status, commands and removes it', async () => {
+  const children = [];
+  class FakeChild extends EventEmitter {
+    constructor() {
+      super();
+      this.stdout = new PassThrough();
+      this.stderr = new PassThrough();
+      this.exitCode = null;
+      this.connected = true;
+      this.sent = [];
+    }
+    send(message, callback) {
+      this.sent.push(message);
+      if (callback) callback(null);
+      setImmediate(() => {
+        if (message.action === 'stop') {
+          this.emit('message', { type: 'fleet:response', requestId: message.requestId, ok: true, result: { stopping: true } });
+          this.exitCode = 0;
+          this.connected = false;
+          this.emit('exit', 0, null);
+        } else if (message.requestId) {
+          this.emit('message', { type: 'fleet:response', requestId: message.requestId, ok: true, result: { accepted: true } });
+        }
+      });
+      return true;
+    }
+    kill() {
+      if (this.exitCode !== null) return false;
+      this.exitCode = 0;
+      this.connected = false;
+      this.emit('exit', 0, null);
+      return true;
+    }
+  }
+  const manager = createBotFleetManager({
+    root: process.cwd(),
+    maxBots: 2,
+    env: { FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565' },
+    fork: (script, args, options) => {
+      const child = new FakeChild();
+      child.script = script;
+      child.args = args;
+      child.options = options;
+      children.push(child);
+      return child;
+    }
+  });
+  const primary = { username: 'Primary', server: 'primary:25565', connected: true };
+  const bot = manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'Secondary',
+    version: '1.20.4', agentFlags: '--profile man --chat-mode ai'
+  });
+  assert.equal(bot.state, 'starting');
+  assert.equal(children.length, 1);
+  assert.equal(children[0].args[2], 'Secondary');
+  assert.equal(children[0].args[8], '--profile');
+  assert.equal(children[0].options.env.FILBOT_WEB_DASHBOARD_ENABLED, 'false');
+  assert.equal(children[0].options.env.FILBOT_FLEET_CHILD, '1');
+
+  children[0].emit('message', {
+    type: 'fleet:status',
+    status: { connected: true, username: 'Secondary', server: 'mc.example.net:25565' }
+  });
+  children[0].emit('message', { type: 'fleet:line', channel: 'chat', line: '[12:00:00] hello' });
+  assert.equal(manager.list(primary)[1].connected, true);
+  assert.deepEqual(manager.getConsole(bot.id).chat, ['[12:00:00] hello']);
+
+  assert.deepEqual(await manager.sendCommand(bot.id, 'agent status'), { accepted: true });
+  assert.equal(children[0].sent.at(-1).action, 'command');
+  assert.throws(() => manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'Third',
+    version: '1.20.4'
+  }), /up to 2 bots/);
+
+  await manager.removeBot(bot.id);
+  assert.equal(manager.list(primary).length, 1);
+  await manager.close();
+});
+
+test('bot fleet rejects a duplicate live username on the same server', () => {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.exitCode = null;
+  child.connected = true;
+  child.send = () => true;
+  const manager = createBotFleetManager({
+    env: { FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565' },
+    fork: () => child
+  });
+  manager.addBot({ host: 'mc.example.net', port: 25565, username: 'SameName', version: '1.20.4' });
+  assert.throws(() => manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'samename', version: '1.20.4'
+  }), /already assigned/);
+  void manager.close();
 });
