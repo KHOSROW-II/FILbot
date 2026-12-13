@@ -192,7 +192,7 @@ function renderBotSessions(){
 async function selectBot(id){
  if(!botSessions.some(bot=>bot.id===id))return;
  activeBotId=id;
- if(id!=="primary"&&["logs","tools","ai-context","developer-tools","files","backups"].includes(currentView))view("console",false);
+ if(id!=="primary"&&["logs","tools","ai-context","developer-tools","files","backups"].includes(currentView))view("console");
  renderBotSessions();await refreshCurrent();
  if(currentView==="packets")loadPacketStatus();
 }
