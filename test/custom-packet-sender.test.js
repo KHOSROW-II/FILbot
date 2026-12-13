@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  normalizePacketSpec, CustomPacketSender, MAX_BYTES_PER_SECOND, MAX_PACKET_BYTES
+  normalizePacketSpec, CustomPacketSender, MAX_BYTES_PER_SECOND, MAX_PACKET_BYTES, MAX_PACKETS_PER_SECOND
 } = require('../src/web/custom-packet-sender');
 
 function createFakeClient(state = 'play') {
@@ -29,8 +29,8 @@ test('custom packet settings enforce bounded protocol names and JSON payloads', 
   }), /canonical Base64/);
   assert.ok(spec.estimatedBytes <= MAX_PACKET_BYTES);
   assert.throws(() => normalizePacketSpec({ name: '../raw', payload: {} }), /Packet name/);
-  assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: { first: 'x'.repeat(1020), second: 'y'.repeat(1020) } }), /2048/);
-  assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: {}, bytesPerSecond: MAX_BYTES_PER_SECOND + 1 }), /128–8192/);
+  assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: { value: 'x'.repeat(MAX_PACKET_BYTES + 1) } }), /2000000/);
+  assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: {}, bytesPerSecond: MAX_BYTES_PER_SECOND + 1 }), /128–2000000/);
 });
 
 test('sender uses the protocol client and reports transmitted packet size', () => {
@@ -89,4 +89,25 @@ test('changing configured rate limits does not erase recent sends from the rolli
   }), /rate limit/);
   assert.equal(client.writes.length, 5);
   sender.close();
+});
+
+
+test('Packet Lab accepts the two-million-byte size and bandwidth ceilings but keeps packet rate bounded', () => {
+  const payload = { data: 'x'.repeat(1_900_000) };
+  const spec = normalizePacketSpec({
+    name: 'custom_payload',
+    payload,
+    bytesPerSecond: MAX_BYTES_PER_SECOND,
+    packetsPerSecond: MAX_PACKETS_PER_SECOND
+  });
+  assert.ok(spec.estimatedBytes <= 2_000_000);
+  assert.equal(MAX_PACKET_BYTES, 2_000_000);
+  assert.equal(MAX_BYTES_PER_SECOND, 2_000_000);
+  assert.equal(MAX_PACKETS_PER_SECOND, 20);
+  assert.throws(() => normalizePacketSpec({
+    name: 'custom_payload', payload: {}, bytesPerSecond: 2_000_001
+  }), /128–2000000/);
+  assert.throws(() => normalizePacketSpec({
+    name: 'custom_payload', payload: {}, bytesPerSecond: 2_000_000, packetsPerSecond: 21
+  }), /1–20/);
 });
