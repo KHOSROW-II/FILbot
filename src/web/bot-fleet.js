@@ -155,6 +155,7 @@ function createBotFleetManager(options = {}) {
   const env = options.env || process.env;
   const forkProcess = options.fork || fork;
   const maxBots = Number.isInteger(options.maxBots) ? Math.max(1, Math.min(8, options.maxBots)) : MAX_BOTS;
+  const includePrimary = options.includePrimary !== false;
   const primaryConfig = options.primary && typeof options.primary === 'object'
     ? {
       host: normalizeHost(options.primary.host),
@@ -208,7 +209,8 @@ function createBotFleetManager(options = {}) {
 
   function spawnBot(config) {
     if (closed) throw new Error('Bot fleet is shutting down');
-    if (bots.size + 1 >= maxBots) throw new Error('The panel supports up to ' + maxBots + ' bots including the primary session');
+    const reservedPrimary = includePrimary ? 1 : 0;
+    if (bots.size + reservedPrimary >= maxBots) throw new Error('The panel supports up to ' + maxBots + ' bot sessions');
     if (primaryConfig && primaryConfig.host === config.host &&
         primaryConfig.port === config.port &&
         primaryConfig.username === config.username.toLowerCase()) {
@@ -355,7 +357,7 @@ function createBotFleetManager(options = {}) {
       state: primaryStatus.connected ? 'connected' : 'disconnected',
       status: primaryStatus
     };
-    return [primary, ...[...bots.values()].map(snapshot)];
+    return includePrimary ? [primary, ...[...bots.values()].map(snapshot)] : [...bots.values()].map(snapshot);
   }
 
   function getStatus(id, primaryStatus = {}) {
