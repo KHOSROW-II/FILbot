@@ -25,16 +25,17 @@ if (policy.error || policy.status !== 0) {
 let dashboard;
 let closing = false;
 
-async function shutdown(signal) {
+async function shutdown(signal, exitCode = 0) {
   if (closing) return;
   closing = true;
   process.stdout.write('\nFILbot dashboard-base: shutting down' + (signal ? ' (' + signal + ')' : '') + '…\n');
   if (dashboard) {
     try { await dashboard.close(); } catch (error) {
       process.stderr.write('Dashboard shutdown error: ' + error.message + '\n');
+      exitCode = exitCode || 1;
     }
   }
-  process.exit(0);
+  process.exit(exitCode);
 }
 
 async function main() {
@@ -57,6 +58,5 @@ process.once('SIGINT', () => { shutdown('SIGINT').catch(() => process.exit(1)); 
 process.once('SIGTERM', () => { shutdown('SIGTERM').catch(() => process.exit(1)); });
 main().catch(error => {
   process.stderr.write('FILbot dashboard-base failed: ' + String(error && error.stack || error) + '\n');
-  process.exitCode = 1;
-  shutdown('startup failure').catch(() => process.exit(1));
+  shutdown('startup failure', 1).catch(() => process.exit(1));
 });
