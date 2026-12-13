@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { createWebDashboard } = require('../src/web/dashboard');
 
 async function fixture(t, options = {}) {
@@ -640,4 +641,8 @@ test('dashboard renders the multi-bot sidebar and bounded packet editor', async 
   assert.match(html, /id="packetBytesPerSecond"/);
   assert.match(html, /id="packetPacketsPerSecond"/);
   assert.match(html, /Hard limits: 2,048 estimated bytes per packet/);
+  const inlineScript = [...html.matchAll(/<script>([\\s\\S]*?)<\\/script>/gu)][0]?.[1];
+  assert.ok(inlineScript, 'dashboard should include its interactive script');
+  assert.doesNotThrow(() => new vm.Script(inlineScript), 'inline dashboard JavaScript should parse');
+  assert.equal(html.includes('<pre'), false);
 });
