@@ -191,7 +191,9 @@ function renderBotSessions(){
 }
 async function selectBot(id){
  if(!botSessions.some(bot=>bot.id===id))return;
- activeBotId=id;renderBotSessions();await refreshCurrent();
+ activeBotId=id;
+ if(id!=="primary"&&["logs","tools","ai-context","developer-tools","files","backups"].includes(currentView))view("console",false);
+ renderBotSessions();await refreshCurrent();
  if(currentView==="packets")loadPacketStatus();
 }
 async function removeBot(id){
@@ -210,7 +212,7 @@ $("botForm").onsubmit=async event=>{
  }catch(error){toast(error.message)}finally{button.disabled=false}
 };
 async function packetAction(action){
- const payload={name:$("packetName").value.trim(),payload:JSON.parse($("packetPayload").value||"{}"),bytesPerSecond:Number($("packetBytesPerSecond").value),packetsPerSecond:Number($("packetPacketsPerSecond").value)};
+ const payload=action==="stop"?{}:{name:$("packetName").value.trim(),payload:JSON.parse($("packetPayload").value||"{}"),bytesPerSecond:Number($("packetBytesPerSecond").value),packetsPerSecond:Number($("packetPacketsPerSecond").value)};
  const response=await api("/api/packet/"+action,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
  const data=await response.json();$("packetStatus").textContent=JSON.stringify(data.status||data.result||data,null,2);toast(action==="stop"?"Packet stream stopped":"Packet request accepted");
 }
@@ -221,6 +223,7 @@ async function loadPacketStatus(){
   $("packetStatus").textContent=JSON.stringify(data.status||{},null,2);
  }catch(error){if(!String(error.message).includes("Session expired"))$("packetStatus").textContent=error.message}
 }
+$("packetForm").onsubmit=event=>{event.preventDefault();};
 $("packetSend").onclick=async()=>{try{await packetAction("send")}catch(error){toast(error.message)}};
 $("packetStart").onclick=async()=>{try{await packetAction("start")}catch(error){toast(error.message)}};
 $("packetStop").onclick=async()=>{try{await packetAction("stop")}catch(error){toast(error.message)}};
