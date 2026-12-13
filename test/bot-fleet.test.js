@@ -130,7 +130,7 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   assert.throws(() => manager.addBot({
     host: 'mc.example.net', port: 25565, username: 'Third',
     version: '1.20.4'
-  }), /up to 2 bots/);
+  }), /up to 2 bot sessions/);
 
   const authFile = children[0].options.env.FILBOT_AUTH_FILE;
   await manager.removeBot(bot.id);
@@ -142,6 +142,45 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   assert.equal(children[1].options.env.FILBOT_AUTH_FILE, authFile,
     'removing and re-adding the same bot identity should reuse its private auth store');
   await manager.removeBot(recreated.id);
+  await manager.close();
+});
+
+test('dashboard-first fleet omits the placeholder primary and can use all configured slots', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-fleet-base-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const children = [];
+  class Child extends EventEmitter {
+    constructor() {
+      super();
+      this.stdout = new PassThrough();
+      this.stderr = new PassThrough();
+      this.exitCode = null;
+      this.connected = true;
+    }
+    send(message, callback) {
+      if (callback) callback(null);
+      if (message.action === 'stop') setImmediate(() => {
+        this.emit('message', { type: 'fleet:response', requestId: message.requestId, ok: true, result: { stopping: true } });
+        this.exitCode = 0;
+        this.connected = false;
+        this.emit('exit', 0, null);
+      });
+      return true;
+    }
+    kill() { this.exitCode = 0; this.connected = false; this.emit('exit', 0, null); return true; }
+  }
+  const manager = createBotFleetManager({
+    root, maxBots: 2, includePrimary: false,
+    env: { FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565' },
+    fork: () => { const child = new Child(); children.push(child); return child; }
+  });
+  const primary = manager.addBot({ host: 'mc.example.net', port: 25565, username: 'First', version: '1.20.4' });
+  const secondary = manager.addBot({ host: 'mc.example.net', port: 25565, username: 'Second', version: '1.20.4' });
+  assert.equal(manager.list().length, 2);
+  assert.deepEqual(manager.list().map(bot => bot.username), ['First', 'Second']);
+  assert.throws(() => manager.addBot({ host: 'mc.example.net', port: 25565, username: 'Third', version: '1.20.4' }), /up to 2 bot sessions/);
+  await manager.removeBot(primary.id);
+  await manager.removeBot(secondary.id);
   await manager.close();
 });
 
