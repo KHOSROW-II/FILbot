@@ -86,7 +86,11 @@ function normalizePacketSpec(input = {}) {
   if (estimatedBytes > bytesPerSecond) {
     throw new RangeError('The selected bytes-per-second limit is lower than one packet');
   }
-  return { name, payload: materializeBinaryFields(payload), bytesPerSecond, packetsPerSecond, estimatedBytes };
+  const materializedPayload = {};
+  for (const [key, value] of Object.entries(payload)) {
+    materializedPayload[key] = materializeBinaryFields(value);
+  }
+  return { name, payload: materializedPayload, bytesPerSecond, packetsPerSecond, estimatedBytes };
 }
 
 class CustomPacketSender {
