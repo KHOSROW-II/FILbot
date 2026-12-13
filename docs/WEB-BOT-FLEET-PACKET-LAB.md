@@ -21,21 +21,23 @@ The primary process keeps its current settings. Extra bots inherit the deploymen
 
 ## Packet Lab
 
-The sender calls Mineflayer's protocol client's `write(packetName, payload)` method while the selected bot is in Minecraft `play` state. The protocol serializer still validates the packet name and its version-specific fields and performs normal packet framing/encryption. This is not a raw TCP frame editor; unsupported packet names and invalid field layouts are rejected. JSON bodies may include binary fields using a single-key object such as `{"$bytesBase64":"AAECAw=="}`; the marker is converted to a Node.js `Buffer` before serialization. Base64 must be canonical, and decoded binary fields are capped at 1,024 bytes (the enclosing estimated packet-size limit is usually tighter).
+The sender calls Mineflayer's protocol client's `write(packetName, payload)` method while the selected bot is in Minecraft `play` state. The protocol serializer still validates the packet name and its version-specific fields and performs normal packet framing/encryption. This is not a raw TCP frame editor; unsupported packet names and invalid field layouts are rejected. JSON bodies may include binary fields using a single-key object such as `{"$bytesBase64":"AAECAw=="}`; the marker is converted to a Node.js `Buffer` before serialization. Base64 must be canonical, and decoded binary fields are capped at 2,000,000 bytes (the enclosing estimated packet-size limit is usually tighter).
 
 Current hard bounds:
 
 | Setting | Bound |
 |---|---:|
 | Extra bot sessions | 7 (8 total including primary) |
-| Estimated custom packet size | 2,048 bytes |
-| Estimated byte rate | 128–8,192 bytes/sec |
-| Packet rate | 1–5 packets/sec |
+| Estimated custom packet size | 2,000,000 bytes |
+| Estimated byte rate | 128–2,000,000 bytes/sec |
+| Packet rate | 1–20 packets/sec |
+
+The packet-count ceiling is deliberately limited to 20 packets/sec. It is not raised to millions of packets per second, which would turn the feature into a packet-flooding tool. The packet-rate ceiling is separate from the byte-rate ceiling; both are enforced over a rolling one-second window.
 | JSON nesting | 8 levels |
 | JSON nodes | 512 |
 | Object fields / array items | 64 each |
 
-The byte estimate is calculated from the JSON payload plus packet name and a small overhead allowance. It is not a measurement of the actual encoded/compressed/encrypted wire frame. The sender enforces the configured estimated byte and packet limits over a rolling one-second window; changing rate settings does not clear recent sends. A stream is stopped when the bot disconnects or packet serialization fails.
+The byte estimate is calculated from the JSON payload plus packet name and a small overhead allowance. The HTTP dashboard accepts packet request bodies up to 2,100,000 bytes to accommodate JSON wrapping around the bounded payload. It is not a measurement of the actual encoded/compressed/encrypted wire frame. The sender enforces the configured estimated byte and packet limits over a rolling one-second window; changing rate settings does not clear recent sends. A stream is stopped when the bot disconnects or packet serialization fails.
 
 Use Packet Lab only against servers where you own the environment or have explicit permission to perform protocol testing. A valid packet can still trigger server-side actions, disconnect a client, or expose bugs. Start with a low rate and a harmless packet supported by the exact Minecraft protocol version. Never use it to flood public servers, evade limits, or bypass verification.
 
