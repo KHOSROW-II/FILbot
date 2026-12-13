@@ -220,7 +220,8 @@ function createBotFleetManager(options = {}) {
       FILBOT_FLEET_BOT_ID: id,
       FILBOT_WEB_DASHBOARD_ENABLED: 'false',
       FILBOT_TUI_ENABLED: 'false',
-      FILBOT_AUTH_FILE: path.join(authDirectory, 'auth-data.json')
+      FILBOT_AUTH_FILE: path.join(authDirectory, 'auth-data.json'),
+      FILBOT_LOG_ROOT: path.join(authDirectory, 'logs', 'structured')
     };
     if (!config.autoAuthAttempts || !config.forceAuthMode) delete childEnv.FILBOT_AUTH_PASSWORD;
     const args = [
