@@ -350,7 +350,10 @@ const isFleetChild = process.env.FILBOT_FLEET_CHILD === '1' && typeof process.se
 let fleetStatusTimer = null;
 const customPacketSender = new CustomPacketSender({
   getClient: () => bot && bot._client,
-  isReady: () => Boolean(ready && !shuttingDown)
+  // Permit protocol-valid login/configuration probes after TCP and Minecraft
+  // login have started, even before the bot reaches the play/spawn state.
+  isReady: () => Boolean(!shuttingDown && bot && bot._client && bot._client.ended !== true),
+  getIdentity: () => ({ username, server: host + ':' + port })
 });
 function sendFleetIpc(message, callback) {
   if (!isFleetChild || !process.connected || typeof process.send !== 'function') return false;
