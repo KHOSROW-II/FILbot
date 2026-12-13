@@ -3,7 +3,7 @@
 const DEFAULT_BYTES_PER_SECOND = 1024;
 const MAX_BYTES_PER_SECOND = 2_000_000;
 const MAX_PACKET_BYTES = 2_000_000;
-const MAX_PACKETS_PER_SECOND = 20;
+const MAX_PACKETS_PER_SECOND = 2_000_000;
 
 function inspectJson(value, depth = 0, counters = { nodes: 0 }) {
   counters.nodes += 1;
