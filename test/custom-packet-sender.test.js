@@ -21,7 +21,7 @@ test('custom packet settings enforce bounded protocol names and JSON payloads', 
   assert.equal(spec.name, 'player_info_update');
   assert.ok(spec.estimatedBytes <= MAX_PACKET_BYTES);
   assert.throws(() => normalizePacketSpec({ name: '../raw', payload: {} }), /Packet name/);
-  assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: { value: 'x'.repeat(3000) } }), /2048/);
+  assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: { first: 'x'.repeat(1020), second: 'y'.repeat(1020) } }), /2048/);
   assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: {}, bytesPerSecond: MAX_BYTES_PER_SECOND + 1 }), /128–8192/);
 });
 
