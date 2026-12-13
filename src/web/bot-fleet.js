@@ -337,7 +337,7 @@ function createBotFleetManager(options = {}) {
         const timer = setTimeout(() => {
           try { bot.child.kill('SIGTERM'); } catch (_) {}
           resolve();
-        }, 1200);
+        }, 10000);
         bot.child.once('exit', () => { clearTimeout(timer); resolve(); });
       });
     }
@@ -394,7 +394,7 @@ function createBotFleetManager(options = {}) {
           const timer = setTimeout(() => {
             try { bot.child.kill('SIGTERM'); } catch (_) {}
             resolve();
-          }, 2500);
+          }, 15000);
           bot.child.once('exit', () => { clearTimeout(timer); resolve(); });
         });
       }
