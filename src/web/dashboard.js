@@ -214,8 +214,9 @@ function renderBotSessions(){
   if(!bot.primary){const remove=document.createElement("button");remove.type="button";remove.className="bot-remove";remove.textContent="×";remove.title="Stop and remove this bot";remove.onclick=()=>removeBot(bot.id);row.append(remove)}
   box.append(row);
  }
+ const hasPrimary=botSessions.some(bot=>bot.primary);
  const primaryOnly=["logs","tools","ai-context","developer-tools","files","backups"];
- for(const name of primaryOnly){const nav=document.querySelector('[data-view="'+name+'"]');if(nav){nav.disabled=activeBotId!=="primary";nav.title=activeBotId!=="primary"?"This page is currently available for the primary process only":""}}
+ for(const name of primaryOnly){const nav=document.querySelector('[data-view="'+name+'"]');if(nav){nav.disabled=activeBotId!=="primary"||!hasPrimary;nav.classList.toggle("hidden",!hasPrimary);nav.title=!hasPrimary?"Not available in Dashboard-First mode":activeBotId!=="primary"?"This page is currently available for the primary process only":""}}
 }
 async function selectBot(id){
  if(!botSessions.some(bot=>bot.id===id))return;
