@@ -626,7 +626,7 @@ function syncRoute(){
   return;
  }
  const name=raw.split("/")[0];
- if(["console","logs","tools","developer-tools","overview","files","backups"].includes(name))view(name,false);
+ if(["console","logs","tools","developer-tools","packets","overview","files","backups"].includes(name))view(name,false);
  else view("console",false);
 }
 window.addEventListener("popstate",syncRoute);
