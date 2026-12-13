@@ -12,10 +12,10 @@ const {
 } = require('../src/web/bot-fleet');
 
 test('agent flags support quoted values without invoking a shell', () => {
-  assert.deepEqual(tokenizeFlags('--profile "cool-boy" --chat-mode ai --owner-only'), [
+  assert.deepEqual(tokenizeFlags('--profile "cool-boy" --owner-only'), [
     '--profile', 'cool-boy', '--chat-mode', 'ai', '--owner-only'
   ]);
-  assert.deepEqual(parseAgentFlags('--profile "cool-boy" --chat-mode ai --owner-only'), [
+  assert.deepEqual(parseAgentFlags('--profile "cool-boy" --owner-only'), [
     '--profile', 'cool-boy', '--chat-mode', 'ai', '--owner-only'
   ]);
 });
@@ -33,11 +33,11 @@ test('bot configuration requires an exact allowlisted server', () => {
     port: 25565,
     username: 'Bot_2',
     version: '1.20.4',
-    agentFlags: '--profile man --chat-mode ai'
+    agentFlags: '--profile man --owner-only'
   }, { env, root: process.cwd() });
   assert.equal(bot.host, 'mc.example.net');
   assert.equal(bot.username, 'Bot_2');
-  assert.deepEqual(bot.agentFlags, ['--profile', 'man', '--chat-mode', 'ai']);
+  assert.deepEqual(bot.agentFlags, ['--profile', 'man', '--owner-only']);
   assert.throws(() => normalizeBotConfig({
     host: 'other.example.net', port: 25565, username: 'Bot_3', version: '1.20.4'
   }, { env }), /not listed/);
@@ -105,7 +105,7 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   const primary = { username: 'Primary', server: 'primary:25565', connected: true };
   const bot = manager.addBot({
     host: 'mc.example.net', port: 25565, username: 'Secondary',
-    version: '1.20.4', agentFlags: '--profile man --chat-mode ai'
+    version: '1.20.4', agentFlags: '--profile man --owner-only'
   });
   assert.equal(bot.state, 'starting');
   assert.equal(children.length, 1);
@@ -137,7 +137,7 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   assert.equal(manager.list(primary).length, 1);
   const recreated = manager.addBot({
     host: 'mc.example.net', port: 25565, username: 'Secondary',
-    version: '1.20.4', agentFlags: '--profile man --chat-mode ai'
+    version: '1.20.4', agentFlags: '--profile man --owner-only'
   });
   assert.equal(children[1].options.env.FILBOT_AUTH_FILE, authFile,
     'removing and re-adding the same bot identity should reuse its private auth store');
