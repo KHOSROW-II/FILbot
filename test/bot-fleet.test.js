@@ -4,6 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const {
   tokenizeFlags, parseAgentFlags, normalizeBotConfig, createBotFleetManager
 } = require('../src/web/bot-fleet');
@@ -49,7 +52,9 @@ test('bot configuration validates username, version and auth options', () => {
 });
 
 
-test('bot fleet spawns an independent process, forwards status, commands and removes it', async () => {
+test('bot fleet spawns an independent process, forwards status, commands and removes it', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-fleet-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
   const children = [];
   class FakeChild extends EventEmitter {
     constructor() {
@@ -84,7 +89,7 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
     }
   }
   const manager = createBotFleetManager({
-    root: process.cwd(),
+    root,
     maxBots: 2,
     env: { FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565' },
     fork: (script, args, options) => {
@@ -104,7 +109,7 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   assert.equal(bot.state, 'starting');
   assert.equal(children.length, 1);
   assert.equal(children[0].args[2], 'Secondary');
-  assert.equal(children[0].args[8], '--profile');
+  assert.equal(children[0].args[7], '--profile');
   assert.equal(children[0].options.env.FILBOT_WEB_DASHBOARD_ENABLED, 'false');
   assert.equal(children[0].options.env.FILBOT_FLEET_CHILD, '1');
 
@@ -128,14 +133,26 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   await manager.close();
 });
 
-test('bot fleet rejects a duplicate live username on the same server', () => {
+test('bot fleet rejects a duplicate live username on the same server', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-fleet-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
   const child = new EventEmitter();
   child.stdout = new PassThrough();
   child.stderr = new PassThrough();
   child.exitCode = null;
   child.connected = true;
-  child.send = () => true;
+  child.send = (message, callback) => {
+    if (callback) callback(null);
+    if (message.action === 'stop') setImmediate(() => {
+      child.emit('message', { type: 'fleet:response', requestId: message.requestId, ok: true, result: { stopping: true } });
+      child.exitCode = 0;
+      child.emit('exit', 0, null);
+    });
+    return true;
+  };
+  child.kill = () => { child.exitCode = 0; child.emit('exit', 0, null); return true; };
   const manager = createBotFleetManager({
+    root,
     env: { FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565' },
     fork: () => child
   });
@@ -143,5 +160,5 @@ test('bot fleet rejects a duplicate live username on the same server', () => {
   assert.throws(() => manager.addBot({
     host: 'mc.example.net', port: 25565, username: 'samename', version: '1.20.4'
   }), /already assigned/);
-  void manager.close();
+  await manager.close();
 });
