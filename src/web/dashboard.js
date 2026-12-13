@@ -1004,6 +1004,18 @@ function createWebDashboard(options = {}) {
     if (!authenticated(req)) return send(res, 401, { error: 'Authentication required' });
     const botId = String(req.headers['x-filbot-active-bot'] || url.searchParams.get('bot') || 'primary');
     if (!/^(?:primary|bot-[a-f0-9]{12})$/u.test(botId)) return send(res, 400, { error: 'Invalid bot session identifier' });
+    const primaryOnlyRoutes = [
+      '/api/log-files', '/api/log-file', '/api/tools', '/api/tools/execute',
+      '/api/tools/toggle', '/api/tools/access', '/api/tools/toggle-all',
+      '/api/developer-tools', '/api/developer-tools/execute', '/api/ai-context',
+      '/api/player-analyzer-focus', '/api/ambient', '/api/ambient/stop',
+      '/api/files', '/api/download', '/api/backup'
+    ];
+    if (botId !== 'primary' && primaryOnlyRoutes.some(route =>
+      url.pathname === route || url.pathname.startsWith(route + '/')
+    )) {
+      return send(res, 409, { error: 'This dashboard workspace belongs to the primary bot session' });
+    }
     if (req.method === 'GET' && url.pathname === '/api/bots') {
       if (!botFleet) return send(res, 503, { error: 'Bot session manager is unavailable' });
       let primaryStatus = {};
