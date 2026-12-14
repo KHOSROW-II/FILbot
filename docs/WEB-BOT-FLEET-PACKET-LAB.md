@@ -14,6 +14,12 @@ Start the control plane without opening a Minecraft connection:
 ./start --dashboard-base
 ```
 
+On Windows PowerShell, use:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 --dashboard-base
+```
+
 Open the dashboard at the configured `FILBOT_WEB_DASHBOARD_HOST` and `FILBOT_WEB_DASHBOARD_PORT` (defaults: `127.0.0.1:8765`). With no panel password configured on loopback, use the temporary Owner code printed by the launcher. Set a strong `FILBOT_WEB_DASHBOARD_PASSWORD` before binding to a non-loopback interface.
 
 There is no primary bot in this mode. Add the first bot from the sidebar, then manage all sessions from the panel. **Dashboard settings** stores exact authorized `host:port` targets and default Minecraft version, auto-auth options and agent flags. Settings are persisted in `data/dashboard-base/settings.json` with private file permissions. Removing an authorized endpoint is rejected while a managed bot session still uses it; stop or remove those sessions first so they cannot silently keep reconnecting under a revoked allowlist. Bot credentials and authentication state remain in each bot's separate private auth store; secrets are never returned by the settings API.
