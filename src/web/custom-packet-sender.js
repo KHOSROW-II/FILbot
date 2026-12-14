@@ -1,16 +1,26 @@
 'use strict';
 
+const { isIP } = require('node:net');
+
 const DEFAULT_BYTES_PER_SECOND = 1024;
-const MAX_BYTES_PER_SECOND = 2_000_000;
+const REMOTE_MAX_BYTES_PER_SECOND = 2_000_000;
+const LOCAL_MAX_BYTES_PER_SECOND = 20_000_000;
+const MAX_BYTES_PER_SECOND = LOCAL_MAX_BYTES_PER_SECOND;
 const MAX_PACKET_BYTES = 2_000_000;
-const MAX_PACKETS_PER_SECOND = 20;
+const REMOTE_MAX_PACKETS_PER_SECOND = 20;
+const LOCAL_MAX_PACKETS_PER_SECOND = 1_000;
+const MAX_PACKETS_PER_SECOND = LOCAL_MAX_PACKETS_PER_SECOND;
 const DEFAULT_STREAM_DURATION_MS = 5_000;
 const MIN_STREAM_DURATION_MS = 1_000;
 const MAX_STREAM_DURATION_MS = 30_000;
 const DEFAULT_STREAM_TOTAL_PACKETS = 10;
-const MAX_STREAM_TOTAL_PACKETS = 50;
+const REMOTE_MAX_STREAM_TOTAL_PACKETS = 50;
+const LOCAL_MAX_STREAM_TOTAL_PACKETS = 5_000;
+const MAX_STREAM_TOTAL_PACKETS = LOCAL_MAX_STREAM_TOTAL_PACKETS;
 const DEFAULT_STREAM_TOTAL_BYTES = 64 * 1024;
-const MAX_STREAM_TOTAL_BYTES = 256 * 1024;
+const REMOTE_MAX_STREAM_TOTAL_BYTES = 256 * 1024;
+const LOCAL_MAX_STREAM_TOTAL_BYTES = 128 * 1024 * 1024;
+const MAX_STREAM_TOTAL_BYTES = LOCAL_MAX_STREAM_TOTAL_BYTES;
 const ALLOWED_PROTOCOL_STAGES = new Set(['auto', 'login', 'configuration', 'play']);
 
 function inspectJson(value, depth = 0, counters = { nodes: 0 }) {
@@ -64,7 +74,36 @@ function materializeBinaryFields(value) {
   return output;
 }
 
-function normalizePacketSpec(input = {}) {
+function isLoopbackServer(server) {
+  const value = typeof server === 'string' ? server.trim() : '';
+  let host = '';
+  let port = '';
+  let match = /^\\[([^\\]]+)\\]:(\\d{1,5})$/u.exec(value);
+  if (match) {
+    host = match[1];
+    port = match[2];
+  } else {
+    match = /^([^:]+):(\\d{1,5})$/u.exec(value);
+    if (!match) return false;
+    host = match[1];
+    port = match[2];
+  }
+  const numericPort = Number(port);
+  if (!Number.isInteger(numericPort) || numericPort < 1 || numericPort > 65535) return false;
+  const normalizedHost = host.toLowerCase().replace(/^\\[|\\]$/gu, '');
+  if (normalizedHost === 'localhost') return true;
+  const family = isIP(normalizedHost);
+  if (family === 4) return Number(normalizedHost.split('.')[0]) === 127;
+  if (family === 6) return normalizedHost === '::1';
+  return false;
+}
+
+function normalizePacketSpec(input = {}, options = {}) {
+  const localTarget = options.isLoopbackTarget === true;
+  const byteRateLimit = localTarget ? LOCAL_MAX_BYTES_PER_SECOND : REMOTE_MAX_BYTES_PER_SECOND;
+  const packetRateLimit = localTarget ? LOCAL_MAX_PACKETS_PER_SECOND : REMOTE_MAX_PACKETS_PER_SECOND;
+  const streamPacketLimit = localTarget ? LOCAL_MAX_STREAM_TOTAL_PACKETS : REMOTE_MAX_STREAM_TOTAL_PACKETS;
+  const streamByteLimit = localTarget ? LOCAL_MAX_STREAM_TOTAL_BYTES : REMOTE_MAX_STREAM_TOTAL_BYTES;
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new TypeError('Packet settings must be an object');
   }
@@ -95,17 +134,25 @@ function normalizePacketSpec(input = {}) {
   if (!Number.isInteger(durationMs) || durationMs < MIN_STREAM_DURATION_MS || durationMs > MAX_STREAM_DURATION_MS) {
     throw new RangeError('Stream duration must be 1000–30000 milliseconds');
   }
-  if (!Number.isInteger(maxTotalPackets) || maxTotalPackets < 1 || maxTotalPackets > MAX_STREAM_TOTAL_PACKETS) {
-    throw new RangeError('A stream may send 1–50 total packets');
+  if (!Number.isInteger(maxTotalPackets) || maxTotalPackets < 1 || maxTotalPackets > streamPacketLimit) {
+    throw new RangeError(localTarget
+      ? 'A localhost stress stream may send 1–5000 total packets'
+      : 'A remote stream may send 1–50 total packets');
   }
-  if (!Number.isInteger(maxTotalBytes) || maxTotalBytes < 1024 || maxTotalBytes > MAX_STREAM_TOTAL_BYTES) {
-    throw new RangeError('A stream may send 1024–262144 total bytes');
+  if (!Number.isInteger(maxTotalBytes) || maxTotalBytes < 1024 || maxTotalBytes > streamByteLimit) {
+    throw new RangeError(localTarget
+      ? 'A localhost stress stream may send 1024–134217728 total bytes'
+      : 'A remote stream may send 1024–262144 total bytes');
   }
-  if (!Number.isInteger(bytesPerSecond) || bytesPerSecond < 128 || bytesPerSecond > MAX_BYTES_PER_SECOND) {
-    throw new RangeError('Packet bandwidth must be 128–2000000 bytes per second');
+  if (!Number.isInteger(bytesPerSecond) || bytesPerSecond < 128 || bytesPerSecond > byteRateLimit) {
+    throw new RangeError(localTarget
+      ? 'Localhost bandwidth must be 128–20000000 bytes per second'
+      : 'Remote bandwidth is limited to 128–2000000 bytes per second; higher rates require an explicit loopback target');
   }
-  if (!Number.isInteger(packetsPerSecond) || packetsPerSecond < 1 || packetsPerSecond > MAX_PACKETS_PER_SECOND) {
-    throw new RangeError('Packet rate must be 1–20 packets per second');
+  if (!Number.isInteger(packetsPerSecond) || packetsPerSecond < 1 || packetsPerSecond > packetRateLimit) {
+    throw new RangeError(localTarget
+      ? 'Localhost packet rate must be 1–1000 packets per second'
+      : 'Remote packet rate is limited to 1–20 packets per second; higher rates require an explicit loopback target');
   }
   const estimatedBytes = Buffer.byteLength(JSON.stringify(payload), 'utf8') + Buffer.byteLength(name, 'utf8') + 8;
   if (estimatedBytes > MAX_PACKET_BYTES) {
@@ -120,7 +167,8 @@ function normalizePacketSpec(input = {}) {
   }
   return {
     name, stage, payload: materializedPayload, bytesPerSecond, packetsPerSecond, estimatedBytes,
-    durationMs, maxTotalPackets, maxTotalBytes
+    durationMs, maxTotalPackets, maxTotalBytes,
+    targetScope: localTarget ? 'loopback' : 'remote'
   };
 }
 
@@ -220,12 +268,14 @@ class CustomPacketSender {
 
   sendOnce(input) {
     if (this.timer) throw new Error('Stop the active packet stream before sending a one-off packet');
-    const spec = normalizePacketSpec(input);
+    const identity = this.getIdentity() || {};
+    const spec = normalizePacketSpec(input, { isLoopbackTarget: isLoopbackServer(identity.server) });
     return this._write(spec);
   }
 
   start(input) {
-    const spec = normalizePacketSpec(input);
+    const identity = this.getIdentity() || {};
+    const spec = normalizePacketSpec(input, { isLoopbackTarget: isLoopbackServer(identity.server) });
     if (spec.estimatedBytes > spec.maxTotalBytes) {
       throw new RangeError('Packet is larger than this stream\'s total-byte budget');
     }
@@ -337,6 +387,9 @@ class CustomPacketSender {
       stage: this.spec ? this.spec.stage : null,
       username: identity.username || null,
       server: identity.server || null,
+      targetScope: isLoopbackServer(identity.server) ? 'loopback' : 'remote',
+      maxBytesPerSecond: isLoopbackServer(identity.server) ? LOCAL_MAX_BYTES_PER_SECOND : REMOTE_MAX_BYTES_PER_SECOND,
+      maxPacketsPerSecond: isLoopbackServer(identity.server) ? LOCAL_MAX_PACKETS_PER_SECOND : REMOTE_MAX_PACKETS_PER_SECOND,
       bytesPerSecond: this.spec ? this.spec.bytesPerSecond : null,
       packetsPerSecond: this.spec ? this.spec.packetsPerSecond : null,
       stream,
@@ -357,16 +410,25 @@ class CustomPacketSender {
 
 module.exports = {
   DEFAULT_BYTES_PER_SECOND,
+  REMOTE_MAX_BYTES_PER_SECOND,
+  LOCAL_MAX_BYTES_PER_SECOND,
   MAX_BYTES_PER_SECOND,
   MAX_PACKET_BYTES,
+  REMOTE_MAX_PACKETS_PER_SECOND,
+  LOCAL_MAX_PACKETS_PER_SECOND,
   MAX_PACKETS_PER_SECOND,
   DEFAULT_STREAM_DURATION_MS,
   MIN_STREAM_DURATION_MS,
   MAX_STREAM_DURATION_MS,
   DEFAULT_STREAM_TOTAL_PACKETS,
+  REMOTE_MAX_STREAM_TOTAL_PACKETS,
+  LOCAL_MAX_STREAM_TOTAL_PACKETS,
   MAX_STREAM_TOTAL_PACKETS,
   DEFAULT_STREAM_TOTAL_BYTES,
+  REMOTE_MAX_STREAM_TOTAL_BYTES,
+  LOCAL_MAX_STREAM_TOTAL_BYTES,
   MAX_STREAM_TOTAL_BYTES,
+  isLoopbackServer,
   ALLOWED_PROTOCOL_STAGES,
   inspectJson,
   materializeBinaryFields,
