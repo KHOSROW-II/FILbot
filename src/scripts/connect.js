@@ -3312,6 +3312,103 @@ function startFleetChildReporting() {
         await executeCommand(command);
         return { accepted: true };
       }
+      const payload = message.payload && typeof message.payload === 'object' ? message.payload : {};
+      if (message.action === 'tools:list') {
+        return ALL_TOOLS.map(tool => ({
+          function: tool.function,
+          readOnly: READ_ONLY_TOOL_NAMES.includes(tool.function.name),
+          enabled: toolControls.isEnabled(tool.function.name),
+          access: toolControls.getAccess(tool.function.name)
+        }));
+      }
+      if (message.action === 'tools:toggle') {
+        if (typeof payload.name !== 'string' || typeof payload.enabled !== 'boolean') throw new Error('Invalid tool toggle request');
+        if (!ALL_TOOLS.some(tool => tool.function && tool.function.name === payload.name)) throw new Error('Unknown tool');
+        return toolControls.setEnabled(payload.name, payload.enabled);
+      }
+      if (message.action === 'tools:access') {
+        if (typeof payload.name !== 'string' || !['owner_only', 'public'].includes(payload.access)) throw new Error('Invalid tool access request');
+        if (!ALL_TOOLS.some(tool => tool.function && tool.function.name === payload.name)) throw new Error('Unknown tool');
+        return toolControls.setAccess(payload.name, payload.access);
+      }
+      if (message.action === 'tools:toggle-all') {
+        if (typeof payload.enabled !== 'boolean') throw new Error('Invalid tool toggle-all request');
+        return toolControls.setAll(payload.enabled);
+      }
+      if (message.action === 'tools:execute') {
+        if (!ready || !bot) throw new Error('Bot is not connected');
+        const name = typeof payload.name === 'string' ? payload.name : '';
+        const args = payload.arguments === undefined ? {} : payload.arguments;
+        if (!/^[a-z][a-z0-9_]{1,63}$/u.test(name) || !args || typeof args !== 'object' || Array.isArray(args)) {
+          throw new Error('A valid tool name and object arguments are required');
+        }
+        if (!ALL_TOOLS.some(tool => tool.function && tool.function.name === name)) throw new Error('Unknown tool');
+        if (!toolControls.isEnabled(name)) return { status: 'tool_disabled' };
+        const owner = ownerAuth.snapshot().owner;
+        const ownerOnline = Boolean(owner && isAuthenticatedOwnerOnline(owner.username));
+        if (!toolControls.isAllowed(name, { isOwner: ownerOnline })) return { status: 'not_authorized' };
+        const readOnly = READ_ONLY_TOOL_NAMES.includes(name);
+        let sender = username;
+        let bound = false;
+        if (!readOnly || toolControls.getAccess(name) === 'owner_only') {
+          if (!ownerOnline) return { status: 'owner_auth_required' };
+          sender = owner.username;
+          bound = true;
+        }
+        return traced(() => chatGameTools.execute({
+          name, arguments: args, sender, bound, message: 'Authenticated web dashboard tool invocation'
+        }), { sessionId: connectionSessionId });
+      }
+      if (message.action === 'developer-tools:list') return getDeveloperToolCatalog();
+      if (message.action === 'developer-tools:context') {
+        const candidates = new Set();
+        try {
+          for (const player of Object.values(bot && bot.players || {})) {
+            if (player && typeof player.username === 'string') candidates.add(player.username);
+          }
+        } catch (_) {}
+        try {
+          if (await socialMemoryReady) {
+            const records = await socialMemory.list({ includeExpired: true });
+            for (const record of records) if (record && typeof record.player === 'string') candidates.add(record.player);
+          }
+        } catch (_) {}
+        let profilePlayers = [];
+        try {
+          profilePlayers = await listStoredProfilePlayers({
+            root: process.cwd(), host, port, candidates: [...candidates], env: process.env
+          });
+        } catch (error) {
+          diagnostic('web', 'warn', 'DEVELOPER_PROFILE_INDEX_FAILED', { code: error.code || 'PROFILE_INDEX_ERROR' });
+        }
+        const profileStatus = playerProfileStore.status();
+        return {
+          server: { host, port },
+          profilePlayers,
+          profileStorage: { enabled: profileStatus.enabled, keyConfiguration: profileStatus.keyConfiguration }
+        };
+      }
+      if (message.action === 'developer-tools:execute') {
+        if (shuttingDown) throw new Error('FILbot is shutting down');
+        const name = typeof payload.name === 'string' ? payload.name : '';
+        const args = payload.arguments === undefined ? {} : payload.arguments;
+        if (!/^[a-z][a-z0-9-]{1,63}$/u.test(name) || !args || typeof args !== 'object' || Array.isArray(args)) {
+          throw new Error('A valid developer tool name and object arguments are required');
+        }
+        const available = getDeveloperToolCatalog();
+        if (!Array.isArray(available) || !available.some(item => item && item.id === name && item.enabled === true)) {
+          throw new Error('Unknown or disabled developer tool');
+        }
+        return runDeveloperTool({
+          name, arguments: args, root: process.cwd(), host, port, env: process.env,
+          recoverPlayerProfile: input => offlineProfileRecovery.recover(input)
+        });
+      }
+      if (message.action === 'ai-context:get') return chatContextSettings.get();
+      if (message.action === 'ai-context:set') {
+        if (typeof payload.key !== 'string' || typeof payload.enabled !== 'boolean') throw new Error('Invalid AI context setting');
+        return chatContextSettings.set(payload.key, payload.enabled);
+      }
       if (message.action === 'packet:status') return customPacketSender.status();
       if (message.action === 'packet:catalog') {
         const stage = message.payload && message.payload.stage || 'auto';
