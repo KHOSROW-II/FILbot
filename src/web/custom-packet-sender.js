@@ -276,7 +276,7 @@ class CustomPacketSender {
 
   start(input) {
     const identity = this.getIdentity() || {};
-    const spec = normalizePacketSpec(input, { isLoopbackTarget: isLoopbackServer(identity.server) });
+    const spec = normalizePacketSpec(input, { isLoopbackTarget: isTrustedLoopbackServer(identity.server, this.env) });
     if (spec.estimatedBytes > spec.maxTotalBytes) {
       throw new RangeError('Packet is larger than this stream\'s total-byte budget');
     }
