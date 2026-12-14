@@ -377,12 +377,14 @@ test('public dashboard binding requires a long explicit password', async () => {
 });
 
 
-test('dashboard defaults to the compact chat and events console', async t => {
+test('dashboard defaults to Overview and retains the chat and events console', async t => {
   const { base } = await fixture(t);
   const response = await fetch(base + '/');
   assert.equal(response.status, 200);
   const html = await response.text();
-  assert.match(html, /id="console" class="view console-view"/);
+  assert.match(html, /id="overview" class="view"/);
+  assert.match(html, /<button class="active" data-view="overview"/);
+  assert.match(html, /id="console" class="view console-view hidden"/);
   assert.match(html, /id="consoleChat" class="feed"/);
   assert.match(html, /id="consoleLogs" class="feed"/);
   assert.match(html, /data-view="logs"/);
@@ -588,7 +590,7 @@ test('dashboard routes authenticated bot-session and packet actions to the selec
   assert.equal((await created.json()).bot.id, child.id);
   assert.deepEqual(calls.shift(), ['add', 'BotTwo']);
 
-  const primaryOnly = await fetch(base + '/api/tools', { headers: { cookie, 'x-filbot-active-bot': child.id } });
+  const primaryOnly = await fetch(base + '/api/files', { headers: { cookie, 'x-filbot-active-bot': child.id } });
   assert.equal(primaryOnly.status, 409);
 
   const childStatus = await fetch(base + '/api/status', { headers: { cookie, 'x-filbot-active-bot': child.id } });
