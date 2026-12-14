@@ -155,6 +155,7 @@ function createBotFleetManager(options = {}) {
   const env = options.env || process.env;
   const forkProcess = options.fork || fork;
   const maxBots = Number.isInteger(options.maxBots) ? Math.max(1, Math.min(8, options.maxBots)) : MAX_BOTS;
+  const includePrimary = options.includePrimary !== false;
   const primaryConfig = options.primary && typeof options.primary === 'object'
     ? {
       host: normalizeHost(options.primary.host),
@@ -175,6 +176,14 @@ function createBotFleetManager(options = {}) {
       state: bot.state,
       status: bot.status || {},
       createdAt: bot.createdAt,
+      config: {
+        host: bot.config.host,
+        port: bot.config.port,
+        version: bot.config.version,
+        autoAuthAttempts: bot.config.autoAuthAttempts,
+        forceAuthMode: bot.config.forceAuthMode,
+        agentFlags: bot.config.agentFlags.slice()
+      },
       agentFlags: bot.config.agentFlags.slice()
     };
   }
@@ -208,7 +217,8 @@ function createBotFleetManager(options = {}) {
 
   function spawnBot(config) {
     if (closed) throw new Error('Bot fleet is shutting down');
-    if (bots.size + 1 >= maxBots) throw new Error('The panel supports up to ' + maxBots + ' bots including the primary session');
+    const reservedPrimary = includePrimary ? 1 : 0;
+    if (bots.size + reservedPrimary >= maxBots) throw new Error('The panel supports up to ' + maxBots + ' bot sessions');
     if (primaryConfig && primaryConfig.host === config.host &&
         primaryConfig.port === config.port &&
         primaryConfig.username === config.username.toLowerCase()) {
@@ -329,6 +339,30 @@ function createBotFleetManager(options = {}) {
     return spawnBot(config);
   }
 
+  async function updateBot(id, input) {
+    const current = getBot(id);
+    const config = normalizeBotConfig(input, { root, env });
+    if (primaryConfig && primaryConfig.host === config.host &&
+        primaryConfig.port === config.port &&
+        primaryConfig.username === config.username.toLowerCase()) {
+      throw new Error('That username is already used by the primary bot on this server');
+    }
+    for (const candidate of bots.values()) {
+      if (candidate.id === current.id) continue;
+      if (candidate.config.host === config.host && candidate.config.port === config.port &&
+          candidate.config.username.toLowerCase() === config.username.toLowerCase() &&
+          candidate.state !== 'stopped' && candidate.state !== 'failed') {
+        throw new Error('That username is already assigned to an active bot on this server');
+      }
+    }
+    // A bot's connection identity and Mineflayer options are process-start
+    // settings. Apply edits by gracefully stopping the old process and
+    // creating a fresh child with a new session ID and the same private auth
+    // directory derived from its server+username identity.
+    await removeBot(current.id);
+    return spawnBot(config);
+  }
+
   async function removeBot(id) {
     const bot = getBot(id);
     try { await request(bot.id, 'stop', {}, 1500); } catch (_) {}
@@ -355,7 +389,7 @@ function createBotFleetManager(options = {}) {
       state: primaryStatus.connected ? 'connected' : 'disconnected',
       status: primaryStatus
     };
-    return [primary, ...[...bots.values()].map(snapshot)];
+    return includePrimary ? [primary, ...[...bots.values()].map(snapshot)] : [...bots.values()].map(snapshot);
   }
 
   function getStatus(id, primaryStatus = {}) {
@@ -382,6 +416,13 @@ function createBotFleetManager(options = {}) {
     return request(id, action, payload, 4000);
   }
 
+  function packetCatalog(id, stage = 'play') {
+    if (!['auto', 'login', 'configuration', 'play'].includes(stage)) {
+      return Promise.reject(new Error('Unsupported packet catalog stage'));
+    }
+    return request(id, 'packet:catalog', { stage }, 4000);
+  }
+
   async function close() {
     if (closed) return false;
     closed = true;
@@ -402,7 +443,7 @@ function createBotFleetManager(options = {}) {
     return true;
   }
 
-  return Object.freeze({ addBot, removeBot, request, sendCommand: (id, command) => request(id, 'command', { command }), sendPacket, packetStatus, list, getStatus, getConsole, close });
+  return Object.freeze({ addBot, updateBot, removeBot, request, sendCommand: (id, command) => request(id, 'command', { command }), sendPacket, packetStatus, packetCatalog, list, getStatus, getConsole, close });
 }
 
 module.exports = {

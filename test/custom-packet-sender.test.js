@@ -54,12 +54,48 @@ test('sender applies a per-second packet cap', () => {
   sender.close();
 });
 
-test('sender refuses sends unless the bot is connected in play state', () => {
+test('sender permits login-stage probes only after Mineflayer submits the configured username', () => {
   const client = createFakeClient('login');
-  const sender = new CustomPacketSender({ getClient: () => client, isReady: () => true });
-  assert.throws(() => sender.sendOnce({ name: 'custom_payload', payload: {} }), /play state/);
+  let identitySubmitted = false;
+  const sender = new CustomPacketSender({
+    getClient: () => client,
+    isReady: () => true,
+    getIdentity: () => ({ username: 'ProbeBot', server: 'mc.example.net:25565' }),
+    isIdentitySubmitted: () => identitySubmitted
+  });
+  const probe = {
+    stage: 'login',
+    name: 'custom_payload',
+    payload: { channel: 'test:probe' }
+  };
+  assert.throws(() => sender.sendOnce(probe), /Waiting for Mineflayer to submit/);
   assert.equal(client.writes.length, 0);
+  identitySubmitted = true;
+  const result = sender.sendOnce(probe);
+  assert.equal(client.writes.length, 1);
+  assert.equal(result.protocolState, 'login');
+  assert.equal(result.username, 'ProbeBot');
+  assert.equal(sender.status().username, 'ProbeBot');
   sender.close();
+});
+
+test('sender refuses writes before a Minecraft protocol session or into a mismatched stage', () => {
+  const handshaking = createFakeClient('handshaking');
+  const sender = new CustomPacketSender({ getClient: () => handshaking, isReady: () => true });
+  assert.throws(() => sender.sendOnce({ name: 'custom_payload', payload: {} }), /active Minecraft login/);
+  assert.equal(handshaking.writes.length, 0);
+
+  const login = createFakeClient('login');
+  const loginSender = new CustomPacketSender({ getClient: () => login, isReady: () => true });
+  assert.throws(() => loginSender.sendOnce({
+    stage: 'play', name: 'custom_payload', payload: {}
+  }), /stage mismatch/);
+  assert.throws(() => loginSender.sendOnce({
+    name: 'login_start', payload: {}
+  }), /managed by Mineflayer/);
+  assert.equal(login.writes.length, 0);
+  sender.close();
+  loginSender.close();
 });
 
 test('packet stream starts immediately and can be stopped', () => {

@@ -12,6 +12,7 @@ Usage:
   ./start --host HOST[:PORT] [--port PORT] [--username NAME] [--version VERSION] [--spaces N] [--auto-auth [N]] [--force-auth login|register]
   ./start --check
   ./start --diagnose [--host HOST] [--port PORT]
+  ./start --dashboard-base       Start dashboard-first mode without a preconfigured bot
   ./start --help
 
 Options:
@@ -29,6 +30,7 @@ Options:
   --post-login-interval SEC  Seconds between commands (default: 3)
   --check           Check runtime dependencies and Minecraft data
   --diagnose        Check DNS and TCP reachability only (also allowlist-gated)
+  --dashboard-base  Start the dashboard control plane; add servers and bots in the UI
   --agent MODE      default, llm, hybrid, or assisted (default: default)
   --goal GOAL       auto (default), collect_logs, obtain_wooden_pickaxe, follow:PLAYER, craft:stick:N or craft:crafting_table:N (1–64)
   --allow-world-changes  Permit automated block breaking and placement (default: disabled)
@@ -93,6 +95,7 @@ POST_LOGIN_COMMANDS=""
 POST_LOGIN_DELAY="5"
 POST_LOGIN_INTERVAL="3"
 MODE="run"
+DASHBOARD_BASE="0"
 AGENT_ARGS=()
 
 if [[ "${1:-}" != "" && "${1:0:1}" != "-" ]]; then
@@ -132,6 +135,7 @@ else
       --allow-world-changes|--allow-creative-follow-flight|--owner-only) AGENT_ARGS+=("$1"); shift ;;
       --check) MODE="check"; shift ;;
       --diagnose) MODE="diagnose"; shift ;;
+      --dashboard-base) DASHBOARD_BASE="1"; shift ;;
       -h|--help) usage; exit 0 ;;
       *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -219,6 +223,10 @@ fi
 if ! node tools/check-data-policy.js "$ROOT/DATA_POLICY.txt"; then
   echo "FILbot cannot start until DATA_POLICY.txt is accepted by the operator." >&2
   exit 78
+fi
+
+if [[ "$DASHBOARD_BASE" == "1" ]]; then
+  exec node src/web/dashboard-base.js
 fi
 
 [[ -n "$HOST" ]] || { echo "--host is required." >&2; usage >&2; exit 2; }

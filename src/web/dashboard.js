@@ -90,7 +90,7 @@ input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #
 @media(max-width:400px){.dev-tool-grid{grid-template-columns:1fr}}
 </style></head><body>
 <div id="login" class="codebox"><div class="brand"><div class="mark">F</div><div>FILbot <span class="muted" style="font-weight:400">/ secure access</span></div></div><p class="muted" style="font-size:11px">Enter your panel password. When no password is configured, use the six-digit Owner access code.</p><form id="loginForm"><input id="credential" type="password" autocomplete="current-password" maxlength="256" placeholder="Panel password" required><button class="primary" style="width:100%">Unlock dashboard</button></form><p id="loginError" class="small danger"></p><p class="small">Five failed attempts trigger a 15-minute lockout.</p></div>
-<div id="app" class="shell hidden"><aside class="side"><div class="brand"><div class="mark">F</div><div>FILbot<span class="brand-sub">CONTROL CENTER</span></div></div><div class="sub bot-sub">Bot sessions</div><div id="botSessionList" class="nav bot-session-list"></div><button id="addBotButton" class="add-bot-button">＋ Add bot</button><div class="sub">Workspace</div><nav class="nav"><button class="active" data-view="console"><span class="ico">⌘</span> Console</button><button data-view="logs"><span class="ico">≋</span> Logs</button><button data-view="tools"><span class="ico">⚒</span> Tools</button><button data-view="ai-context"><span class="ico">◉</span> AI context</button><button data-view="developer-tools"><span class="ico">⌘</span> Code tools</button><button data-view="packets"><span class="ico">⌁</span> Packet Lab</button><button data-view="overview"><span class="ico">◫</span> Overview</button><button data-view="files"><span class="ico">▤</span> Data & files</button><button data-view="backups"><span class="ico">⤓</span> Backups</button></nav><div class="sidefoot">REMOTE OPERATOR PANEL<br>AUTHENTICATED SESSION</div></aside>
+<div id="app" class="shell hidden"><aside class="side"><div class="brand"><div class="mark">F</div><div>FILbot<span class="brand-sub">CONTROL CENTER</span></div></div><div class="sub bot-sub">Bot sessions</div><div id="botSessionList" class="nav bot-session-list"></div><button id="addBotButton" class="add-bot-button">＋ Add bot</button><div class="sub">Workspace</div><nav class="nav"><button class="active" data-view="console"><span class="ico">⌘</span> Console</button><button data-view="logs"><span class="ico">≋</span> Logs</button><button data-view="tools"><span class="ico">⚒</span> Tools</button><button data-view="ai-context"><span class="ico">◉</span> AI context</button><button data-view="developer-tools"><span class="ico">⌘</span> Code tools</button><button data-view="packets"><span class="ico">⌁</span> Packet Lab</button><button id="dashboardSettingsNav" data-view="dashboard-settings" class="hidden"><span class="ico">⚙</span> Dashboard settings</button><button data-view="overview"><span class="ico">◫</span> Overview</button><button data-view="files"><span class="ico">▤</span> Data & files</button><button data-view="backups"><span class="ico">⤓</span> Backups</button></nav><div class="sidefoot">REMOTE OPERATOR PANEL<br>AUTHENTICATED SESSION</div></aside>
 <main class="main"><header class="top"><div class="top-left"><h1 id="pageTitle" class="page-title">Console</h1><div id="pageSubtitle" class="page-subtitle">Live server chat and runtime events</div></div><div class="top-actions"><span class="pill"><i class="dot" id="statusDot"></i><span id="connection">Checking…</span></span><button id="playerAnalyzerFocusToggle" type="button" title="Toggle profile-only analysis">Profile focus: OFF</button><button id="refresh" class="icon" title="Refresh current view" aria-label="Refresh current view">↻</button><button id="logout" title="Lock panel">Lock</button></div></header>
 <section id="console" class="view console-view"><div class="console-grid"><section class="console-card"><div class="console-head"><div class="console-heading"><span>Server chat</span><span id="chatCount" class="count">0</span></div><span class="small">Live messages</span></div><div id="consoleChat" class="feed" aria-live="polite"><div class="feed-empty">Waiting for chat…</div></div></section><section class="console-card"><div class="console-head"><div class="console-heading"><span>Events</span><span id="eventCount" class="count">0</span></div><div class="head-actions"><button class="filter active" data-event-filter="all">All</button><button class="filter" data-event-filter="warn">Warn</button><button class="filter" data-event-filter="error">Errors</button></div></div><div id="consoleLogs" class="feed" aria-live="polite"><div class="feed-empty">Waiting for events…</div></div></section></div><div class="command-dock"><form id="consoleForm" class="console-form"><input id="consoleCommand" type="text" autocomplete="off" maxlength="1024" placeholder="Command: help · agent status · force-lock status" required><button class="primary" type="submit">Run ↵</button></form><div class="command-hints"><span class="small">Quick:</span><button class="hint" data-command="help">help</button><button class="hint" data-command="agent status">agent status</button><button class="hint" data-command="force-lock status">force-lock status</button><button class="hint" id="toggleCommandDirectory" type="button">All commands ▾</button></div><div id="commandDirectory" class="command-directory hidden"></div></div></section>
 <section id="logs" class="view hidden"><div class="section-head"><div><h2 class="section-title">Structured logs</h2><div class="section-note">Inspect diagnostics by subsystem: application, Minecraft, gameplay, AI, storage and security.</div></div><div class="logs-toolbar"><select id="logFileSelect" aria-label="Select log file"><option value="">Loading log files…</option></select><input id="logSearch" type="search" placeholder="Search in selected log…"><span id="logCount" class="count">0</span></div></div><div class="card log-card"><div class="log-card-head"><strong id="logActiveName">Select a log file</strong><span id="logMeta" class="small">Latest records</span></div><div id="logContent" class="log-content" aria-live="polite"><div class="log-empty">Loading structured logs…</div></div></div></section>
@@ -147,30 +147,58 @@ input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #
    </div>
   </div>
  </section>
- <section id="packets" class="view hidden packet-view"><div class="section-head"><div><h2 class="section-title">Custom Packet Lab</h2><div class="section-note">Build protocol packets for the selected bot. Use only on servers you own or are authorized to test.</div></div><span class="small">Protocol state: play · capped sender</span></div><div class="packet-layout"><div class="packet-card"><form id="packetForm" class="packet-form"><label>Packet name<input id="packetName" maxlength="64" required spellcheck="false" placeholder="e.g. player_info_update"></label><label>Packet body (JSON object)<textarea id="packetPayload" spellcheck="false">{}</textarea><span class="small">Binary fields use {"$bytesBase64":"AAECAw=="} and are converted to Buffer before protocol encoding.</span></label><div class="packet-controls"><label>Maximum bandwidth (bytes/sec)<input id="packetBytesPerSecond" type="number" min="128" max="2000000" step="1" value="1024"></label><label>Packet rate (packets/sec)<input id="packetPacketsPerSecond" type="number" min="1" max="20" step="1" value="1"></label></div><div class="packet-actions"><button type="button" class="primary" id="packetSend">Send once</button><button type="button" id="packetStart">Start stream</button><button type="button" id="packetStop">Stop stream</button></div><div class="small">Hard limits: 2,000,000 estimated bytes per packet, 2,000,000 estimated bytes/sec and 20 packets/sec. The Minecraft protocol encoder validates packet names and fields; raw TCP frames are not accepted.</div></form></div><div class="packet-card"><div class="section-head"><h3 class="section-title">Sender status</h3><span class="small" id="packetBotLabel">Selected bot</span></div><div id="packetStatus" class="packet-status" aria-live="polite">No packet activity yet.</div><p class="small">Unknown packet names or invalid fields are rejected by the active protocol serializer. Packet streams stop when the bot disconnects or exits.</p></div></div></section>
+ <section id="packets" class="view hidden packet-view"><div class="section-head"><div><h2 class="section-title">Custom Packet Lab</h2><div class="section-note">Build protocol packets for the selected bot. The bot username is sent by the normal Minecraft login sequence.</div></div><span class="small">Stages: login · configuration · play</span></div><div class="packet-layout"><div class="packet-card"><form id="packetForm" class="packet-form"><label>Protocol stage<select id="packetStage"><option value="auto">Auto-detect current stage</option><option value="login">Login (username already submitted)</option><option value="configuration">Configuration</option><option value="play">Play</option></select></label><label>Packet name<input id="packetName" list="packetCatalog" maxlength="64" required spellcheck="false" placeholder="e.g. custom_payload"><datalist id="packetCatalog"></datalist><span class="small" id="packetCatalogStatus">Packet names are loaded from the selected version and state.</span></label><button type="button" id="packetBuildTemplate">Generate JSON skeleton</button><label>Packet body (JSON object)<textarea id="packetPayload" spellcheck="false">{}</textarea><span class="small">Binary fields use {"$bytesBase64":"AAECAw=="} and are converted to Buffer before protocol encoding.</span></label><div class="packet-controls"><label>Maximum bandwidth (bytes/sec)<input id="packetBytesPerSecond" type="number" min="128" max="2000000" step="1" value="1024"></label><label>Packet rate (packets/sec)<input id="packetPacketsPerSecond" type="number" min="1" max="20" step="1" value="1"></label></div><div class="packet-actions"><button type="button" class="primary" id="packetSend">Send once</button><button type="button" id="packetStart">Start stream</button><button type="button" id="packetStop">Stop stream</button></div><div class="small">Hard limits: 2,000,000 estimated bytes per packet, 2,000,000 estimated bytes/sec and 20 packets/sec. Sends require an active TCP/Minecraft session. Login-stage sends happen only after the normal login-start packet has identified this bot; packets cannot be sent before a socket exists. No raw TCP frames.</div></form></div><div class="packet-card"><div class="section-head"><h3 class="section-title">Sender status</h3><span class="small" id="packetBotLabel">Selected bot</span></div><div id="packetStatus" class="packet-status" aria-live="polite">No packet activity yet.</div><p class="small">Unknown packet names or invalid fields are rejected by the active protocol serializer. Packet streams stop when the bot disconnects or exits.</p></div></div></section>
+<section id="dashboard-settings" class="view hidden"><div class="section-head"><div><h2 class="section-title">Dashboard-first settings</h2><div class="section-note">Manage exact server targets and defaults for new bot sessions.</div></div><span class="small">Stored locally with owner-only file permissions</span></div><form id="dashboardSettingsForm" class="card" style="display:grid;gap:12px"><label style="display:grid;gap:5px;font-size:11px;color:#aebbd0">Authorized server targets (one host:port per line)<textarea id="settingsAllowedServers" spellcheck="false" style="min-height:110px;resize:vertical;color:var(--text);background:#0b1119;border:1px solid #303b4b;border-radius:8px;padding:9px;font:11px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace" placeholder="mc.example.net:25565"></textarea><span class="small">A bot cannot connect until its exact host and port are listed here. Add only servers you own or have explicit permission to test.</span></label><div class="modal-form"><label>Default Minecraft version<input id="settingsDefaultVersion" value="1.20.4"></label><label>Default auto-auth attempts<input id="settingsAutoAuth" type="number" min="0" max="10" value="0"></label><label>Default force-auth mode<select id="settingsForceAuth"><option value="">Disabled</option><option value="login">Login</option><option value="register">Register</option></select></label><label class="wide">Default agent flags<textarea id="settingsAgentFlags" spellcheck="false" placeholder="--profile man --chat-mode ai --social-mode off"></textarea><span class="small">These defaults are prefilled when adding a bot. Each bot can override them.</span></label></div><div class="actions"><button type="submit" class="primary" id="saveDashboardSettings">Save dashboard settings</button><span class="small" id="dashboardSettingsStatus" aria-live="polite"></span></div></form></section>
 <section id="overview" class="view hidden"><div class="section-head"><div><h2 class="section-title">Overview</h2><div class="section-note">Compact live snapshot of the bot process.</div></div><span class="small">Auto-updated</span></div><div class="grid"><div class="card stat"><div class="label">Connection</div><div class="value" id="sConnection">—</div><div class="small" id="sServer">Server not available</div></div><div class="card stat"><div class="label">Players online</div><div class="value" id="sPlayers">—</div><div class="small">Visible to Mineflayer</div></div><div class="card stat"><div class="label">Health / Food</div><div class="value" id="sVitals">—</div><div class="small" id="sDimension">Dimension —</div></div><div class="card stat"><div class="label">Position</div><div class="value" id="sPosition">—</div><div class="small">Server coordinates</div></div></div>
 <div class="split"><div class="card"><div class="section-head"><h3 class="section-title">Ambient movement</h3><span class="pill"><i class="dot" id="motionDot"></i><span id="motionState">Disabled</span></span></div><p class="motion-desc">Visible head turns and short vanilla walking bursts, kept within a 5-block radius of the point where Ambient movement was enabled.</p><div class="row"><span>Roam boundary</span><strong id="sMotionRadius">5 blocks</strong></div><div class="row"><span>Current distance</span><strong id="sMotionDistance">—</strong></div><div class="row"><span>Next action interval</span><strong id="sMotionInterval">20–40 sec</strong></div><div class="row"><span>Walking burst</span><strong id="sMotionStep">800–1600 ms</strong></div><div class="row"><span>Last cycle</span><strong id="sLastCycle">Never</strong></div><div class="actions" style="margin-top:9px"><button class="primary" id="motionToggle">Enable motion</button><button id="motionStop">Stop now</button></div></div><div class="card"><div class="section-head"><h3 class="section-title">Runtime</h3><span class="small">Current process</span></div><div class="row"><span>Bot username</span><strong id="sUsername">—</strong></div><div class="row"><span>Uptime</span><strong id="sUptime">—</strong></div><div class="row"><span>Web panel</span><strong id="sPanel">Authenticated</strong></div></div></div><div class="card section"><div class="section-head"><h3 class="section-title">Quick actions</h3><span class="small">Local to this process</span></div><div class="actions"><button class="primary" id="downloadBackup">Create & download backup</button><button data-jump="console">Open console →</button><button data-jump="files">Browse data →</button></div></div></section>
 <section id="files" class="view hidden"><div class="section-head"><div><h2 class="section-title">Data & files</h2><div class="section-note">Approved runtime data only. Secrets and .env are excluded.</div></div><div class="files-toolbar"><input id="fileSearch" type="search" placeholder="Filter files…"><span id="fileCount" class="count">0</span></div></div><div class="card" style="padding:0"><div id="fileList" class="table-wrap"><div class="muted" style="padding:14px">Loading…</div></div></div></section>
 <section id="backups" class="view hidden"><div class="section-head"><div><h2 class="section-title">Backups</h2><div class="section-note">Download a compressed snapshot of approved runtime data.</div></div></div><div class="backup-layout"><div class="card backup-card"><h3>Runtime data archive</h3><p>Includes structured logs, offline chat, AI usage, agent memory and encrypted player/social profiles. Credentials and private environment configuration are never included.</p><div class="tag-list"><span class="tag">logs/structured</span><span class="tag">data/offline-logs</span><span class="tag">data/ai-usage</span><span class="tag">agent memory</span><span class="tag">encrypted profiles</span></div><button id="backup2" class="primary">Create backup archive</button></div><div class="card backup-card"><h3>Excluded by design</h3><p>The backup does not include credentials or plaintext secrets.</p><div class="tag-list"><span class="tag">.env</span><span class="tag">API keys</span><span class="tag">auth-data.json</span><span class="tag">plain passwords</span></div></div></div></section>
 </main></div>
-<div id="botDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="botDialogTitle"><div class="modal-card"><h2 id="botDialogTitle">Add bot session</h2><p class="small">The server must already be listed in FILBOT_ALLOWED_SERVERS. Extra flags are parsed as arguments, never executed through a shell.</p><form id="botForm"><div class="modal-form"><label>Server host<input id="botHost" maxlength="253" required placeholder="mc.example.net"></label><label>Port<input id="botPort" type="number" min="1" max="65535" value="25565" required></label><label>Minecraft username<input id="botUsername" maxlength="16" required placeholder="BotTwo"></label><label>Minecraft version<input id="botVersion" value="1.20.4" required placeholder="1.20.4"></label><label>Auto-auth attempts (0–10)<input id="botAutoAuth" type="number" min="0" max="10" value="0"></label><label>Force auth mode<select id="botForceAuth"><option value="">Disabled</option><option value="login">Login</option><option value="register">Register</option></select></label><label class="wide">Additional agent flags<textarea id="botAgentFlags" spellcheck="false" placeholder="--profile man --chat-mode ai --ai-model qwen2.5:7b --ai-base-url http://127.0.0.1:11434 --social-mode off"></textarea><span class="small">AI chat also needs an AI model and base URL, either inherited from the environment or set here. Flags are validated before the bot process starts.</span></label></div><div class="modal-actions"><button type="button" id="cancelBotDialog">Cancel</button><button type="submit" class="primary" id="createBotSubmit">Add and connect</button></div></form></div></div>
+<div id="botDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="botDialogTitle"><div class="modal-card"><h2 id="botDialogTitle">Add bot session</h2><p class="small">The exact server endpoint must be authorized in Dashboard Settings (Dashboard-First mode) or FILBOT_ALLOWED_SERVERS. Extra flags are validated and never executed through a shell.</p><form id="botForm"><div class="modal-form"><label>Server host<input id="botHost" maxlength="253" required placeholder="mc.example.net"></label><label>Port<input id="botPort" type="number" min="1" max="65535" value="25565" required></label><label>Minecraft username<input id="botUsername" maxlength="16" required placeholder="BotTwo"></label><label>Minecraft version<input id="botVersion" value="1.20.4" required placeholder="1.20.4"></label><label>Auto-auth attempts (0–10)<input id="botAutoAuth" type="number" min="0" max="10" value="0"></label><label>Force auth mode<select id="botForceAuth"><option value="">Disabled</option><option value="login">Login</option><option value="register">Register</option></select></label><label class="wide">Additional agent flags<textarea id="botAgentFlags" spellcheck="false" placeholder="--profile man --chat-mode ai --ai-model qwen2.5:7b --ai-base-url http://127.0.0.1:11434 --social-mode off"></textarea><span class="small">AI chat also needs an AI model and base URL, either inherited from the environment or set here. Flags are validated before the bot process starts.</span></label></div><div class="modal-actions"><button type="button" id="cancelBotDialog">Cancel</button><button type="submit" class="primary" id="createBotSubmit">Add and connect</button></div></form></div></div>
 <div id="toast" class="toast hidden"></div>
 <script>
-const $=id=>document.getElementById(id);let poll=null;let currentView="console";let eventFilter="all";let activeBotId="primary";let botSessions=[];let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;let toolCatalog=[];let currentToolName="";let toolsLoaded=false;let toolsLoadPromise=null;let toolSubmitting=false;
+const $=id=>document.getElementById(id);let poll=null;let currentView="console";let eventFilter="all";let activeBotId="primary";let botSessions=[];let editingBotId=null;let packetCatalogEntries=[];let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;let toolCatalog=[];let currentToolName="";let toolsLoaded=false;let toolsLoadPromise=null;let toolSubmitting=false;
 let developerToolCatalog=[];let developerToolContext={};let currentDeveloperToolId="";let developerToolsLoaded=false;let developerToolsLoadPromise=null;let developerToolSubmitting=false;let lastDeveloperToolResult=null;
 function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>$("toast").classList.add("hidden"),3200)}
 async function api(url,options={}){const headers=new Headers(options.headers||{});headers.set("x-filbot-active-bot",activeBotId);const r=await fetch(url,{credentials:"same-origin",...options,headers});if(r.status===401){showLogin();throw new Error("Session expired")}if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"Request failed")}return r}
 function showLogin(){$("app").classList.add("hidden");$("login").classList.remove("hidden");if(poll)clearInterval(poll)}
-function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden");syncRoute();loadBots();refreshCurrent();if(poll)clearInterval(poll);poll=setInterval(()=>{refresh();loadBots();if(currentView==="console")loadConsole();else if(currentView==="logs"&&Date.now()-logsLastLoaded>5000)loadLogs();else if(currentView==="packets")loadPacketStatus();},2500)}
+function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden");fetch("/api/session",{credentials:"same-origin"}).then(r=>r.ok?r.json():{}).then(d=>{$("dashboardSettingsNav").classList.toggle("hidden",d.dashboardBase!==true);}).catch(()=>{});syncRoute();loadBots();refreshCurrent();if(poll)clearInterval(poll);poll=setInterval(()=>{refresh();loadBots();if(currentView==="console")loadConsole();else if(currentView==="logs"&&Date.now()-logsLastLoaded>5000)loadLogs();else if(currentView==="packets"){loadPacketStatus();loadPacketCatalog()}},2500)}
 $("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").textContent="";try{await api("/api/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({credential:$("credential").value})});$("credential").value="";showApp()}catch(err){$("loginError").textContent=err.message;$("credential").select()}};
 $("logout").onclick=async()=>{try{await api("/api/logout",{method:"POST"})}catch(_){}showLogin()};
 document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>view(b.dataset.view));document.querySelectorAll("[data-jump]").forEach(b=>b.onclick=()=>view(b.dataset.jump));
 
+let dashboardSettingsCache=null;
+async function loadDashboardSettings(){
+ try{
+  const data=await(await api("/api/dashboard-settings")).json();const value=data.settings||{};dashboardSettingsCache=value;
+  $("settingsAllowedServers").value=Array.isArray(value.allowedServers)?value.allowedServers.join("\n"):"";
+  $("settingsDefaultVersion").value=value.defaults?.version||"1.20.4";
+  $("settingsAutoAuth").value=String(value.defaults?.autoAuthAttempts??0);
+  $("settingsForceAuth").value=value.defaults?.forceAuthMode||"";
+  $("settingsAgentFlags").value=value.defaults?.agentFlags||"";
+  $("dashboardSettingsStatus").textContent="Loaded";
+ }catch(error){$("dashboardSettingsStatus").textContent=error.message}
+}
+$("dashboardSettingsForm").onsubmit=async event=>{
+ event.preventDefault();const button=$("saveDashboardSettings");button.disabled=true;$("dashboardSettingsStatus").textContent="Saving…";
+ try{
+  const body={allowedServers:$("settingsAllowedServers").value.split(/\r?\n/u).map(x=>x.trim()).filter(Boolean),defaults:{version:$("settingsDefaultVersion").value.trim(),autoAuthAttempts:Number($("settingsAutoAuth").value),forceAuthMode:$("settingsForceAuth").value,agentFlags:$("settingsAgentFlags").value}};
+  const data=await(await api("/api/dashboard-settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)})).json();dashboardSettingsCache=data.settings||body;
+  $("dashboardSettingsStatus").textContent="Saved";
+  toast("Dashboard settings saved");
+ }catch(error){$("dashboardSettingsStatus").textContent=error.message;toast(error.message)}finally{button.disabled=false}
+};
+async function applyBotDefaults(){
+ if(!dashboardSettingsCache){try{const d=await(await api("/api/dashboard-settings")).json();dashboardSettingsCache=d.settings||null}catch(_){}}
+ const defaults=dashboardSettingsCache?.defaults;if(!defaults)return;
+ $("botVersion").value=defaults.version||"1.20.4";$("botAutoAuth").value=String(defaults.autoAuthAttempts??0);
+ $("botForceAuth").value=defaults.forceAuthMode||"";$("botAgentFlags").value=defaults.agentFlags||"";
+}
 async function loadBots(){
  try{
   const data=await(await api("/api/bots")).json();
   botSessions=Array.isArray(data.bots)?data.bots:[];
-  if(!botSessions.some(bot=>bot.id===activeBotId))activeBotId="primary";
+  if(!botSessions.some(bot=>bot.id===activeBotId)){const firstBot=botSessions.find(bot=>!bot.primary);activeBotId=firstBot?firstBot.id:"primary";}
   renderBotSessions();
  }catch(error){if(!String(error.message).includes("Session expired"))toast(error.message)}
 }
@@ -183,11 +211,12 @@ function renderBotSessions(){
   const label=document.createElement("span");label.className="bot-label";label.textContent=(bot.username||"Bot")+" · "+(bot.server||"");
   select.append(dot,label);select.title=(bot.username||"Bot")+" @ "+(bot.server||"");select.onclick=()=>selectBot(bot.id);
   row.append(select);
-  if(!bot.primary){const remove=document.createElement("button");remove.type="button";remove.className="bot-remove";remove.textContent="×";remove.title="Stop and remove this bot";remove.onclick=()=>removeBot(bot.id);row.append(remove)}
+  if(!bot.primary){const edit=document.createElement("button");edit.type="button";edit.className="bot-remove";edit.textContent="⚙";edit.title="Edit settings and restart this bot";edit.onclick=()=>openBotEditor(bot.id);row.append(edit);const remove=document.createElement("button");remove.type="button";remove.className="bot-remove";remove.textContent="×";remove.title="Stop and remove this bot";remove.onclick=()=>removeBot(bot.id);row.append(remove)}
   box.append(row);
  }
+ const hasPrimary=botSessions.some(bot=>bot.primary);
  const primaryOnly=["logs","tools","ai-context","developer-tools","files","backups"];
- for(const name of primaryOnly){const nav=document.querySelector('[data-view="'+name+'"]');if(nav){nav.disabled=activeBotId!=="primary";nav.title=activeBotId!=="primary"?"This page is currently available for the primary process only":""}}
+ for(const name of primaryOnly){const nav=document.querySelector('[data-view="'+name+'"]');if(nav){nav.disabled=activeBotId!=="primary"||!hasPrimary;nav.classList.toggle("hidden",!hasPrimary);nav.title=!hasPrimary?"Not available in Dashboard-First mode":activeBotId!=="primary"?"This page is currently available for the primary process only":""}}
 }
 async function selectBot(id){
  if(!botSessions.some(bot=>bot.id===id))return;
@@ -200,22 +229,84 @@ async function removeBot(id){
  if(!confirm("Stop and remove this bot session?"))return;
  try{await api("/api/bots/"+encodeURIComponent(id),{method:"DELETE"});if(activeBotId===id)activeBotId="primary";await loadBots();await refreshCurrent();toast("Bot session removed")}catch(error){toast(error.message)}
 }
-$("addBotButton").onclick=()=>{$("botDialog").classList.remove("hidden");$("botHost").focus()};
-$("cancelBotDialog").onclick=()=>{$("botDialog").classList.add("hidden")};
-$("botDialog").addEventListener("click",event=>{if(event.target===$("botDialog"))$("botDialog").classList.add("hidden")});
+async function openBotEditor(id){
+ const bot=botSessions.find(item=>item.id===id&&!item.primary);if(!bot)return;
+ const config=bot.config||{};
+ editingBotId=id;
+ $("botDialogTitle").textContent="Edit bot session";
+ $("createBotSubmit").textContent="Save and restart";
+ $("botHost").value=bot.server?String(bot.server).replace(/:\\d+$/u,""):config.host||"";
+ $("botPort").value=String(config.port||25565);
+ $("botUsername").value=bot.username||"";
+ $("botVersion").value=config.version||"1.20.4";
+ $("botAutoAuth").value=String(config.autoAuthAttempts??0);
+ $("botForceAuth").value=config.forceAuthMode||"";
+ $("botAgentFlags").value=Array.isArray(config.agentFlags)?config.agentFlags.join(" "):"";
+ $("botDialog").classList.remove("hidden");$("botUsername").focus();
+}
+$("addBotButton").onclick=async()=>{
+ editingBotId=null;$("botDialogTitle").textContent="Add bot session";$("createBotSubmit").textContent="Add and connect";
+ $("botForm").reset();$("botPort").value="25565";await applyBotDefaults();
+ $("botDialog").classList.remove("hidden");$("botHost").focus()
+};
+$("cancelBotDialog").onclick=()=>{editingBotId=null;$("botDialog").classList.add("hidden")};
+$("botDialog").addEventListener("click",event=>{if(event.target===$("botDialog")){editingBotId=null;$("botDialog").classList.add("hidden")}});
 $("botForm").onsubmit=async event=>{
  event.preventDefault();const button=$("createBotSubmit");button.disabled=true;
  try{
   const data={host:$("botHost").value.trim(),port:Number($("botPort").value),username:$("botUsername").value.trim(),version:$("botVersion").value.trim(),autoAuthAttempts:Number($("botAutoAuth").value),forceAuthMode:$("botForceAuth").value,agentFlags:$("botAgentFlags").value};
-  const result=await(await api("/api/bots",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(data)})).json();
-  $("botDialog").classList.add("hidden");$("botForm").reset();$("botPort").value="25565";$("botVersion").value="1.20.4";$("botAutoAuth").value="0";activeBotId=result.bot.id;await loadBots();await refreshCurrent();toast("Bot process started");
+  const updateId=editingBotId;const endpoint=updateId?"/api/bots/"+encodeURIComponent(updateId):"/api/bots";
+  const result=await(await api(endpoint,{method:updateId?"PATCH":"POST",headers:{"content-type":"application/json"},body:JSON.stringify(data)})).json();
+  $("botDialog").classList.add("hidden");$("botForm").reset();$("botPort").value="25565";$("botVersion").value="1.20.4";$("botAutoAuth").value="0";editingBotId=null;
+  $("botDialogTitle").textContent="Add bot session";$("createBotSubmit").textContent="Add and connect";
+  activeBotId=result.bot.id;await loadBots();await refreshCurrent();toast(updateId?"Bot settings saved; process restarted":"Bot process started");
  }catch(error){toast(error.message)}finally{button.disabled=false}
 };
 async function packetAction(action){
- const payload=action==="stop"?{}:{name:$("packetName").value.trim(),payload:JSON.parse($("packetPayload").value||"{}"),bytesPerSecond:Number($("packetBytesPerSecond").value),packetsPerSecond:Number($("packetPacketsPerSecond").value)};
+ const payload=action==="stop"?{}:{stage:$("packetStage").value,name:$("packetName").value.trim(),payload:JSON.parse($("packetPayload").value||"{}"),bytesPerSecond:Number($("packetBytesPerSecond").value),packetsPerSecond:Number($("packetPacketsPerSecond").value)};
  const response=await api("/api/packet/"+action,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
  const data=await response.json();$("packetStatus").textContent=JSON.stringify(data.status||data.result||data,null,2);toast(action==="stop"?"Packet stream stopped":"Packet request accepted");
 }
+async function loadPacketCatalog(){
+ try{
+  const stage=$("packetStage").value;
+  const data=await(await api("/api/packet/catalog?stage="+encodeURIComponent(stage))).json();
+  const catalog=$("packetCatalog");catalog.replaceChildren();
+  const packets=Array.isArray(data.packets)?data.packets:[];packetCatalogEntries=packets;
+  for(const packet of packets){
+   const option=document.createElement("option");option.value=packet.name;
+   const fields=Array.isArray(packet.fields)?packet.fields.map(field=>field.name+(field.optional?"?":"")):[];
+   option.label=fields.length?fields.join(", "):"No simple field list";
+   catalog.append(option);
+  }
+  $("packetCatalogStatus").textContent=packets.length+" serverbound packets · "+(data.version||"selected version")+" · "+(data.state||stage);
+ }catch(error){$("packetCatalogStatus").textContent=error.message}
+}
+$("packetStage").onchange=loadPacketCatalog;
+function packetTemplateValue(type){
+ const normalized=String(type||"unknown").toLowerCase();
+ if(["string","pstring"].includes(normalized))return "";
+ if(["bool","boolean"].includes(normalized))return false;
+ if(["uuid"].includes(normalized))return "00000000-0000-0000-0000-000000000000";
+ if(["buffer","restbuffer","bytearray"].includes(normalized))return {$bytesBase64:""};
+ if(["array"].includes(normalized))return [];
+ if(["container","position","vec3f","vec3f64","vec3i16","packedchunkpos"].includes(normalized))return {};
+ if(["varint","varlong","u8","u16","u32","u64","i8","i16","i32","i64","f32","f64","mapper","bitfield","bitflags"].includes(normalized))return 0;
+ return null;
+}
+function generatePacketTemplate(){
+ const name=$("packetName").value.trim();
+ const packet=packetCatalogEntries.find(item=>item.name===name);
+ if(!packet){toast("Choose a packet from the version-aware catalog first");return}
+ const body={};
+ for(const field of Array.isArray(packet.fields)?packet.fields:[]){
+  if(field.optional)continue;
+  body[field.name]=packetTemplateValue(field.type);
+ }
+ $("packetPayload").value=JSON.stringify(body,null,2);
+ toast("JSON skeleton inserted. Replace null values and complete complex fields before sending.");
+}
+$("packetBuildTemplate").onclick=generatePacketTemplate;
 async function loadPacketStatus(){
  try{
   const data=await(await api("/api/packet/status")).json();
@@ -228,7 +319,7 @@ $("packetSend").onclick=async()=>{try{await packetAction("send")}catch(error){to
 $("packetStart").onclick=async()=>{try{await packetAction("start")}catch(error){toast(error.message)}};
 $("packetStop").onclick=async()=>{try{await packetAction("stop")}catch(error){toast(error.message)}};
 
-function view(name,push=true){currentView=name;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!==name));document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===name));const meta={console:["Console","Live server chat and runtime events"],logs:["Logs","Structured diagnostics from every subsystem"],tools:["Tools","Dedicated pages for each Mineflayer tool"],"ai-context":["AI context","Control which optional context sections reach interactive chat"],"developer-tools":["Code tools","Approved utilities from the repository tools/ folder"],packets:["Custom Packet Lab","Build bounded protocol packets for the selected bot"],overview:["Overview","Compact live snapshot of the bot process"],files:["Data & files","Browse and download approved runtime files"],backups:["Backups","Create a compressed runtime archive"]};const page=meta[name]||meta.console;$("pageTitle").textContent=page[0];$("pageSubtitle").textContent=page[1];if(name==="files")loadFiles();if(name==="console")loadConsole();if(name==="logs")loadLogs();if(name==="packets")loadPacketStatus();if(name==="ai-context")loadAiContextSettings();if(name==="tools"){currentToolName="";$("toolCatalogView").classList.remove("hidden");$("toolDetailView").classList.add("hidden");loadTools()}if(name==="developer-tools"){currentDeveloperToolId="";$("developerToolCatalogView").classList.remove("hidden");$("developerToolDetailView").classList.add("hidden");loadDeveloperTools()}if(push){const hash="#"+name;if(location.hash!==hash)history.pushState({view:name},"",hash)}}
+function view(name,push=true){currentView=name;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!==name));document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===name));const meta={console:["Console","Live server chat and runtime events"],logs:["Logs","Structured diagnostics from every subsystem"],tools:["Tools","Dedicated pages for each Mineflayer tool"],"ai-context":["AI context","Control which optional context sections reach interactive chat"],"developer-tools":["Code tools","Approved utilities from the repository tools/ folder"],packets:["Custom Packet Lab","Build bounded protocol packets for the selected bot"],"dashboard-settings":["Dashboard settings","Authorized servers and default bot configuration"],overview:["Overview","Compact live snapshot of the bot process"],files:["Data & files","Browse and download approved runtime files"],backups:["Backups","Create a compressed runtime archive"]};const page=meta[name]||meta.console;$("pageTitle").textContent=page[0];$("pageSubtitle").textContent=page[1];if(name==="files")loadFiles();if(name==="console")loadConsole();if(name==="logs")loadLogs();if(name==="packets"){loadPacketStatus();loadPacketCatalog()}if(name==="dashboard-settings")loadDashboardSettings();if(name==="ai-context")loadAiContextSettings();if(name==="tools"){currentToolName="";$("toolCatalogView").classList.remove("hidden");$("toolDetailView").classList.add("hidden");loadTools()}if(name==="developer-tools"){currentDeveloperToolId="";$("developerToolCatalogView").classList.remove("hidden");$("developerToolDetailView").classList.add("hidden");loadDeveloperTools()}if(push){const hash="#"+name;if(location.hash!==hash)history.pushState({view:name},"",hash)}}
 let playerAnalyzerFullFocus=false;
 async function refresh(){try{const d=await(await api("/api/status")).json();playerAnalyzerFullFocus=d.playerAnalyzerFullFocus===true;const focusButton=$("playerAnalyzerFocusToggle");focusButton.textContent=playerAnalyzerFullFocus?"Profile focus: ON":"Profile focus: OFF";focusButton.classList.toggle("primary",playerAnalyzerFullFocus);focusButton.setAttribute("aria-pressed",String(playerAnalyzerFullFocus));$("connection").textContent=d.connected?"Connected":"Disconnected";$("statusDot").classList.toggle("live",d.connected);$("playerAnalyzerFocusToggle").disabled=d.primary===false;$("playerAnalyzerFocusToggle").title=d.primary===false?"This control belongs to the primary session":"Toggle profile-only analysis";$("motionToggle").disabled=d.primary===false;$("motionStop").disabled=d.primary===false;$("sConnection").textContent=d.connected?"Online":"Offline";$("sServer").textContent=d.server||"Server not available";$("sPlayers").textContent=d.players??"—";$("sVitals").textContent=d.health==null?"—":d.health+" / "+(d.food??"—");$("sDimension").textContent="Dimension "+(d.dimension||"—");$("sPosition").textContent=d.position||"—";$("sUsername").textContent=d.username||"—";$("sUptime").textContent=d.uptime||"—";const m=d.ambient||{};$("motionState").textContent=m.enabled?(m.state||"Enabled"):"Disabled";$("motionDot").classList.toggle("live",m.enabled);$("motionToggle").textContent=m.enabled?"Disable motion":"Enable motion";$("sMotionRadius").textContent=(Number.isFinite(m.maxRadiusBlocks)?m.maxRadiusBlocks:5)+" blocks";$("sMotionDistance").textContent=Number.isFinite(m.distanceFromAnchor)?m.distanceFromAnchor.toFixed(2)+" / "+(Number.isFinite(m.maxRadiusBlocks)?m.maxRadiusBlocks:5)+" blocks":"—";$("sMotionInterval").textContent=((m.minIntervalMs||20000)/1000)+"–"+((m.maxIntervalMs||40000)/1000)+" sec";$("sMotionStep").textContent=(m.minStepMs||800)+"–"+(m.maxStepMs||1600)+" ms";$("sLastCycle").textContent=m.lastActionAt?new Date(m.lastActionAt).toLocaleTimeString():"Never"}catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}}
 async function refreshCurrent(){const button=$("refresh");button.classList.add("refresh-spin");button.disabled=true;try{await refresh();if(currentView==="console")await loadConsole();else if(currentView==="files")await loadFiles();else if(currentView==="logs")await loadLogs();else if(currentView==="tools")await loadTools(true);else if(currentView==="ai-context")await loadAiContextSettings(true);else if(currentView==="packets")await loadPacketStatus()}finally{button.classList.remove("refresh-spin");button.disabled=false}}
@@ -741,9 +832,13 @@ function createWebDashboard(options = {}) {
   const onAiContextSettingChange = typeof options.onAiContextSettingChange === 'function'
     ? options.onAiContextSettingChange : null;
   const ownerAuth = options.ownerAuth;
+  const dashboardBase = options.dashboardBase === true;
+  const getDashboardSettings = typeof options.getDashboardSettings === 'function' ? options.getDashboardSettings : null;
+  const onDashboardSettingsChange = typeof options.onDashboardSettingsChange === 'function' ? options.onDashboardSettingsChange : null;
   const botFleet = options.botFleet && typeof options.botFleet.list === 'function' ? options.botFleet : null;
   const onCustomPacket = typeof options.onCustomPacket === 'function' ? options.onCustomPacket : null;
   const getPacketStatus = typeof options.getPacketStatus === 'function' ? options.getPacketStatus : null;
+  const getPacketCatalog = typeof options.getPacketCatalog === 'function' ? options.getPacketCatalog : null;
   const getStatus = typeof options.getStatus === 'function' ? options.getStatus : () => ({});
   const getAiContextSettingsSafe = () => {
     try {
@@ -997,7 +1092,7 @@ function createWebDashboard(options = {}) {
       sessions.set(token, Date.now() + sessionTtlMs);
       return send(res, 200, { ok: true }, { 'set-cookie': 'filbot_session=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + Math.floor(sessionTtlMs / 1000) });
     }
-    if (req.method === 'GET' && url.pathname === '/api/session') return authenticated(req) ? send(res, 200, { ok: true }) : send(res, 401, { error: 'Authentication required' });
+    if (req.method === 'GET' && url.pathname === '/api/session') return authenticated(req) ? send(res, 200, { ok: true, dashboardBase }) : send(res, 401, { error: 'Authentication required' });
     if (req.method === 'POST' && url.pathname === '/api/logout') {
       clearSession(req, res); return send(res, 200, { ok: true });
     }
@@ -1016,6 +1111,22 @@ function createWebDashboard(options = {}) {
     )) {
       return send(res, 409, { error: 'This dashboard workspace belongs to the primary bot session' });
     }
+    if (req.method === 'GET' && url.pathname === '/api/dashboard-settings') {
+      if (!dashboardBase || !getDashboardSettings) return send(res, 404, { error: 'Dashboard-first settings are unavailable' });
+      try { return send(res, 200, { settings: await getDashboardSettings() }); }
+      catch (error) { return send(res, 500, { error: 'Could not load dashboard settings: ' + String(error && error.message || 'unknown error').slice(0, 180) }); }
+    }
+    if (req.method === 'POST' && url.pathname === '/api/dashboard-settings') {
+      if (!dashboardBase || !onDashboardSettingsChange || !getDashboardSettings) return send(res, 404, { error: 'Dashboard-first settings are unavailable' });
+      let body;
+      try { body = await bodyJson(req, 32 * 1024); } catch (error) { return send(res, 400, { error: error.message }); }
+      try {
+        await onDashboardSettingsChange(body);
+        return send(res, 200, { ok: true, settings: await getDashboardSettings() });
+      } catch (error) {
+        return send(res, 400, { error: String(error && error.message || 'Invalid dashboard settings').slice(0, 240) });
+      }
+    }
     if (req.method === 'GET' && url.pathname === '/api/bots') {
       if (!botFleet) return send(res, 503, { error: 'Bot session manager is unavailable' });
       let primaryStatus = {};
@@ -1033,11 +1144,30 @@ function createWebDashboard(options = {}) {
         return send(res, 400, { error: String(error && error.message || 'Could not add bot').slice(0, 240) });
       }
     }
+    const botUpdate = /^\/api\/bots\/(bot-[a-f0-9]{12})$/u.exec(url.pathname);
+    if (req.method === 'PATCH' && botUpdate) {
+      if (!botFleet || typeof botFleet.updateBot !== 'function') return send(res, 503, { error: 'Bot reconfiguration is unavailable' });
+      let body;
+      try { body = await bodyJson(req, 16 * 1024); } catch (error) { return send(res, 400, { error: error.message }); }
+      try {
+        const bot = await botFleet.updateBot(botUpdate[1], body);
+        return send(res, 200, { ok: true, bot });
+      } catch (error) {
+        return send(res, 400, { error: String(error && error.message || 'Could not update bot').slice(0, 240) });
+      }
+    }
     const botDelete = /^\/api\/bots\/(bot-[a-f0-9]{12})$/u.exec(url.pathname);
     if (req.method === 'DELETE' && botDelete) {
       if (!botFleet) return send(res, 503, { error: 'Bot session manager is unavailable' });
       try { return send(res, 200, await botFleet.removeBot(botDelete[1])); }
       catch (error) { return send(res, 400, { error: String(error && error.message || 'Could not remove bot').slice(0, 240) }); }
+    }
+    if (req.method === 'GET' && url.pathname === '/api/packet/catalog') {
+      if (!getPacketCatalog) return send(res, 503, { error: 'Protocol packet catalog is unavailable' });
+      const stage = String(url.searchParams.get('stage') || 'auto').toLowerCase();
+      if (!['auto', 'login', 'configuration', 'play'].includes(stage)) return send(res, 400, { error: 'Invalid protocol state' });
+      try { return send(res, 200, await getPacketCatalog(botId, stage)); }
+      catch (error) { return send(res, 400, { error: String(error && error.message || 'Could not load protocol packet catalog').slice(0, 240) }); }
     }
     if (req.method === 'GET' && url.pathname === '/api/packet/status') {
       if (!getPacketStatus) return send(res, 503, { error: 'Custom packet sender is unavailable' });

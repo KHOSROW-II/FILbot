@@ -1,0 +1,186 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const {
+  normalizeSettings,
+  createDashboardBase
+} = require('../src/web/dashboard-base');
+
+test('dashboard-first settings validate exact endpoints and defaults', () => {
+  const settings = normalizeSettings({
+    allowedServers: ['MC.Example.net:25565', 'mc.example.net:25565'],
+    defaults: {
+      version: '1.20.4',
+      autoAuthAttempts: 2,
+      forceAuthMode: 'login',
+      agentFlags: '--profile man --social-mode off'
+    }
+  }, {});
+  assert.deepEqual(settings.allowedServers, ['mc.example.net:25565']);
+  assert.equal(settings.defaults.autoAuthAttempts, 2);
+  assert.equal(settings.defaults.forceAuthMode, 'login');
+  assert.match(settings.defaults.agentFlags, /--profile man/);
+  assert.throws(() => normalizeSettings({
+    allowedServers: ['*.example.net:25565']
+  }, {}), /invalid server host/);
+  assert.throws(() => normalizeSettings({
+    allowedServers: ['mc.example.net:25565'],
+    defaults: { autoAuthAttempts: 0, forceAuthMode: 'login' }
+  }, {}), /requires auto-auth/);
+});
+
+test('Dashboard-First starts without a primary bot, persists settings and creates bots through authenticated APIs', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-dashboard-base-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const password = 'dashboard-base-test-password';
+  const env = { FILBOT_WEB_DASHBOARD_PASSWORD: password };
+
+  class FakeChild extends EventEmitter {
+    constructor() {
+      super();
+      this.stdout = new PassThrough();
+      this.stderr = new PassThrough();
+      this.exitCode = null;
+      this.connected = true;
+      this.sent = [];
+    }
+    send(message, callback) {
+      this.sent.push(message);
+      if (callback) callback(null);
+      setImmediate(() => {
+        if (message.action === 'stop') {
+          this.emit('message', {
+            type: 'fleet:response', requestId: message.requestId,
+            ok: true, result: { stopping: true }
+          });
+          this.exitCode = 0;
+          this.connected = false;
+          this.emit('exit', 0, null);
+        } else if (message.requestId) {
+          this.emit('message', {
+            type: 'fleet:response', requestId: message.requestId,
+            ok: true,
+            result: message.action === 'packet:catalog'
+              ? { state: message.payload.stage, version: '1.20.4', packets: [{ name: 'custom_payload', fields: [] }] }
+              : { accepted: true }
+          });
+        }
+      });
+      return true;
+    }
+    kill() {
+      if (this.exitCode !== null) return false;
+      this.exitCode = 0;
+      this.connected = false;
+      this.emit('exit', 0, null);
+      return true;
+    }
+  }
+
+  const children = [];
+  const dashboard = createDashboardBase({
+    root, env, host: '127.0.0.1', port: 0,
+    fork: () => { const child = new FakeChild(); children.push(child); return child; }
+  });
+  const address = await dashboard.start();
+  t.after(() => dashboard.close());
+  const base = 'http://127.0.0.1:' + address.port;
+
+  const locked = await fetch(base + '/api/dashboard-settings');
+  assert.equal(locked.status, 401);
+
+  const login = await fetch(base + '/api/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: password })
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const session = await (await fetch(base + '/api/session', { headers: { cookie } })).json();
+  assert.equal(session.dashboardBase, true);
+
+  const settingsSave = await fetch(base + '/api/dashboard-settings', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      allowedServers: ['mc.example.net:25565'],
+      defaults: {
+        version: '1.20.4', autoAuthAttempts: 0,
+        forceAuthMode: '', agentFlags: '--profile man --social-mode off'
+      }
+    })
+  });
+  assert.equal(settingsSave.status, 200);
+  const saved = await settingsSave.json();
+  assert.deepEqual(saved.settings.allowedServers, ['mc.example.net:25565']);
+  assert.equal(env.FILBOT_ALLOWED_SERVERS, 'mc.example.net:25565');
+
+  const add = await fetch(base + '/api/bots', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      host: 'mc.example.net', port: 25565, username: 'DashboardBot',
+      version: '1.20.4', agentFlags: '--profile man --social-mode off'
+    })
+  });
+  assert.equal(add.status, 201);
+  const bot = (await add.json()).bot;
+  assert.equal(bot.username, 'DashboardBot');
+  assert.equal(children.length, 1);
+
+  const bots = await (await fetch(base + '/api/bots', { headers: { cookie } })).json();
+  assert.equal(bots.bots.length, 1);
+  assert.equal(bots.bots[0].primary, false);
+  assert.equal(bots.bots[0].id, bot.id);
+
+  const catalogResponse = await fetch(base + '/api/packet/catalog?stage=play', {
+    headers: { cookie, 'x-filbot-active-bot': bot.id }
+  });
+  assert.equal(catalogResponse.status, 200);
+  const catalog = await catalogResponse.json();
+  assert.equal(catalog.state, 'play');
+  assert.equal(catalog.packets[0].name, 'custom_payload');
+
+  const revokeInUseServer = await fetch(base + '/api/dashboard-settings', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      allowedServers: [],
+      defaults: { version: '1.20.4', autoAuthAttempts: 0, forceAuthMode: '', agentFlags: '' }
+    })
+  });
+  assert.equal(revokeInUseServer.status, 400);
+  assert.match((await revokeInUseServer.json()).error, /Stop these bot sessions/);
+  assert.equal(env.FILBOT_ALLOWED_SERVERS, 'mc.example.net:25565',
+    'the existing allowlist must not be changed while a managed bot still uses it');
+
+  const edit = await fetch(base + '/api/bots/' + encodeURIComponent(bot.id), {
+    method: 'PATCH',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      host: 'mc.example.net', port: 25565, username: 'RenamedBot',
+      version: '1.20.4', agentFlags: '--profile cool-boy --social-mode off'
+    })
+  });
+  assert.equal(edit.status, 200);
+  const updated = (await edit.json()).bot;
+  assert.equal(updated.username, 'RenamedBot');
+  assert.notEqual(updated.id, bot.id, 'a process restart creates a new dashboard session ID');
+  assert.equal(children.length, 2, 'editing configuration replaces the old process');
+
+  const afterEdit = await (await fetch(base + '/api/bots', { headers: { cookie } })).json();
+  assert.equal(afterEdit.bots.length, 1);
+  assert.equal(afterEdit.bots[0].username, 'RenamedBot');
+
+  const settingsFile = path.join(root, 'data', 'dashboard-base', 'settings.json');
+  const stat = await fs.stat(settingsFile);
+  if (process.platform !== 'win32') assert.equal(stat.mode & 0o777, 0o600);
+
+  await dashboard.close();
+});

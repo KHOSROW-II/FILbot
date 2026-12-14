@@ -33,6 +33,16 @@ export FILBOT_ALLOWED_SERVERS="mc.example.net:25565"
 ./start --host mc.example.net --port 25565 --username FILbot --version 1.20.4
 ```
 
+### Dashboard-First mode
+
+To start without choosing a Minecraft server or bot on the command line, run:
+
+```bash
+./start --dashboard-base
+```
+
+Open the authenticated web dashboard, add exact authorized server endpoints in **Dashboard settings**, then create the first bot from the sidebar. The panel stores its non-secret settings under `data/dashboard-base/settings.json`. AI provider keys and the dashboard password remain in the private `.env` file and are never exposed in browser settings. See [Dashboard-First and Packet Lab documentation](docs/WEB-BOT-FLEET-PACKET-LAB.md).
+
 ### Windows 10/11 (PowerShell)
 
 Open PowerShell in the folder where you want FILbot installed:
@@ -53,7 +63,11 @@ Start the bot from PowerShell:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 --host mc.example.net --port 25565 --username FILbot --version 1.20.4
 ```
 
-The Windows launcher accepts the same connection, authentication, agent, profile, and AI options as the Unix launcher. Use `--check`, `--diagnose`, or `--help` in the same way.
+The Windows launcher accepts the same connection, authentication, agent, profile, and AI options as the Unix launcher. Use `--check`, `--diagnose`, or `--help` in the same way. Dashboard-First mode is available in PowerShell too:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 --dashboard-base
+```
 
 The Unix installer (run with `bash ./install.sh`):
 1. Checks the operating system and required commands.
@@ -68,6 +82,7 @@ The installer does not configure or bypass server-side access controls.
 
 ```text
 ./start --host HOST [--port PORT] [--username NAME] [--version VERSION] [--spaces N] [--auto-auth [N]] [--force-auth login|register]
+./start --dashboard-base
 ./start --help
 ./start --check
 ./start --diagnose [--host HOST] [--port PORT]
@@ -75,7 +90,8 @@ The installer does not configure or bypass server-side access controls.
 
 | Flag | Default | Description |
 |---|---|---|
-| `--host` | required | Minecraft server hostname or IP |
+| `--dashboard-base` | off | Start the web control plane without a primary bot; configure authorized servers and create all bot sessions in the dashboard |
+| `--host` | required unless `--dashboard-base` | Minecraft server hostname or IP |
 | `--port` | `25565` | Minecraft server port |
 | `--username` | `FILbot` | Bot username |
 | `--version` | `1.20.4` | Minecraft Java protocol version |
@@ -106,7 +122,7 @@ Enable evidence-based automatic authentication with:
 For any of the examples below, first ensure `FILBOT_ALLOWED_SERVERS` includes that exact host and port and that automation is permitted there. For servers that do not send login/register prompts, force one specific action five seconds after the bot's first spawn:
 
 ```bash
-# Force login using the password already stored for this username in auth-data.json
+# Force login using the password already stored for this username in data/auth-data.json
 ./start --host mc.example.com --port 25565 --username tikaBot --version 1.20.4 --auto-auth --force-auth login
 
 # Force registration; reuses the saved password if present, otherwise generates and stores one
@@ -115,7 +131,7 @@ For any of the examples below, first ensure `FILBOT_ALLOWED_SERVERS` includes th
 
 `--force-auth` depends on `--auto-auth` and accepts only `login` or `register`. It sends exactly one forced command per connection after five seconds from the first spawn. Normal prompt-based command dispatch is disabled in force mode, but messages are still observed so explicit success/failure evidence can update the account state. A detected AntiBot challenge cancels the forced command. Do not use `register` for an account you know is already registered unless you deliberately want to test the server's response.
 
-When the server explicitly requests registration, FILbot generates an 8–12 character password and sends `/register <password>` by default; `--auto-auth 2` sends two copies of the same password. Counts from 1 to 10 are accepted. A previously confirmed registered account is never auto-registered: it logs in only after an explicit login-required prompt. A server that does not expose an authentication prompt receives no automatic auth command. Silence, spawn, respawn, dimension changes, kicks, and disconnects never trigger registration or prove success. Credentials and evidence are stored per account in `auth-data.json`; server behavior observations are stored in a separate per-server profile. The profile also records the player count at first spawn and the lowest/highest observed player counts as context only; player population is not used as proof of authentication or as an automatic register/login trigger. The file is local, excluded from Git, and restricted to owner read/write permissions where supported. Passwords are stored in plaintext so the bot can reuse them; protect this file and do not share it.
+When the server explicitly requests registration, FILbot generates an 8–12 character password and sends `/register <password>` by default; `--auto-auth 2` sends two copies of the same password. Counts from 1 to 10 are accepted. A previously confirmed registered account is never auto-registered: it logs in only after an explicit login-required prompt. A server that does not expose an authentication prompt receives no automatic auth command. Silence, spawn, respawn, dimension changes, kicks, and disconnects never trigger registration or prove success. The primary bot stores credentials and evidence per account in `data/auth-data.json`; dashboard-managed bot credentials are isolated at `data/fleet/<identity>/auth-data.json`. Server behavior observations are stored in a separate per-server profile, which also records player counts as context only; population is never treated as proof of authentication or as an automatic register/login trigger. Both auth locations are excluded from Git and restricted to owner read/write permissions where supported. An existing root-level `auth-data.json` is migrated into `data/` on the next launch. If both old and new primary files exist, their account records are merged, the newest per-account record wins, and the previous root file is archived privately inside `data/`. Passwords are stored in plaintext so the bot can reuse them; protect these files and do not share them.
 
 Authentication prompt detection uses explicit server messages and conservative AntiBot challenge patterns. When a challenge is detected, authentication automation pauses without interacting with or attempting to solve the challenge. The command words can be customized with `FILBOT_LOGIN_COMMAND` and `FILBOT_REGISTER_COMMAND` environment variables. If an account is already registered but no password is saved, FILbot reports that it cannot log in automatically; it does not guess or reset the password. Legacy `pending_registration` records migrate to `unknown`, because sending a command is not proof of successful registration.
 
@@ -156,7 +172,7 @@ The local web control panel starts with the bot process by default:
 - Sign in with the six-digit Owner code printed in the terminal for that run.
 - Five failed codes lock that client out for 15 minutes; sessions expire after eight hours.
 - The panel shows connection/player/vitals/position telemetry, can enable or stop ambient movement, lists approved runtime data files for download, and creates a compressed backup archive.
-- Backups include `logs/structured`, `data/offline-logs`, `data/ai-usage`, `data/agent-memory`, encrypted `data/player-profiles`, and `social-memory` data when present. They deliberately exclude `.env`, API keys, and plaintext `auth-data.json`.
+- Backups include `logs/structured`, `data/offline-logs`, `data/ai-usage`, `data/agent-memory`, encrypted `data/player-profiles`, and `social-memory` data when present. They deliberately exclude `.env`, API keys, and plaintext `data/auth-data.json` and per-bot auth stores under `data/fleet/`.
 
 Ambient movement is optional and disabled by default. Enable it only on servers where automation is explicitly permitted. When enabled, it waits a newly randomized 20–40 seconds between cycles; each cycle makes a clearly visible head turn and then walks briefly toward a random point inside a 5-block radius around the position where Ambient movement was enabled. The radius is checked during movement and the bot stops before the edge; if an external teleport takes it far away, the local roam center is reset. Walking and head rotation use Mineflayer's normal controls and physics, not direct position changes or custom movement packets. It pauses if the bot is following, under manual movement control, pathfinding, in a vehicle, or not ready. Walking is skipped while airborne or in liquid.
 
@@ -180,7 +196,7 @@ FILBOT_WEB_DASHBOARD_PORT=8765
 # FILBOT_WEB_DASHBOARD_PASSWORD=YOUR_LONG_RANDOM_PASSWORD
 ```
 
-The authenticated web dashboard includes a remote console with the same operator command router as the Blessed terminal, live server chat and bot logs, status, ambient-motion controls, file downloads, and data backups. The sidebar includes a **Bot sessions** workspace for adding up to seven extra Mineflayer processes (eight including the primary bot), setting each bot's username, server, version and supported agent flags, then switching between each bot's status, chat, logs and command console. The **Packet Lab** workspace builds Mineflayer protocol packets from a packet name and JSON body, with bounded estimated byte-rate and packet-rate controls. These features require the target server to be explicitly listed in `FILBOT_ALLOWED_SERVERS`; they do not provide a raw TCP frame flooder. See [docs/WEB-BOT-FLEET-PACKET-LAB.md](docs/WEB-BOT-FLEET-PACKET-LAB.md) for the controls and limits. Set `FILBOT_WEB_DASHBOARD_PASSWORD` in the deployment's private environment before binding to a public interface such as `0.0.0.0`; it must contain 16–1024 bytes and is compared without being logged or displayed. When this variable is configured, it replaces the six-digit Owner code for web-panel login. The Owner code remains a separate Minecraft Owner-authentication credential.
+The authenticated web dashboard includes a remote console, live server chat and bot logs, status, file downloads, and data backups. The **Bot sessions** workspace manages independent Mineflayer processes; the normal mode supports seven additional bots (eight including the primary), while Dashboard-First mode supports eight bot sessions without a preconfigured primary. **Packet Lab** builds protocol packets from a packet name, JSON body and connection stage (`login`, `configuration` or `play`), with bounded byte-rate and packet-rate controls. The dashboard's `--dashboard-base` mode lets the operator configure exact authorized server targets and default bot settings from the browser before creating any bot. Packet Lab uses the normal protocol serializer and never emits packets before a TCP connection exists. See [docs/WEB-BOT-FLEET-PACKET-LAB.md](docs/WEB-BOT-FLEET-PACKET-LAB.md) for the controls and limits. Set `FILBOT_WEB_DASHBOARD_PASSWORD` in the deployment's private environment before binding to a public interface such as `0.0.0.0`; it must contain 16–1024 bytes and is compared without being logged or displayed. When this variable is configured, it replaces the six-digit Owner code for web-panel login. The Owner code remains a separate Minecraft Owner-authentication credential.
 
 The **Code tools** workspace exposes a fixed allowlist of utilities from `tools/`, each with its own page. It includes a profile-decryption page with a known-profile selector and manual username entry, plus read-only log diagnostics, network checks, and configuration utilities. The profile export contains private player data; see [tools/README.md](tools/README.md) for its limitations and handling notes.
 

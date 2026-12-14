@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const authEngine = require('../auth/auth-engine');
+const { resolveAuthStoreFile, readAuthStoreFile, writeAuthStoreFile } = require('../auth/auth-store-file');
 const { createOwnerAuth, shouldAcceptOwnerOnlyChat } = require('../auth/owner-auth');
 const ownerAuth = createOwnerAuth();
 const commandCompletion = require('../terminal/command-completion');
@@ -67,6 +68,7 @@ const { createAmbientMotion } = require('../behavior/ambient-motion');
 const { createWebDashboard } = require('../web/dashboard');
 const { createBotFleetManager } = require('../web/bot-fleet');
 const { CustomPacketSender } = require('../web/custom-packet-sender');
+const { getProtocolPacketCatalog } = require('../web/protocol-catalog');
 const { getDeveloperToolCatalog, listStoredProfilePlayers, runDeveloperTool } = require('../web/developer-tools');
 const { createOfflineProfileRecovery } = require('../social/offline-profile-recovery');
 const { parseAgentConfig } = require('../agents/config');
@@ -346,12 +348,22 @@ let ambientMotionRequested = ambientMotionEnabled;
 let playerAnalyzerFollowTarget = null;
 let webDashboard = null;
 let botFleet = null;
+let loginIdentitySubmitted = false;
 const isFleetChild = process.env.FILBOT_FLEET_CHILD === '1' && typeof process.send === 'function';
 let fleetStatusTimer = null;
 const customPacketSender = new CustomPacketSender({
   getClient: () => bot && bot._client,
-  isReady: () => Boolean(ready && !shuttingDown)
+  // Permit protocol-valid login/configuration probes after TCP and Minecraft
+  // login have started, even before the bot reaches the play/spawn state.
+  isReady: () => Boolean(!shuttingDown && bot && bot._client && bot._client.ended !== true),
+  getIdentity: () => ({ username, server: host + ':' + port }),
+  isIdentitySubmitted: () => loginIdentitySubmitted
 });
+function packetCatalogForStage(requestedStage) {
+  const stage = requestedStage === 'auto' ? (bot && bot._client && bot._client.state) : requestedStage;
+  const effectiveStage = ['login', 'configuration', 'play'].includes(stage) ? stage : 'play';
+  return getProtocolPacketCatalog(require('minecraft-data')(version), effectiveStage);
+}
 function sendFleetIpc(message, callback) {
   if (!isFleetChild || !process.connected || typeof process.send !== 'function') return false;
   try { process.send(message, typeof callback === 'function' ? callback : undefined); return true; } catch (_) { return false; }
@@ -372,7 +384,7 @@ let lastKeepAlivePacketAt = 0;
 let lastEventLoopWarningAt = 0;
 const eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
 const kickAnalyzer = createKickAnalyzer();
-const authFile = path.resolve(process.env.FILBOT_AUTH_FILE || path.join(process.cwd(), 'auth-data.json'));
+const authFile = resolveAuthStoreFile({ root: process.cwd(), configuredPath: process.env.FILBOT_AUTH_FILE });
 const authKey = host + ':' + port + '|' + username;
 const serverKey = authEngine.normalizeServerKey(host, port);
 let authStore = { version: 2, accounts: {}, serverProfiles: {} };
@@ -380,15 +392,12 @@ let authSession = authEngine.createSession();
 let authProfile = authEngine.createServerProfile(host, port);
 
 function saveAuthStore() {
-  const temporary = authFile + '.tmp';
-  fs.writeFileSync(temporary, JSON.stringify(authStore, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(temporary, authFile);
-  try { fs.chmodSync(authFile, 0o600); } catch (_) {}
+  writeAuthStoreFile(authFile, authStore);
 }
 
 function loadAuthStore() {
   try {
-    const parsed = JSON.parse(fs.readFileSync(authFile, 'utf8'));
+    const parsed = readAuthStoreFile(authFile);
     authStore = authEngine.migrateAuthStore(parsed);
   } catch (error) {
     if (error.code !== 'ENOENT') log('WARN', 'Could not read auth-data.json: ' + error.message);
@@ -1127,6 +1136,10 @@ if (webDashboardEnabled) {
     getPacketStatus: botId => {
       if (botId && botId !== 'primary') return botFleet.packetStatus(botId);
       return customPacketSender.status();
+    },
+    getPacketCatalog: (botId, stage) => {
+      if (botId && botId !== 'primary') return botFleet.packetCatalog(botId, stage);
+      return packetCatalogForStage(stage);
     },
     onPlayerAnalyzerFocus: enabled => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
@@ -3288,6 +3301,10 @@ function startFleetChildReporting() {
         return { accepted: true };
       }
       if (message.action === 'packet:status') return customPacketSender.status();
+      if (message.action === 'packet:catalog') {
+        const stage = message.payload && message.payload.stage || 'auto';
+        return packetCatalogForStage(stage);
+      }
       if (message.action === 'packet:send') return customPacketSender.sendOnce(message.payload || {});
       if (message.action === 'packet:start') return customPacketSender.start(message.payload || {});
       if (message.action === 'packet:stop') return customPacketSender.stop();
@@ -3641,7 +3658,26 @@ function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
   bot = null;
 }
 
+function trackMineflayerLoginIdentity(client) {
+  loginIdentitySubmitted = false;
+  if (!client || typeof client.write !== 'function') return false;
+  const originalWrite = client.write;
+  try {
+    client.write = function filbotTrackedProtocolWrite(name, ...args) {
+      const result = originalWrite.call(this, name, ...args);
+      if (name === 'login_start') loginIdentitySubmitted = true;
+      return result;
+    };
+    return client.write !== originalWrite;
+  } catch (_) {
+    // Fail closed: Packet Lab will refuse login-state probes if identity
+    // submission cannot be observed. Play-state testing remains available.
+    return false;
+  }
+}
+
 function connect() {
+  loginIdentitySubmitted = false;
   if (shuttingDown || scheduleOffline || operatorDisconnected) {
     log('SCHEDULE', 'Connection start skipped because FILbot is in its scheduled offline window.');
     return;
@@ -3674,6 +3710,7 @@ function connect() {
       username,
       version
     }));
+    trackMineflayerLoginIdentity(bot && bot._client);
     sonarCompatibility = attachSonarCompatibility(bot, {
       version,
       onEvent(event) {

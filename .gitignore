@@ -50,6 +50,10 @@ config.local.json
 # Local Minecraft authentication credentials (contains plaintext passwords)
 auth-data.json
 auth-data.json.tmp
+auth-data.json.tmp-*
+/data/auth-data.json
+/data/auth-data.json.tmp*
+/data/auth-data.legacy-*.json
 
 # Local player memories and exported private conversation data
 /data/social-memory/
