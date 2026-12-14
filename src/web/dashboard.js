@@ -1360,7 +1360,7 @@ function createWebDashboard(options = {}) {
       }
       try {
         await onAiContextSettingChange({ key: body.key, enabled: body.enabled }, botId);
-        return send(res, 200, { ok: true, settings: getAiContextSettingsSafe(botId) });
+        return send(res, 200, { ok: true, settings: await getAiContextSettingsSafe(botId) });
       } catch (error) {
         return send(res, 400, { error: 'Could not save AI context setting: ' + String(error && error.message || 'unknown error').slice(0, 200) });
       }
