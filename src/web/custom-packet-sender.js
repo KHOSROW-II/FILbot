@@ -4,6 +4,13 @@ const DEFAULT_BYTES_PER_SECOND = 1024;
 const MAX_BYTES_PER_SECOND = 2_000_000;
 const MAX_PACKET_BYTES = 2_000_000;
 const MAX_PACKETS_PER_SECOND = 20;
+const DEFAULT_STREAM_DURATION_MS = 5_000;
+const MIN_STREAM_DURATION_MS = 1_000;
+const MAX_STREAM_DURATION_MS = 30_000;
+const DEFAULT_STREAM_TOTAL_PACKETS = 10;
+const MAX_STREAM_TOTAL_PACKETS = 50;
+const DEFAULT_STREAM_TOTAL_BYTES = 64 * 1024;
+const MAX_STREAM_TOTAL_BYTES = 256 * 1024;
 const ALLOWED_PROTOCOL_STAGES = new Set(['auto', 'login', 'configuration', 'play']);
 
 function inspectJson(value, depth = 0, counters = { nodes: 0 }) {
@@ -79,6 +86,21 @@ function normalizePacketSpec(input = {}) {
     ? DEFAULT_BYTES_PER_SECOND : Number(input.bytesPerSecond);
   const packetsPerSecond = input.packetsPerSecond === undefined || input.packetsPerSecond === ''
     ? 1 : Number(input.packetsPerSecond);
+  const durationMs = input.durationMs === undefined || input.durationMs === ''
+    ? DEFAULT_STREAM_DURATION_MS : Number(input.durationMs);
+  const maxTotalPackets = input.maxTotalPackets === undefined || input.maxTotalPackets === ''
+    ? DEFAULT_STREAM_TOTAL_PACKETS : Number(input.maxTotalPackets);
+  const maxTotalBytes = input.maxTotalBytes === undefined || input.maxTotalBytes === ''
+    ? DEFAULT_STREAM_TOTAL_BYTES : Number(input.maxTotalBytes);
+  if (!Number.isInteger(durationMs) || durationMs < MIN_STREAM_DURATION_MS || durationMs > MAX_STREAM_DURATION_MS) {
+    throw new RangeError('Stream duration must be 1000–30000 milliseconds');
+  }
+  if (!Number.isInteger(maxTotalPackets) || maxTotalPackets < 1 || maxTotalPackets > MAX_STREAM_TOTAL_PACKETS) {
+    throw new RangeError('A stream may send 1–50 total packets');
+  }
+  if (!Number.isInteger(maxTotalBytes) || maxTotalBytes < 1024 || maxTotalBytes > MAX_STREAM_TOTAL_BYTES) {
+    throw new RangeError('A stream may send 1024–262144 total bytes');
+  }
   if (!Number.isInteger(bytesPerSecond) || bytesPerSecond < 128 || bytesPerSecond > MAX_BYTES_PER_SECOND) {
     throw new RangeError('Packet bandwidth must be 128–2000000 bytes per second');
   }
@@ -96,7 +118,10 @@ function normalizePacketSpec(input = {}) {
   for (const [key, value] of Object.entries(payload)) {
     materializedPayload[key] = materializeBinaryFields(value);
   }
-  return { name, stage, payload: materializedPayload, bytesPerSecond, packetsPerSecond, estimatedBytes };
+  return {
+    name, stage, payload: materializedPayload, bytesPerSecond, packetsPerSecond, estimatedBytes,
+    durationMs, maxTotalPackets, maxTotalBytes
+  };
 }
 
 class CustomPacketSender {
@@ -106,7 +131,12 @@ class CustomPacketSender {
     this.getIdentity = typeof options.getIdentity === 'function' ? options.getIdentity : () => ({});
     this.isIdentitySubmitted = typeof options.isIdentitySubmitted === 'function' ? options.isIdentitySubmitted : () => false;
     this.timer = null;
+    this.durationTimer = null;
     this.spec = null;
+    this.streamStartedAt = null;
+    this.streamBytes = 0;
+    this.streamPackets = 0;
+    this.lastStream = null;
     this.windowHistory = [];
     this.windowBytes = 0;
     this.windowPackets = 0;
@@ -122,19 +152,33 @@ class CustomPacketSender {
     this.windowPackets = this.windowHistory.length;
   }
 
-  _write(spec) {
+  _write(spec, stream = false) {
     const client = this.getClient();
     const actualStage = client && String(client.state || '').toLowerCase();
     if (!client || !this.isReady() || !['login', 'configuration', 'play'].includes(actualStage)) {
-      throw new Error('The selected bot must have an active Minecraft login, configuration or play connection');
+      throw new Error('The selected bot must have an active Minecraft TCP/login connection');
     }
     if (spec.stage !== 'auto' && spec.stage !== actualStage) {
       throw new Error('Packet stage mismatch: selected ' + spec.stage + ', current protocol state is ' + actualStage);
     }
-    if (actualStage === 'login' && this.isIdentitySubmitted() !== true) {
-      throw new Error('Waiting for Mineflayer to submit the configured bot username in login_start');
+    const serverAdvancedPastLogin = actualStage === 'configuration' || actualStage === 'play';
+    const identitySubmitted = this.isIdentitySubmitted() === true || serverAdvancedPastLogin;
+    if (!identitySubmitted) {
+      throw new Error('Waiting for Mineflayer to submit the configured username/profile in login_start');
     }
     const identity = this.getIdentity() || {};
+    if (typeof identity.username !== 'string' || !identity.username.trim() ||
+        typeof identity.server !== 'string' || !identity.server.trim()) {
+      throw new Error('Refusing an unattributed packet: bot username and target server identity are required');
+    }
+    if (stream) {
+      if (this.streamPackets >= spec.maxTotalPackets) {
+        throw new Error('Stream total-packet budget reached');
+      }
+      if (this.streamBytes + spec.estimatedBytes > spec.maxTotalBytes) {
+        throw new Error('Stream total-byte budget would be exceeded');
+      }
+    }
     const now = Date.now();
     this._refreshWindow(now);
     if (this.windowPackets >= spec.packetsPerSecond) {
@@ -155,13 +199,19 @@ class CustomPacketSender {
     this.windowPackets += 1;
     this.sentBytes += spec.estimatedBytes;
     this.sentPackets += 1;
+    if (stream) {
+      this.streamBytes += spec.estimatedBytes;
+      this.streamPackets += 1;
+    }
     this.lastSentAt = new Date(now).toISOString();
     this.lastError = null;
     return {
       packet: spec.name,
       protocolState: actualStage,
-      username: typeof identity.username === 'string' ? identity.username : null,
-      server: typeof identity.server === 'string' ? identity.server : null,
+      username: identity.username,
+      server: identity.server,
+      identitySubmitted: true,
+      identityState: serverAdvancedPastLogin ? 'server_advanced_past_login' : 'login_start_submitted',
       estimatedBytes: spec.estimatedBytes,
       bytesThisSecond: this.windowBytes,
       packetsThisSecond: this.windowPackets
@@ -169,50 +219,128 @@ class CustomPacketSender {
   }
 
   sendOnce(input) {
+    if (this.timer) throw new Error('Stop the active packet stream before sending a one-off packet');
     const spec = normalizePacketSpec(input);
     return this._write(spec);
   }
 
   start(input) {
     const spec = normalizePacketSpec(input);
-    this.stop();
+    if (spec.estimatedBytes > spec.maxTotalBytes) {
+      throw new RangeError('Packet is larger than this stream\'s total-byte budget');
+    }
+    this.stop('replaced');
     this.spec = spec;
+    this.streamStartedAt = Date.now();
+    this.streamBytes = 0;
+    this.streamPackets = 0;
     this.lastError = null;
-    this._write(spec);
+    try {
+      this._write(spec, true);
+    } catch (error) {
+      this.stop('start_failed');
+      throw error;
+    }
+    if (this.streamPackets >= spec.maxTotalPackets || this.streamBytes >= spec.maxTotalBytes) {
+      this.stop(this.streamPackets >= spec.maxTotalPackets ? 'packet_budget_reached' : 'byte_budget_reached');
+      return this.status();
+    }
     const intervalMs = Math.max(
       1000 / spec.packetsPerSecond,
       spec.estimatedBytes * 1000 / spec.bytesPerSecond
     );
     this.timer = setInterval(() => {
+      if (this.streamPackets >= spec.maxTotalPackets) {
+        this.stop('packet_budget_reached');
+        return;
+      }
+      if (this.streamBytes + spec.estimatedBytes > spec.maxTotalBytes) {
+        this.stop('byte_budget_reached');
+        return;
+      }
       try {
-        this._write(spec);
+        this._write(spec, true);
+        if (this.streamPackets >= spec.maxTotalPackets) this.stop('packet_budget_reached');
+        else if (this.streamBytes >= spec.maxTotalBytes) this.stop('byte_budget_reached');
       } catch (error) {
         this.lastError = String(error && error.message || 'Packet stream failed').slice(0, 200);
-        if (!this.isReady() || !/rate limit reached|bandwidth limit reached/iu.test(this.lastError)) this.stop();
+        if (!this.isReady() || !/rate limit reached|bandwidth limit reached/iu.test(this.lastError)) this.stop('send_error');
       }
     }, Math.ceil(intervalMs));
+    this.durationTimer = setTimeout(() => this.stop('duration_limit_reached'), spec.durationMs);
     if (typeof this.timer.unref === 'function') this.timer.unref();
+    if (typeof this.durationTimer.unref === 'function') this.durationTimer.unref();
     return this.status();
   }
 
-  stop() {
-    const wasRunning = Boolean(this.timer);
+  stop(reason = 'operator_stopped') {
+    const wasRunning = Boolean(this.timer || this.durationTimer);
+    const previousSpec = this.spec;
     if (this.timer) clearInterval(this.timer);
+    if (this.durationTimer) clearTimeout(this.durationTimer);
     this.timer = null;
+    this.durationTimer = null;
+    if (previousSpec && this.streamStartedAt !== null) {
+      this.lastStream = {
+        packet: previousSpec.name,
+        requestedStage: previousSpec.stage,
+        startedAt: new Date(this.streamStartedAt).toISOString(),
+        stoppedAt: new Date().toISOString(),
+        elapsedMs: Date.now() - this.streamStartedAt,
+        sentPackets: this.streamPackets,
+        sentBytes: this.streamBytes,
+        maxTotalPackets: previousSpec.maxTotalPackets,
+        maxTotalBytes: previousSpec.maxTotalBytes,
+        durationLimitMs: previousSpec.durationMs,
+        stopReason: reason
+      };
+    }
     this.spec = null;
-    return { stopped: true, wasRunning };
+    this.streamStartedAt = null;
+    return { stopped: true, wasRunning, stopReason: reason };
   }
 
   status() {
     this._refreshWindow();
+    const client = this.getClient();
+    const protocolState = client ? String(client.state || '').toLowerCase() : 'disconnected';
+    const serverAdvancedPastLogin = protocolState === 'configuration' || protocolState === 'play';
+    const identitySubmitted = this.isIdentitySubmitted() === true || serverAdvancedPastLogin;
+    const identity = this.getIdentity() || {};
+    const identityAvailable = typeof identity.username === 'string' && Boolean(identity.username.trim()) &&
+      typeof identity.server === 'string' && Boolean(identity.server.trim());
+    const stream = this.spec ? {
+      running: Boolean(this.timer || this.durationTimer),
+      elapsedMs: this.streamStartedAt === null ? 0 : Date.now() - this.streamStartedAt,
+      durationLimitMs: this.spec.durationMs,
+      sentPackets: this.streamPackets,
+      maxTotalPackets: this.spec.maxTotalPackets,
+      sentBytes: this.streamBytes,
+      maxTotalBytes: this.spec.maxTotalBytes
+    } : this.lastStream;
     return {
-      running: Boolean(this.timer),
+      running: Boolean(this.timer || this.durationTimer),
+      connection: {
+        tcpConnected: Boolean(client && this.isReady()),
+        protocolState,
+        canSend: Boolean(client && this.isReady() && ['login', 'configuration', 'play'].includes(protocolState) && identitySubmitted && identityAvailable),
+        identitySubmitted,
+        serverAdvancedPastLogin
+      },
+      identity: {
+        username: identity.username || null,
+        server: identity.server || null,
+        submitted: identitySubmitted,
+        state: serverAdvancedPastLogin ? 'server_advanced_past_login' : identitySubmitted ? 'login_start_submitted' : 'waiting_for_login_start'
+      },
       packet: this.spec ? this.spec.name : null,
       stage: this.spec ? this.spec.stage : null,
-      username: (this.getIdentity() || {}).username || null,
-      server: (this.getIdentity() || {}).server || null,
+      username: identity.username || null,
+      server: identity.server || null,
       bytesPerSecond: this.spec ? this.spec.bytesPerSecond : null,
       packetsPerSecond: this.spec ? this.spec.packetsPerSecond : null,
+      stream,
+      lastStream: this.lastStream,
       sentBytes: this.sentBytes,
       sentPackets: this.sentPackets,
       bytesThisSecond: this.windowBytes,
@@ -232,6 +360,13 @@ module.exports = {
   MAX_BYTES_PER_SECOND,
   MAX_PACKET_BYTES,
   MAX_PACKETS_PER_SECOND,
+  DEFAULT_STREAM_DURATION_MS,
+  MIN_STREAM_DURATION_MS,
+  MAX_STREAM_DURATION_MS,
+  DEFAULT_STREAM_TOTAL_PACKETS,
+  MAX_STREAM_TOTAL_PACKETS,
+  DEFAULT_STREAM_TOTAL_BYTES,
+  MAX_STREAM_TOTAL_BYTES,
   ALLOWED_PROTOCOL_STAGES,
   inspectJson,
   materializeBinaryFields,
