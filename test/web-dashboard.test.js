@@ -640,7 +640,7 @@ test('dashboard routes authenticated bot-session and packet actions to the selec
   assert.equal(invalidSession.status, 400);
 });
 
-test('dashboard renders the multi-bot sidebar and bounded packet editor', async t => {
+test('dashboard renders the minimal KOXXH login, Overview-first shell and compact Packet Lab', async t => {
   const { base } = await fixture(t);
   const response = await fetch(base + '/');
   const html = await response.text();
@@ -648,24 +648,37 @@ test('dashboard renders the multi-bot sidebar and bounded packet editor', async 
   assert.match(html, /id="addBotButton"/);
   assert.match(html, /id="botForm"/);
   assert.match(html, /id="botAgentFlags"/);
+  assert.match(html, /Powered By KOXXH/);
+  assert.match(html, /temporary minor project/);
+  assert.match(html, /small, temporary project and will be removed from the team/);
+  assert.doesNotMatch(html, /PRIVATE OPERATOR ACCESS/);
+  assert.doesNotMatch(html, /One console\\.<br>/);
+  assert.match(html, /<button class="active" data-view="overview"/);
+  assert.ok(html.indexOf('data-view="overview"') < html.indexOf('data-view="console"'));
+  assert.match(html, /id="botDialog" class="modal hidden"/);
+  assert.match(html, /class="modal-card bot-drawer"/);
+  assert.match(html, /data-view="tools"/);
+  assert.match(html, /data-view="developer-tools"/);
   assert.match(html, /data-view="packets"/);
   assert.match(html, /id="packetName"/);
   assert.match(html, /id="packetPayload"/);
   assert.match(html, /id="packetBytesPerSecond"/);
   assert.match(html, /id="packetPacketsPerSecond"/);
-  assert.match(html, /Remote targets: 2,000,000 bytes\/sec and 20 packets\/sec/);
-  assert.match(html, /Targets listed exactly in FILBOT_PACKET_LAB_TRUSTED_IPS/);
+  assert.match(html, /id="packetFlow"/);
+  assert.match(html, /Target rate limits and stream budgets are enforced automatically/);
+  assert.doesNotMatch(html, /Targets listed exactly in FILBOT_PACKET_LAB_TRUSTED_IPS/);
   assert.match(html, /max="20000000" step="1" value="1024"/);
   assert.match(html, /id="packetPacketsPerSecond" type="number" min="1" max="1000"/);
   assert.match(html, /id="packetDurationMs"/);
   assert.match(html, /id="packetMaxTotalPackets"/);
   assert.match(html, /id="packetMaxTotalBytes"/);
-  const inlineScript = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gu)][0]?.[1];
+  assert.match(html, /id="settingsAiModel"/);
+  assert.match(html, /id="settingsAllowWorldChanges"/);
+  const inlineScript = [...html.matchAll(/<script>([\\s\\S]*?)<\\/script>/gu)][0]?.[1];
   assert.ok(inlineScript, 'dashboard should include its interactive script');
   assert.doesNotThrow(() => new vm.Script(inlineScript), 'inline dashboard JavaScript should parse');
   assert.doesNotMatch(html, /<pre id="packetStatus"/);
 });
-
 test('dashboard rejects cross-origin state-changing requests before authentication', async t => {
   const { base } = await fixture(t);
   const response = await fetch(base + '/api/login', {
