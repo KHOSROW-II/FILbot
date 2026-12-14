@@ -1,7 +1,5 @@
 'use strict';
 
-const { isIP } = require('node:net');
-
 const DEFAULT_BYTES_PER_SECOND = 1024;
 const REMOTE_MAX_BYTES_PER_SECOND = 2_000_000;
 const LOCAL_MAX_BYTES_PER_SECOND = 20_000_000;
@@ -74,28 +72,25 @@ function materializeBinaryFields(value) {
   return output;
 }
 
-function isLoopbackServer(server) {
-  const value = typeof server === 'string' ? server.trim() : '';
-  let host = '';
-  let port = '';
-  let match = /^\\[([^\\]]+)\\]:(\\d{1,5})$/u.exec(value);
-  if (match) {
-    host = match[1];
-    port = match[2];
-  } else {
-    match = /^([^:]+):(\\d{1,5})$/u.exec(value);
-    if (!match) return false;
-    host = match[1];
-    port = match[2];
+const TRUSTED_PACKET_LAB_IP = '127.0.0.1';
+
+function parseTrustedPacketLabIps(env = process.env) {
+  const raw = String(env.FILBOT_PACKET_LAB_TRUSTED_IPS || '').trim();
+  if (!raw) return [];
+  const entries = raw.split(',').map(value => value.trim());
+  if (entries.some(value => value !== TRUSTED_PACKET_LAB_IP)) {
+    throw new TypeError('FILBOT_PACKET_LAB_TRUSTED_IPS may contain only the exact IP 127.0.0.1');
   }
-  const numericPort = Number(port);
-  if (!Number.isInteger(numericPort) || numericPort < 1 || numericPort > 65535) return false;
-  const normalizedHost = host.toLowerCase().replace(/^\\[|\\]$/gu, '');
-  if (normalizedHost === 'localhost') return true;
-  const family = isIP(normalizedHost);
-  if (family === 4) return Number(normalizedHost.split('.')[0]) === 127;
-  if (family === 6) return normalizedHost === '::1';
-  return false;
+  return [...new Set(entries)];
+}
+
+function isTrustedLoopbackServer(server, env = process.env) {
+  const value = typeof server === 'string' ? server.trim() : '';
+  const match = /^(127\\.0\\.0\\.1):(\\d{1,5})$/u.exec(value);
+  if (!match) return false;
+  const port = Number(match[2]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  return parseTrustedPacketLabIps(env).includes(match[1]);
 }
 
 function normalizePacketSpec(input = {}, options = {}) {
@@ -178,6 +173,8 @@ class CustomPacketSender {
     this.isReady = typeof options.isReady === 'function' ? options.isReady : () => false;
     this.getIdentity = typeof options.getIdentity === 'function' ? options.getIdentity : () => ({});
     this.isIdentitySubmitted = typeof options.isIdentitySubmitted === 'function' ? options.isIdentitySubmitted : () => false;
+    this.env = options.env || process.env;
+    this.trustedPacketLabIps = parseTrustedPacketLabIps(this.env);
     this.timer = null;
     this.durationTimer = null;
     this.spec = null;
@@ -269,7 +266,7 @@ class CustomPacketSender {
   sendOnce(input) {
     if (this.timer) throw new Error('Stop the active packet stream before sending a one-off packet');
     const identity = this.getIdentity() || {};
-    const spec = normalizePacketSpec(input, { isLoopbackTarget: isLoopbackServer(identity.server) });
+    const spec = normalizePacketSpec(input, { isLoopbackTarget: isTrustedLoopbackServer(identity.server, this.env) });
     return this._write(spec);
   }
 
@@ -387,9 +384,9 @@ class CustomPacketSender {
       stage: this.spec ? this.spec.stage : null,
       username: identity.username || null,
       server: identity.server || null,
-      targetScope: isLoopbackServer(identity.server) ? 'loopback' : 'remote',
-      maxBytesPerSecond: isLoopbackServer(identity.server) ? LOCAL_MAX_BYTES_PER_SECOND : REMOTE_MAX_BYTES_PER_SECOND,
-      maxPacketsPerSecond: isLoopbackServer(identity.server) ? LOCAL_MAX_PACKETS_PER_SECOND : REMOTE_MAX_PACKETS_PER_SECOND,
+      targetScope: isTrustedLoopbackServer(identity.server, this.env) ? 'trusted_loopback' : 'remote',
+      maxBytesPerSecond: isTrustedLoopbackServer(identity.server, this.env) ? LOCAL_MAX_BYTES_PER_SECOND : REMOTE_MAX_BYTES_PER_SECOND,
+      maxPacketsPerSecond: isTrustedLoopbackServer(identity.server, this.env) ? LOCAL_MAX_PACKETS_PER_SECOND : REMOTE_MAX_PACKETS_PER_SECOND,
       bytesPerSecond: this.spec ? this.spec.bytesPerSecond : null,
       packetsPerSecond: this.spec ? this.spec.packetsPerSecond : null,
       stream,
@@ -428,7 +425,9 @@ module.exports = {
   REMOTE_MAX_STREAM_TOTAL_BYTES,
   LOCAL_MAX_STREAM_TOTAL_BYTES,
   MAX_STREAM_TOTAL_BYTES,
-  isLoopbackServer,
+  TRUSTED_PACKET_LAB_IP,
+  parseTrustedPacketLabIps,
+  isTrustedLoopbackServer,
   ALLOWED_PROTOCOL_STAGES,
   inspectJson,
   materializeBinaryFields,
