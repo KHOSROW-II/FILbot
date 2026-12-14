@@ -1045,32 +1045,47 @@ if (webDashboardEnabled) {
     botFleet,
     root: process.cwd(), logDirectory: logConfig.directory, ownerAuth, host: webDashboardHost, port: webDashboardPort, password: webDashboardPassword,
     getConsole: botId => botFleet ? botFleet.getConsole(botId, { chat: chatLines, logs: logLines }) : ({ chat: chatLines, logs: logLines }),
-    getAiContextSettings: () => chatContextSettings.get(),
-    onAiContextSettingChange: ({ key, enabled } = {}) => {
+    getAiContextSettings: botId => botId && botId !== 'primary'
+      ? botFleet.request(botId, 'ai-context:get', {}, 5000)
+      : chatContextSettings.get(),
+    onAiContextSettingChange: ({ key, enabled } = {}, botId) => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
-      return chatContextSettings.set(key, enabled);
+      return botId && botId !== 'primary'
+        ? botFleet.request(botId, 'ai-context:set', { key, enabled }, 5000)
+        : chatContextSettings.set(key, enabled);
     },
     getCommands: () => COMMAND_CATALOG,
-    getTools: () => ALL_TOOLS.map(tool => ({
-      function: tool.function,
-      readOnly: READ_ONLY_TOOL_NAMES.includes(tool.function.name),
-      enabled: toolControls.isEnabled(tool.function.name),
-      access: toolControls.getAccess(tool.function.name)
-    })),
-    onToolToggle: ({ name, enabled } = {}) => {
+    getTools: botId => botId && botId !== 'primary'
+      ? botFleet.request(botId, 'tools:list', {}, 5000)
+      : ALL_TOOLS.map(tool => ({
+        function: tool.function,
+        readOnly: READ_ONLY_TOOL_NAMES.includes(tool.function.name),
+        enabled: toolControls.isEnabled(tool.function.name),
+        access: toolControls.getAccess(tool.function.name)
+      })),
+    onToolToggle: ({ name, enabled } = {}, botId) => {
       if (shuttingDown) return false;
-      return toolControls.setEnabled(name, enabled);
+      return botId && botId !== 'primary'
+        ? botFleet.request(botId, 'tools:toggle', { name, enabled }, 5000)
+        : toolControls.setEnabled(name, enabled);
     },
-    onToolAccessChange: ({ name, access } = {}) => {
+    onToolAccessChange: ({ name, access } = {}, botId) => {
       if (shuttingDown) return false;
-      return toolControls.setAccess(name, access);
+      return botId && botId !== 'primary'
+        ? botFleet.request(botId, 'tools:access', { name, access }, 5000)
+        : toolControls.setAccess(name, access);
     },
-    onToolToggleAll: enabled => {
+    onToolToggleAll: (enabled, botId) => {
       if (shuttingDown) return false;
-      return toolControls.setAll(enabled);
+      return botId && botId !== 'primary'
+        ? botFleet.request(botId, 'tools:toggle-all', { enabled }, 5000)
+        : toolControls.setAll(enabled);
     },
-    getDeveloperTools: () => getDeveloperToolCatalog(),
-    getDeveloperToolContext: async () => {
+    getDeveloperTools: botId => botId && botId !== 'primary'
+      ? botFleet.request(botId, 'developer-tools:list', {}, 5000)
+      : getDeveloperToolCatalog(),
+    getDeveloperToolContext: async botId => {
+      if (botId && botId !== 'primary') return botFleet.request(botId, 'developer-tools:context', {}, 10000);
       const candidates = new Set();
       try {
         for (const player of Object.values(bot && bot.players || {})) {
@@ -1101,15 +1116,17 @@ if (webDashboardEnabled) {
         }
       };
     },
-    onDeveloperTool: ({ name, arguments: args = {} } = {}) => {
+    onDeveloperTool: ({ name, arguments: args = {} } = {}, botId) => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
+      if (botId && botId !== 'primary') return botFleet.request(botId, 'developer-tools:execute', { name, arguments: args }, 120000);
       return runDeveloperTool({
         name, arguments: args, root: process.cwd(), host, port, env: process.env,
         recoverPlayerProfile: input => offlineProfileRecovery.recover(input)
       });
     },
-    onTool: async ({ name, arguments: args = {} } = {}) => {
+    onTool: async ({ name, arguments: args = {} } = {}, botId) => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
+      if (botId && botId !== 'primary') return botFleet.request(botId, 'tools:execute', { name, arguments: args }, 120000);
       if (!toolControls.isEnabled(name)) return { status: 'tool_disabled' };
       const owner = ownerAuth.snapshot().owner;
       const ownerOnline = Boolean(owner && isAuthenticatedOwnerOnline(owner.username));
