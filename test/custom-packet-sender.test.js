@@ -279,10 +279,10 @@ test('Packet Lab keeps remote limits and permits higher rate settings only after
   assert.equal(localStress.packetsPerSecond, 1_000);
   assert.throws(() => normalizePacketSpec({
     name: 'custom_payload', payload: {}, bytesPerSecond: 20_000_001
-  }, { isTrustedTarget: true }), /Localhost bandwidth/);
+  }, { isTrustedTarget: true }), /Trusted-target bandwidth/);
   assert.throws(() => normalizePacketSpec({
     name: 'custom_payload', payload: {}, packetsPerSecond: 1_001
-  }, { isLoopbackTarget: true }), /Localhost packet rate/);
+  }, { isTrustedTarget: true }), /Trusted-target packet rate/);
   assert.throws(() => normalizePacketSpec({
     name: 'custom_payload', payload: {}, durationMs: MAX_STREAM_DURATION_MS + 1
   }), /1000–30000/);
