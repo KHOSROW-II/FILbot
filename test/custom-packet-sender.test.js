@@ -7,7 +7,7 @@ const {
   REMOTE_MAX_BYTES_PER_SECOND, REMOTE_MAX_PACKETS_PER_SECOND,
   LOCAL_MAX_BYTES_PER_SECOND, LOCAL_MAX_PACKETS_PER_SECOND,
   MAX_STREAM_DURATION_MS, MAX_STREAM_TOTAL_PACKETS, MAX_STREAM_TOTAL_BYTES,
-  TRUSTED_PACKET_LAB_IP, parseTrustedPacketLabIps, isTrustedLoopbackServer
+  TRUSTED_PACKET_LAB_IP, parseTrustedPacketLabIps, isTrustedLoopbackServer, isTrustedPacketLabServer
 } = require('../src/web/custom-packet-sender');
 
 function createFakeClient(state = 'play') {
@@ -25,28 +25,31 @@ function createSender(options = {}) {
 }
 
 
-test('trusted Packet Lab IP configuration accepts only exact 127.0.0.1', () => {
+test('trusted Packet Lab targets accept exact IPs/domains and the 0.0.0.0 all-target sentinel', () => {
   assert.equal(TRUSTED_PACKET_LAB_IP, '127.0.0.1');
   assert.deepEqual(parseTrustedPacketLabIps({}), []);
   assert.deepEqual(parseTrustedPacketLabIps({ FILBOT_PACKET_LAB_TRUSTED_IPS: '127.0.0.1' }), ['127.0.0.1']);
-  assert.deepEqual(parseTrustedPacketLabIps({ FILBOT_PACKET_LAB_TRUSTED_IPS: ' 127.0.0.1,127.0.0.1 ' }), ['127.0.0.1']);
+  assert.deepEqual(parseTrustedPacketLabIps({ FILBOT_PACKET_LAB_TRUSTED_IPS: ' 127.0.0.1,EXAMPLE.com,192.168.1.10 ' }),
+    ['127.0.0.1', 'example.com', '192.168.1.10']);
+  assert.deepEqual(parseTrustedPacketLabIps({ FILBOT_PACKET_LAB_TRUSTED_IPS: '0.0.0.0' }), ['0.0.0.0']);
   for (const value of [
-    '127.0.0.2', '127.1.2.3', 'localhost', '::1',
-    '192.168.1.10', '127.0.0.1,192.168.1.10'
+    '127.0.0.1/8', 'https://example.com', 'example.com:25565',
+    '*.example.com', '0.0.0.0,example.com', 'example.com,,other.com'
   ]) {
-    assert.throws(() => parseTrustedPacketLabIps({ FILBOT_PACKET_LAB_TRUSTED_IPS: value }), /only the exact IP 127.0.0.1/);
+    assert.throws(() => parseTrustedPacketLabIps({ FILBOT_PACKET_LAB_TRUSTED_IPS: value }));
   }
-  const trustedEnv = { FILBOT_PACKET_LAB_TRUSTED_IPS: '127.0.0.1' };
-  assert.equal(isTrustedLoopbackServer('127.0.0.1:25565', trustedEnv), true);
-  for (const server of [
-    '127.0.0.2:25565', '127.1.2.3:25565', 'localhost:25565',
-    '[::1]:25565', '192.168.1.10:25565', '127.0.0.1:99999'
-  ]) {
-    assert.equal(isTrustedLoopbackServer(server, trustedEnv), false, server);
+  const trustedEnv = { FILBOT_PACKET_LAB_TRUSTED_IPS: '127.0.0.1,mc.example.net,192.168.1.10,[::1]' };
+  assert.equal(isTrustedPacketLabServer('127.0.0.1:25565', trustedEnv), true);
+  assert.equal(isTrustedPacketLabServer('MC.EXAMPLE.NET:25565', trustedEnv), true);
+  assert.equal(isTrustedPacketLabServer('192.168.1.10:25565', trustedEnv), true);
+  assert.equal(isTrustedPacketLabServer('[::1]:25565', trustedEnv), true);
+  for (const server of ['127.0.0.2:25565', 'other.example.net:25565', 'mc.example.net:99999', '::1:25565']) {
+    assert.equal(isTrustedPacketLabServer(server, trustedEnv), false, server);
   }
-  assert.equal(isTrustedLoopbackServer('127.0.0.1:25565', {}), false);
+  assert.equal(isTrustedPacketLabServer('anything.example:25565', { FILBOT_PACKET_LAB_TRUSTED_IPS: '0.0.0.0' }), true);
+  assert.equal(isTrustedPacketLabServer('203.0.113.8:25565', { FILBOT_PACKET_LAB_TRUSTED_IPS: '0.0.0.0' }), true);
+  assert.equal(isTrustedPacketLabServer('127.0.0.1:25565', {}), false);
 });
-
 test('high packet rates and 20 MB/s are accepted only for explicitly trusted 127.0.0.1', () => {
   const client = createFakeClient('play');
   const remote = createSender({
@@ -82,12 +85,12 @@ test('high packet rates and 20 MB/s are accepted only for explicitly trusted 127
   });
   assert.equal(result.username, 'ProbeBot');
   assert.equal(result.server, '127.0.0.1:25565');
-  assert.equal(local.status().targetScope, 'trusted_loopback');
+  assert.equal(local.status().targetScope, 'trusted');
   local.close();
 
   assert.throws(() => createSender({
-    env: { FILBOT_PACKET_LAB_TRUSTED_IPS: '127.0.0.2' }
-  }), /only the exact IP 127.0.0.1/);
+    env: { FILBOT_PACKET_LAB_TRUSTED_IPS: '127.0.0.2/24' }
+  }), /exact IPv4\/IPv6 addresses and domain names/);
 });
 
 test('packet stream duration, packet-count and byte budgets stop the stream', () => {
@@ -270,13 +273,13 @@ test('Packet Lab keeps remote limits and permits higher rate settings only after
     name: 'custom_payload', payload: {}, bytesPerSecond: 20_000_000,
     packetsPerSecond: 1_000, durationMs: 10_000,
     maxTotalPackets: 5_000, maxTotalBytes: 128 * 1024 * 1024
-  }, { isLoopbackTarget: true });
-  assert.equal(localStress.targetScope, 'loopback');
+  }, { isTrustedTarget: true });
+  assert.equal(localStress.targetScope, 'trusted');
   assert.equal(localStress.bytesPerSecond, 20_000_000);
   assert.equal(localStress.packetsPerSecond, 1_000);
   assert.throws(() => normalizePacketSpec({
     name: 'custom_payload', payload: {}, bytesPerSecond: 20_000_001
-  }, { isLoopbackTarget: true }), /Localhost bandwidth/);
+  }, { isTrustedTarget: true }), /Localhost bandwidth/);
   assert.throws(() => normalizePacketSpec({
     name: 'custom_payload', payload: {}, packetsPerSecond: 1_001
   }, { isLoopbackTarget: true }), /Localhost packet rate/);
