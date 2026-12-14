@@ -63,7 +63,11 @@ Start the bot from PowerShell:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 --host mc.example.net --port 25565 --username FILbot --version 1.20.4
 ```
 
-The Windows launcher accepts the same connection, authentication, agent, profile, and AI options as the Unix launcher. Use `--check`, `--diagnose`, or `--help` in the same way.
+The Windows launcher accepts the same connection, authentication, agent, profile, and AI options as the Unix launcher. Use `--check`, `--diagnose`, or `--help` in the same way. Dashboard-First mode is available in PowerShell too:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 --dashboard-base
+```
 
 The Unix installer (run with `bash ./install.sh`):
 1. Checks the operating system and required commands.
