@@ -50,23 +50,34 @@ Packet names are enumerated from the selected bot version's serverbound protocol
 
 ## Packet Lab
 
-The sender calls Mineflayer's protocol client's `write(packetName, payload)` method while the selected bot is in `login`, `configuration` or `play` state. The `login` stage is available only after TCP has connected and Mineflayer has sent its normal login-start identity packet. `auto` selects the current state; an explicit stage must match the client's live state. The protocol serializer still validates the packet name and its version-specific fields and performs normal packet framing/encryption. This is not a raw TCP frame editor; unsupported packet names and invalid field layouts are rejected. The username is taken from the selected bot session and submitted by Mineflayer's normal login flow; the Packet Lab cannot spoof another username or override handshake/login identity packets. Sending before a TCP connection exists is technically impossible; pre-play probes mean after the connection starts but before play/spawn. JSON bodies may include binary fields using a single-key object such as `{"$bytesBase64":"AAECAw=="}`; the marker is converted to a Node.js `Buffer` before serialization. Base64 must be canonical, and decoded binary fields are capped at 2,000,000 bytes (the enclosing estimated packet-size limit is usually tighter).
+The sender calls Mineflayer's protocol client's `write(packetName, payload)` method while the selected bot is in `login`, `configuration` or `play` state. A TCP socket must exist first; a probe cannot be sent before the connection is established. The `login` stage becomes available only after Mineflayer has submitted its normal `login_start` packet containing the configured username/profile. The sender also requires a non-empty username and server endpoint from the selected bot session and reports both with each send. Once the protocol advances to `configuration` or `play`, the server has advanced past login. The UI status separates TCP connectivity, protocol state and identity submission. `auto` selects the current state; an explicit stage must match the client's live state. The protocol serializer validates packet names and version-specific fields and performs normal framing/encryption. This is not a raw TCP frame editor; unsupported packet names and invalid layouts are rejected. Identity and handshake packets remain owned by Mineflayer; identity spoofing is not supported. JSON bodies may include binary fields using a single-key object such as `{"$bytesBase64":"AAECAw=="}`; the marker is converted to a Node.js `Buffer` before serialization. Base64 must be canonical, and decoded binary fields are capped at 2,000,000 bytes (the enclosing estimated packet-size limit is usually tighter).
 
 Current hard bounds:
 
-| Setting | Bound |
-|---|---:|
-| Bot sessions | 8 in Dashboard-First; 7 extra plus primary in normal mode |
-| Estimated custom packet size | 2,000,000 bytes |
-| Estimated byte rate | 128–2,000,000 bytes/sec |
-| Packet rate | 1–20 packets/sec |
+| Setting | Remote destinations | Trusted local destination |
+|---|---:|---:|
+| Estimated custom packet size | 2,000,000 bytes | 2,000,000 bytes |
+| Estimated byte rate | 128–2,000,000 bytes/sec | 128–20,000,000 bytes/sec |
+| Packet rate | 1–20 packets/sec | 1–1,000 packets/sec |
+| Stream duration | 1–30 seconds | 1–30 seconds |
+| Total packets per stream | 1–50 | 1–5,000 |
+| Total bytes per stream | 1 KiB–256 KiB | 1 KiB–128 MiB |
 
-The packet-count ceiling is enforced in the sender itself at 20 packets/sec per bot. It is not raised to millions of packets per second, which would turn the feature into a packet-flooding tool. The current hard ceiling is 20 even if a browser request tries to set a larger value. The packet-rate ceiling is separate from the byte-rate ceiling; both are enforced over a rolling one-second window.
+Elevated rates are opt-in and are enabled only when the bot's configured target is exactly `127.0.0.1:<port>` and the deployment environment contains:
+
+```dotenv
+FILBOT_PACKET_LAB_TRUSTED_IPS=127.0.0.1
+```
+
+The parser accepts no other IP, hostname, CIDR, IPv6 address or additional comma-separated entry. Values such as `127.0.0.2`, `127.1.2.3`, `localhost`, `::1` or a private LAN address are rejected at sender initialization. If this variable is empty, the remote limits apply even to a loopback-looking endpoint. The restriction is evaluated in the sender itself, not just in the browser UI.
+
+| Payload complexity | Bound |
+|---|---:|
 | JSON nesting | 8 levels |
 | JSON nodes | 512 |
 | Object fields / array items | 64 each |
 
-The byte estimate is calculated from the JSON payload plus packet name and a small overhead allowance. The HTTP dashboard accepts packet request bodies up to 2,100,000 bytes to accommodate JSON wrapping around the bounded payload. It is not a measurement of the actual encoded/compressed/encrypted wire frame. The sender enforces the configured estimated byte and packet limits over a rolling one-second window; changing rate settings does not clear recent sends. A stream is stopped when the bot disconnects or packet serialization fails.
+The byte estimate is calculated from the JSON payload plus packet name and a small overhead allowance. The HTTP dashboard accepts packet request bodies up to 2,100,000 bytes to accommodate JSON wrapping around the per-packet limit. It is not a measurement of the actual encoded/compressed/encrypted wire frame. Both byte and packet rates are enforced over a rolling one-second window. Each stream has independent duration, packet-count and cumulative-byte ceilings; the stream stops when any budget is reached, the bot disconnects, or packet serialization fails.
 
 Use Packet Lab only against servers where you own the environment or have explicit permission to perform protocol testing. A valid packet can still trigger server-side actions, disconnect a client, or expose bugs. Start with a low rate and a harmless packet supported by the exact Minecraft protocol version. Never use it to flood public servers, evade limits, or bypass verification.
 
