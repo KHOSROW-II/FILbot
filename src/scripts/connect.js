@@ -67,6 +67,7 @@ const { createAmbientMotion } = require('../behavior/ambient-motion');
 const { createWebDashboard } = require('../web/dashboard');
 const { createBotFleetManager } = require('../web/bot-fleet');
 const { CustomPacketSender } = require('../web/custom-packet-sender');
+const { getProtocolPacketCatalog } = require('../web/protocol-catalog');
 const { getDeveloperToolCatalog, listStoredProfilePlayers, runDeveloperTool } = require('../web/developer-tools');
 const { createOfflineProfileRecovery } = require('../social/offline-profile-recovery');
 const { parseAgentConfig } = require('../agents/config');
@@ -1132,6 +1133,10 @@ if (webDashboardEnabled) {
     getPacketStatus: botId => {
       if (botId && botId !== 'primary') return botFleet.packetStatus(botId);
       return customPacketSender.status();
+    },
+    getPacketCatalog: (botId, stage) => {
+      if (botId && botId !== 'primary') return botFleet.packetCatalog(botId, stage);
+      return getProtocolPacketCatalog(require('minecraft-data')(version), stage);
     },
     onPlayerAnalyzerFocus: enabled => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
@@ -3293,6 +3298,10 @@ function startFleetChildReporting() {
         return { accepted: true };
       }
       if (message.action === 'packet:status') return customPacketSender.status();
+      if (message.action === 'packet:catalog') {
+        const stage = message.payload && message.payload.stage || 'play';
+        return getProtocolPacketCatalog(require('minecraft-data')(version), stage);
+      }
       if (message.action === 'packet:send') return customPacketSender.sendOnce(message.payload || {});
       if (message.action === 'packet:start') return customPacketSender.start(message.payload || {});
       if (message.action === 'packet:stop') return customPacketSender.stop();
