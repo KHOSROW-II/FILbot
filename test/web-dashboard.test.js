@@ -40,8 +40,8 @@ async function fixture(t, options = {}) {
     botFleet: options.botFleet,
     getStatus: botId => options.getStatus ? options.getStatus(botId) : ({ connected: true, username: 'testbot' }),
     getAiContextSettings: botId => options.getAiContextSettings ? options.getAiContextSettings(botId) : ({ ...aiContextSettings, playerProfile: false }),
-    onAiContextSettingChange: async ({ key, enabled }) => {
-      if (options.onAiContextSettingChange) return options.onAiContextSettingChange({ key, enabled }, arguments[1]);
+    onAiContextSettingChange: async ({ key, enabled }, botId) => {
+      if (options.onAiContextSettingChange) return options.onAiContextSettingChange({ key, enabled }, botId);
       if (!Object.hasOwn(aiContextSettings, key)) throw new Error('Unknown setting');
       aiContextSettings[key] = enabled;
       return { ...aiContextSettings, playerProfile: false };
