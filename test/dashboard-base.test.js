@@ -136,6 +136,24 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   assert.equal(bots.bots[0].primary, false);
   assert.equal(bots.bots[0].id, bot.id);
 
+  const edit = await fetch(base + '/api/bots/' + encodeURIComponent(bot.id), {
+    method: 'PATCH',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      host: 'mc.example.net', port: 25565, username: 'RenamedBot',
+      version: '1.20.4', agentFlags: '--profile cool-boy --social-mode off'
+    })
+  });
+  assert.equal(edit.status, 200);
+  const updated = (await edit.json()).bot;
+  assert.equal(updated.username, 'RenamedBot');
+  assert.notEqual(updated.id, bot.id, 'a process restart creates a new dashboard session ID');
+  assert.equal(children.length, 2, 'editing configuration replaces the old process');
+
+  const afterEdit = await (await fetch(base + '/api/bots', { headers: { cookie } })).json();
+  assert.equal(afterEdit.bots.length, 1);
+  assert.equal(afterEdit.bots[0].username, 'RenamedBot');
+
   const settingsFile = path.join(root, 'data', 'dashboard-base', 'settings.json');
   const stat = await fs.stat(settingsFile);
   if (process.platform !== 'win32') assert.equal(stat.mode & 0o777, 0o600);
