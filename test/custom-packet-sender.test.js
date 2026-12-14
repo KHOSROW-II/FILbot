@@ -150,6 +150,53 @@ test('custom packet settings enforce bounded protocol names and JSON payloads', 
   assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: {}, bytesPerSecond: REMOTE_MAX_BYTES_PER_SECOND + 1 }), /Remote bandwidth is limited/);
 });
 
+test('packet flow records protocol serialization and local TCP write completion', async () => {
+  const writes = [];
+  const socket = {
+    write(chunk, callback) {
+      writes.push(Buffer.from(chunk));
+      setImmediate(() => callback());
+      return true;
+    }
+  };
+  const client = createFakeClient();
+  client.socket = socket;
+  client.write = function write(name, payload) {
+    this.writes.push({ name, payload });
+    this.socket.write(Buffer.from('encoded-packet'), () => {});
+  };
+  const sender = createSender({ getClient: () => client, isReady: () => true });
+  const result = sender.sendOnce({ name: 'custom_payload', payload: { channel: 'test:trace' } });
+  assert.equal(result.flowId, 1);
+  assert.equal(writes.length, 1);
+  await new Promise(resolve => setImmediate(resolve));
+  const flow = sender.status().packetFlows.at(-1);
+  assert.equal(flow.status, 'local_write_complete');
+  assert.ok(flow.events.some(event => event.label === 'Request received by bot runtime'));
+  assert.ok(flow.events.some(event => event.label === 'Protocol serializer accepted packet'));
+  assert.ok(flow.events.some(event => event.label === 'TCP write callback completed'));
+  sender.close();
+});
+
+test('packet flow marks asynchronous socket write errors as failed', async () => {
+  const socket = {
+    write(_chunk, callback) {
+      setImmediate(() => callback(new Error('simulated socket failure')));
+      return true;
+    }
+  };
+  const client = createFakeClient();
+  client.socket = socket;
+  client.write = function write() { this.socket.write(Buffer.from('encoded-packet'), () => {}); };
+  const sender = createSender({ getClient: () => client, isReady: () => true });
+  sender.sendOnce({ name: 'custom_payload', payload: {} });
+  await new Promise(resolve => setImmediate(resolve));
+  const flow = sender.status().packetFlows.at(-1);
+  assert.equal(flow.status, 'failed');
+  assert.ok(flow.events.some(event => event.status === 'failed' && /simulated socket failure/u.test(event.detail)));
+  sender.close();
+});
+
 test('sender uses the protocol client and reports transmitted packet size', () => {
   const client = createFakeClient();
   const sender = createSender({ getClient: () => client, isReady: () => true });
