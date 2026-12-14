@@ -417,7 +417,7 @@ function createBotFleetManager(options = {}) {
   }
 
   function packetCatalog(id, stage = 'play') {
-    if (!['login', 'configuration', 'play'].includes(stage)) {
+    if (!['auto', 'login', 'configuration', 'play'].includes(stage)) {
       return Promise.reject(new Error('Unsupported packet catalog stage'));
     }
     return request(id, 'packet:catalog', { stage }, 4000);
