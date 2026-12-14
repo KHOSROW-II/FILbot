@@ -197,6 +197,31 @@ test('packet flow marks asynchronous socket write errors as failed', async () =>
   sender.close();
 });
 
+test('an asynchronous TCP write failure stops the active packet stream', async () => {
+  const socket = {
+    write(_chunk, callback) {
+      setImmediate(() => callback(new Error('stream socket failure')));
+      return true;
+    }
+  };
+  const client = createFakeClient();
+  client.socket = socket;
+  client.write = function write() { this.socket.write(Buffer.from('encoded-packet'), () => {}); };
+  const sender = createSender({ getClient: () => client, isReady: () => true });
+  const result = sender.start({
+    name: 'custom_payload', payload: {},
+    bytesPerSecond: 1024, packetsPerSecond: 1,
+    durationMs: 5000, maxTotalPackets: 10, maxTotalBytes: 65536
+  });
+  assert.equal(result.running, true);
+  await new Promise(resolve => setImmediate(resolve));
+  const status = sender.status();
+  assert.equal(status.running, false);
+  assert.equal(status.lastStream.stopReason, 'transport_error');
+  assert.equal(status.packetFlows.at(-1).status, 'failed');
+  sender.close();
+});
+
 test('sender uses the protocol client and reports transmitted packet size', () => {
   const client = createFakeClient();
   const sender = createSender({ getClient: () => client, isReady: () => true });
