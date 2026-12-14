@@ -653,9 +653,13 @@ test('dashboard renders the multi-bot sidebar and bounded packet editor', async 
   assert.match(html, /id="packetPayload"/);
   assert.match(html, /id="packetBytesPerSecond"/);
   assert.match(html, /id="packetPacketsPerSecond"/);
-  assert.match(html, /Hard limits: 2,000,000 estimated bytes per packet, 2,000,000 estimated bytes\/sec and 20 packets\/sec/);
-  assert.match(html, /max="2000000" step="1" value="1024"/);
-  assert.match(html, /id="packetPacketsPerSecond" type="number" min="1" max="20"/);
+  assert.match(html, /Remote targets: 2,000,000 bytes\/sec and 20 packets\/sec/);
+  assert.match(html, /Only the exact target 127\\.0\\.0\\.1/);
+  assert.match(html, /max="20000000" step="1" value="1024"/);
+  assert.match(html, /id="packetPacketsPerSecond" type="number" min="1" max="1000"/);
+  assert.match(html, /id="packetDurationMs"/);
+  assert.match(html, /id="packetMaxTotalPackets"/);
+  assert.match(html, /id="packetMaxTotalBytes"/);
   const inlineScript = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gu)][0]?.[1];
   assert.ok(inlineScript, 'dashboard should include its interactive script');
   assert.doesNotThrow(() => new vm.Script(inlineScript), 'inline dashboard JavaScript should parse');
