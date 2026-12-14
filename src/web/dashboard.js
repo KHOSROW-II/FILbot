@@ -341,9 +341,17 @@ $("botForm").onsubmit=async event=>{
  }catch(error){toast(error.message)}finally{button.disabled=false}
 };
 async function packetAction(action){
- const payload=action==="stop"?{}:{stage:$("packetStage").value,name:$("packetName").value.trim(),payload:JSON.parse($("packetPayload").value||"{}"),bytesPerSecond:Number($("packetBytesPerSecond").value),packetsPerSecond:Number($("packetPacketsPerSecond").value),durationMs:Number($("packetDurationMs").value),maxTotalPackets:Number($("packetMaxTotalPackets").value),maxTotalBytes:Number($("packetMaxTotalBytes").value)};
- const response=await api("/api/packet/"+action,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
- const data=await response.json();$("packetStatus").textContent=JSON.stringify(data.status||data.result||data,null,2);toast(action==="stop"?"Packet stream stopped":"Packet request accepted");
+ const button=$("packet"+(action==="send"?"Send":action==="start"?"Start":"Stop"));
+ const original=button.textContent;
+ button.disabled=true;button.classList.add("is-loading");
+ button.textContent=action==="send"?"Sending…":action==="start"?"Starting…":"Stopping…";
+ try{
+  const payload=action==="stop"?{}:{stage:$("packetStage").value,name:$("packetName").value.trim(),payload:JSON.parse($("packetPayload").value||"{}"),bytesPerSecond:Number($("packetBytesPerSecond").value),packetsPerSecond:Number($("packetPacketsPerSecond").value),durationMs:Number($("packetDurationMs").value),maxTotalPackets:Number($("packetMaxTotalPackets").value),maxTotalBytes:Number($("packetMaxTotalBytes").value)};
+  const response=await api("/api/packet/"+action,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
+  const data=await response.json();if(!response.ok)throw new Error(data.error||"Packet request failed");
+  if(data.status||data.result)$("packetStatus").textContent=JSON.stringify(data.status||data.result,null,2);
+  await loadPacketStatus();toast(action==="stop"?"Packet stream stopped":"Packet request accepted");
+ }finally{button.disabled=false;button.classList.remove("is-loading");button.textContent=original;}
 }
 async function loadPacketCatalog(){
  try{
@@ -400,11 +408,35 @@ function generatePacketTemplate(){
  toast("JSON skeleton inserted. Replace null values and complete complex fields before sending.");
 }
 $("packetBuildTemplate").onclick=generatePacketTemplate;
+function renderPacketFlow(status){
+ const box=$("packetFlow");if(!box)return;box.replaceChildren();
+ const flows=Array.isArray(status?.packetFlows)?status.packetFlows:[];
+ const flow=flows.length?flows[flows.length-1]:null;
+ if(!flow){const empty=document.createElement("div");empty.className="packet-flow-empty";empty.textContent="Send a packet to see its route.";box.append(empty);return;}
+ const head=document.createElement("div");head.className="packet-flow-head";
+ const title=document.createElement("div");title.className="packet-flow-title";title.textContent=flow.packet||"Packet";
+ const state=document.createElement("div");state.className="packet-flow-state";state.textContent=String(flow.status||"pending").replace(/_/gu," ");
+ head.append(title,state);box.append(head);
+ for(const step of (Array.isArray(flow.events)?flow.events:[])){
+  const item=document.createElement("div");item.className="packet-flow-step "+(step.status||"");
+  const icon=document.createElement("span");icon.className="packet-flow-icon";
+  const content=document.createElement("div");
+  const label=document.createElement("div");label.className="packet-flow-label";label.textContent=step.label||step.stage||"Packet stage";
+  const detail=document.createElement("div");detail.className="packet-flow-detail";
+  const time=step.at?new Date(step.at).toLocaleTimeString():"";
+  detail.textContent=[step.detail,time].filter(Boolean).join(" · ");
+  content.append(label,detail);item.append(icon,content);box.append(item);
+ }
+}
 async function loadPacketStatus(){
  try{
-  const data=await(await api("/api/packet/status")).json();
+  const data=await(await api("/api/packet/status")).json();const status=data.status||{};
   $("packetBotLabel").textContent=activeBotId==="primary"?"Primary bot":(botSessions.find(bot=>bot.id===activeBotId)?.username||"Selected bot");
-  $("packetStatus").textContent=JSON.stringify(data.status||{},null,2);
+  const flow=Array.isArray(status.packetFlows)&&status.packetFlows.length?status.packetFlows[status.packetFlows.length-1]:null;
+  $("packetStatus").textContent=flow
+   ? "Packet "+(flow.packet||"—")+" · "+String(flow.status||"pending").replace(/_/gu," ")+" · "+(flow.updatedAt?new Date(flow.updatedAt).toLocaleTimeString():"")
+   : status.lastError||"No packet activity yet.";
+  renderPacketFlow(status);
  }catch(error){if(!String(error.message).includes("Session expired"))$("packetStatus").textContent=error.message}
 }
 $("packetForm").onsubmit=event=>{event.preventDefault();};
