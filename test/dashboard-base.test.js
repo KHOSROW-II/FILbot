@@ -147,6 +147,19 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   assert.equal(catalog.state, 'play');
   assert.equal(catalog.packets[0].name, 'custom_payload');
 
+  const revokeInUseServer = await fetch(base + '/api/dashboard-settings', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      allowedServers: [],
+      defaults: { version: '1.20.4', autoAuthAttempts: 0, forceAuthMode: '', agentFlags: '' }
+    })
+  });
+  assert.equal(revokeInUseServer.status, 400);
+  assert.match((await revokeInUseServer.json()).error, /Stop these bot sessions/);
+  assert.equal(env.FILBOT_ALLOWED_SERVERS, 'mc.example.net:25565',
+    'the existing allowlist must not be changed while a managed bot still uses it');
+
   const edit = await fetch(base + '/api/bots/' + encodeURIComponent(bot.id), {
     method: 'PATCH',
     headers: { cookie, 'content-type': 'application/json' },
