@@ -176,6 +176,14 @@ function createBotFleetManager(options = {}) {
       state: bot.state,
       status: bot.status || {},
       createdAt: bot.createdAt,
+      config: {
+        host: bot.config.host,
+        port: bot.config.port,
+        version: bot.config.version,
+        autoAuthAttempts: bot.config.autoAuthAttempts,
+        forceAuthMode: bot.config.forceAuthMode,
+        agentFlags: bot.config.agentFlags.slice()
+      },
       agentFlags: bot.config.agentFlags.slice()
     };
   }
@@ -331,6 +339,30 @@ function createBotFleetManager(options = {}) {
     return spawnBot(config);
   }
 
+  async function updateBot(id, input) {
+    const current = getBot(id);
+    const config = normalizeBotConfig(input, { root, env });
+    if (primaryConfig && primaryConfig.host === config.host &&
+        primaryConfig.port === config.port &&
+        primaryConfig.username === config.username.toLowerCase()) {
+      throw new Error('That username is already used by the primary bot on this server');
+    }
+    for (const candidate of bots.values()) {
+      if (candidate.id === current.id) continue;
+      if (candidate.config.host === config.host && candidate.config.port === config.port &&
+          candidate.config.username.toLowerCase() === config.username.toLowerCase() &&
+          candidate.state !== 'stopped' && candidate.state !== 'failed') {
+        throw new Error('That username is already assigned to an active bot on this server');
+      }
+    }
+    // A bot's connection identity and Mineflayer options are process-start
+    // settings. Apply edits by gracefully stopping the old process and
+    // creating a fresh child with a new session ID and the same private auth
+    // directory derived from its server+username identity.
+    await removeBot(current.id);
+    return spawnBot(config);
+  }
+
   async function removeBot(id) {
     const bot = getBot(id);
     try { await request(bot.id, 'stop', {}, 1500); } catch (_) {}
@@ -404,7 +436,7 @@ function createBotFleetManager(options = {}) {
     return true;
   }
 
-  return Object.freeze({ addBot, removeBot, request, sendCommand: (id, command) => request(id, 'command', { command }), sendPacket, packetStatus, list, getStatus, getConsole, close });
+  return Object.freeze({ addBot, updateBot, removeBot, request, sendCommand: (id, command) => request(id, 'command', { command }), sendPacket, packetStatus, list, getStatus, getConsole, close });
 }
 
 module.exports = {
