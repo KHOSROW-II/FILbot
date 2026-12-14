@@ -652,7 +652,11 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   assert.match(html, /temporary minor project/);
   assert.match(html, /small, temporary project and will be removed from the team/);
   assert.doesNotMatch(html, /PRIVATE OPERATOR ACCESS/);
-  assert.doesNotMatch(html, /One console\\.<br>/);
+  assert.doesNotMatch(html, /One console\.<br>/);
+  assert.doesNotMatch(html, /class="login-aside"/);
+  const loginForm = html.match(/<form id="loginForm"[^>]*>([\\s\\S]*?)<\\/form>/u)?.[1];
+  assert.ok(loginForm);
+  assert.equal([...loginForm.matchAll(/<input\\b/gu)].length, 1, "login should contain only one password input");
   assert.match(html, /<button class="active" data-view="overview"/);
   assert.ok(html.indexOf('data-view="overview"') < html.indexOf('data-view="console"'));
   assert.match(html, /id="botDialog" class="modal hidden"/);
