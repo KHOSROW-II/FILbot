@@ -236,6 +236,8 @@ class CustomPacketSender {
     this.sentPackets = 0;
     this.lastSentAt = null;
     this.lastError = null;
+    this.packetFlows = [];
+    this.nextPacketFlowId = 0;
   }
 
   _refreshWindow(now = Date.now()) {
@@ -279,12 +281,105 @@ class CustomPacketSender {
     if (this.windowBytes + spec.estimatedBytes > spec.bytesPerSecond) {
       throw new Error('Packet bandwidth limit reached for the rolling one-second window');
     }
+    const flow = {
+      id: ++this.nextPacketFlowId,
+      packet: spec.name,
+      status: 'processing',
+      startedAt: new Date().toISOString(),
+      events: []
+    };
+    this.packetFlows.push(flow);
+    if (this.packetFlows.length > 20) this.packetFlows.splice(0, this.packetFlows.length - 20);
+    const addFlowEvent = (stage, label, detail, status = 'done') => {
+      flow.events.push({ stage, label, detail: String(detail || '').slice(0, 180), status, at: new Date().toISOString() });
+      if (flow.events.length > 16) flow.events.splice(0, flow.events.length - 16);
+      flow.updatedAt = new Date().toISOString();
+    };
+    addFlowEvent('request', 'Request received by bot runtime', 'Packet Lab accepted the selected packet request');
+    const socket = client.socket || client._socket || (client.connection && client.connection.socket) || null;
+    let originalSocketWrite = null;
+    let socketWriteCount = 0;
+    let socketCallbacks = 0;
+    let writeError = null;
+    let writePatchInstalled = false;
+    let callFinished = false;
+    const finishTransport = () => {
+      if (!callFinished || socketWriteCount === 0 || socketCallbacks < socketWriteCount) return;
+      if (flow.status === 'failed') return;
+      if (writeError) {
+        flow.status = 'failed';
+        addFlowEvent('transport_failed', 'Local socket write failed', writeError.message || writeError, 'failed');
+      } else {
+        flow.status = 'local_write_complete';
+        addFlowEvent('transport_complete', 'TCP write callback completed', 'The local socket completed its write callback; remote application receipt is not confirmed', 'done');
+      }
+    };
+    if (socket && typeof socket.write === 'function') {
+      originalSocketWrite = socket.write;
+      const sender = this;
+      const instrumentedWrite = function (chunk, encoding, callback) {
+        socketWriteCount += 1;
+        const index = socketWriteCount;
+        addFlowEvent('tcp_write_' + index, 'TCP write queued', 'Encoded protocol data handed to the local socket (' + (Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk))) + ' bytes)', 'active');
+        let actualEncoding = encoding;
+        let actualCallback = callback;
+        if (typeof actualEncoding === 'function') {
+          actualCallback = actualEncoding;
+          actualEncoding = undefined;
+        }
+        const wrappedCallback = error => {
+          socketCallbacks += 1;
+          if (error && !writeError) writeError = error;
+          addFlowEvent('tcp_callback_' + index, error ? 'TCP write callback failed' : 'TCP write callback completed', error ? String(error.message || error) : 'Local socket accepted the encoded bytes', error ? 'failed' : 'done');
+          finishTransport();
+          if (typeof actualCallback === 'function') actualCallback.call(this, error);
+        };
+        let result;
+        try {
+          result = typeof actualEncoding === 'string'
+            ? originalSocketWrite.call(this, chunk, actualEncoding, wrappedCallback)
+            : originalSocketWrite.call(this, chunk, wrappedCallback);
+        } catch (error) {
+          socketCallbacks += 1;
+          if (!writeError) writeError = error;
+          addFlowEvent('tcp_throw_' + index, 'TCP socket write threw', error.message || error, 'failed');
+          finishTransport();
+          throw error;
+        }
+        if (result === false) addFlowEvent('tcp_backpressure_' + index, 'Socket backpressure', 'The write returned false; Node.js is applying backpressure', 'active');
+        return result;
+      };
+      try {
+        socket.write = instrumentedWrite;
+        writePatchInstalled = socket.write === instrumentedWrite;
+      } catch (_) {
+        writePatchInstalled = false;
+      }
+    }
+    addFlowEvent('protocol', 'Protocol serializer invoked', 'Mineflayer protocol client is serializing the packet', 'active');
+    let socketReference;
+    if (writePatchInstalled) socketReference = socket.write;
     try {
-      // Mineflayer's protocol client performs state-specific packet lookup,
-      // field validation, framing and encryption. This is not a raw TCP writer.
+      // Mineflayer's protocol client performs packet lookup, field validation,
+      // framing and encryption. Observe socket writes only during this call.
       client.write(spec.name, spec.payload);
+      addFlowEvent('protocol_complete', 'Protocol serializer accepted packet', 'The client write call returned without a synchronous protocol error', 'done');
+      if (!writePatchInstalled || socketWriteCount === 0) {
+        flow.status = 'transport_unobserved';
+        addFlowEvent('transport_unobserved', 'Transport details unavailable', 'No underlying socket write was observable from this protocol client instance', 'active');
+      } else {
+        flow.status = 'awaiting_local_write';
+      }
     } catch (error) {
+      flow.status = 'failed';
+      addFlowEvent('failed', 'Packet serialization or socket write failed', error.message || error, 'failed');
       throw new Error('Protocol rejected packet: ' + String(error && error.message || 'invalid packet').slice(0, 180));
+    } finally {
+      callFinished = true;
+      if (writePatchInstalled && socket.write === socketReference) {
+        try { socket.write = originalSocketWrite; } catch (_) {}
+      }
+      finishTransport();
     }
     this.windowHistory.push({ at: now, bytes: spec.estimatedBytes });
     this.windowBytes += spec.estimatedBytes;
@@ -306,7 +401,8 @@ class CustomPacketSender {
       identityState: serverAdvancedPastLogin ? 'server_advanced_past_login' : 'login_start_submitted',
       estimatedBytes: spec.estimatedBytes,
       bytesThisSecond: this.windowBytes,
-      packetsThisSecond: this.windowPackets
+      packetsThisSecond: this.windowPackets,
+      flowId: flow.id
     };
   }
 
@@ -443,7 +539,12 @@ class CustomPacketSender {
       bytesThisSecond: this.windowBytes,
       packetsThisSecond: this.windowPackets,
       lastSentAt: this.lastSentAt,
-      lastError: this.lastError
+      lastError: this.lastError,
+      packetFlows: this.packetFlows.slice(-20).map(flow => ({
+        id: flow.id, packet: flow.packet, status: flow.status,
+        startedAt: flow.startedAt, updatedAt: flow.updatedAt,
+        events: flow.events.map(event => ({ ...event }))
+      }))
     };
   }
 
