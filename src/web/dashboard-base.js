@@ -123,6 +123,22 @@ function writeSettings(filePath, value) {
     throw error;
   }
 }
+function resolveDashboardBinding(options = {}, env = process.env) {
+  const hasManagedPort = Boolean(env.PORT);
+  const isRailway = Boolean(env.RAILWAY_ENVIRONMENT || env.RAILWAY_PROJECT_ID || env.RAILWAY_SERVICE_ID);
+  const configuredHost = options.host || env.FILBOT_WEB_DASHBOARD_HOST;
+  const host = String(configuredHost || (isRailway || hasManagedPort ? '0.0.0.0' : '127.0.0.1')).trim();
+  const configuredPort = options.port === undefined
+    ? env.FILBOT_WEB_DASHBOARD_PORT || env.PORT || 8765
+    : options.port;
+  const port = Number(configuredPort);
+  if (!host) throw new TypeError('Dashboard host must not be empty');
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new RangeError('Dashboard port must be an integer between 0 and 65535');
+  }
+  return { host, port };
+}
+
 function createDashboardBase(options = {}) {
   const root = path.resolve(options.root || process.cwd());
   const env = options.env || process.env;
@@ -147,8 +163,7 @@ function createDashboardBase(options = {}) {
     includePrimary: false,
     fork: options.fork
   });
-  const host = String(options.host || env.FILBOT_WEB_DASHBOARD_HOST || '127.0.0.1').trim();
-  const port = Number(options.port === undefined ? env.FILBOT_WEB_DASHBOARD_PORT || 8765 : options.port);
+  const { host, port } = resolveDashboardBinding(options, env);
   const password = options.password === undefined
     ? String(env.FILBOT_WEB_DASHBOARD_PASSWORD || '') : String(options.password || '');
 
@@ -229,6 +244,7 @@ function createDashboardBase(options = {}) {
 
 module.exports = {
   DEFAULT_SETTINGS,
+  resolveDashboardBinding,
   normalizeSettings,
   readSettings,
   writeSettings,
