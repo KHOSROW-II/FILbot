@@ -54,7 +54,7 @@ The sender calls Mineflayer's protocol client's `write(packetName, payload)` met
 
 Current hard bounds:
 
-| Setting | Remote destinations | Trusted local destination |
+| Setting | Untrusted destinations | Trusted destinations |
 |---|---:|---:|
 | Estimated custom packet size | 2,000,000 bytes | 2,000,000 bytes |
 | Estimated byte rate | 128–2,000,000 bytes/sec | 128–20,000,000 bytes/sec |
@@ -63,13 +63,15 @@ Current hard bounds:
 | Total packets per stream | 1–50 | 1–5,000 |
 | Total bytes per stream | 1 KiB–256 KiB | 1 KiB–128 MiB |
 
-Elevated rates are opt-in and are enabled only when the bot's configured target is exactly `127.0.0.1:<port>` and the deployment environment contains:
+Elevated rates are opt-in. List exact authorized IP addresses and/or domain names (without ports) in a comma-separated environment variable:
 
 ```dotenv
-FILBOT_PACKET_LAB_TRUSTED_IPS=127.0.0.1
+FILBOT_PACKET_LAB_TRUSTED_IPS=127.0.0.1,192.168.1.10,mc-test.example.net
 ```
 
-The parser accepts no other IP, hostname, CIDR, IPv6 address or additional comma-separated entry. Values such as `127.0.0.2`, `127.1.2.3`, `localhost`, `::1` or a private LAN address are rejected at sender initialization. If this variable is empty, the remote limits apply even to a loopback-looking endpoint. The restriction is evaluated in the sender itself, not just in the browser UI.
+The target must match one listed host and use a valid port. IPv6 targets must use bracket notation, for example `[::1]:25565`. Matching is exact (domain names are case-insensitive); CIDRs, URLs, wildcards, paths and entries containing ports are rejected.
+
+**Dangerous override:** setting the variable to `0.0.0.0` by itself enables trusted limits for every IP address and domain name. Do not combine it with other entries. This is not a network bind address; it is an explicit all-target allowlist override. Use it only in an isolated environment where every reachable target is authorized. If the variable is empty, remote limits apply to all targets. The check is enforced in the sender itself, not just in the browser UI.
 
 | Payload complexity | Bound |
 |---|---:|
