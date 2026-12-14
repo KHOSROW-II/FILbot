@@ -687,7 +687,7 @@ test('dashboard serves the supplied KOXXH login logo as a same-origin image', as
   const { base } = await fixture(t);
   const response = await fetch(base + '/assets/koxxh-logo.png');
   assert.equal(response.status, 200);
-  assert.match(response.headers.get('content-type'), /image\\/png/u);
+  assert.match(response.headers.get('content-type'), /image\/png/u);
   const bytes = Buffer.from(await response.arrayBuffer());
   assert.ok(bytes.length > 1000);
   assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
