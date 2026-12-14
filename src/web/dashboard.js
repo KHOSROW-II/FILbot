@@ -980,9 +980,9 @@ function createWebDashboard(options = {}) {
   const getPacketStatus = typeof options.getPacketStatus === 'function' ? options.getPacketStatus : null;
   const getPacketCatalog = typeof options.getPacketCatalog === 'function' ? options.getPacketCatalog : null;
   const getStatus = typeof options.getStatus === 'function' ? options.getStatus : () => ({});
-  const getAiContextSettingsSafe = () => {
+  const getAiContextSettingsSafe = (botId = 'primary') => {
     try {
-      const value = normalizeChatContextSettings(getAiContextSettings());
+      const value = normalizeChatContextSettings(getAiContextSettings(botId));
       return { ...value, playerProfile: false };
     } catch (_) { return { ...DEFAULT_CHAT_CONTEXT_SETTINGS, playerProfile: false }; }
   };
@@ -1266,9 +1266,7 @@ function createWebDashboard(options = {}) {
     const botId = String(req.headers['x-filbot-active-bot'] || url.searchParams.get('bot') || 'primary');
     if (!/^(?:primary|bot-[a-f0-9]{12})$/u.test(botId)) return send(res, 400, { error: 'Invalid bot session identifier' });
     const primaryOnlyRoutes = [
-      '/api/log-files', '/api/log-file', '/api/tools', '/api/tools/execute',
-      '/api/tools/toggle', '/api/tools/access', '/api/tools/toggle-all',
-      '/api/developer-tools', '/api/developer-tools/execute', '/api/ai-context',
+      '/api/log-files', '/api/log-file',
       '/api/player-analyzer-focus', '/api/ambient', '/api/ambient/stop',
       '/api/files', '/api/download', '/api/backup'
     ];
@@ -1355,7 +1353,7 @@ function createWebDashboard(options = {}) {
       }
     }
     if (req.method === 'GET' && url.pathname === '/api/ai-context') {
-      return send(res, 200, { settings: getAiContextSettingsSafe() });
+      return send(res, 200, { settings: getAiContextSettingsSafe(botId) });
     }
     if (req.method === 'POST' && url.pathname === '/api/ai-context') {
       if (!onAiContextSettingChange) return send(res, 503, { error: 'AI context settings are read-only' });
@@ -1365,8 +1363,8 @@ function createWebDashboard(options = {}) {
         return send(res, 400, { error: 'A known AI context key and boolean enabled value are required' });
       }
       try {
-        await onAiContextSettingChange({ key: body.key, enabled: body.enabled });
-        return send(res, 200, { ok: true, settings: getAiContextSettingsSafe() });
+        await onAiContextSettingChange({ key: body.key, enabled: body.enabled }, botId);
+        return send(res, 200, { ok: true, settings: getAiContextSettingsSafe(botId) });
       } catch (error) {
         return send(res, 400, { error: 'Could not save AI context setting: ' + String(error && error.message || 'unknown error').slice(0, 200) });
       }
@@ -1407,7 +1405,7 @@ function createWebDashboard(options = {}) {
     }
     if (req.method === 'GET' && url.pathname === '/api/tools') {
       let tools = [];
-      try { tools = getTools() || []; } catch (_) {}
+      try { tools = await getTools(botId) || []; } catch (_) {}
       const safe = Array.isArray(tools) ? tools.slice(0, 64).map(item => {
         const definition = item && item.function ? item.function : item;
         const name = String(definition && definition.name || '');
@@ -1427,7 +1425,7 @@ function createWebDashboard(options = {}) {
     }
     if (req.method === 'GET' && url.pathname === '/api/developer-tools') {
       let tools = [];
-      try { tools = getDeveloperTools() || []; } catch (_) {}
+      try { tools = await getDeveloperTools(botId) || []; } catch (_) {}
       const allowedTypes = new Set(['text', 'number', 'select', 'checkbox', 'profile-player']);
       const safe = Array.isArray(tools) ? tools.slice(0, 40).map(item => {
         const id = String(item && item.id || '');
@@ -1464,7 +1462,7 @@ function createWebDashboard(options = {}) {
         };
       }).filter(Boolean) : [];
       let context = {};
-      try { context = await getDeveloperToolContext() || {}; } catch (_) {}
+      try { context = await getDeveloperToolContext(botId) || {}; } catch (_) {}
       const profilePlayers = Array.isArray(context.profilePlayers)
         ? [...new Set(context.profilePlayers.filter(name => typeof name === 'string' && /^[A-Za-z0-9_]{1,16}$/u.test(name)).map(name => name.toLowerCase()))].slice(0, 1000)
         : [];
@@ -1494,7 +1492,7 @@ function createWebDashboard(options = {}) {
       if (!known) return send(res, 404, { error: 'Unknown or disabled developer tool' });
       toolInFlight = true;
       try {
-        const result = await onDeveloperTool({ name, arguments: args });
+        const result = await onDeveloperTool({ name, arguments: args }, botId);
         return send(res, 200, { ok: true, result: result === undefined ? null : result });
       } catch (error) {
         return send(res, 400, { error: 'Developer tool failed: ' + String(error && error.message || 'unknown error').slice(0, 240) });
@@ -1512,7 +1510,7 @@ function createWebDashboard(options = {}) {
         return send(res, 400, { error: 'A valid tool name and boolean enabled value are required' });
       }
       let available = [];
-      try { available = getTools() || []; } catch (_) {}
+      try { available = await getTools(botId) || []; } catch (_) {}
       const known = Array.isArray(available) && available.some(item => {
         const definition = item && item.function ? item.function : item;
         return definition && definition.name === name;
@@ -1520,7 +1518,7 @@ function createWebDashboard(options = {}) {
       if (!known) return send(res, 404, { error: 'Unknown tool' });
       toolInFlight = true;
       try {
-        const enabled = await onToolToggle({ name, enabled: body.enabled });
+        const enabled = await onToolToggle({ name, enabled: body.enabled }, botId);
         if (enabled !== true) return send(res, 409, { error: 'Tool state could not be changed' });
         return send(res, 200, { ok: true, name, enabled: body.enabled });
       } catch (_) {
@@ -1546,7 +1544,7 @@ function createWebDashboard(options = {}) {
       if (!known) return send(res, 404, { error: 'Unknown tool' });
       toolInFlight = true;
       try {
-        const changed = await onToolAccessChange({ name, access });
+        const changed = await onToolAccessChange({ name, access }, botId);
         if (changed !== true) return send(res, 409, { error: 'Tool access mode could not be changed' });
         return send(res, 200, { ok: true, name, access });
       } catch (_) {
@@ -1561,7 +1559,7 @@ function createWebDashboard(options = {}) {
       if (typeof body.enabled !== 'boolean') return send(res, 400, { error: 'enabled must be boolean' });
       toolInFlight = true;
       try {
-        const changed = await onToolToggleAll(body.enabled);
+        const changed = await onToolToggleAll(body.enabled, botId);
         if (changed !== true) return send(res, 409, { error: 'Tool states could not be changed' });
         return send(res, 200, { ok: true, enabled: body.enabled });
       } catch (_) {
@@ -1588,7 +1586,7 @@ function createWebDashboard(options = {}) {
       if (entry.enabled === false) return send(res, 409, { error: 'Tool is disabled' });
       toolInFlight = true;
       try {
-        const result = await onTool({ name, arguments: args });
+        const result = await onTool({ name, arguments: args }, botId);
         return send(res, 200, { ok: true, result: result === undefined ? null : result });
       } catch (error) {
         return send(res, 400, { error: 'Tool failed: ' + String(error && error.message || 'unknown error').slice(0, 240) });
