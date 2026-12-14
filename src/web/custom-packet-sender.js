@@ -308,6 +308,7 @@ class CustomPacketSender {
       if (flow.status === 'failed') return;
       if (writeError) {
         flow.status = 'failed';
+        this.lastError = String(writeError.message || writeError).slice(0, 200);
         addFlowEvent('transport_failed', 'Local socket write failed', writeError.message || writeError, 'failed');
       } else {
         flow.status = 'local_write_complete';
@@ -316,7 +317,6 @@ class CustomPacketSender {
     };
     if (socket && typeof socket.write === 'function') {
       originalSocketWrite = socket.write;
-      const sender = this;
       const instrumentedWrite = function (chunk, encoding, callback) {
         socketWriteCount += 1;
         const index = socketWriteCount;
