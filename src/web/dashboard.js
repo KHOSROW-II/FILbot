@@ -976,9 +976,9 @@ function createWebDashboard(options = {}) {
   const getPacketStatus = typeof options.getPacketStatus === 'function' ? options.getPacketStatus : null;
   const getPacketCatalog = typeof options.getPacketCatalog === 'function' ? options.getPacketCatalog : null;
   const getStatus = typeof options.getStatus === 'function' ? options.getStatus : () => ({});
-  const getAiContextSettingsSafe = (botId = 'primary') => {
+  const getAiContextSettingsSafe = async (botId = 'primary') => {
     try {
-      const value = normalizeChatContextSettings(getAiContextSettings(botId));
+      const value = normalizeChatContextSettings(await getAiContextSettings(botId));
       return { ...value, playerProfile: false };
     } catch (_) { return { ...DEFAULT_CHAT_CONTEXT_SETTINGS, playerProfile: false }; }
   };
@@ -1349,7 +1349,7 @@ function createWebDashboard(options = {}) {
       }
     }
     if (req.method === 'GET' && url.pathname === '/api/ai-context') {
-      return send(res, 200, { settings: getAiContextSettingsSafe(botId) });
+      return send(res, 200, { settings: await getAiContextSettingsSafe(botId) });
     }
     if (req.method === 'POST' && url.pathname === '/api/ai-context') {
       if (!onAiContextSettingChange) return send(res, 503, { error: 'AI context settings are read-only' });
