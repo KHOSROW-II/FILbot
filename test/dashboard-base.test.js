@@ -65,7 +65,10 @@ test('Dashboard-First starts without a primary bot, persists settings and create
         } else if (message.requestId) {
           this.emit('message', {
             type: 'fleet:response', requestId: message.requestId,
-            ok: true, result: { accepted: true }
+            ok: true,
+            result: message.action === 'packet:catalog'
+              ? { state: message.payload.stage, version: '1.20.4', packets: [{ name: 'custom_payload', fields: [] }] }
+              : { accepted: true }
           });
         }
       });
@@ -135,6 +138,14 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   assert.equal(bots.bots.length, 1);
   assert.equal(bots.bots[0].primary, false);
   assert.equal(bots.bots[0].id, bot.id);
+
+  const catalogResponse = await fetch(base + '/api/packet/catalog?stage=play', {
+    headers: { cookie, 'x-filbot-active-bot': bot.id }
+  });
+  assert.equal(catalogResponse.status, 200);
+  const catalog = await catalogResponse.json();
+  assert.equal(catalog.state, 'play');
+  assert.equal(catalog.packets[0].name, 'custom_payload');
 
   const edit = await fetch(base + '/api/bots/' + encodeURIComponent(bot.id), {
     method: 'PATCH',
