@@ -43,6 +43,8 @@ To start without choosing a Minecraft server or bot on the command line, run:
 
 Open the authenticated web dashboard, add exact authorized server endpoints in **Dashboard settings**, then create the first bot from the sidebar. The panel stores its non-secret settings under `data/dashboard-base/settings.json`. AI provider keys and the dashboard password remain in the private `.env` file and are never exposed in browser settings. See [Dashboard-First and Packet Lab documentation](docs/WEB-BOT-FLEET-PACKET-LAB.md).
 
+For Railway and other hosted Node deployments, `npm start` launches Dashboard-First mode automatically. It binds to `0.0.0.0` and uses the platform-provided `PORT` when available; local `npm start` remains on `127.0.0.1:8765`. The original command-line Minecraft launcher remains available as `npm run start:bot -- --host HOST` or directly through `./start --host HOST`. On Railway, set `FILBOT_DATA_POLICY_ACKNOWLEDGED=true` in the service's **Variables** after reviewing `DATA_POLICY.txt`, and set a strong `FILBOT_WEB_DASHBOARD_PASSWORD` before exposing the service.
+
 ### Windows 10/11 (PowerShell)
 
 Open PowerShell in the folder where you want FILbot installed:
