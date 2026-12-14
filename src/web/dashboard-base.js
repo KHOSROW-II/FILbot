@@ -70,6 +70,10 @@ function normalizeSettings(input, env = process.env) {
 function readSettings(filePath, env = process.env) {
   let descriptor;
   try {
+    const linkStat = fs.lstatSync(filePath);
+    if (!linkStat.isFile() || linkStat.isSymbolicLink()) {
+      throw new Error('Dashboard settings file is not a safe regular file');
+    }
     descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
     const stat = fs.fstatSync(descriptor);
     if (!stat.isFile() || stat.size > 64 * 1024) {
