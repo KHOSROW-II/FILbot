@@ -197,6 +197,49 @@ $("logout").onclick=async()=>{try{await api("/api/logout",{method:"POST"})}catch
 document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>view(b.dataset.view));document.querySelectorAll("[data-jump]").forEach(b=>b.onclick=()=>view(b.dataset.jump));
 
 let dashboardSettingsCache=null;
+function tokenizeSettingsFlags(input){
+ const args=[];let token="";let quote="";let escaped=false;let active=false;
+ for(const char of String(input||"")){
+  if(escaped){token+=char;escaped=false;active=true;continue;}
+  if(char==="\\"&&quote){escaped=true;continue;}
+  if(quote){if(char===quote)quote="";else token+=char;active=true;continue;}
+  if(char==="\""||char==="'"){quote=char;active=true;continue;}
+  if(/\s/u.test(char)){if(active){args.push(token);token="";active=false}continue;}
+  token+=char;active=true;
+ }
+ if(active)args.push(token);
+ return args;
+}
+function parseSettingsAgentFlags(raw){
+ const args=tokenizeSettingsFlags(raw);
+ const valueFlags={"--profile":"settingsDefaultProfile","--agent":"settingsAgentMode","--chat-mode":"settingsChatMode","--social-mode":"settingsSocialMode","--chat-cooldown":"settingsChatCooldown","--ai-provider":"settingsAiProvider","--ai-model":"settingsAiModel","--ai-base-url":"settingsAiBaseUrl"};
+ const booleanFlags={"--owner-only":"settingsOwnerOnly","--allow-world-changes":"settingsAllowWorldChanges","--allow-creative-follow-flight":"settingsAllowCreativeFollowFlight"};
+ const values={};for(const id of Object.values(booleanFlags))values[id]=false;
+ const extras=[];
+ for(let index=0;index<args.length;index++){
+  const flag=args[index];
+  if(Object.prototype.hasOwnProperty.call(booleanFlags,flag)){values[booleanFlags[flag]]=true;continue;}
+  if(Object.prototype.hasOwnProperty.call(valueFlags,flag)){
+   const value=args[index+1];if(typeof value==="string"&&value&&!value.startsWith("--")){values[valueFlags[flag]]=value;index+=1}else extras.push(flag);
+   continue;
+  }
+  extras.push(flag);
+  if(index+1<args.length&&!args[index+1].startsWith("--"))extras.push(args[++index]);
+ }
+ return {values,extras:extras.join(" ")};
+}
+function quoteSettingsFlagValue(value){
+ const text=String(value);
+ return /^[A-Za-z0-9_./:=,+-]+$/u.test(text)?text:'"'+text.replace(/\\/gu,"\\\\").replace(/"/gu,'\\"')+'"';
+}
+function composeSettingsAgentFlags(){
+ const parts=[];
+ const valueFlags=[["settingsDefaultProfile","--profile"],["settingsAgentMode","--agent"],["settingsChatMode","--chat-mode"],["settingsSocialMode","--social-mode"],["settingsChatCooldown","--chat-cooldown"],["settingsAiProvider","--ai-provider"],["settingsAiModel","--ai-model"],["settingsAiBaseUrl","--ai-base-url"]];
+ for(const [id,flag] of valueFlags){const value=$(id).value.trim();if(value){parts.push(flag,quoteSettingsFlagValue(value));}}
+ for(const [id,flag] of [["settingsOwnerOnly","--owner-only"],["settingsAllowWorldChanges","--allow-world-changes"],["settingsAllowCreativeFollowFlight","--allow-creative-follow-flight"]])if($(id).checked)parts.push(flag);
+ const extras=$("settingsAgentFlags").value.trim();if(extras)parts.push(extras);
+ return parts.join(" ");
+}
 async function loadDashboardSettings(){
  try{
   const data=await(await api("/api/dashboard-settings")).json();const value=data.settings||{};dashboardSettingsCache=value;
@@ -204,18 +247,21 @@ async function loadDashboardSettings(){
   $("settingsDefaultVersion").value=value.defaults?.version||"1.20.4";
   $("settingsAutoAuth").value=String(value.defaults?.autoAuthAttempts??0);
   $("settingsForceAuth").value=value.defaults?.forceAuthMode||"";
-  $("settingsAgentFlags").value=value.defaults?.agentFlags||"";
+  const parsed=parseSettingsAgentFlags(value.defaults?.agentFlags||"");
+  for(const [id,fieldValue] of Object.entries(parsed.values)){if($(id)){if($(id).type==="checkbox")$(id).checked=fieldValue===true;else $(id).value=String(fieldValue??"");}}
+  $("settingsAgentFlags").value=parsed.extras;
   $("dashboardSettingsStatus").textContent="Loaded";
  }catch(error){$("dashboardSettingsStatus").textContent=error.message}
 }
 $("dashboardSettingsForm").onsubmit=async event=>{
- event.preventDefault();const button=$("saveDashboardSettings");button.disabled=true;$("dashboardSettingsStatus").textContent="Saving…";
+ event.preventDefault();const button=$("saveDashboardSettings"),original=button.textContent;button.disabled=true;button.classList.add("is-loading");button.textContent="Saving…";$("dashboardSettingsStatus").textContent="Saving…";
  try{
-  const body={allowedServers:$("settingsAllowedServers").value.split(/\r?\n/u).map(x=>x.trim()).filter(Boolean),defaults:{version:$("settingsDefaultVersion").value.trim(),autoAuthAttempts:Number($("settingsAutoAuth").value),forceAuthMode:$("settingsForceAuth").value,agentFlags:$("settingsAgentFlags").value}};
-  const data=await(await api("/api/dashboard-settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)})).json();dashboardSettingsCache=data.settings||body;
-  $("dashboardSettingsStatus").textContent="Saved";
-  toast("Dashboard settings saved");
- }catch(error){$("dashboardSettingsStatus").textContent=error.message;toast(error.message)}finally{button.disabled=false}
+  const body={allowedServers:$("settingsAllowedServers").value.split(/\r?\n/u).map(x=>x.trim()).filter(Boolean),defaults:{version:$("settingsDefaultVersion").value.trim(),autoAuthAttempts:Number($("settingsAutoAuth").value),forceAuthMode:$("settingsForceAuth").value,agentFlags:composeSettingsAgentFlags()}};
+  const response=await api("/api/dashboard-settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+  const data=await response.json();if(!response.ok)throw new Error(data.error||"Unable to save dashboard settings");
+  dashboardSettingsCache=data.settings||body;$("settingsAgentFlags").value=parseSettingsAgentFlags(dashboardSettingsCache.defaults?.agentFlags||"").extras;
+  $("dashboardSettingsStatus").textContent="Saved";toast("Dashboard settings saved");
+ }catch(error){$("dashboardSettingsStatus").textContent=error.message;toast(error.message)}finally{button.disabled=false;button.classList.remove("is-loading");button.textContent=original}
 };
 async function applyBotDefaults(){
  if(!dashboardSettingsCache){try{const d=await(await api("/api/dashboard-settings")).json();dashboardSettingsCache=d.settings||null}catch(_){}}
