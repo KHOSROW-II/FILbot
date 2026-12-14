@@ -123,7 +123,7 @@ function createDashboardBase(options = {}) {
   fs.mkdirSync(dataRoot, { recursive: true });
   const dataStat = fs.lstatSync(dataRoot);
   if (!dataStat.isDirectory() || dataStat.isSymbolicLink()) throw new Error('Dashboard data root must be a real directory');
-  fs.mkdirSync(dataDirectory, { mode: 0o700 });
+  fs.mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
   const settingsStat = fs.lstatSync(dataDirectory);
   if (!settingsStat.isDirectory() || settingsStat.isSymbolicLink()) throw new Error('Dashboard settings directory must be a real directory');
   try { fs.chmodSync(dataDirectory, 0o700); } catch (_) {}
