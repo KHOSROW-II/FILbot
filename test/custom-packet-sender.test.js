@@ -144,7 +144,7 @@ test('custom packet settings enforce bounded protocol names and JSON payloads', 
   assert.ok(spec.estimatedBytes <= MAX_PACKET_BYTES);
   assert.throws(() => normalizePacketSpec({ name: '../raw', payload: {} }), /Packet name/);
   assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: { value: 'x'.repeat(MAX_PACKET_BYTES + 1) } }), /2000000/);
-  assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: {}, bytesPerSecond: MAX_BYTES_PER_SECOND + 1 }), /128–2000000/);
+  assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: {}, bytesPerSecond: REMOTE_MAX_BYTES_PER_SECOND + 1 }), /Remote bandwidth is limited/);
 });
 
 test('sender uses the protocol client and reports transmitted packet size', () => {
