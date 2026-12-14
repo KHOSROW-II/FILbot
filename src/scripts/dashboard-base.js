@@ -1,7 +1,10 @@
 'use strict';
 
+process.stdout.write('[FILbot] dashboard bootstrap entered (Node ' + process.version + ')\n');
+
 try {
-  require('../bootstrap/environment').loadEnvironment();
+  const environment = require('../bootstrap/environment').loadEnvironment();
+  process.stdout.write('[FILbot] environment bootstrap completed (project .env loaded: ' + environment.loaded + ')\n');
 } catch (error) {
   process.stderr.write('FILbot dashboard-base environment error: ' + error.message + '\n');
   process.exit(2);
@@ -21,6 +24,7 @@ if (policy.error || policy.status !== 0) {
   process.stderr.write('FILbot dashboard-base cannot start until DATA_POLICY.txt is accepted.\n');
   process.exit(Number.isInteger(policy.status) ? policy.status : 78);
 }
+process.stdout.write('[FILbot] DATA_POLICY check passed\n');
 
 let dashboard;
 let closing = false;
@@ -39,11 +43,13 @@ async function shutdown(signal, exitCode = 0) {
 }
 
 async function main() {
+  process.stdout.write('[FILbot] creating dashboard services\n');
   dashboard = createDashboardBase({ root });
+  process.stdout.write('[FILbot] dashboard services created; opening HTTP listener\n');
   const address = await dashboard.start();
   const shownHost = address.address === '::' ? '[::]' : address.address;
   const passwordConfigured = Boolean(process.env.FILBOT_WEB_DASHBOARD_PASSWORD);
-  process.stdout.write('FILbot Dashboard-First mode is listening at http://' + shownHost + ':' + address.port + '\n');
+  process.stdout.write('[FILbot] HTTP listener ready at http://' + shownHost + ':' + address.port + '\n');
   process.stdout.write('No Minecraft bot is started automatically. Add an authorized server and create bot sessions in Dashboard Settings.\n');
   process.stdout.write(passwordConfigured
     ? 'Dashboard authentication: FILBOT_WEB_DASHBOARD_PASSWORD\n'
