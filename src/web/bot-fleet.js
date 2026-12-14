@@ -416,6 +416,13 @@ function createBotFleetManager(options = {}) {
     return request(id, action, payload, 4000);
   }
 
+  function packetCatalog(id, stage = 'play') {
+    if (!['login', 'configuration', 'play'].includes(stage)) {
+      return Promise.reject(new Error('Unsupported packet catalog stage'));
+    }
+    return request(id, 'packet:catalog', { stage }, 4000);
+  }
+
   async function close() {
     if (closed) return false;
     closed = true;
@@ -436,7 +443,7 @@ function createBotFleetManager(options = {}) {
     return true;
   }
 
-  return Object.freeze({ addBot, updateBot, removeBot, request, sendCommand: (id, command) => request(id, 'command', { command }), sendPacket, packetStatus, list, getStatus, getConsole, close });
+  return Object.freeze({ addBot, updateBot, removeBot, request, sendCommand: (id, command) => request(id, 'command', { command }), sendPacket, packetStatus, packetCatalog, list, getStatus, getConsole, close });
 }
 
 module.exports = {
