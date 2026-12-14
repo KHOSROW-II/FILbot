@@ -2,8 +2,8 @@
 
 The authenticated Web Control Dashboard adds Bot sessions, Packet Lab and (in Dashboard-First mode) a Dashboard settings workspace:
 
-- **Bot sessions** in the sidebar: keep the primary FILbot process and add up to seven additional processes. Select a row to route status, chat, logs and operator commands to that bot. Each extra bot has a separate Mineflayer process, a persistent per-server/per-username private auth store under `data/fleet/`, and an isolated structured-log directory. Removing and re-adding the same bot identity reuses its auth store.
-- **Packet Lab**: choose the protocol stage (`auto`, `login`, `configuration` or `play`), packet name and JSON object body, set the approximate byte budget per second and packet count per second, then send once or start/stop a repeating sender.
+- **Bot sessions** in the sidebar: normal mode keeps the primary FILbot process and adds up to seven extra processes; Dashboard-First mode creates up to eight sessions with no preconfigured primary. Select a row to route status, chat, logs, commands and Packet Lab to that bot. Each bot has a separate Mineflayer process, a persistent per-server/per-username private auth store under `data/fleet/`, and an isolated structured-log directory. Removing and re-adding the same bot identity reuses its auth store. The gear button edits settings by gracefully stopping and restarting only that bot process.
+- **Packet Lab**: choose the protocol stage (`auto`, `login`, `configuration` or `play`), pick from packet names discovered from the selected bot version, or type a custom protocol name, then edit the JSON object body and send once or start/stop a bounded stream.
 
 
 ## Dashboard-First mode
@@ -34,6 +34,14 @@ Only recognized agent options are accepted. Values may be quoted; they are parse
 
 The primary process keeps its current settings. Extra bots inherit the deployment environment, but can override supported agent options in the form. They do not start their own dashboard or terminal UI. Chat, logs, status and operator commands are routed independently. The deeper Tools, AI-context, Code tools, Files, Logs and Backups pages remain attached to the primary process.
 
+### Editing a bot
+
+Use the gear control beside a bot in the sidebar. The editor loads that session's current host, port, username, version, auth options and agent flags. Saving validates the full configuration against the current exact server allowlist, stops the old process and starts a replacement. Connection identity settings cannot be applied safely to a running Mineflayer process. The replacement gets a new dashboard session ID; when the server and username stay the same, its private auth store is reused.
+
+### Protocol packet catalog
+
+Packet names are enumerated from the selected bot version's serverbound protocol definition for the chosen connection state. The list is an aid, not a bypass: Mineflayer's live protocol serializer remains the final authority and rejects an unknown packet or invalid field layout. The catalog also displays the top-level field names and simple field types for each packet. Complex ProtoDef types remain editable JSON and may require version-specific data. Custom names can still be typed manually.
+
 ## Packet Lab
 
 The sender calls Mineflayer's protocol client's `write(packetName, payload)` method while the selected bot is in `login`, `configuration` or `play` state. The `login` stage is available only after TCP has connected and Mineflayer has sent its normal login-start identity packet. `auto` selects the current state; an explicit stage must match the client's live state. The protocol serializer still validates the packet name and its version-specific fields and performs normal packet framing/encryption. This is not a raw TCP frame editor; unsupported packet names and invalid field layouts are rejected. The username is taken from the selected bot session and submitted by Mineflayer's normal login flow; the Packet Lab cannot spoof another username or override handshake/login identity packets. Sending before a TCP connection exists is technically impossible; pre-play probes mean after the connection starts but before play/spawn. JSON bodies may include binary fields using a single-key object such as `{"$bytesBase64":"AAECAw=="}`; the marker is converted to a Node.js `Buffer` before serialization. Base64 must be canonical, and decoded binary fields are capped at 2,000,000 bytes (the enclosing estimated packet-size limit is usually tighter).
@@ -42,12 +50,12 @@ Current hard bounds:
 
 | Setting | Bound |
 |---|---:|
-| Extra bot sessions | 7 (8 total including primary) |
+| Bot sessions | 8 in Dashboard-First; 7 extra plus primary in normal mode |
 | Estimated custom packet size | 2,000,000 bytes |
 | Estimated byte rate | 128–2,000,000 bytes/sec |
 | Packet rate | 1–20 packets/sec |
 
-The packet-count ceiling is enforced in the sender itself at 20 packets/sec per bot. It is not raised to millions of packets per second, which would turn the feature into a packet-flooding tool. The packet-rate ceiling is separate from the byte-rate ceiling; both are enforced over a rolling one-second window.
+The packet-count ceiling is enforced in the sender itself at 20 packets/sec per bot. It is not raised to millions of packets per second, which would turn the feature into a packet-flooding tool. The current hard ceiling is 20 even if a browser request tries to set a larger value. The packet-rate ceiling is separate from the byte-rate ceiling; both are enforced over a rolling one-second window.
 | JSON nesting | 8 levels |
 | JSON nodes | 512 |
 | Object fields / array items | 64 each |
