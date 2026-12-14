@@ -196,7 +196,7 @@ test('sender permits login-stage probes only after Mineflayer submits the config
 test('sender refuses writes before a Minecraft protocol session or into a mismatched stage', () => {
   const handshaking = createFakeClient('handshaking');
   const sender = createSender({ getClient: () => handshaking, isReady: () => true });
-  assert.throws(() => sender.sendOnce({ name: 'custom_payload', payload: {} }), /active Minecraft login/);
+  assert.throws(() => sender.sendOnce({ name: 'custom_payload', payload: {} }), /active Minecraft TCP\/login connection/);
   assert.equal(handshaking.writes.length, 0);
 
   const login = createFakeClient('login');
