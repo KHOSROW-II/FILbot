@@ -1483,7 +1483,7 @@ function createWebDashboard(options = {}) {
         return send(res, 400, { error: 'A valid developer tool name and object arguments are required' });
       }
       let available = [];
-      try { available = getDeveloperTools() || []; } catch (_) {}
+      try { available = await getDeveloperTools(botId) || []; } catch (_) {}
       const known = Array.isArray(available) && available.some(item => item && item.id === name && item.enabled === true);
       if (!known) return send(res, 404, { error: 'Unknown or disabled developer tool' });
       toolInFlight = true;
@@ -1532,7 +1532,7 @@ function createWebDashboard(options = {}) {
         return send(res, 400, { error: 'A valid tool name and access mode (owner_only or public) are required' });
       }
       let available = [];
-      try { available = getTools() || []; } catch (_) {}
+      try { available = await getTools(botId) || []; } catch (_) {}
       const known = Array.isArray(available) && available.some(item => {
         const definition = item && item.function ? item.function : item;
         return definition && definition.name === name;
