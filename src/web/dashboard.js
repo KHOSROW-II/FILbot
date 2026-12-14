@@ -190,9 +190,9 @@ const $=id=>document.getElementById(id);let poll=null;let packetFlowPoll=null;le
 let developerToolCatalog=[];let developerToolContext={};let currentDeveloperToolId="";let developerToolsLoaded=false;let developerToolsLoadPromise=null;let developerToolSubmitting=false;let lastDeveloperToolResult=null;
 function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>$("toast").classList.add("hidden"),3200)}
 async function api(url,options={}){const headers=new Headers(options.headers||{});headers.set("x-filbot-active-bot",activeBotId);const r=await fetch(url,{credentials:"same-origin",...options,headers});if(r.status===401){showLogin();throw new Error("Session expired")}if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"Request failed")}return r}
-function showLogin(){$("app").classList.add("hidden");$("login").classList.remove("hidden");if(poll)clearInterval(poll)}
+function showLogin(){$("app").classList.add("hidden");$("login").classList.remove("hidden");if(poll)clearInterval(poll);if(packetFlowPoll){clearInterval(packetFlowPoll);packetFlowPoll=null}}
 function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden");fetch("/api/session",{credentials:"same-origin"}).then(r=>r.ok?r.json():{}).then(d=>{$("dashboardSettingsNav").classList.toggle("hidden",d.dashboardBase!==true);}).catch(()=>{});syncRoute();loadBots();refreshCurrent();if(poll)clearInterval(poll);poll=setInterval(()=>{refresh();loadBots();if(currentView==="console")loadConsole();else if(currentView==="logs"&&Date.now()-logsLastLoaded>5000)loadLogs();},2500)}
-$("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").textContent="";try{await api("/api/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({credential:$("credential").value})});$("credential").value="";showApp()}catch(err){$("loginError").textContent=err.message;$("credential").select()}};
+$("loginForm").onsubmit=async e=>{e.preventDefault();const button=$("loginSubmit"),original=button.innerHTML;button.disabled=true;button.classList.add("is-loading");button.innerHTML="Authenticating…";$("loginError").textContent="";try{await api("/api/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({credential:$("credential").value})});$("credential").value="";showApp()}catch(err){$("loginError").textContent=err.message;$("credential").select()}finally{button.disabled=false;button.classList.remove("is-loading");button.innerHTML=original}};
 $("logout").onclick=async()=>{try{await api("/api/logout",{method:"POST"})}catch(_){}showLogin()};
 document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>view(b.dataset.view));document.querySelectorAll("[data-jump]").forEach(b=>b.onclick=()=>view(b.dataset.jump));
 
@@ -303,6 +303,7 @@ async function selectBot(id){
 }
 async function removeBot(id){
  if(!confirm("Stop and remove this bot session?"))return;
+ const row=botSessions.find(item=>item.id===id);
  try{await api("/api/bots/"+encodeURIComponent(id),{method:"DELETE"});if(activeBotId===id)activeBotId="primary";await loadBots();await refreshCurrent();toast("Bot session removed")}catch(error){toast(error.message)}
 }
 async function openBotEditor(id){
@@ -323,14 +324,15 @@ async function openBotEditor(id){
  $("botDialog").classList.remove("hidden");$("botUsername").focus();
 }
 $("addBotButton").onclick=async()=>{
- editingBotId=null;$("botDialogTitle").textContent="Add bot session";$("createBotSubmit").textContent="Add and connect";
+ editingBotId=null;$("botDialogTitle").textContent="Add bot session";$("botDialogDescription").textContent="Create a new isolated bot session.";$("createBotSubmit").textContent="Add and connect";
+ $("botForm").classList.remove("hidden");$("botPrimaryNotice").classList.add("hidden");$("botDrawerSummary").replaceChildren();
  $("botForm").reset();$("botPort").value="25565";await applyBotDefaults();
  $("botDialog").classList.remove("hidden");$("botHost").focus()
 };
 $("cancelBotDialog").onclick=()=>{editingBotId=null;$("botDialog").classList.add("hidden")};$("closeBotDialog").onclick=$("cancelBotDialog").onclick;
 $("botDialog").addEventListener("click",event=>{if(event.target===$("botDialog")){editingBotId=null;$("botDialog").classList.add("hidden")}});
 $("botForm").onsubmit=async event=>{
- event.preventDefault();const button=$("createBotSubmit");button.disabled=true;
+ event.preventDefault();const button=$("createBotSubmit"),original=button.textContent;button.disabled=true;button.classList.add("is-loading");button.textContent=editingBotId?"Saving…":"Connecting…";
  try{
   const data={host:$("botHost").value.trim(),port:Number($("botPort").value),username:$("botUsername").value.trim(),version:$("botVersion").value.trim(),autoAuthAttempts:Number($("botAutoAuth").value),forceAuthMode:$("botForceAuth").value,agentFlags:$("botAgentFlags").value};
   const updateId=editingBotId;const endpoint=updateId?"/api/bots/"+encodeURIComponent(updateId):"/api/bots";
@@ -338,7 +340,7 @@ $("botForm").onsubmit=async event=>{
   $("botDialog").classList.add("hidden");$("botForm").reset();$("botPort").value="25565";$("botVersion").value="1.20.4";$("botAutoAuth").value="0";editingBotId=null;
   $("botDialogTitle").textContent="Add bot session";$("createBotSubmit").textContent="Add and connect";
   activeBotId=result.bot.id;await loadBots();await refreshCurrent();toast(updateId?"Bot settings saved; process restarted":"Bot process started");
- }catch(error){toast(error.message)}finally{button.disabled=false}
+ }catch(error){toast(error.message)}finally{button.disabled=false;button.classList.remove("is-loading");button.textContent=original}
 };
 async function packetAction(action){
  const button=$("packet"+(action==="send"?"Send":action==="start"?"Start":"Stop"));
@@ -1221,7 +1223,7 @@ function createWebDashboard(options = {}) {
     }
     if (req.method === 'GET' && url.pathname === '/assets/koxxh-logo.png') {
       try {
-        const logo = await fs.readFile(path.join(root, 'assets', 'koxxh-logo.png'));
+        const logo = await fs.readFile(path.join(__dirname, '..', '..', 'assets', 'koxxh-logo.png'));
         res.writeHead(200, {
           'content-type': 'image/png',
           'cache-control': 'public, max-age=86400',
