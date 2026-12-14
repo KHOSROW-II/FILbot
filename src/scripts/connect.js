@@ -376,6 +376,10 @@ let sonarCompatibility = null;
 let sonarReconnectAttempted = false;
 let sonarReconnectPending = false;
 let sonarReconnectResetTimer = null;
+let kickReconnectEligible = false;
+let kickReconnectAttempts = 0;
+let kickReconnectTimer = null;
+const KICK_RECONNECT_DELAYS_MS = [3000, 8000, 20000];
 let networkDiagnosticsTimer = null;
 let networkDiagnosticsClient = null;
 let networkPacketListener = null;
@@ -2901,6 +2905,10 @@ async function executeCommand(raw) {
   }
   if (cleanCommand === 'reconnect' || cleanCommand === '.reconnect') {
     operatorDisconnected = false;
+    kickReconnectEligible = false;
+    kickReconnectAttempts = 0;
+    if (kickReconnectTimer) clearTimeout(kickReconnectTimer);
+    kickReconnectTimer = null;
     if (!reconnectController || !reconnectController.request()) {
       log('WARN', 'A reconnect request is already in progress or could not be started.');
     }
@@ -3957,6 +3965,10 @@ function connect() {
   });
 
   bot.on('spawn', () => {
+    kickReconnectAttempts = 0;
+    if (kickReconnectTimer) clearTimeout(kickReconnectTimer);
+    kickReconnectTimer = null;
+    kickReconnectEligible = false;
     if (ambientMotion) ambientMotion.close();
     ambientMotion = null;
     worldModel.recordEvent('respawn');
@@ -4312,6 +4324,8 @@ function connect() {
     }
     const reasonText = flattenChatComponentText(reason);
     const detail = reasonText || rawDetail || String(reason || 'server kick');
+    kickReconnectEligible = !/\b(?:banned|ban(?:ned)? from|blacklisted|permanently blocked)\b/iu.test(detail);
+    if (!kickReconnectEligible) log('WARN', 'Automatic reconnect is disabled because the kick reason indicates a ban or permanent block. Use .reconnect manually after resolving it.');
     const publicSonarSuccess = Boolean(sonarCompatibility && sonarCompatibility.wasVerificationPassed()) &&
       /successfully passed the verification|now able to play on the server when you reconnect/i.test(detail);
     if (publicSonarSuccess && !sonarReconnectAttempted && !shuttingDown) {
@@ -4399,6 +4413,25 @@ function connect() {
     sonarCompatibility = null;
     log('DISCONNECTED', reason || 'Connection ended');
     renderStatus();
+    if (kickReconnectEligible && !shuttingDown && !scheduleOffline && !operatorDisconnected) {
+      kickReconnectEligible = false;
+      if (kickReconnectTimer) clearTimeout(kickReconnectTimer);
+      if (kickReconnectAttempts < KICK_RECONNECT_DELAYS_MS.length) {
+        const retryIndex = kickReconnectAttempts++;
+        const retryDelay = KICK_RECONNECT_DELAYS_MS[retryIndex];
+        diagnostic('connection', 'warn', 'KICK_RECONNECT_SCHEDULED', { attempt: retryIndex + 1, maxAttempts: KICK_RECONNECT_DELAYS_MS.length, delayMs: retryDelay }, { sessionId: connectionSessionId });
+        log('RECONNECT', 'Server disconnected the bot. Retry ' + (retryIndex + 1) + '/' + KICK_RECONNECT_DELAYS_MS.length + ' in ' + retryDelay + ' ms.');
+        kickReconnectTimer = setTimeout(() => {
+          kickReconnectTimer = null;
+          if (!shuttingDown && !scheduleOffline && !operatorDisconnected && reconnectController && !reconnectController.pending) {
+            reconnectController.request();
+          }
+        }, retryDelay);
+        if (kickReconnectTimer && typeof kickReconnectTimer.unref === 'function') kickReconnectTimer.unref();
+      } else {
+        log('WARN', 'Automatic kick-reconnect limit reached. Use .reconnect to start another manual attempt.');
+      }
+    }
     if (sonarReconnectPending && !shuttingDown && !scheduleOffline && !operatorDisconnected) {
       sonarReconnectPending = false;
       setTimeout(() => {
