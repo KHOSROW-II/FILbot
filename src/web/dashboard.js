@@ -289,14 +289,10 @@ function renderBotSessions(){
   if(!bot.primary){const remove=document.createElement("button");remove.type="button";remove.className="bot-remove";remove.textContent="×";remove.title="Stop and remove this bot";remove.onclick=()=>removeBot(bot.id,remove);row.append(remove)}
   box.append(row);
  }
- const hasPrimary=botSessions.some(bot=>bot.primary);
- const primaryOnly=["tools","ai-context","developer-tools"];
- for(const name of primaryOnly){const nav=document.querySelector('[data-view="'+name+'"]');if(nav){nav.disabled=activeBotId!=="primary"||!hasPrimary;nav.classList.remove("hidden");nav.title=!hasPrimary?"Not available in Dashboard-First mode":activeBotId!=="primary"?"This page is currently available for the primary process only":""}}
 }
 async function selectBot(id){
  if(!botSessions.some(bot=>bot.id===id))return;
  activeBotId=id;
- if(id!=="primary"&&["tools","ai-context","developer-tools"].includes(currentView))view("overview");
  renderBotSessions();await refreshCurrent();
  if(currentView==="packets")loadPacketStatus();
  await openBotEditor(id);
@@ -857,7 +853,7 @@ function syncRoute(){
   return;
  }
  const name=raw.split("/")[0];
- if(["overview","console","logs","tools","developer-tools","packets","dashboard-settings","files","backups"].includes(name))view(name,false);
+ if(["overview","console","logs","tools","ai-context","developer-tools","packets","dashboard-settings","files","backups"].includes(name))view(name,false);
  else view("overview",false);
 }
 window.addEventListener("popstate",syncRoute);
