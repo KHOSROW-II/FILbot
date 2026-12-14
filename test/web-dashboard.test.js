@@ -665,3 +665,25 @@ test('dashboard renders the multi-bot sidebar and bounded packet editor', async 
   assert.doesNotThrow(() => new vm.Script(inlineScript), 'inline dashboard JavaScript should parse');
   assert.doesNotMatch(html, /<pre id="packetStatus"/);
 });
+
+test('dashboard rejects cross-origin state-changing requests before authentication', async t => {
+  const { base } = await fixture(t);
+  const response = await fetch(base + '/api/login', {
+    method: 'POST',
+    headers: { origin: 'https://attacker.example', 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error, /Cross-origin/);
+});
+
+test('dashboard marks session cookies Secure behind an HTTPS reverse proxy', async t => {
+  const { base } = await fixture(t);
+  const response = await fetch(base + '/api/login', {
+    method: 'POST',
+    headers: { 'x-forwarded-proto': 'https', 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('set-cookie'), /; Secure(?:;|$)/);
+});
