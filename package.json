@@ -5,7 +5,8 @@
   "description": "Mineflayer Minecraft bot with a live Blessed dashboard and a 3D terminal voxel renderer",
   "main": "src/scripts/connect.js",
   "scripts": {
-    "start": "bash ./start",
+    "start": "bash ./start --dashboard-base",
+    "start:bot": "bash ./start",
     "gtui": "bash ./GTUI.sh",
     "logs:follow": "node tools/logs-follow.js",
     "profiles:decrypt": "node tools/decrypt-player-profiles.js",
