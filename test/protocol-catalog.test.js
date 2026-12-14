@@ -85,5 +85,6 @@ test('installed Minecraft 1.20.4 data produces real serverbound packet names', (
   const login = getProtocolPacketCatalog(data, 'login');
   assert.ok(play.packets.some(packet => packet.name === 'custom_payload'));
   assert.ok(play.packets.some(packet => packet.name === 'flying'));
-  assert.ok(login.packets.some(packet => packet.name === 'login_start'));
+  assert.ok(!login.packets.some(packet => packet.name === 'login_start'));
+  assert.ok(!login.packets.some(packet => packet.name === 'encryption_begin'));
 });
