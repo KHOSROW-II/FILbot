@@ -171,7 +171,7 @@ let dashboardSettingsCache=null;
 async function loadDashboardSettings(){
  try{
   const data=await(await api("/api/dashboard-settings")).json();const value=data.settings||{};dashboardSettingsCache=value;
-  $("settingsAllowedServers").value=Array.isArray(value.allowedServers)?value.allowedServers.join("\\n"):"";
+  $("settingsAllowedServers").value=Array.isArray(value.allowedServers)?value.allowedServers.join("\n"):"";
   $("settingsDefaultVersion").value=value.defaults?.version||"1.20.4";
   $("settingsAutoAuth").value=String(value.defaults?.autoAuthAttempts??0);
   $("settingsForceAuth").value=value.defaults?.forceAuthMode||"";
@@ -182,7 +182,7 @@ async function loadDashboardSettings(){
 $("dashboardSettingsForm").onsubmit=async event=>{
  event.preventDefault();const button=$("saveDashboardSettings");button.disabled=true;$("dashboardSettingsStatus").textContent="Saving…";
  try{
-  const body={allowedServers:$("settingsAllowedServers").value.split(/\\r?\\n/u).map(x=>x.trim()).filter(Boolean),defaults:{version:$("settingsDefaultVersion").value.trim(),autoAuthAttempts:Number($("settingsAutoAuth").value),forceAuthMode:$("settingsForceAuth").value,agentFlags:$("settingsAgentFlags").value}};
+  const body={allowedServers:$("settingsAllowedServers").value.split(/\r?\n/u).map(x=>x.trim()).filter(Boolean),defaults:{version:$("settingsDefaultVersion").value.trim(),autoAuthAttempts:Number($("settingsAutoAuth").value),forceAuthMode:$("settingsForceAuth").value,agentFlags:$("settingsAgentFlags").value}};
   const data=await(await api("/api/dashboard-settings",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)})).json();dashboardSettingsCache=data.settings||body;
   $("dashboardSettingsStatus").textContent="Saved";
   toast("Dashboard settings saved");
