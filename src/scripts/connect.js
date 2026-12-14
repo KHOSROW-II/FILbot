@@ -379,6 +379,8 @@ let sonarReconnectResetTimer = null;
 let kickReconnectEligible = false;
 let kickReconnectAttempts = 0;
 let kickReconnectTimer = null;
+let kickReconnectStableTimer = null;
+const KICK_RECONNECT_STABLE_MS = 60000;
 const KICK_RECONNECT_DELAYS_MS = [3000, 8000, 20000];
 let networkDiagnosticsTimer = null;
 let networkDiagnosticsClient = null;
@@ -2907,6 +2909,8 @@ async function executeCommand(raw) {
     operatorDisconnected = false;
     kickReconnectEligible = false;
     kickReconnectAttempts = 0;
+    if (kickReconnectStableTimer) clearTimeout(kickReconnectStableTimer);
+    kickReconnectStableTimer = null;
     if (kickReconnectTimer) clearTimeout(kickReconnectTimer);
     kickReconnectTimer = null;
     if (!reconnectController || !reconnectController.request()) {
@@ -3965,7 +3969,9 @@ function connect() {
   });
 
   bot.on('spawn', () => {
-    kickReconnectAttempts = 0;
+    if (kickReconnectStableTimer) clearTimeout(kickReconnectStableTimer);
+    kickReconnectStableTimer = setTimeout(() => { kickReconnectAttempts = 0; kickReconnectStableTimer = null; }, KICK_RECONNECT_STABLE_MS);
+    if (kickReconnectStableTimer && typeof kickReconnectStableTimer.unref === 'function') kickReconnectStableTimer.unref();
     if (kickReconnectTimer) clearTimeout(kickReconnectTimer);
     kickReconnectTimer = null;
     kickReconnectEligible = false;
@@ -4324,6 +4330,8 @@ function connect() {
     }
     const reasonText = flattenChatComponentText(reason);
     const detail = reasonText || rawDetail || String(reason || 'server kick');
+    if (kickReconnectStableTimer) clearTimeout(kickReconnectStableTimer);
+    kickReconnectStableTimer = null;
     kickReconnectEligible = !/\b(?:banned|ban(?:ned)? from|blacklisted|permanently blocked)\b/iu.test(detail);
     if (!kickReconnectEligible) log('WARN', 'Automatic reconnect is disabled because the kick reason indicates a ban or permanent block. Use .reconnect manually after resolving it.');
     const publicSonarSuccess = Boolean(sonarCompatibility && sonarCompatibility.wasVerificationPassed()) &&
