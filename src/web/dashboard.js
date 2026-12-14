@@ -1081,6 +1081,18 @@ function createWebDashboard(options = {}) {
         return send(res, 400, { error: String(error && error.message || 'Could not add bot').slice(0, 240) });
       }
     }
+    const botUpdate = /^\/api\/bots\/(bot-[a-f0-9]{12})$/u.exec(url.pathname);
+    if (req.method === 'PATCH' && botUpdate) {
+      if (!botFleet || typeof botFleet.updateBot !== 'function') return send(res, 503, { error: 'Bot reconfiguration is unavailable' });
+      let body;
+      try { body = await bodyJson(req, 16 * 1024); } catch (error) { return send(res, 400, { error: error.message }); }
+      try {
+        const bot = await botFleet.updateBot(botUpdate[1], body);
+        return send(res, 200, { ok: true, bot });
+      } catch (error) {
+        return send(res, 400, { error: String(error && error.message || 'Could not update bot').slice(0, 240) });
+      }
+    }
     const botDelete = /^\/api\/bots\/(bot-[a-f0-9]{12})$/u.exec(url.pathname);
     if (req.method === 'DELETE' && botDelete) {
       if (!botFleet) return send(res, 503, { error: 'Bot session manager is unavailable' });
