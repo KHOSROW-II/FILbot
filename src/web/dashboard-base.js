@@ -67,43 +67,67 @@ function normalizeSettings(input, env = process.env) {
   };
 }
 
-function readSettings(filePath) {
+function readSettings(filePath, env = process.env) {
+  let descriptor;
   try {
-    const stat = fs.lstatSync(filePath);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 64 * 1024) {
+    descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    const stat = fs.fstatSync(descriptor);
+    if (!stat.isFile() || stat.size > 64 * 1024) {
       throw new Error('Dashboard settings file is not a safe regular file');
     }
-    const value = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    return normalizeSettings(value);
+    const value = JSON.parse(fs.readFileSync(descriptor, 'utf8'));
+    return normalizeSettings(value, env);
   } catch (error) {
-    if (error.code === 'ENOENT') return normalizeSettings(DEFAULT_SETTINGS);
+    if (error.code === 'ENOENT') {
+      const allowedServers = String(env.FILBOT_ALLOWED_SERVERS || '')
+        .split(',')
+        .map(value => value.trim())
+        .filter(Boolean);
+      return normalizeSettings({ ...DEFAULT_SETTINGS, allowedServers }, env);
+    }
     throw error;
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
   }
 }
 
 function writeSettings(filePath, value) {
   const directory = path.dirname(filePath);
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(directory);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) {
+    throw new Error('Dashboard settings directory must be a real directory');
+  }
   try { fs.chmodSync(directory, 0o700); } catch (_) {}
-  const temporary = filePath + '.tmp-' + process.pid;
-  const descriptor = fs.openSync(temporary, 'w', 0o600);
+  const temporary = filePath + '.tmp-' + process.pid + '-' + require('node:crypto').randomBytes(6).toString('hex');
+  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL |
+    (fs.constants.O_NOFOLLOW || 0);
+  const descriptor = fs.openSync(temporary, flags, 0o600);
   try {
     fs.writeFileSync(descriptor, JSON.stringify(value, null, 2) + '\n');
     fs.fsyncSync(descriptor);
-  } finally {
-    fs.closeSync(descriptor);
+  } catch (error) {
+    try { fs.closeSync(descriptor); } catch (_) {}
+    try { fs.unlinkSync(temporary); } catch (_) {}
+    throw error;
   }
+  fs.closeSync(descriptor);
   fs.renameSync(temporary, filePath);
   try { fs.chmodSync(filePath, 0o600); } catch (_) {}
 }
-
 function createDashboardBase(options = {}) {
   const root = path.resolve(options.root || process.cwd());
   const env = options.env || process.env;
-  const dataDirectory = path.resolve(root, 'data', 'dashboard-base');
+  const dataRoot = path.resolve(root, 'data');
+  const dataDirectory = path.join(dataRoot, 'dashboard-base');
   const settingsPath = path.join(dataDirectory, 'settings.json');
-  fs.mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
-  let settings = readSettings(settingsPath);
+  fs.mkdirSync(dataRoot, { recursive: true });
+  const dataStat = fs.lstatSync(dataRoot);
+  if (!dataStat.isDirectory() || dataStat.isSymbolicLink()) throw new Error('Dashboard data root must be a real directory');
+  fs.mkdirSync(dataDirectory, { mode: 0o700 });
+  const settingsStat = fs.lstatSync(dataDirectory);
+  if (!settingsStat.isDirectory() || settingsStat.isSymbolicLink()) throw new Error('Dashboard settings directory must be a real directory');
+  try { fs.chmodSync(dataDirectory, 0o700); } catch (_) {}
+  let settings = readSettings(settingsPath, env);
   env.FILBOT_ALLOWED_SERVERS = settings.allowedServers.join(',');
 
   const ownerAuth = options.ownerAuth || createOwnerAuth();
