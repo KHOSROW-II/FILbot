@@ -158,6 +158,16 @@ function createDashboardBase(options = {}) {
 
   function updateSettings(input) {
     const next = normalizeSettings(input, env);
+    const allowed = new Set(next.allowedServers.map(value => {
+      const endpoint = parseServerEndpoint(value);
+      return endpoint.host + '\u0000' + endpoint.port;
+    }));
+    const revokedSessions = botFleet.list().filter(bot => !bot.primary && bot.config &&
+      !allowed.has(bot.config.host + '\u0000' + bot.config.port));
+    if (revokedSessions.length) {
+      const labels = revokedSessions.map(bot => bot.username + ' @ ' + bot.server).join(', ');
+      throw new Error('Stop these bot sessions before removing their server from the allowlist: ' + labels);
+    }
     writeSettings(settingsPath, next);
     settings = next;
     env.FILBOT_ALLOWED_SERVERS = settings.allowedServers.join(',');
