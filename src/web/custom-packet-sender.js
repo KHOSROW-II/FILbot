@@ -75,7 +75,7 @@ function materializeBinaryFields(value) {
   return output;
 }
 
-const TRUSTED_PACKET_LAB_IP = '127.0.0.1';
+const TRUSTED_PACKET_LAB_IP = '0.0.0.0';
 const TRUST_ALL_PACKET_LAB_TARGETS = '0.0.0.0';
 
 function normalizeTrustedHost(input) {
