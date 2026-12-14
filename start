@@ -234,7 +234,7 @@ printf '%s\n' '[FILbot] DATA_POLICY acknowledgement accepted'
 
 if [[ "$DASHBOARD_BASE" == "1" ]]; then
   printf '%s\n' '[FILbot] starting Dashboard-First process'
-  exec node src/web/dashboard-base.js
+  exec node src/scripts/dashboard-base.js
 fi
 
 [[ -n "$HOST" ]] || { echo "--host is required." >&2; usage >&2; exit 2; }
