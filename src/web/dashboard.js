@@ -157,7 +157,7 @@ input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #
 <div id="botDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="botDialogTitle"><div class="modal-card"><h2 id="botDialogTitle">Add bot session</h2><p class="small">The exact server endpoint must be authorized in Dashboard Settings (Dashboard-First mode) or FILBOT_ALLOWED_SERVERS. Extra flags are validated and never executed through a shell.</p><form id="botForm"><div class="modal-form"><label>Server host<input id="botHost" maxlength="253" required placeholder="mc.example.net"></label><label>Port<input id="botPort" type="number" min="1" max="65535" value="25565" required></label><label>Minecraft username<input id="botUsername" maxlength="16" required placeholder="BotTwo"></label><label>Minecraft version<input id="botVersion" value="1.20.4" required placeholder="1.20.4"></label><label>Auto-auth attempts (0–10)<input id="botAutoAuth" type="number" min="0" max="10" value="0"></label><label>Force auth mode<select id="botForceAuth"><option value="">Disabled</option><option value="login">Login</option><option value="register">Register</option></select></label><label class="wide">Additional agent flags<textarea id="botAgentFlags" spellcheck="false" placeholder="--profile man --chat-mode ai --ai-model qwen2.5:7b --ai-base-url http://127.0.0.1:11434 --social-mode off"></textarea><span class="small">AI chat also needs an AI model and base URL, either inherited from the environment or set here. Flags are validated before the bot process starts.</span></label></div><div class="modal-actions"><button type="button" id="cancelBotDialog">Cancel</button><button type="submit" class="primary" id="createBotSubmit">Add and connect</button></div></form></div></div>
 <div id="toast" class="toast hidden"></div>
 <script>
-const $=id=>document.getElementById(id);let poll=null;let currentView="console";let eventFilter="all";let activeBotId="primary";let botSessions=[];let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;let toolCatalog=[];let currentToolName="";let toolsLoaded=false;let toolsLoadPromise=null;let toolSubmitting=false;
+const $=id=>document.getElementById(id);let poll=null;let currentView="console";let eventFilter="all";let activeBotId="primary";let botSessions=[];let editingBotId=null;let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;let toolCatalog=[];let currentToolName="";let toolsLoaded=false;let toolsLoadPromise=null;let toolSubmitting=false;
 let developerToolCatalog=[];let developerToolContext={};let currentDeveloperToolId="";let developerToolsLoaded=false;let developerToolsLoadPromise=null;let developerToolSubmitting=false;let lastDeveloperToolResult=null;
 function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>$("toast").classList.add("hidden"),3200)}
 async function api(url,options={}){const headers=new Headers(options.headers||{});headers.set("x-filbot-active-bot",activeBotId);const r=await fetch(url,{credentials:"same-origin",...options,headers});if(r.status===401){showLogin();throw new Error("Session expired")}if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"Request failed")}return r}
@@ -211,7 +211,7 @@ function renderBotSessions(){
   const label=document.createElement("span");label.className="bot-label";label.textContent=(bot.username||"Bot")+" · "+(bot.server||"");
   select.append(dot,label);select.title=(bot.username||"Bot")+" @ "+(bot.server||"");select.onclick=()=>selectBot(bot.id);
   row.append(select);
-  if(!bot.primary){const remove=document.createElement("button");remove.type="button";remove.className="bot-remove";remove.textContent="×";remove.title="Stop and remove this bot";remove.onclick=()=>removeBot(bot.id);row.append(remove)}
+  if(!bot.primary){const edit=document.createElement("button");edit.type="button";edit.className="bot-remove";edit.textContent="⚙";edit.title="Edit settings and restart this bot";edit.onclick=()=>openBotEditor(bot.id);row.append(edit);const remove=document.createElement("button");remove.type="button";remove.className="bot-remove";remove.textContent="×";remove.title="Stop and remove this bot";remove.onclick=()=>removeBot(bot.id);row.append(remove)}
   box.append(row);
  }
  const hasPrimary=botSessions.some(bot=>bot.primary);
@@ -229,15 +229,37 @@ async function removeBot(id){
  if(!confirm("Stop and remove this bot session?"))return;
  try{await api("/api/bots/"+encodeURIComponent(id),{method:"DELETE"});if(activeBotId===id)activeBotId="primary";await loadBots();await refreshCurrent();toast("Bot session removed")}catch(error){toast(error.message)}
 }
-$("addBotButton").onclick=async()=>{await applyBotDefaults();$("botDialog").classList.remove("hidden");$("botHost").focus()};
-$("cancelBotDialog").onclick=()=>{$("botDialog").classList.add("hidden")};
-$("botDialog").addEventListener("click",event=>{if(event.target===$("botDialog"))$("botDialog").classList.add("hidden")});
+async function openBotEditor(id){
+ const bot=botSessions.find(item=>item.id===id&&!item.primary);if(!bot)return;
+ const config=bot.config||{};
+ editingBotId=id;
+ $("botDialogTitle").textContent="Edit bot session";
+ $("createBotSubmit").textContent="Save and restart";
+ $("botHost").value=bot.server?String(bot.server).replace(/:\\d+$/u,""):config.host||"";
+ $("botPort").value=String(config.port||25565);
+ $("botUsername").value=bot.username||"";
+ $("botVersion").value=config.version||"1.20.4";
+ $("botAutoAuth").value=String(config.autoAuthAttempts??0);
+ $("botForceAuth").value=config.forceAuthMode||"";
+ $("botAgentFlags").value=Array.isArray(config.agentFlags)?config.agentFlags.join(" "):"";
+ $("botDialog").classList.remove("hidden");$("botUsername").focus();
+}
+$("addBotButton").onclick=async()=>{
+ editingBotId=null;$("botDialogTitle").textContent="Add bot session";$("createBotSubmit").textContent="Add and connect";
+ $("botForm").reset();$("botPort").value="25565";await applyBotDefaults();
+ $("botDialog").classList.remove("hidden");$("botHost").focus()
+};
+$("cancelBotDialog").onclick=()=>{editingBotId=null;$("botDialog").classList.add("hidden")};
+$("botDialog").addEventListener("click",event=>{if(event.target===$("botDialog")){editingBotId=null;$("botDialog").classList.add("hidden")}});
 $("botForm").onsubmit=async event=>{
  event.preventDefault();const button=$("createBotSubmit");button.disabled=true;
  try{
   const data={host:$("botHost").value.trim(),port:Number($("botPort").value),username:$("botUsername").value.trim(),version:$("botVersion").value.trim(),autoAuthAttempts:Number($("botAutoAuth").value),forceAuthMode:$("botForceAuth").value,agentFlags:$("botAgentFlags").value};
-  const result=await(await api("/api/bots",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(data)})).json();
-  $("botDialog").classList.add("hidden");$("botForm").reset();$("botPort").value="25565";$("botVersion").value="1.20.4";$("botAutoAuth").value="0";activeBotId=result.bot.id;await loadBots();await refreshCurrent();toast("Bot process started");
+  const updateId=editingBotId;const endpoint=updateId?"/api/bots/"+encodeURIComponent(updateId):"/api/bots";
+  const result=await(await api(endpoint,{method:updateId?"PATCH":"POST",headers:{"content-type":"application/json"},body:JSON.stringify(data)})).json();
+  $("botDialog").classList.add("hidden");$("botForm").reset();$("botPort").value="25565";$("botVersion").value="1.20.4";$("botAutoAuth").value="0";editingBotId=null;
+  $("botDialogTitle").textContent="Add bot session";$("createBotSubmit").textContent="Add and connect";
+  activeBotId=result.bot.id;await loadBots();await refreshCurrent();toast(updateId?"Bot settings saved; process restarted":"Bot process started");
  }catch(error){toast(error.message)}finally{button.disabled=false}
 };
 async function packetAction(action){
