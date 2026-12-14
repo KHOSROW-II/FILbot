@@ -26,7 +26,7 @@ function createSender(options = {}) {
 
 
 test('trusted Packet Lab targets accept exact IPs/domains and the 0.0.0.0 all-target sentinel', () => {
-  assert.equal(TRUSTED_PACKET_LAB_IP, '127.0.0.1');
+  assert.equal(TRUSTED_PACKET_LAB_IP, '0.0.0.0');
   assert.deepEqual(parseTrustedPacketLabIps({}), []);
   assert.deepEqual(parseTrustedPacketLabIps({ FILBOT_PACKET_LAB_TRUSTED_IPS: '127.0.0.1' }), ['127.0.0.1']);
   assert.deepEqual(parseTrustedPacketLabIps({ FILBOT_PACKET_LAB_TRUSTED_IPS: ' 127.0.0.1,EXAMPLE.com,192.168.1.10 ' }),
