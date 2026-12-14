@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const authEngine = require('../auth/auth-engine');
+const { resolveAuthStoreFile, readAuthStoreFile, writeAuthStoreFile } = require('../auth/auth-store-file');
 const { createOwnerAuth, shouldAcceptOwnerOnlyChat } = require('../auth/owner-auth');
 const ownerAuth = createOwnerAuth();
 const commandCompletion = require('../terminal/command-completion');
@@ -383,7 +384,7 @@ let lastKeepAlivePacketAt = 0;
 let lastEventLoopWarningAt = 0;
 const eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
 const kickAnalyzer = createKickAnalyzer();
-const authFile = path.resolve(process.env.FILBOT_AUTH_FILE || path.join(process.cwd(), 'auth-data.json'));
+const authFile = resolveAuthStoreFile({ root: process.cwd(), configuredPath: process.env.FILBOT_AUTH_FILE });
 const authKey = host + ':' + port + '|' + username;
 const serverKey = authEngine.normalizeServerKey(host, port);
 let authStore = { version: 2, accounts: {}, serverProfiles: {} };
@@ -391,15 +392,12 @@ let authSession = authEngine.createSession();
 let authProfile = authEngine.createServerProfile(host, port);
 
 function saveAuthStore() {
-  const temporary = authFile + '.tmp';
-  fs.writeFileSync(temporary, JSON.stringify(authStore, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(temporary, authFile);
-  try { fs.chmodSync(authFile, 0o600); } catch (_) {}
+  writeAuthStoreFile(authFile, authStore);
 }
 
 function loadAuthStore() {
   try {
-    const parsed = JSON.parse(fs.readFileSync(authFile, 'utf8'));
+    const parsed = readAuthStoreFile(authFile);
     authStore = authEngine.migrateAuthStore(parsed);
   } catch (error) {
     if (error.code !== 'ENOENT') log('WARN', 'Could not read auth-data.json: ' + error.message);
