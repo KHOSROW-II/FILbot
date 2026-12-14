@@ -1,5 +1,8 @@
 'use strict';
 
+const net = require('node:net');
+const { domainToASCII } = require('node:url');
+
 const DEFAULT_BYTES_PER_SECOND = 1024;
 const REMOTE_MAX_BYTES_PER_SECOND = 2_000_000;
 const LOCAL_MAX_BYTES_PER_SECOND = 20_000_000;
@@ -73,32 +76,72 @@ function materializeBinaryFields(value) {
 }
 
 const TRUSTED_PACKET_LAB_IP = '127.0.0.1';
+const TRUST_ALL_PACKET_LAB_TARGETS = '0.0.0.0';
+
+function normalizeTrustedHost(input) {
+  const value = String(input || '').trim();
+  if (!value || value.length > 253 || /[\\s/:?#@]/u.test(value)) return null;
+  if (net.isIP(value)) return value.toLowerCase();
+  const ascii = domainToASCII(value.replace(/\\.$/u, '')).toLowerCase();
+  if (!ascii || ascii.length > 253) return null;
+  const labels = ascii.split('.');
+  if (labels.some(label => !label || label.length > 63 ||
+      !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(label))) return null;
+  return ascii;
+}
 
 function parseTrustedPacketLabIps(env = process.env) {
   const raw = String(env.FILBOT_PACKET_LAB_TRUSTED_IPS || '').trim();
   if (!raw) return [];
   const entries = raw.split(',').map(value => value.trim());
-  if (entries.some(value => value !== TRUSTED_PACKET_LAB_IP)) {
-    throw new TypeError('FILBOT_PACKET_LAB_TRUSTED_IPS may contain only the exact IP 127.0.0.1');
+  if (entries.some(value => !value)) {
+    throw new TypeError('FILBOT_PACKET_LAB_TRUSTED_IPS contains an empty entry');
   }
-  return [...new Set(entries)];
+  if (entries.includes(TRUST_ALL_PACKET_LAB_TARGETS)) {
+    if (entries.length !== 1) {
+      throw new TypeError('Use 0.0.0.0 alone to trust all Packet Lab targets, or list exact IPs/domains');
+    }
+    return [TRUST_ALL_PACKET_LAB_TARGETS];
+  }
+  const normalized = entries.map(normalizeTrustedHost);
+  if (normalized.some(value => !value)) {
+    throw new TypeError('FILBOT_PACKET_LAB_TRUSTED_IPS accepts exact IPv4/IPv6 addresses and domain names only; no ports, URLs, CIDRs or wildcards');
+  }
+  return [...new Set(normalized)];
 }
 
-function isTrustedLoopbackServer(server, env = process.env) {
+function isTrustedPacketLabServer(server, env = process.env) {
   const value = typeof server === 'string' ? server.trim() : '';
-  const separator = value.lastIndexOf(':');
-  if (separator <= 0) return false;
-  const host = value.slice(0, separator);
-  const portText = value.slice(separator + 1);
-  if (host !== TRUSTED_PACKET_LAB_IP || portText.length < 1 || portText.length > 5 ||
+  let host;
+  let portText;
+  if (value.startsWith('[')) {
+    const closing = value.indexOf(']');
+    if (closing < 0 || value[closing + 1] !== ':') return false;
+    host = value.slice(1, closing);
+    portText = value.slice(closing + 2);
+    if (net.isIP(host) !== 6) return false;
+  } else {
+    const separator = value.lastIndexOf(':');
+    if (separator <= 0) return false;
+    host = value.slice(0, separator);
+    portText = value.slice(separator + 1);
+    if (host.includes(':')) return false;
+  }
+  if (portText.length < 1 || portText.length > 5 ||
       [...portText].some(character => character < '0' || character > '9')) return false;
   const port = Number(portText);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
-  return parseTrustedPacketLabIps(env).includes(host);
+  const normalizedHost = normalizeTrustedHost(host);
+  if (!normalizedHost) return false;
+  const trusted = parseTrustedPacketLabIps(env);
+  return trusted.includes(TRUST_ALL_PACKET_LAB_TARGETS) || trusted.includes(normalizedHost);
 }
 
+// Backwards-compatible export name; matching is no longer limited to loopback.
+const isTrustedLoopbackServer = isTrustedPacketLabServer;
+
 function normalizePacketSpec(input = {}, options = {}) {
-  const localTarget = options.isLoopbackTarget === true;
+  const localTarget = options.isTrustedTarget === true || options.isLoopbackTarget === true;
   const byteRateLimit = localTarget ? LOCAL_MAX_BYTES_PER_SECOND : REMOTE_MAX_BYTES_PER_SECOND;
   const packetRateLimit = localTarget ? LOCAL_MAX_PACKETS_PER_SECOND : REMOTE_MAX_PACKETS_PER_SECOND;
   const streamPacketLimit = localTarget ? LOCAL_MAX_STREAM_TOTAL_PACKETS : REMOTE_MAX_STREAM_TOTAL_PACKETS;
@@ -167,7 +210,7 @@ function normalizePacketSpec(input = {}, options = {}) {
   return {
     name, stage, payload: materializedPayload, bytesPerSecond, packetsPerSecond, estimatedBytes,
     durationMs, maxTotalPackets, maxTotalBytes,
-    targetScope: localTarget ? 'loopback' : 'remote'
+    targetScope: localTarget ? 'trusted' : 'remote'
   };
 }
 
@@ -270,7 +313,7 @@ class CustomPacketSender {
   sendOnce(input) {
     if (this.timer) throw new Error('Stop the active packet stream before sending a one-off packet');
     const identity = this.getIdentity() || {};
-    const spec = normalizePacketSpec(input, { isLoopbackTarget: isTrustedLoopbackServer(identity.server, this.env) });
+    const spec = normalizePacketSpec(input, { isTrustedTarget: isTrustedPacketLabServer(identity.server, this.env) });
     return this._write(spec);
   }
 
@@ -388,9 +431,9 @@ class CustomPacketSender {
       stage: this.spec ? this.spec.stage : null,
       username: identity.username || null,
       server: identity.server || null,
-      targetScope: isTrustedLoopbackServer(identity.server, this.env) ? 'trusted_loopback' : 'remote',
-      maxBytesPerSecond: isTrustedLoopbackServer(identity.server, this.env) ? LOCAL_MAX_BYTES_PER_SECOND : REMOTE_MAX_BYTES_PER_SECOND,
-      maxPacketsPerSecond: isTrustedLoopbackServer(identity.server, this.env) ? LOCAL_MAX_PACKETS_PER_SECOND : REMOTE_MAX_PACKETS_PER_SECOND,
+      targetScope: isTrustedPacketLabServer(identity.server, this.env) ? 'trusted' : 'remote',
+      maxBytesPerSecond: isTrustedPacketLabServer(identity.server, this.env) ? LOCAL_MAX_BYTES_PER_SECOND : REMOTE_MAX_BYTES_PER_SECOND,
+      maxPacketsPerSecond: isTrustedPacketLabServer(identity.server, this.env) ? LOCAL_MAX_PACKETS_PER_SECOND : REMOTE_MAX_PACKETS_PER_SECOND,
       bytesPerSecond: this.spec ? this.spec.bytesPerSecond : null,
       packetsPerSecond: this.spec ? this.spec.packetsPerSecond : null,
       stream,
@@ -431,6 +474,8 @@ module.exports = {
   MAX_STREAM_TOTAL_BYTES,
   TRUSTED_PACKET_LAB_IP,
   parseTrustedPacketLabIps,
+  normalizeTrustedHost,
+  isTrustedPacketLabServer,
   isTrustedLoopbackServer,
   ALLOWED_PROTOCOL_STAGES,
   inspectJson,
