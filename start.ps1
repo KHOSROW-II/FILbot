@@ -19,6 +19,7 @@ Usage:
   powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 --host HOST[:PORT] [options]
   powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 --check
   powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 --diagnose --host HOST [--port PORT]
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 --dashboard-base
   powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1 --help
 
 Connection options:
@@ -26,6 +27,7 @@ Connection options:
   --port PORT             Server port (default: 25565)
   --username NAME         Bot username (default: FILbot)
   --version VERSION       Minecraft version (default: 1.20.4)
+  --dashboard-base        Start the web dashboard without a primary Minecraft bot
   --spaces N              Compatibility argument (default: 0)
   --auto-auth [N]         Enable auth automation; registration password count defaults to 2
   --auto-login [N]        Alias for --auto-auth
@@ -97,6 +99,7 @@ try {
     $PostLoginDelay = '5'
     $PostLoginInterval = '3'
     $Mode = 'run'
+    $DashboardBase = $false
     $AgentArgs = New-Object 'System.Collections.Generic.List[string]'
 
     $AgentValueOptions = @(
@@ -172,6 +175,9 @@ try {
             }
             elseif ($Option -eq '--diagnose') {
                 $Mode = 'diagnose'; $Index++; continue
+            }
+            elseif ($Option -eq '--dashboard-base') {
+                $DashboardBase = $true; $Index++; continue
             }
             elseif ($Option -in @('-h', '--help')) {
                 Show-Usage
@@ -249,6 +255,11 @@ try {
     if ($Mode -eq 'diagnose') {
         if (-not $HostName) { throw '--host is required for --diagnose.' }
         & node.exe tools/diagnose.js $HostName $Port
+        exit $LASTEXITCODE
+    }
+
+    if ($DashboardBase) {
+        & node.exe src/scripts/dashboard-base.js
         exit $LASTEXITCODE
     }
 
