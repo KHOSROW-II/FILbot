@@ -86,11 +86,15 @@ function parseTrustedPacketLabIps(env = process.env) {
 
 function isTrustedLoopbackServer(server, env = process.env) {
   const value = typeof server === 'string' ? server.trim() : '';
-  const match = /^(127\\.0\\.0\\.1):(\\d{1,5})$/u.exec(value);
-  if (!match) return false;
-  const port = Number(match[2]);
+  const separator = value.lastIndexOf(':');
+  if (separator <= 0) return false;
+  const host = value.slice(0, separator);
+  const portText = value.slice(separator + 1);
+  if (host !== TRUSTED_PACKET_LAB_IP || portText.length < 1 || portText.length > 5 ||
+      [...portText].some(character => character < '0' || character > '9')) return false;
+  const port = Number(portText);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
-  return parseTrustedPacketLabIps(env).includes(match[1]);
+  return parseTrustedPacketLabIps(env).includes(host);
 }
 
 function normalizePacketSpec(input = {}, options = {}) {
