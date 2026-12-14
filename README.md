@@ -33,6 +33,16 @@ export FILBOT_ALLOWED_SERVERS="mc.example.net:25565"
 ./start --host mc.example.net --port 25565 --username FILbot --version 1.20.4
 ```
 
+### Dashboard-First mode
+
+To start without choosing a Minecraft server or bot on the command line, run:
+
+```bash
+./start --dashboard-base
+```
+
+Open the authenticated web dashboard, add exact authorized server endpoints in **Dashboard settings**, then create the first bot from the sidebar. The panel stores its non-secret settings under `data/dashboard-base/settings.json`. AI provider keys and the dashboard password remain in the private `.env` file and are never exposed in browser settings. See [Dashboard-First and Packet Lab documentation](docs/WEB-BOT-FLEET-PACKET-LAB.md).
+
 ### Windows 10/11 (PowerShell)
 
 Open PowerShell in the folder where you want FILbot installed:
@@ -68,6 +78,7 @@ The installer does not configure or bypass server-side access controls.
 
 ```text
 ./start --host HOST [--port PORT] [--username NAME] [--version VERSION] [--spaces N] [--auto-auth [N]] [--force-auth login|register]
+./start --dashboard-base
 ./start --help
 ./start --check
 ./start --diagnose [--host HOST] [--port PORT]
@@ -75,7 +86,8 @@ The installer does not configure or bypass server-side access controls.
 
 | Flag | Default | Description |
 |---|---|---|
-| `--host` | required | Minecraft server hostname or IP |
+| `--dashboard-base` | off | Start the web control plane without a primary bot; configure authorized servers and create all bot sessions in the dashboard |
+| `--host` | required unless `--dashboard-base` | Minecraft server hostname or IP |
 | `--port` | `25565` | Minecraft server port |
 | `--username` | `FILbot` | Bot username |
 | `--version` | `1.20.4` | Minecraft Java protocol version |
