@@ -20,7 +20,7 @@ jobs:
       - run: npm ci
       - run: npm run check
       - name: Run focused bot fleet, packet sender and dashboard tests
-        run: node --test test/bot-fleet.test.js test/custom-packet-sender.test.js test/web-dashboard.test.js
+        run: node --test test/auth-store-file.test.js test/bot-fleet.test.js test/custom-packet-sender.test.js test/web-dashboard.test.js
       - run: npm test
 
   windows-launcher:
