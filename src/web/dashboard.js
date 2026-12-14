@@ -88,8 +88,34 @@ input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #
 @media(max-width:980px){.dev-tool-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:720px){.dev-tool-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dev-tool-layout{grid-template-columns:1fr}.dev-tool-result{max-height:360px}.dev-player-row{grid-template-columns:1fr}}
 @media(max-width:400px){.dev-tool-grid{grid-template-columns:1fr}}
-</style></head><body>
-<div id="login" class="codebox"><div class="brand"><div class="mark">F</div><div>FILbot <span class="muted" style="font-weight:400">/ secure access</span></div></div><p class="muted" style="font-size:11px">Enter your panel password. When no password is configured, use the six-digit Owner access code.</p><form id="loginForm"><input id="credential" type="password" autocomplete="current-password" maxlength="256" placeholder="Panel password" required><button class="primary" style="width:100%">Unlock dashboard</button></form><p id="loginError" class="small danger"></p><p class="small">Five failed attempts trigger a 15-minute lockout.</p></div>
+/* suGuard-inspired visual system */
+:root{color-scheme:dark;--bg:#09090b;--panel:#18181b;--panel2:#202024;--line:#2b2b30;--muted:#a1a1aa;--text:#fafafa;--accent:#e4e4e7;--blue:#a1a1aa;--red:#f87171;--amber:#fbbf24;--green:#4ade80}
+body{background:#09090b;color:#fafafa;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-.01em}
+button,input,select,textarea{font:inherit}button{border-radius:6px;transition:background .14s,border-color .14s,color .14s}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #d4d4d8;outline-offset:2px}
+.shell,.main{background:#09090b}.side{background:#111114;border-right:1px solid #29292e}.side .brand{border-bottom:1px solid #29292e;padding:19px 17px}
+.mark{background:#e4e4e7!important;color:#111114!important;border-radius:6px!important}
+.nav button{border-radius:5px;color:#a1a1aa}.nav button:hover{background:#202024;color:#fafafa}.nav button.active{background:#27272a;border:1px solid #3f3f46;color:#fafafa}.nav button.active .ico{color:#fafafa}
+.sub{color:#71717a}.bot-session-row.active .bot-session-select{background:#27272a;border-color:#3f3f46}.add-bot-button{border-color:#3f3f46;color:#d4d4d8}.top{border-bottom:1px solid #27272a}
+.panel,.card,.packet-card,.tool-card,.settings-card{background:#18181b;border:1px solid #2b2b30;border-radius:7px;box-shadow:none}
+button.primary,.primary{background:#e4e4e7!important;border:1px solid #e4e4e7!important;color:#09090b!important;font-weight:650}button.primary:hover,.primary:hover{background:#fff!important}
+input,select,textarea{background:#111114!important;border:1px solid #3f3f46!important;border-radius:5px!important;color:#fafafa!important}input::placeholder,textarea::placeholder{color:#71717a}
+th{color:#a1a1aa;text-transform:uppercase;letter-spacing:.07em;font-size:10px}td,th{border-bottom:1px solid #27272a}tr:hover td{background:#202024}
+.login-screen{position:fixed;inset:0;z-index:10000;display:grid;grid-template-columns:minmax(300px,1fr) minmax(420px,1fr);background:#09090b;min-height:100dvh}
+.login-aside{padding:42px clamp(28px,6vw,88px);display:flex;flex-direction:column;justify-content:space-between;border-right:1px solid #27272a;background:radial-gradient(ellipse at 18% 72%,rgba(82,82,91,.16),transparent 48%),#101013}
+.login-brand{display:flex;align-items:center;gap:12px;font-size:15px;font-weight:700;letter-spacing:-.03em}.login-mark,.login-card-mark{display:grid;place-items:center;width:34px;height:34px;border-radius:7px;background:#e4e4e7;color:#09090b;font-weight:900;font-size:18px}
+.login-brand-sub{display:block;color:#71717a;font-size:9px;letter-spacing:.15em;font-weight:600;margin-top:3px}
+.login-aside-copy{max-width:510px;margin:80px 0}.login-eyebrow,.login-kicker{display:flex;align-items:center;gap:9px;color:#a1a1aa;font-size:10px;font-weight:650;letter-spacing:.15em}
+.status-pulse{width:7px;height:7px;border-radius:50%;background:#4ade80;box-shadow:0 0 0 4px #4ade801c}
+.login-aside-copy h1{font-size:clamp(38px,5vw,68px);line-height:1.04;letter-spacing:-.065em;margin:24px 0 18px;font-weight:700}.login-aside-copy h1 span{color:#a1a1aa}.login-aside-copy p{max-width:390px;color:#a1a1aa;font-size:14px;line-height:1.8}
+.login-aside-foot{display:flex;justify-content:space-between;gap:18px;color:#71717a;font:9px ui-monospace,monospace;letter-spacing:.1em}
+.login-main{display:flex;align-items:center;justify-content:center;padding:36px 28px;position:relative}.login-card{width:min(100%,390px);padding:0}.login-card-mark{width:42px;height:42px;margin-bottom:32px}.login-kicker{margin-bottom:13px}.login-card h2{font-size:28px;letter-spacing:-.045em;margin:0 0 8px}.login-description{color:#a1a1aa;font-size:13px;margin:0 0 30px}
+.login-label{display:block;color:#d4d4d8;font-size:11px;font-weight:600;margin-bottom:9px}.login-input-wrap{display:flex;align-items:center;gap:10px;border:1px solid #3f3f46;background:#111114;border-radius:6px;padding:0 12px}.login-input-wrap:focus-within{border-color:#a1a1aa;box-shadow:0 0 0 3px #a1a1aa18}.login-input-wrap>span{color:#71717a;font-size:18px}.login-input-wrap input{border:0!important;outline:0!important;box-shadow:none!important;padding:14px 0;min-width:0;width:100%;background:transparent!important}
+.login-submit{width:100%;margin-top:16px;padding:13px 15px;display:flex;align-items:center;justify-content:space-between;border-radius:6px}.login-error{min-height:20px;margin-top:9px}
+.login-security{display:flex;gap:12px;align-items:center;margin-top:28px;padding:14px;border:1px solid #29292e;border-radius:6px;color:#a1a1aa;font-size:10px;line-height:1.6}.login-security strong{color:#e4e4e7;font-size:11px}.login-lock{color:#d4d4d8;font-size:17px}
+.login-fallback{margin-top:17px;color:#71717a;font-size:10px;line-height:1.6}.login-copyright{position:absolute;bottom:25px;color:#52525b;font:9px ui-monospace,monospace;letter-spacing:.12em}
+@media(max-width:850px){.login-screen{grid-template-columns:1fr}.login-aside{display:none}.login-main{min-height:100dvh}.login-card{max-width:400px}}@media(max-width:520px){.login-main{padding:24px}.login-card-mark{margin-bottom:24px}.login-card h2{font-size:25px}}</style></head><body>
+<div id="login" class="login-screen"><div class="login-aside"><div class="login-brand"><span class="login-mark">F</span><span>FILbot<span class="login-brand-sub">CONTROL PLANE</span></span></div><div class="login-aside-copy"><div class="login-eyebrow"><span class="status-pulse"></span> PRIVATE OPERATOR ACCESS</div><h1>One console.<br><span>Every bot.</span></h1><p>Monitor sessions, inspect runtime events and manage your Minecraft automation from a single secure workspace.</p></div><div class="login-aside-foot"><span>FILBOT / DASHBOARD</span><span>AUTHENTICATED WORKSPACE</span></div></div><div class="login-main"><div class="login-card"><div class="login-card-mark">F</div><div class="login-kicker">SECURE SIGN IN</div><h2>Welcome back</h2><p class="login-description">Enter your dashboard credential to continue.</p><form id="loginForm" autocomplete="on"><label class="login-label" for="credential">Dashboard password</label><div class="login-input-wrap"><span aria-hidden="true">⌑</span><input id="credential" type="password" autocomplete="current-password" maxlength="256" placeholder="Enter your password" required></div><button class="primary login-submit" type="submit"><span>Unlock dashboard</span><span aria-hidden="true">→</span></button></form><p id="loginError" class="small danger login-error" role="alert" aria-live="polite"></p><div class="login-security"><span class="login-lock">▣</span><span><strong>Protected session</strong><br>Five failed attempts trigger a 15-minute lockout.</span></div><p class="login-fallback">When no panel password is configured, use the six-digit Owner access code.</p></div><div class="login-copyright">© FILbot · PRIVATE INSTANCE</div></div></div>
 <div id="app" class="shell hidden"><aside class="side"><div class="brand"><div class="mark">F</div><div>FILbot<span class="brand-sub">CONTROL CENTER</span></div></div><div class="sub bot-sub">Bot sessions</div><div id="botSessionList" class="nav bot-session-list"></div><button id="addBotButton" class="add-bot-button">＋ Add bot</button><div class="sub">Workspace</div><nav class="nav"><button class="active" data-view="console"><span class="ico">⌘</span> Console</button><button data-view="logs"><span class="ico">≋</span> Logs</button><button data-view="tools"><span class="ico">⚒</span> Tools</button><button data-view="ai-context"><span class="ico">◉</span> AI context</button><button data-view="developer-tools"><span class="ico">⌘</span> Code tools</button><button data-view="packets"><span class="ico">⌁</span> Packet Lab</button><button id="dashboardSettingsNav" data-view="dashboard-settings" class="hidden"><span class="ico">⚙</span> Dashboard settings</button><button data-view="overview"><span class="ico">◫</span> Overview</button><button data-view="files"><span class="ico">▤</span> Data & files</button><button data-view="backups"><span class="ico">⤓</span> Backups</button></nav><div class="sidefoot">REMOTE OPERATOR PANEL<br>AUTHENTICATED SESSION</div></aside>
 <main class="main"><header class="top"><div class="top-left"><h1 id="pageTitle" class="page-title">Console</h1><div id="pageSubtitle" class="page-subtitle">Live server chat and runtime events</div></div><div class="top-actions"><span class="pill"><i class="dot" id="statusDot"></i><span id="connection">Checking…</span></span><button id="playerAnalyzerFocusToggle" type="button" title="Toggle profile-only analysis">Profile focus: OFF</button><button id="refresh" class="icon" title="Refresh current view" aria-label="Refresh current view">↻</button><button id="logout" title="Lock panel">Lock</button></div></header>
 <section id="console" class="view console-view"><div class="console-grid"><section class="console-card"><div class="console-head"><div class="console-heading"><span>Server chat</span><span id="chatCount" class="count">0</span></div><span class="small">Live messages</span></div><div id="consoleChat" class="feed" aria-live="polite"><div class="feed-empty">Waiting for chat…</div></div></section><section class="console-card"><div class="console-head"><div class="console-heading"><span>Events</span><span id="eventCount" class="count">0</span></div><div class="head-actions"><button class="filter active" data-event-filter="all">All</button><button class="filter" data-event-filter="warn">Warn</button><button class="filter" data-event-filter="error">Errors</button></div></div><div id="consoleLogs" class="feed" aria-live="polite"><div class="feed-empty">Waiting for events…</div></div></section></div><div class="command-dock"><form id="consoleForm" class="console-form"><input id="consoleCommand" type="text" autocomplete="off" maxlength="1024" placeholder="Command: help · agent status · force-lock status" required><button class="primary" type="submit">Run ↵</button></form><div class="command-hints"><span class="small">Quick:</span><button class="hint" data-command="help">help</button><button class="hint" data-command="agent status">agent status</button><button class="hint" data-command="force-lock status">force-lock status</button><button class="hint" id="toggleCommandDirectory" type="button">All commands ▾</button></div><div id="commandDirectory" class="command-directory hidden"></div></div></section>
@@ -918,7 +944,8 @@ function createWebDashboard(options = {}) {
   }
   function clearSession(req, res) {
     sessions.delete(cookieToken(req));
-    res.setHeader('set-cookie', 'filbot_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+    const secure = (req.socket && req.socket.encrypted === true) || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https';
+    res.setHeader('set-cookie', 'filbot_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' + (secure ? '; Secure' : ''));
   }
   function safeEqualCredential(value) {
     if (typeof value !== 'string' || value.length === 0 || Buffer.byteLength(value, 'utf8') > 1024) return false;
@@ -1088,6 +1115,16 @@ function createWebDashboard(options = {}) {
 
   async function handler(req, res) {
     const url = new URL(req.url, 'http://localhost');
+    const isUnsafeMethod = !['GET', 'HEAD', 'OPTIONS'].includes(String(req.method || 'GET').toUpperCase());
+    if (isUnsafeMethod) {
+      if (String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site') return send(res, 403, { error: 'Cross-site request rejected' });
+      const origin = req.headers.origin;
+      if (origin) {
+        let originUrl;
+        try { originUrl = new URL(origin); } catch (_) { return send(res, 403, { error: 'Invalid request origin' }); }
+        if (originUrl.host.toLowerCase() !== String(req.headers.host || '').toLowerCase() || !['http:', 'https:'].includes(originUrl.protocol)) return send(res, 403, { error: 'Cross-origin request rejected' });
+      }
+    }
     if (req.method === 'GET' && url.pathname === '/') return send(res, 200, PAGE);
     if (req.method === 'POST' && url.pathname === '/api/login') {
       const key = clientKey(req);
@@ -1105,7 +1142,8 @@ function createWebDashboard(options = {}) {
       failures.delete(key);
       const token = crypto.randomBytes(32).toString('base64url');
       sessions.set(token, Date.now() + sessionTtlMs);
-      return send(res, 200, { ok: true }, { 'set-cookie': 'filbot_session=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + Math.floor(sessionTtlMs / 1000) });
+      const secure = (req.socket && req.socket.encrypted === true) || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https';
+      return send(res, 200, { ok: true }, { 'set-cookie': 'filbot_session=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + Math.floor(sessionTtlMs / 1000) + (secure ? '; Secure' : '') });
     }
     if (req.method === 'GET' && url.pathname === '/api/session') return authenticated(req) ? send(res, 200, { ok: true, dashboardBase }) : send(res, 401, { error: 'Authentication required' });
     if (req.method === 'POST' && url.pathname === '/api/logout') {
