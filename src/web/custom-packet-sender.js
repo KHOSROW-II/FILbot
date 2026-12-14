@@ -310,6 +310,7 @@ class CustomPacketSender {
         flow.status = 'failed';
         this.lastError = String(writeError.message || writeError).slice(0, 200);
         addFlowEvent('transport_failed', 'Local socket write failed', writeError.message || writeError, 'failed');
+        if (stream && this.timer) this.stop('transport_error');
       } else {
         flow.status = 'local_write_complete';
         addFlowEvent('transport_complete', 'TCP write callback completed', 'The local socket completed its write callback; remote application receipt is not confirmed', 'done');
@@ -430,6 +431,10 @@ class CustomPacketSender {
     } catch (error) {
       this.stop('start_failed');
       throw error;
+    }
+    if (this.packetFlows.length && this.packetFlows[this.packetFlows.length - 1].status === 'failed') {
+      this.stop('transport_error');
+      return this.status();
     }
     if (this.streamPackets >= spec.maxTotalPackets || this.streamBytes >= spec.maxTotalBytes) {
       this.stop(this.streamPackets >= spec.maxTotalPackets ? 'packet_budget_reached' : 'byte_budget_reached');
