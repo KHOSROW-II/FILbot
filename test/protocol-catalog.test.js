@@ -77,3 +77,13 @@ test('field inspection is bounded and returns no field definitions for unsupport
   const fields = Array.from({ length: 70 }, (_, index) => ({ name: 'f' + index, type: 'varint' }));
   assert.equal(containerFields(['container', fields]).length, 64);
 });
+
+test('installed Minecraft 1.20.4 data produces real serverbound packet names', () => {
+  const minecraftData = require('minecraft-data');
+  const data = minecraftData('1.20.4');
+  const play = getProtocolPacketCatalog(data, 'play');
+  const login = getProtocolPacketCatalog(data, 'login');
+  assert.ok(play.packets.some(packet => packet.name === 'custom_payload'));
+  assert.ok(play.packets.some(packet => packet.name === 'flying'));
+  assert.ok(login.packets.some(packet => packet.name === 'login_start'));
+});
