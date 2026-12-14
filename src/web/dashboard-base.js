@@ -111,8 +111,13 @@ function writeSettings(filePath, value) {
     throw error;
   }
   fs.closeSync(descriptor);
-  fs.renameSync(temporary, filePath);
-  try { fs.chmodSync(filePath, 0o600); } catch (_) {}
+  try {
+    fs.renameSync(temporary, filePath);
+    try { fs.chmodSync(filePath, 0o600); } catch (_) {}
+  } catch (error) {
+    try { fs.unlinkSync(temporary); } catch (_) {}
+    throw error;
+  }
 }
 function createDashboardBase(options = {}) {
   const root = path.resolve(options.root || process.cwd());
