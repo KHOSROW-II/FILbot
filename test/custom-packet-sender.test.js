@@ -38,7 +38,7 @@ test('trusted Packet Lab targets accept exact IPs/domains and the 0.0.0.0 all-ta
   ]) {
     assert.throws(() => parseTrustedPacketLabIps({ FILBOT_PACKET_LAB_TRUSTED_IPS: value }));
   }
-  const trustedEnv = { FILBOT_PACKET_LAB_TRUSTED_IPS: '127.0.0.1,mc.example.net,192.168.1.10,[::1]' };
+  const trustedEnv = { FILBOT_PACKET_LAB_TRUSTED_IPS: '127.0.0.1,mc.example.net,192.168.1.10,::1' };
   assert.equal(isTrustedPacketLabServer('127.0.0.1:25565', trustedEnv), true);
   assert.equal(isTrustedPacketLabServer('MC.EXAMPLE.NET:25565', trustedEnv), true);
   assert.equal(isTrustedPacketLabServer('192.168.1.10:25565', trustedEnv), true);
