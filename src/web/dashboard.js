@@ -286,7 +286,7 @@ function renderBotSessions(){
   const label=document.createElement("span");label.className="bot-label";label.textContent=bot.username||"Bot";
   select.append(dot,label);select.title=(bot.username||"Bot")+" @ "+(bot.server||"");select.onclick=()=>selectBot(bot.id);
   row.append(select);
-  if(!bot.primary){const remove=document.createElement("button");remove.type="button";remove.className="bot-remove";remove.textContent="×";remove.title="Stop and remove this bot";remove.onclick=()=>removeBot(bot.id);row.append(remove)}
+  if(!bot.primary){const remove=document.createElement("button");remove.type="button";remove.className="bot-remove";remove.textContent="×";remove.title="Stop and remove this bot";remove.onclick=()=>removeBot(bot.id,remove);row.append(remove)}
   box.append(row);
  }
  const hasPrimary=botSessions.some(bot=>bot.primary);
@@ -301,10 +301,13 @@ async function selectBot(id){
  if(currentView==="packets")loadPacketStatus();
  await openBotEditor(id);
 }
-async function removeBot(id){
+async function removeBot(id,button){
  if(!confirm("Stop and remove this bot session?"))return;
- const row=botSessions.find(item=>item.id===id);
- try{await api("/api/bots/"+encodeURIComponent(id),{method:"DELETE"});if(activeBotId===id)activeBotId="primary";await loadBots();await refreshCurrent();toast("Bot session removed")}catch(error){toast(error.message)}
+ const original=button?button.textContent:"×";
+ if(button){button.disabled=true;button.classList.add("is-loading");button.textContent="Stopping…"}
+ try{await api("/api/bots/"+encodeURIComponent(id),{method:"DELETE"});if(activeBotId===id)activeBotId="primary";await loadBots();await refreshCurrent();toast("Bot session removed")}
+ catch(error){toast(error.message)}
+ finally{if(button&&button.isConnected){button.disabled=false;button.classList.remove("is-loading");button.textContent=original}}
 }
 async function openBotEditor(id){
  const bot=botSessions.find(item=>item.id===id);if(!bot)return;
