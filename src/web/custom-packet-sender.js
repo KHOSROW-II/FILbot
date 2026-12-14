@@ -178,7 +178,7 @@ function normalizePacketSpec(input = {}, options = {}) {
   }
   if (!Number.isInteger(maxTotalPackets) || maxTotalPackets < 1 || maxTotalPackets > streamPacketLimit) {
     throw new RangeError(localTarget
-      ? 'A localhost stress stream may send 1–5000 total packets'
+      ? 'A trusted-target stress stream may send 1–5000 total packets'
       : 'A remote stream may send 1–50 total packets');
   }
   if (!Number.isInteger(maxTotalBytes) || maxTotalBytes < 1024 || maxTotalBytes > streamByteLimit) {
@@ -188,12 +188,12 @@ function normalizePacketSpec(input = {}, options = {}) {
   }
   if (!Number.isInteger(bytesPerSecond) || bytesPerSecond < 128 || bytesPerSecond > byteRateLimit) {
     throw new RangeError(localTarget
-      ? 'Localhost bandwidth must be 128–20000000 bytes per second'
-      : 'Remote bandwidth is limited to 128–2000000 bytes per second; higher rates require an explicit loopback target');
+      ? 'Trusted-target bandwidth must be 128–20000000 bytes per second'
+      : 'Remote bandwidth is limited to 128–2000000 bytes per second; higher rates require an explicit trusted target');
   }
   if (!Number.isInteger(packetsPerSecond) || packetsPerSecond < 1 || packetsPerSecond > packetRateLimit) {
     throw new RangeError(localTarget
-      ? 'Localhost packet rate must be 1–1000 packets per second'
+      ? 'Trusted-target packet rate must be 1–1000 packets per second'
       : 'Remote packet rate is limited to 1–20 packets per second; higher rates require an explicit loopback target');
   }
   const estimatedBytes = Buffer.byteLength(JSON.stringify(payload), 'utf8') + Buffer.byteLength(name, 'utf8') + 8;
@@ -319,7 +319,7 @@ class CustomPacketSender {
 
   start(input) {
     const identity = this.getIdentity() || {};
-    const spec = normalizePacketSpec(input, { isLoopbackTarget: isTrustedLoopbackServer(identity.server, this.env) });
+    const spec = normalizePacketSpec(input, { isTrustedTarget: isTrustedPacketLabServer(identity.server, this.env) });
     if (spec.estimatedBytes > spec.maxTotalBytes) {
       throw new RangeError('Packet is larger than this stream\'s total-byte budget');
     }
