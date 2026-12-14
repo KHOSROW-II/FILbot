@@ -159,6 +159,10 @@ function createDashboardBase(options = {}) {
       if (!botId || botId === 'primary') throw new Error('Select a bot session first');
       return botFleet.packetStatus(botId);
     },
+    getPacketCatalog: (botId, stage) => {
+      if (!botId || botId === 'primary') throw new Error('Select a bot session first');
+      return botFleet.packetCatalog(botId, stage);
+    },
     getDashboardSettings: getSettings,
     onDashboardSettingsChange: updateSettings
   });
