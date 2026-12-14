@@ -73,7 +73,8 @@ function getProtocolPacketCatalog(mcData, state) {
   }
 
   const packets = Object.entries(variants)
-    .filter(([name]) => /^[a-z][a-z0-9_]{0,63}$/u.test(name))
+    .filter(([name]) => /^[a-z][a-z0-9_]{0,63}$/u.test(name) &&
+      !['handshake', 'login_start', 'encryption_begin'].includes(name))
     .slice(0, 512)
     .map(([name, definition]) => ({
       name,
