@@ -358,6 +358,11 @@ const customPacketSender = new CustomPacketSender({
   getIdentity: () => ({ username, server: host + ':' + port }),
   isIdentitySubmitted: () => loginIdentitySubmitted
 });
+function packetCatalogForStage(requestedStage) {
+  const stage = requestedStage === 'auto' ? (bot && bot._client && bot._client.state) : requestedStage;
+  const effectiveStage = ['login', 'configuration', 'play'].includes(stage) ? stage : 'play';
+  return getProtocolPacketCatalog(require('minecraft-data')(version), effectiveStage);
+}
 function sendFleetIpc(message, callback) {
   if (!isFleetChild || !process.connected || typeof process.send !== 'function') return false;
   try { process.send(message, typeof callback === 'function' ? callback : undefined); return true; } catch (_) { return false; }
@@ -1136,7 +1141,7 @@ if (webDashboardEnabled) {
     },
     getPacketCatalog: (botId, stage) => {
       if (botId && botId !== 'primary') return botFleet.packetCatalog(botId, stage);
-      return getProtocolPacketCatalog(require('minecraft-data')(version), stage);
+      return packetCatalogForStage(stage);
     },
     onPlayerAnalyzerFocus: enabled => {
       if (shuttingDown) throw new Error('FILbot is shutting down');
@@ -3299,8 +3304,8 @@ function startFleetChildReporting() {
       }
       if (message.action === 'packet:status') return customPacketSender.status();
       if (message.action === 'packet:catalog') {
-        const stage = message.payload && message.payload.stage || 'play';
-        return getProtocolPacketCatalog(require('minecraft-data')(version), stage);
+        const stage = message.payload && message.payload.stage || 'auto';
+        return packetCatalogForStage(stage);
       }
       if (message.action === 'packet:send') return customPacketSender.sendOnce(message.payload || {});
       if (message.action === 'packet:start') return customPacketSender.start(message.payload || {});
