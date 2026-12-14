@@ -127,6 +127,8 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
 
   assert.deepEqual(await manager.sendCommand(bot.id, 'agent status'), { accepted: true });
   assert.equal(children[0].sent.at(-1).action, 'command');
+  assert.deepEqual(await manager.packetCatalog(bot.id, 'play'), { accepted: true });
+  assert.equal(children[0].sent.at(-1).action, 'packet:catalog');
   assert.throws(() => manager.addBot({
     host: 'mc.example.net', port: 25565, username: 'Third',
     version: '1.20.4'
