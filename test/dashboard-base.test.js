@@ -9,8 +9,25 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   normalizeSettings,
+  resolveDashboardBinding,
   createDashboardBase
 } = require('../src/web/dashboard-base');
+
+
+test('dashboard binding uses Railway PORT and public interface by default', () => {
+  assert.deepEqual(resolveDashboardBinding({}, { PORT: '31234', RAILWAY_ENVIRONMENT: 'production' }), {
+    host: '0.0.0.0', port: 31234
+  });
+  assert.deepEqual(resolveDashboardBinding({}, {}), {
+    host: '127.0.0.1', port: 8765
+  });
+  assert.deepEqual(resolveDashboardBinding({}, {
+    PORT: '31234', FILBOT_WEB_DASHBOARD_HOST: '127.0.0.1', FILBOT_WEB_DASHBOARD_PORT: '8080'
+  }), {
+    host: '127.0.0.1', port: 8080
+  });
+  assert.throws(() => resolveDashboardBinding({}, { PORT: 'not-a-port' }), /Dashboard port/);
+});
 
 test('dashboard-first settings validate exact endpoints and defaults', () => {
   const settings = normalizeSettings({
