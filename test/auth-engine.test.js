@@ -246,3 +246,35 @@ test('romanized GameUP login confirmation marks the session authenticated', () =
   assert.equal(session.status, 'authenticated');
   assert.equal(account.accountStatus, 'registered');
 });
+
+
+
+test('persisted server dimension history and session history stay bounded', () => {
+  const account = { accountStatus: 'unknown', password: null };
+  const session = createSession();
+  const profile = createServerProfile('host', 25565);
+  session.lastDimension = 'dimension-0';
+  for (let index = 1; index <= 45; index += 1) {
+    applyLifecycleEvent(account, session, { type: 'dimension', dimension: 'dimension-' + index }, profile);
+  }
+  assert.equal(session.dimensionChanges.length, 20);
+  assert.equal(profile.worldBehavior.dimensionChanges.length, 20);
+  assert.equal(profile.worldBehavior.dimensionChanges[0].to, 'dimension-26');
+  assert.equal(profile.worldBehavior.dimensionChanges.at(-1).to, 'dimension-45');
+});
+
+
+test('auth migration repairs missing dimension history and trims oversized legacy arrays', () => {
+  const history = Array.from({ length: 60 }, (_, index) => ({ from: 'd' + index, to: 'd' + (index + 1), at: new Date(0).toISOString() }));
+  const migrated = migrateAuthStore({
+    version: 1,
+    accounts: {},
+    serverProfiles: {
+      'host:25565': { worldBehavior: { dimensionChanges: history } },
+      'old-host:25565': { worldBehavior: { lastDimension: 'overworld' } }
+    }
+  });
+  assert.equal(migrated.serverProfiles['host:25565'].worldBehavior.dimensionChanges.length, 20);
+  assert.equal(migrated.serverProfiles['host:25565'].worldBehavior.dimensionChanges[0].from, 'd40');
+  assert.deepEqual(migrated.serverProfiles['old-host:25565'].worldBehavior.dimensionChanges, []);
+});
