@@ -55,6 +55,8 @@ async function fixture(t, options = {}) {
     getConsole: options.getConsole || (() => ({ chat: ['[12:00:00] hello'], logs: ['[12:00:01] [INFO] ready'] })),
     onCustomPacket: options.onCustomPacket,
     getPacketStatus: options.getPacketStatus,
+    onPacketPoolAction: options.onPacketPoolAction,
+    getPacketPoolStatus: options.getPacketPoolStatus,
     getCommands: options.getCommands || (() => [{ command: 'help', description: 'Show help', insert: 'help' }, { command: '.exit', description: 'Disconnect', insert: '.exit' }]),
     getTools: botId => toolCatalog(botId),
     getDeveloperTools: options.getDeveloperTools || (() => [
@@ -1232,4 +1234,62 @@ test('console API returns the latest 700 chat messages and events for independen
     assert.equal(result[channel][0], '[12:00:00] line-40');
     assert.equal(result[channel].at(-1), '[12:00:00] line-739');
   }
+});
+
+
+test('Packet Worker Pool API is authenticated and dispatches start and emergency stop', async t => {
+  const calls = [];
+  let status = { enabled: true, state: 'idle', running: false, workers: [], sentPackets: 0, sentBytes: 0 };
+  const { base } = await fixture(t, {
+    onPacketPoolAction: async (action, payload) => {
+      calls.push({ action, payload });
+      status = action === 'start'
+        ? { enabled: true, state: 'running', running: true, workerCount: 2, activeWorkers: 2, workers: [] }
+        : { enabled: true, state: 'stopped', running: false, workerCount: 2, activeWorkers: 0, workers: [] };
+      return { stopped: action === 'stop', accepted: action === 'start' };
+    },
+    getPacketPoolStatus: async () => status
+  });
+
+  const denied = await fetch(base + '/api/packet/pool/status');
+  assert.equal(denied.status, 401);
+
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+
+  const initial = await fetch(base + '/api/packet/pool/status', { headers: { cookie } });
+  assert.equal(initial.status, 200);
+  assert.equal((await initial.json()).status.state, 'idle');
+
+  const startPayload = {
+    workerIds: ['bot-000000000001', 'bot-000000000002'],
+    stage: 'play',
+    name: 'custom_payload',
+    payload: { channel: 'test:pool' },
+    bytesPerSecond: 1024,
+    packetsPerSecond: 10,
+    durationMs: 5000,
+    maxTotalPackets: 50,
+    maxTotalBytes: 4096
+  };
+  const started = await fetch(base + '/api/packet/pool/start', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify(startPayload)
+  });
+  assert.equal(started.status, 200);
+  assert.equal((await started.json()).status.state, 'running');
+  assert.deepEqual(calls[0], { action: 'start', payload: startPayload });
+
+  const stopped = await fetch(base + '/api/packet/pool/stop', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: '{}'
+  });
+  assert.equal(stopped.status, 200);
+  assert.equal((await stopped.json()).status.state, 'stopped');
+  assert.deepEqual(calls.map(call => call.action), ['start', 'stop']);
 });
