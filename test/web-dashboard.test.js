@@ -690,7 +690,7 @@ test('login screen embeds the KOXXH logo and identifies the configured credentia
   const page = await fetch(base + '/');
   assert.equal(page.status, 200);
   const html = await page.text();
-  assert.match(html, /src="data:image[^"]+base64,[A-Za-z0-9+/=]+"/u);
+  assert.match(html, /class="login-logo" src="\/assets\/koxxh-logo\.svg" alt="KOXXH logo"/u);
 
   const mode = await fetch(base + '/api/login/mode');
   assert.equal(mode.status, 200);
@@ -705,6 +705,31 @@ test('login screen embeds the KOXXH logo and identifies the configured credentia
   assert.match((await invalid.json()).error, /Invalid dashboard password/u);
 });
 
+
+test('dashboard password sessions remain valid across independent dashboard replicas', async t => {
+  const password = 'shared-dashboard-password-2026';
+  const first = await fixture(t, { password });
+  const second = await fixture(t, { password });
+  const login = await fetch(first.base + '/api/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: password })
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+
+  const session = await fetch(second.base + '/api/session', { headers: { cookie } });
+  assert.equal(session.status, 200);
+  assert.deepEqual(await session.json(), { ok: true, dashboardBase: false });
+
+  const token = cookie.slice('filbot_session='.length);
+  const changedToken = token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A');
+  const tampered = await fetch(second.base + '/api/session', {
+    headers: { cookie: 'filbot_session=' + changedToken }
+  });
+  assert.equal(tampered.status, 401);
+});
+
 test('login mode falls back to the temporary Owner code only when no dashboard password is configured', async t => {
   const { base } = await fixture(t);
   const mode = await fetch(base + '/api/login/mode');
@@ -712,14 +737,18 @@ test('login mode falls back to the temporary Owner code only when no dashboard p
   assert.deepEqual(await mode.json(), { mode: 'temporary_owner_code' });
 });
 
-test('dashboard serves the supplied KOXXH login logo as a same-origin image', async t => {
+test('dashboard serves a valid same-origin KOXXH SVG login logo', async t => {
   const { base } = await fixture(t);
-  const response = await fetch(base + '/assets/koxxh-logo.png');
+  const response = await fetch(base + '/assets/koxxh-logo.svg');
   assert.equal(response.status, 200);
-  assert.match(response.headers.get('content-type'), /image\/png/u);
-  const bytes = Buffer.from(await response.arrayBuffer());
-  assert.ok(bytes.length > 1000);
-  assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.match(response.headers.get('content-type'), /image\/svg\+xml/u);
+  const svg = await response.text();
+  assert.match(svg, /^<svg\b/u);
+  assert.match(svg, /KOXXH/u);
+  assert.match(svg, /<\/svg>\s*$/u);
+  const legacy = await fetch(base + '/assets/koxxh-logo.png', { redirect: 'manual' });
+  assert.equal(legacy.status, 302);
+  assert.equal(legacy.headers.get('location'), '/assets/koxxh-logo.svg');
 });
 
 test('dashboard routes Tools, Code Tools and AI context to the selected bot session', async t => {
