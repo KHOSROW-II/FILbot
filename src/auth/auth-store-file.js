@@ -57,12 +57,18 @@ function readAuthStoreFile(filePath) {
 function writeAuthStoreFile(filePath, value) {
   const directory = path.dirname(filePath);
   ensureDirectory(directory);
+  const serialized = JSON.stringify(value, null, 2) + '\n';
+  if (Buffer.byteLength(serialized, 'utf8') > MAX_AUTH_STORE_BYTES) {
+    const error = new RangeError('Authentication store exceeds the 16 MB safety limit; existing data was not replaced');
+    error.code = 'AUTH_STORE_TOO_LARGE';
+    throw error;
+  }
   const temporary = filePath + '.tmp-' + process.pid + '-' + crypto.randomBytes(8).toString('hex');
   const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL |
     (fs.constants.O_NOFOLLOW || 0);
   const descriptor = fs.openSync(temporary, flags, 0o600);
   try {
-    fs.writeFileSync(descriptor, JSON.stringify(value, null, 2) + '\n');
+    fs.writeFileSync(descriptor, serialized);
     fs.fsyncSync(descriptor);
   } catch (error) {
     try { fs.closeSync(descriptor); } catch (_) {}
