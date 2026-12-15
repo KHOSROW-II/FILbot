@@ -233,9 +233,11 @@ function createBotFleetManager(options = {}) {
       throw new Error('That username is already used by the primary bot on this server');
     }
     for (const current of bots.values()) {
+      const processStillRunning = Boolean(current.child && current.child.exitCode === null);
+      const sessionStillActive = current.state !== 'stopped' && current.state !== 'failed';
       if (current.config.host === config.host && current.config.port === config.port &&
           current.config.username.toLowerCase() === config.username.toLowerCase() &&
-          current.state !== 'stopped' && current.state !== 'failed') {
+          (processStillRunning || sessionStillActive)) {
         throw new Error('That username is already assigned to an active bot on this server');
       }
     }
@@ -384,9 +386,11 @@ function createBotFleetManager(options = {}) {
     }
     for (const candidate of bots.values()) {
       if (candidate.id === current.id) continue;
+      const processStillRunning = Boolean(candidate.child && candidate.child.exitCode === null);
+      const sessionStillActive = candidate.state !== 'stopped' && candidate.state !== 'failed';
       if (candidate.config.host === config.host && candidate.config.port === config.port &&
           candidate.config.username.toLowerCase() === config.username.toLowerCase() &&
-          candidate.state !== 'stopped' && candidate.state !== 'failed') {
+          (processStillRunning || sessionStillActive)) {
         throw new Error('That username is already assigned to an active bot on this server');
       }
     }
