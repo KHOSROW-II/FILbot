@@ -23,7 +23,7 @@ async function fixture(t, options = {}) {
     { function: { name: 'inspect_world', description: 'Read the live world', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, readOnly: true },
     { function: { name: 'look_at_me', description: 'Turn toward the Owner', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, readOnly: false }
   ]);
-  const toolCatalog = () => (toolCatalogSource() || []).map(item => {
+  const toolCatalog = botId => (toolCatalogSource(botId) || []).map(item => {
     const definition = item && item.function ? item.function : item;
     const name = definition && definition.name;
     return {
@@ -39,9 +39,9 @@ async function fixture(t, options = {}) {
     ownerAuth: { snapshot: () => ({ code: '123456' }) },
     botFleet: options.botFleet,
     getStatus: botId => options.getStatus ? options.getStatus(botId) : ({ connected: true, username: 'testbot' }),
-    getAiContextSettings: () => ({ ...aiContextSettings, playerProfile: false }),
-    onAiContextSettingChange: async ({ key, enabled }) => {
-      if (options.onAiContextSettingChange) return options.onAiContextSettingChange({ key, enabled });
+    getAiContextSettings: botId => options.getAiContextSettings ? options.getAiContextSettings(botId) : ({ ...aiContextSettings, playerProfile: false }),
+    onAiContextSettingChange: async ({ key, enabled }, botId) => {
+      if (options.onAiContextSettingChange) return options.onAiContextSettingChange({ key, enabled }, botId);
       if (!Object.hasOwn(aiContextSettings, key)) throw new Error('Unknown setting');
       aiContextSettings[key] = enabled;
       return { ...aiContextSettings, playerProfile: false };
@@ -61,19 +61,19 @@ async function fixture(t, options = {}) {
       server: { host: 'test.example', port: 25565 }, profilePlayers: ['alice'],
       profileStorage: { enabled: true, keyConfiguration: 'complete' }
     })),
-    onDeveloperTool: async input => {
-      if (options.onDeveloperTool) return options.onDeveloperTool(input);
+    onDeveloperTool: async (input, botId) => {
+      if (options.onDeveloperTool) return options.onDeveloperTool(input, botId);
       return { exitCode: 0, stdout: 'ok', received: input };
     },
-    onTool: async input => { toolCalls.push(input); return options.onTool ? options.onTool(input) : { status: 'ok', name: input.name, arguments: input.arguments }; },
-    onToolToggle: async ({ name, enabled }) => {
-      if (options.onToolToggle) return options.onToolToggle({ name, enabled });
+    onTool: async (input, botId) => { toolCalls.push(input); return options.onTool ? options.onTool(input, botId) : { status: 'ok', name: input.name, arguments: input.arguments }; },
+    onToolToggle: async ({ name, enabled }, botId) => {
+      if (options.onToolToggle) return options.onToolToggle({ name, enabled }, botId);
       if (!toolCatalog().some(item => (item.function ? item.function.name : item.name) === name)) return false;
       if (enabled) disabledTools.delete(name); else disabledTools.add(name);
       return true;
     },
-    onToolToggleAll: async enabled => {
-      if (options.onToolToggleAll) return options.onToolToggleAll(enabled);
+    onToolToggleAll: async (enabled, botId) => {
+      if (options.onToolToggleAll) return options.onToolToggleAll(enabled, botId);
       for (const item of toolCatalogSource() || []) {
         const definition = item && item.function ? item.function : item;
         if (definition && definition.name) {
@@ -82,8 +82,8 @@ async function fixture(t, options = {}) {
       }
       return true;
     },
-    onToolAccessChange: async ({ name, access }) => {
-      if (options.onToolAccessChange) return options.onToolAccessChange({ name, access });
+    onToolAccessChange: async ({ name, access }, botId) => {
+      if (options.onToolAccessChange) return options.onToolAccessChange({ name, access }, botId);
       if (!toolCatalog().some(item => (item.function ? item.function.name : item.name) === name)) return false;
       toolAccessModes.set(name, access);
       return true;
@@ -377,12 +377,14 @@ test('public dashboard binding requires a long explicit password', async () => {
 });
 
 
-test('dashboard defaults to the compact chat and events console', async t => {
+test('dashboard defaults to Overview and retains the chat and events console', async t => {
   const { base } = await fixture(t);
   const response = await fetch(base + '/');
   assert.equal(response.status, 200);
   const html = await response.text();
-  assert.match(html, /id="console" class="view console-view"/);
+  assert.match(html, /id="overview" class="view"/);
+  assert.match(html, /<button class="active" data-view="overview"/);
+  assert.match(html, /id="console" class="view console-view hidden"/);
   assert.match(html, /id="consoleChat" class="feed"/);
   assert.match(html, /id="consoleLogs" class="feed"/);
   assert.match(html, /data-view="logs"/);
@@ -588,7 +590,7 @@ test('dashboard routes authenticated bot-session and packet actions to the selec
   assert.equal((await created.json()).bot.id, child.id);
   assert.deepEqual(calls.shift(), ['add', 'BotTwo']);
 
-  const primaryOnly = await fetch(base + '/api/tools', { headers: { cookie, 'x-filbot-active-bot': child.id } });
+  const primaryOnly = await fetch(base + '/api/files', { headers: { cookie, 'x-filbot-active-bot': child.id } });
   assert.equal(primaryOnly.status, 409);
 
   const childStatus = await fetch(base + '/api/status', { headers: { cookie, 'x-filbot-active-bot': child.id } });
@@ -640,7 +642,7 @@ test('dashboard routes authenticated bot-session and packet actions to the selec
   assert.equal(invalidSession.status, 400);
 });
 
-test('dashboard renders the multi-bot sidebar and bounded packet editor', async t => {
+test('dashboard renders the minimal KOXXH login, Overview-first shell and compact Packet Lab', async t => {
   const { base } = await fixture(t);
   const response = await fetch(base + '/');
   const html = await response.text();
@@ -648,22 +650,133 @@ test('dashboard renders the multi-bot sidebar and bounded packet editor', async 
   assert.match(html, /id="addBotButton"/);
   assert.match(html, /id="botForm"/);
   assert.match(html, /id="botAgentFlags"/);
+  assert.match(html, /Powered By KOXXH/);
+  assert.match(html, /temporary minor project/);
+  assert.match(html, /small, temporary project and will be removed from the team/);
+  assert.doesNotMatch(html, /PRIVATE OPERATOR ACCESS/);
+  assert.doesNotMatch(html, /One console\.<br>/);
+  assert.doesNotMatch(html, /class="login-aside"/);
+  const loginForm = html.match(/<form id="loginForm"[^>]*>([\s\S]*?)<\/form>/u)?.[1];
+  assert.ok(loginForm);
+  assert.equal([...loginForm.matchAll(/<input\b/gu)].length, 1, "login should contain only one password input");
+  assert.match(html, /<button class="active" data-view="overview"/);
+  assert.ok(html.indexOf('data-view="overview"') < html.indexOf('data-view="console"'));
+  assert.match(html, /id="botDialog" class="modal hidden"/);
+  assert.match(html, /class="modal-card bot-drawer"/);
+  assert.match(html, /data-view="tools"/);
+  assert.match(html, /data-view="developer-tools"/);
   assert.match(html, /data-view="packets"/);
   assert.match(html, /id="packetName"/);
   assert.match(html, /id="packetPayload"/);
   assert.match(html, /id="packetBytesPerSecond"/);
   assert.match(html, /id="packetPacketsPerSecond"/);
-  assert.match(html, /Remote targets: 2,000,000 bytes\/sec and 20 packets\/sec/);
-  assert.match(html, /Targets listed exactly in FILBOT_PACKET_LAB_TRUSTED_IPS/);
+  assert.match(html, /id="packetFlow"/);
+  assert.match(html, /Target rate limits and stream budgets are enforced automatically/);
+  assert.doesNotMatch(html, /Targets listed exactly in FILBOT_PACKET_LAB_TRUSTED_IPS/);
   assert.match(html, /max="20000000" step="1" value="1024"/);
   assert.match(html, /id="packetPacketsPerSecond" type="number" min="1" max="1000"/);
   assert.match(html, /id="packetDurationMs"/);
   assert.match(html, /id="packetMaxTotalPackets"/);
   assert.match(html, /id="packetMaxTotalBytes"/);
+  assert.match(html, /id="settingsAiModel"/);
+  assert.match(html, /id="settingsAllowWorldChanges"/);
   const inlineScript = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gu)][0]?.[1];
   assert.ok(inlineScript, 'dashboard should include its interactive script');
   assert.doesNotThrow(() => new vm.Script(inlineScript), 'inline dashboard JavaScript should parse');
   assert.doesNotMatch(html, /<pre id="packetStatus"/);
+});
+test('dashboard serves the supplied KOXXH login logo as a same-origin image', async t => {
+  const { base } = await fixture(t);
+  const response = await fetch(base + '/assets/koxxh-logo.png');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /image\/png/u);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  assert.ok(bytes.length > 1000);
+  assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+});
+
+test('dashboard routes Tools, Code Tools and AI context to the selected bot session', async t => {
+  const calls = [];
+  const { base } = await fixture(t, {
+    getTools: botId => {
+      calls.push(['tools:list', botId]);
+      return [{ function: { name: 'inspect_world', description: 'Read world', parameters: { type: 'object', properties: {}, required: [] } }, readOnly: true }];
+    },
+    onTool: async (input, botId) => {
+      calls.push(['tools:execute', botId, input.name]);
+      return { status: 'ok' };
+    },
+    onToolToggle: async (input, botId) => {
+      calls.push(['tools:toggle', botId, input.name, input.enabled]);
+      return true;
+    },
+    getDeveloperTools: botId => {
+      calls.push(['developer-tools:list', botId]);
+      return [{ id: 'check-data-policy', title: 'Policy check', enabled: true, fields: [] }];
+    },
+    getDeveloperToolContext: async botId => {
+      calls.push(['developer-tools:context', botId]);
+      return { server: { host: 'bot.example', port: 25565 }, profilePlayers: [], profileStorage: { enabled: false } };
+    },
+    onDeveloperTool: async (input, botId) => {
+      calls.push(['developer-tools:execute', botId, input.name]);
+      return { exitCode: 0 };
+    },
+    getAiContextSettings: botId => {
+      calls.push(['ai-context:get', botId]);
+      return { conversationHistory: true, socialMemory: true, gameContext: true, capabilities: true, botAffect: true };
+    },
+    onAiContextSettingChange: async (input, botId) => {
+      calls.push(['ai-context:set', botId, input.key, input.enabled]);
+      return true;
+    }
+  });
+
+  const login = await fetch(base + '/api/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const headers = { cookie, 'x-filbot-active-bot': 'bot-0123456789ab', 'content-type': 'application/json' };
+
+  const tools = await fetch(base + '/api/tools', { headers });
+  assert.equal(tools.status, 200);
+  assert.equal((await tools.json()).tools[0].name, 'inspect_world');
+
+  const toggle = await fetch(base + '/api/tools/toggle', {
+    method: 'POST', headers, body: JSON.stringify({ name: 'inspect_world', enabled: false })
+  });
+  assert.equal(toggle.status, 200);
+
+  const runTool = await fetch(base + '/api/tools/execute', {
+    method: 'POST', headers, body: JSON.stringify({ name: 'inspect_world', arguments: {} })
+  });
+  assert.equal(runTool.status, 200);
+
+  const developerTools = await fetch(base + '/api/developer-tools', { headers });
+  assert.equal(developerTools.status, 200);
+  assert.equal((await developerTools.json()).tools[0].id, 'check-data-policy');
+
+  const runDeveloperTool = await fetch(base + '/api/developer-tools/execute', {
+    method: 'POST', headers, body: JSON.stringify({ name: 'check-data-policy', arguments: {} })
+  });
+  assert.equal(runDeveloperTool.status, 200);
+
+  const aiContext = await fetch(base + '/api/ai-context', { headers });
+  assert.equal(aiContext.status, 200);
+  assert.equal((await aiContext.json()).settings.conversationHistory, true);
+
+  const updateContext = await fetch(base + '/api/ai-context', {
+    method: 'POST', headers, body: JSON.stringify({ key: 'conversationHistory', enabled: false })
+  });
+  assert.equal(updateContext.status, 200);
+  assert.equal((await updateContext.json()).settings.conversationHistory, true);
+
+  for (const action of ['tools:list', 'tools:execute', 'tools:toggle', 'developer-tools:list', 'developer-tools:context', 'developer-tools:execute', 'ai-context:get', 'ai-context:set']) {
+    assert.ok(calls.some(call => call[0] === action && call[1] === 'bot-0123456789ab'), action);
+  }
 });
 
 test('dashboard rejects cross-origin state-changing requests before authentication', async t => {

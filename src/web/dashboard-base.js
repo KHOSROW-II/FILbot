@@ -202,6 +202,46 @@ function createDashboardBase(options = {}) {
       : botFleet.getStatus(botId),
     getConsole: botId => botId === 'primary' ? { chat: [], logs: [] } : botFleet.getConsole(botId),
     getCommands: () => [],
+    getAiContextSettings: botId => {
+      if (!botId || botId === 'primary') throw new Error('Select a bot session first');
+      return botFleet.request(botId, 'ai-context:get', {}, 5000);
+    },
+    onAiContextSettingChange: ({ key, enabled } = {}, botId) => {
+      if (!botId || botId === 'primary') throw new Error('Select a bot session first');
+      return botFleet.request(botId, 'ai-context:set', { key, enabled }, 5000);
+    },
+    getTools: botId => {
+      if (!botId || botId === 'primary') return [];
+      return botFleet.request(botId, 'tools:list', {}, 5000);
+    },
+    onToolToggle: ({ name, enabled } = {}, botId) => {
+      if (!botId || botId === 'primary') throw new Error('Select a bot session first');
+      return botFleet.request(botId, 'tools:toggle', { name, enabled }, 5000);
+    },
+    onToolAccessChange: ({ name, access } = {}, botId) => {
+      if (!botId || botId === 'primary') throw new Error('Select a bot session first');
+      return botFleet.request(botId, 'tools:access', { name, access }, 5000);
+    },
+    onToolToggleAll: (enabled, botId) => {
+      if (!botId || botId === 'primary') throw new Error('Select a bot session first');
+      return botFleet.request(botId, 'tools:toggle-all', { enabled }, 5000);
+    },
+    onTool: ({ name, arguments: args = {} } = {}, botId) => {
+      if (!botId || botId === 'primary') throw new Error('Select a bot session first');
+      return botFleet.request(botId, 'tools:execute', { name, arguments: args }, 120000);
+    },
+    getDeveloperTools: botId => {
+      if (!botId || botId === 'primary') return [];
+      return botFleet.request(botId, 'developer-tools:list', {}, 5000);
+    },
+    getDeveloperToolContext: botId => {
+      if (!botId || botId === 'primary') throw new Error('Select a bot session first');
+      return botFleet.request(botId, 'developer-tools:context', {}, 10000);
+    },
+    onDeveloperTool: ({ name, arguments: args = {} } = {}, botId) => {
+      if (!botId || botId === 'primary') throw new Error('Select a bot session first');
+      return botFleet.request(botId, 'developer-tools:execute', { name, arguments: args }, 120000);
+    },
     onCommand: (command, botId) => {
       if (!botId || botId === 'primary') throw new Error('Select a bot session first');
       return botFleet.sendCommand(botId, command);

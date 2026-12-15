@@ -26,7 +26,7 @@ function createSender(options = {}) {
 
 
 test('trusted Packet Lab targets accept exact IPs/domains and the 0.0.0.0 all-target sentinel', () => {
-  assert.equal(TRUSTED_PACKET_LAB_IP, '127.0.0.1');
+  assert.equal(TRUSTED_PACKET_LAB_IP, '0.0.0.0');
   assert.deepEqual(parseTrustedPacketLabIps({}), []);
   assert.deepEqual(parseTrustedPacketLabIps({ FILBOT_PACKET_LAB_TRUSTED_IPS: '127.0.0.1' }), ['127.0.0.1']);
   assert.deepEqual(parseTrustedPacketLabIps({ FILBOT_PACKET_LAB_TRUSTED_IPS: ' 127.0.0.1,EXAMPLE.com,192.168.1.10 ' }),
@@ -148,6 +148,78 @@ test('custom packet settings enforce bounded protocol names and JSON payloads', 
   assert.throws(() => normalizePacketSpec({ name: '../raw', payload: {} }), /Packet name/);
   assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: { value: 'x'.repeat(MAX_PACKET_BYTES + 1) } }), /2000000/);
   assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: {}, bytesPerSecond: REMOTE_MAX_BYTES_PER_SECOND + 1 }), /Remote bandwidth is limited/);
+});
+
+test('packet flow records protocol serialization and local TCP write completion', async () => {
+  const writes = [];
+  const socket = {
+    write(chunk, callback) {
+      writes.push(Buffer.from(chunk));
+      setImmediate(() => callback());
+      return true;
+    }
+  };
+  const client = createFakeClient();
+  client.socket = socket;
+  client.write = function write(name, payload) {
+    this.writes.push({ name, payload });
+    this.socket.write(Buffer.from('encoded-packet'), () => {});
+  };
+  const sender = createSender({ getClient: () => client, isReady: () => true });
+  const result = sender.sendOnce({ name: 'custom_payload', payload: { channel: 'test:trace' } });
+  assert.equal(result.flowId, 1);
+  assert.equal(writes.length, 1);
+  await new Promise(resolve => setImmediate(resolve));
+  const flow = sender.status().packetFlows.at(-1);
+  assert.equal(flow.status, 'local_write_complete');
+  assert.ok(flow.events.some(event => event.label === 'Request received by bot runtime'));
+  assert.ok(flow.events.some(event => event.label === 'Protocol serializer accepted packet'));
+  assert.ok(flow.events.some(event => event.label === 'TCP write callback completed'));
+  sender.close();
+});
+
+test('packet flow marks asynchronous socket write errors as failed', async () => {
+  const socket = {
+    write(_chunk, callback) {
+      setImmediate(() => callback(new Error('simulated socket failure')));
+      return true;
+    }
+  };
+  const client = createFakeClient();
+  client.socket = socket;
+  client.write = function write() { this.socket.write(Buffer.from('encoded-packet'), () => {}); };
+  const sender = createSender({ getClient: () => client, isReady: () => true });
+  sender.sendOnce({ name: 'custom_payload', payload: {} });
+  await new Promise(resolve => setImmediate(resolve));
+  const flow = sender.status().packetFlows.at(-1);
+  assert.equal(flow.status, 'failed');
+  assert.ok(flow.events.some(event => event.status === 'failed' && /simulated socket failure/u.test(event.detail)));
+  sender.close();
+});
+
+test('an asynchronous TCP write failure stops the active packet stream', async () => {
+  const socket = {
+    write(_chunk, callback) {
+      setImmediate(() => callback(new Error('stream socket failure')));
+      return true;
+    }
+  };
+  const client = createFakeClient();
+  client.socket = socket;
+  client.write = function write() { this.socket.write(Buffer.from('encoded-packet'), () => {}); };
+  const sender = createSender({ getClient: () => client, isReady: () => true });
+  const result = sender.start({
+    name: 'custom_payload', payload: {},
+    bytesPerSecond: 1024, packetsPerSecond: 1,
+    durationMs: 5000, maxTotalPackets: 10, maxTotalBytes: 65536
+  });
+  assert.equal(result.running, true);
+  await new Promise(resolve => setImmediate(resolve));
+  const status = sender.status();
+  assert.equal(status.running, false);
+  assert.equal(status.lastStream.stopReason, 'transport_error');
+  assert.equal(status.packetFlows.at(-1).status, 'failed');
+  sender.close();
 });
 
 test('sender uses the protocol client and reports transmitted packet size', () => {
