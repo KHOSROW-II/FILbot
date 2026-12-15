@@ -199,7 +199,7 @@ function createBotFleetManager(options = {}) {
   function publishLine(bot, channel, line) {
     const target = channel === 'chat' ? bot.chat : bot.logs;
     target.push(safeLine(line));
-    if (target.length > 160) target.splice(0, target.length - 160);
+    if (target.length > 700) target.splice(0, target.length - 700);
   }
 
   function handleMessage(bot, message) {
@@ -437,7 +437,7 @@ function createBotFleetManager(options = {}) {
   function getConsole(id, primaryConsole = {}) {
     if (!id || id === 'primary') return primaryConsole;
     const bot = getBot(id);
-    return { chat: bot.chat.slice(-160), logs: bot.logs.slice(-160) };
+    return { chat: bot.chat.slice(-700), logs: bot.logs.slice(-700) };
   }
 
   function packetStatus(id, primaryStatus = {}) {
