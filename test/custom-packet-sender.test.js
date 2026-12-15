@@ -6,7 +6,7 @@ const {
   normalizePacketSpec, CustomPacketSender, MAX_BYTES_PER_SECOND, MAX_PACKET_BYTES, MAX_PACKETS_PER_SECOND,
   REMOTE_MAX_BYTES_PER_SECOND, REMOTE_MAX_PACKETS_PER_SECOND,
   LOCAL_MAX_BYTES_PER_SECOND, LOCAL_MAX_PACKETS_PER_SECOND,
-  MAX_STREAM_DURATION_MS, MAX_STREAM_TOTAL_PACKETS, MAX_STREAM_TOTAL_BYTES,
+  MAX_STREAM_DURATION_MS, MAX_STREAM_RECONNECT_WAIT_MS, MAX_STREAM_TOTAL_PACKETS, MAX_STREAM_TOTAL_BYTES,
   TRUSTED_PACKET_LAB_IP, parseTrustedPacketLabIps, isTrustedLoopbackServer, isTrustedPacketLabServer
 } = require('../src/web/custom-packet-sender');
 
@@ -293,6 +293,74 @@ test('sender refuses writes before a Minecraft protocol session or into a mismat
   assert.equal(login.writes.length, 0);
   sender.close();
   loginSender.close();
+});
+
+test('reconnect-resilient streams pause offline and resume on the replacement Minecraft client', async () => {
+  let client = createFakeClient('play');
+  let ready = true;
+  const sender = createSender({
+    getClient: () => client,
+    isReady: () => ready
+  });
+  const result = sender.start({
+    name: 'custom_payload',
+    payload: { channel: 'test:reconnect-resume' },
+    bytesPerSecond: 8192,
+    packetsPerSecond: 10,
+    durationMs: 5_000,
+    maxTotalPackets: 5,
+    maxTotalBytes: 16_384,
+    resumeOnReconnect: true
+  });
+  assert.equal(result.running, true);
+  assert.equal(result.stream.state, 'running');
+  assert.equal(result.stream.resumeOnReconnect, true);
+  assert.equal(client.writes.length, 1);
+
+  ready = false;
+  client.ended = true;
+  await new Promise(resolve => setTimeout(resolve, 180));
+  const paused = sender.status();
+  assert.equal(paused.running, true);
+  assert.equal(paused.stream.state, 'waiting_for_reconnect');
+  assert.equal(paused.stream.paused, true);
+  assert.equal(paused.stream.sentPackets, 1);
+  assert.equal(client.writes.length, 1);
+  const pausedActiveElapsed = paused.stream.elapsedMs;
+
+  await new Promise(resolve => setTimeout(resolve, 240));
+  const stillPaused = sender.status();
+  assert.equal(stillPaused.stream.state, 'waiting_for_reconnect');
+  assert.equal(stillPaused.stream.sentPackets, 1);
+  assert.ok(stillPaused.stream.elapsedMs <= pausedActiveElapsed + 40,
+    'active stream duration must not be consumed while disconnected');
+
+  const replacementClient = createFakeClient('play');
+  client = replacementClient;
+  ready = true;
+  await new Promise(resolve => setTimeout(resolve, 260));
+  const resumed = sender.status();
+  assert.equal(resumed.stream.state, 'running');
+  assert.equal(resumed.stream.paused, false);
+  assert.ok(resumed.stream.sentPackets >= 2);
+  assert.ok(replacementClient.writes.length >= 1);
+  assert.ok(resumed.stream.reconnectWaitMs >= 300);
+  assert.equal(resumed.stream.maxReconnectWaitMs, MAX_STREAM_RECONNECT_WAIT_MS);
+  assert.equal(resumed.stream.maxTotalPackets, 5);
+  assert.equal(resumed.stream.maxTotalBytes, 16_384);
+
+  const stopped = sender.stop('test_complete');
+  assert.equal(stopped.stopReason, 'test_complete');
+  assert.equal(sender.status().running, false);
+  sender.close();
+});
+
+test('reconnect-resilient streams are restricted to explicitly trusted targets', () => {
+  assert.throws(() => normalizePacketSpec({
+    name: 'custom_payload',
+    payload: {},
+    resumeOnReconnect: true
+  }), /explicitly trusted target/);
 });
 
 test('packet stream starts immediately and can be stopped', () => {
