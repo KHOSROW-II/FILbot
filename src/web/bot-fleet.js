@@ -483,6 +483,7 @@ function createBotFleetManager(options = {}) {
   }
 
   const packetWorkerPool = createPacketWorkerPool({
+    env,
     listBots: () => [...bots.values()].map(snapshot),
     getPacketStatus: id => packetStatus(id),
     sendPacket: (id, action, payload) => sendPacket(id, action, payload)
