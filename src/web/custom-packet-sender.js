@@ -250,6 +250,7 @@ class CustomPacketSender {
     this.spec = null;
     this.streamStartedAt = null;
     this.streamIdentity = null;
+    this.streamAwaitingNewClient = null;
     this.streamState = 'idle';
     this.streamDurationRemainingMs = 0;
     this.streamDurationDeadlineAt = null;
@@ -280,6 +281,10 @@ class CustomPacketSender {
   _canResumeCurrentStreamConnection(spec = this.spec) {
     if (!spec) return false;
     const client = this.getClient();
+    if (this.streamAwaitingNewClient) {
+      if (client === this.streamAwaitingNewClient) return false;
+      this.streamAwaitingNewClient = null;
+    }
     if (!client || client.ended === true || !this.isReady()) return false;
     const stage = String(client.state || '').toLowerCase();
     if (!['login', 'configuration', 'play'].includes(stage)) return false;
@@ -441,7 +446,14 @@ class CustomPacketSender {
         flow.status = 'failed';
         this.lastError = String(writeError.message || writeError).slice(0, 200);
         addFlowEvent('transport_failed', 'Local socket write failed', writeError.message || writeError, 'failed');
-        if (stream && this.timer) this.stop('transport_error');
+        if (stream && this.timer) {
+          if (this.spec && this.spec.resumeOnReconnect) {
+            this.streamAwaitingNewClient = client;
+            this._pauseResumableStream();
+          } else {
+            this.stop('transport_error');
+          }
+        }
       } else {
         flow.status = 'local_write_complete';
         addFlowEvent('transport_complete', 'TCP write callback completed', 'The local socket completed its write callback; remote application receipt is not confirmed', 'done');
@@ -556,6 +568,7 @@ class CustomPacketSender {
     this.spec = spec;
     this.streamStartedAt = Date.now();
     this.streamIdentity = { username: identity.username, server: identity.server };
+    this.streamAwaitingNewClient = null;
     this.streamBytes = 0;
     this.streamPackets = 0;
     this.lastError = null;
@@ -648,6 +661,7 @@ class CustomPacketSender {
     this.spec = null;
     this.streamStartedAt = null;
     this.streamIdentity = null;
+    this.streamAwaitingNewClient = null;
     this.streamState = 'idle';
     this.streamDurationRemainingMs = 0;
     this.streamDurationDeadlineAt = null;
