@@ -685,6 +685,33 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   assert.doesNotThrow(() => new vm.Script(inlineScript), 'inline dashboard JavaScript should parse');
   assert.doesNotMatch(html, /<pre id="packetStatus"/);
 });
+test('login screen embeds the KOXXH logo and identifies the configured credential mode', async t => {
+  const { base } = await fixture(t, { password: 'a-secure-dashboard-password' });
+  const page = await fetch(base + '/');
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /src="data:image\\/png;base64,[A-Za-z0-9+/=]+"/u);
+
+  const mode = await fetch(base + '/api/login/mode');
+  assert.equal(mode.status, 200);
+  assert.deepEqual(await mode.json(), { mode: 'dashboard_password' });
+
+  const invalid = await fetch(base + '/api/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  assert.equal(invalid.status, 401);
+  assert.match((await invalid.json()).error, /Invalid dashboard password/u);
+});
+
+test('login mode falls back to the temporary Owner code only when no dashboard password is configured', async t => {
+  const { base } = await fixture(t);
+  const mode = await fetch(base + '/api/login/mode');
+  assert.equal(mode.status, 200);
+  assert.deepEqual(await mode.json(), { mode: 'temporary_owner_code' });
+});
+
 test('dashboard serves the supplied KOXXH login logo as a same-origin image', async t => {
   const { base } = await fixture(t);
   const response = await fetch(base + '/assets/koxxh-logo.png');
