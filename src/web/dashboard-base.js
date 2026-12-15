@@ -253,6 +253,12 @@ function createDashboardBase(options = {}) {
       if (action === 'stop') return botFleet.sendPacket(botId, 'packet:stop');
       throw new Error('Unsupported packet action');
     },
+    onPacketPoolAction: (action, payload) => {
+      if (action === 'start') return botFleet.startPacketPool(payload);
+      if (action === 'stop') return botFleet.stopPacketPool();
+      throw new Error('Unsupported Packet Worker Pool action');
+    },
+    getPacketPoolStatus: () => botFleet.packetPoolStatus(),
     getPacketStatus: botId => {
       if (!botId || botId === 'primary') throw new Error('Select a bot session first');
       return botFleet.packetStatus(botId);
