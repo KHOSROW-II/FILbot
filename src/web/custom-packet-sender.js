@@ -270,6 +270,7 @@ class CustomPacketSender {
     this.lastError = null;
     this.packetFlows = [];
     this.nextPacketFlowId = 0;
+    this.streamFlowId = null;
   }
 
   _recordRejectedPacket(action, input, error, previousFlowId) {
@@ -457,6 +458,7 @@ class CustomPacketSender {
       events: []
     };
     this.packetFlows.push(flow);
+    if (stream) this.streamFlowId = flow.id;
     if (this.packetFlows.length > 20) this.packetFlows.splice(0, this.packetFlows.length - 20);
     const addFlowEvent = (stage, label, detail, status = 'done') => {
       flow.events.push({ stage, label, detail: String(detail || '').slice(0, 180), status, at: new Date().toISOString() });
@@ -706,7 +708,24 @@ class CustomPacketSender {
         durationLimitMs: previousSpec.durationMs,
         stopReason: reason
       };
+      const streamFlow = this.packetFlows.find(flow => flow.id === this.streamFlowId);
+      if (streamFlow) {
+        const failed = ['start_failed', 'transport_error', 'send_error', 'reconnect_wait_limit_reached', 'stream_identity_changed'].includes(reason);
+        const at = new Date(now).toISOString();
+        streamFlow.events.push({
+          stage: 'stream_stop',
+          label: 'Packet stream stopped',
+          detail: reason + ' · sent ' + this.streamPackets + '/' + previousSpec.maxTotalPackets +
+            ' packets · ' + this.streamBytes + '/' + previousSpec.maxTotalBytes + ' bytes',
+          status: failed ? 'failed' : 'done',
+          at
+        });
+        if (streamFlow.events.length > 16) streamFlow.events.splice(0, streamFlow.events.length - 16);
+        streamFlow.status = failed ? 'failed' : 'stream_stopped';
+        streamFlow.updatedAt = at;
+      }
     }
+    this.streamFlowId = null;
     this.spec = null;
     this.streamStartedAt = null;
     this.streamIdentity = null;
