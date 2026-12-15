@@ -1479,6 +1479,8 @@ function createWebDashboard(options = {}) {
   const botFleet = options.botFleet && typeof options.botFleet.list === 'function' ? options.botFleet : null;
   const onCustomPacket = typeof options.onCustomPacket === 'function' ? options.onCustomPacket : null;
   const getPacketStatus = typeof options.getPacketStatus === 'function' ? options.getPacketStatus : null;
+  const onPacketPoolAction = typeof options.onPacketPoolAction === 'function' ? options.onPacketPoolAction : null;
+  const getPacketPoolStatus = typeof options.getPacketPoolStatus === 'function' ? options.getPacketPoolStatus : null;
   const getPacketCatalog = typeof options.getPacketCatalog === 'function' ? options.getPacketCatalog : null;
   const getStatus = typeof options.getStatus === 'function' ? options.getStatus : () => ({});
   const getAiContextSettingsSafe = async (botId = 'primary') => {
@@ -2035,6 +2037,25 @@ function createWebDashboard(options = {}) {
       if (!getPacketStatus) return send(res, 503, { error: 'Custom packet sender is unavailable' });
       try { return send(res, 200, { status: await getPacketStatus(botId) }); }
       catch (error) { return send(res, 400, { error: String(error && error.message || 'Could not read packet status').slice(0, 240) }); }
+    }
+    if (req.method === 'GET' && url.pathname === '/api/packet/pool/status') {
+      if (!getPacketPoolStatus) return send(res, 503, { error: 'Packet Worker Pool is unavailable' });
+      try { return send(res, 200, { status: await getPacketPoolStatus() }); }
+      catch (error) { return send(res, 400, { error: String(error && error.message || 'Could not read Worker Pool status').slice(0, 240) }); }
+    }
+    const packetPoolAction = /^\/api\/packet\/pool\/(start|stop)$/u.exec(url.pathname);
+    if (req.method === 'POST' && packetPoolAction) {
+      if (!onPacketPoolAction || !getPacketPoolStatus) return send(res, 503, { error: 'Packet Worker Pool is unavailable' });
+      let body = {};
+      if (packetPoolAction[1] !== 'stop') {
+        try { body = await bodyJson(req, 28 * 1024 * 1024); } catch (error) { return send(res, 400, { error: error.message }); }
+      }
+      try {
+        const result = await onPacketPoolAction(packetPoolAction[1], body);
+        return send(res, 200, { ok: true, result, status: await getPacketPoolStatus() });
+      } catch (error) {
+        return send(res, 400, { error: String(error && error.message || 'Packet Worker Pool action failed').slice(0, 240) });
+      }
     }
     const packetAction = /^\/api\/packet\/(send|start|stop)$/u.exec(url.pathname);
     if (req.method === 'POST' && packetAction) {
