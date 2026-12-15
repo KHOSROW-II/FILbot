@@ -76,6 +76,14 @@ function createPacketWorkerPool(options = {}) {
     throw new TypeError('Packet Worker Pool requires Bot Fleet list, status and send functions');
   }
 
+  const env = options.env || process.env;
+  const explicitlyTrustsLoopback = () => {
+    const raw = String(env.FILBOT_PACKET_LAB_TRUSTED_IPS || '').trim();
+    if (!raw) return false;
+    const entries = raw.split(',').map(value => value.trim());
+    return entries.includes(LOOPBACK_HOST) && !entries.includes('0.0.0.0');
+  };
+
   let current = null;
   let previous = null;
   let starting = false;
@@ -177,6 +185,9 @@ function createPacketWorkerPool(options = {}) {
       }
 
       const spec = normalizePacketPoolInput(input);
+      if (!explicitlyTrustsLoopback()) {
+        throw new Error('Set FILBOT_PACKET_LAB_TRUSTED_IPS=127.0.0.1 explicitly; the 0.0.0.0 all-target override is not accepted');
+      }
       const bots = selectedBots(spec.workerIds);
       const target = LOOPBACK_HOST + ':' + bots[0].config.port;
       const states = await Promise.all(bots.map(async bot => {
