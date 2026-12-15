@@ -1017,9 +1017,13 @@ function createWebDashboard(options = {}) {
   const allowedRoots = ['logs/structured', 'data/offline-logs', 'data/ai-usage', 'data/agent-memory', 'data/player-profiles', 'data/social-memory', 'social-memory'];
   const logDirectory = path.resolve(options.logDirectory || path.join(root, 'logs', 'structured'));
   const sessionTtlMs = 8 * 60 * 60 * 1000;
-  const MAX_SESSIONS = 4096;
-  const MAX_FAILURE_RECORDS = 1024;
+  const MAX_SESSIONS = options.maxSessions === undefined ? 4096 : options.maxSessions;
+  const MAX_FAILURE_RECORDS = options.maxLoginFailureRecords === undefined ? 1024 : options.maxLoginFailureRecords;
   const FAILURE_RECORD_TTL_MS = 30 * 60 * 1000;
+  if (!Number.isInteger(MAX_SESSIONS) || MAX_SESSIONS < 1 || MAX_SESSIONS > 10000 ||
+      !Number.isInteger(MAX_FAILURE_RECORDS) || MAX_FAILURE_RECORDS < 1 || MAX_FAILURE_RECORDS > 4096) {
+    throw new TypeError('Invalid dashboard authentication capacity limits');
+  }
   const maxAttempts = 5;
   const lockoutMs = 15 * 60 * 1000;
   const backupTimeoutMs = options.backupTimeoutMs === undefined ? 120000 : options.backupTimeoutMs;
