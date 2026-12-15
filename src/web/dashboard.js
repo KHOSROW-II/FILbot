@@ -368,6 +368,7 @@ async function packetAction(action){
  const button=$("packet"+(action==="send"?"Send":action==="start"?"Start":"Stop"));
  const original=button.textContent;
  const actionStartedAt=Date.now();
+ const previousPacketFlowIds=new Set(packetLogFlows.map(flow=>flow.id));
  button.disabled=true;button.classList.add("is-loading");
  button.textContent=action==="send"?"Sending…":action==="start"?"Starting…":"Stopping…";
  setPacketStreamBadge(action==="send"?"SENDING":action==="start"?"STARTING":"STOPPING","pending");
@@ -391,8 +392,8 @@ async function packetAction(action){
  }catch(error){
   await loadPacketStatus();
   const serverRecordedFailure=packetLogFlows.some(flow=>
-   ["failed","rejected"].includes(String(flow.status||"").toLowerCase()) &&
-   Date.parse(flow.startedAt||"")>=actionStartedAt-1000
+   !previousPacketFlowIds.has(flow.id) &&
+   ["failed","rejected"].includes(String(flow.status||"").toLowerCase())
   );
   if(!serverRecordedFailure)recordPacketClientError(action,error,$("packetName").value.trim());
   setPacketStreamBadge("FAILED","failed");
