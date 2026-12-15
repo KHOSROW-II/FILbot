@@ -716,6 +716,18 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   assert.match(html, /id="packetDurationMs"/);
   assert.match(html, /id="packetMaxTotalPackets"/);
   assert.match(html, /id="packetMaxTotalBytes"/);
+  assert.match(html, /id="packetJsonFile" type="file"/);
+  assert.match(html, /id="packetUploadJson"/);
+  assert.match(html, /id="packetClearJson"/);
+  assert.match(html, /new TextDecoder\("utf-8",\{fatal:true\}\)/);
+  assert.match(html, /PACKET_JSON_UPLOAD_MAX_BYTES=26\*1024\*1024/);
+  assert.match(html, /id="packetGeneratorMode"/);
+  assert.match(html, /id="packetGeneratorSize"/);
+  assert.match(html, /id="packetGeneratorEncoding"/);
+  assert.match(html, /id="packetShellScript"/);
+  assert.match(html, /runPacketShellScript/);
+  assert.match(html, /Shell operators, command substitution and external commands are disabled/);
+  assert.doesNotMatch(html, /packetPreset|Test profile|Generate JSON template/);
   assert.match(html, /id="settingsAiModel"/);
   assert.match(html, /id="settingsAllowWorldChanges"/);
   const inlineScript = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gu)][0]?.[1];
