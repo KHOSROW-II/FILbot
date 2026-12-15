@@ -27,6 +27,7 @@ function setup(options = {}) {
   }]));
   const calls = [];
   const pool = createPacketWorkerPool({
+    env: { FILBOT_PACKET_LAB_TRUSTED_IPS: options.trustedIps || '127.0.0.1' },
     listBots: () => bots,
     getPacketStatus: async id => {
       if (options.statusFailure === id) throw new Error('status unavailable');
@@ -109,6 +110,9 @@ test('pool starts only preconnected workers on the exact same 127.0.0.1 endpoint
 
   const untrusted = setup({ targetScope: 'remote' });
   await assert.rejects(untrusted.pool.start(validInput(untrusted.ids)), /FILBOT_PACKET_LAB_TRUSTED_IPS/);
+
+  const globalOverride = setup({ trustedIps: '0.0.0.0' });
+  await assert.rejects(globalOverride.pool.start(validInput(globalOverride.ids)), /0.0.0.0 all-target override/);
 
   const notReady = setup();
   notReady.states.get(notReady.ids[1]).connection.canSend = false;
