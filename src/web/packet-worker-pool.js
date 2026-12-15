@@ -100,7 +100,7 @@ function createPacketWorkerPool(options = {}) {
         const status = await options.getPacketStatus(id);
         const stream = status && status.stream ? status.stream : null;
         const lastStream = status && status.lastStream ? status.lastStream : null;
-        const counters = stream || lastStream || {};
+        const counters = stream && stream.running ? stream : (lastStream || stream || {});
         return {
           id,
           username: status && status.identity && status.identity.username || null,
