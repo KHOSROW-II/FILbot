@@ -141,6 +141,14 @@ test('custom packet settings enforce bounded protocol names and JSON payloads', 
   });
   assert.equal(Buffer.isBuffer(binary.payload.data), true);
   assert.deepEqual([...binary.payload.data], [0, 1, 2, 3]);
+  const binaryLarge = normalizePacketSpec({
+    name: 'custom_payload',
+    payload: { data: { $bytesBase64: Buffer.alloc(3_000_000).toString('base64') } },
+    bytesPerSecond: LOCAL_MAX_BYTES_PER_SECOND
+  }, { isTrustedTarget: true });
+  assert.equal(binaryLarge.payload.data.length, 3_000_000);
+  assert.ok(binaryLarge.estimatedBytes < 3_001_000,
+    'the packet estimate counts decoded binary bytes rather than Base64 expansion');
   assert.throws(() => normalizePacketSpec({
     name: 'custom_payload', payload: { data: { $bytesBase64: 'not valid!' } }
   }), /canonical Base64/);
