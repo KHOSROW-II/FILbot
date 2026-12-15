@@ -1032,3 +1032,52 @@ test('dashboard backup terminates a stuck archive process on timeout', async t =
   assert.equal(response.status, 504);
   assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
 });
+
+
+
+test('dashboard backup excludes symlinks and hard links outside approved data roots', async t => {
+  let manifest = null;
+  let tarArgs = null;
+  const { base, root } = await fixture(t, {
+    backupMaxBytes: 1024 * 1024,
+    spawnBackup: (_command, args) => {
+      tarArgs = args;
+      const listPath = args[args.indexOf('--files-from') + 1];
+      manifest = require('node:fs').readFileSync(listPath);
+      const child = new (require('node:events').EventEmitter)();
+      child.stderr = new (require('node:stream').PassThrough)();
+      child.exitCode = null;
+      child.kill = () => {
+        if (child.exitCode !== null) return false;
+        child.exitCode = 1;
+        setImmediate(() => child.emit('close', 1, 'SIGTERM'));
+        return true;
+      };
+      setTimeout(async () => {
+        await fs.writeFile(args[1], Buffer.from('fake-gzip-archive'));
+        child.exitCode = 0;
+        child.emit('close', 0, null);
+      }, 10);
+      return child;
+    }
+  });
+  const external = path.join(root, 'outside-approved-root.bin');
+  const hardLinked = path.join(root, 'logs', 'structured', 'linked-outside.bin');
+  const symbolic = path.join(root, 'logs', 'structured', 'linked-symlink.bin');
+  await fs.writeFile(external, Buffer.alloc(1024 * 1024 + 128, 0x41));
+  await fs.link(external, hardLinked);
+  await fs.symlink(external, symbolic);
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const response = await fetch(base + '/api/backup', { headers: { cookie } });
+  assert.equal(response.status, 200);
+  assert.deepEqual(tarArgs.slice(2, 5), ['--null', '--no-recursion', '--files-from']);
+  const names = manifest.toString('utf8').split('\0').filter(Boolean);
+  assert.ok(names.includes('logs/structured/session.jsonl'));
+  assert.ok(!names.includes('logs/structured/linked-outside.bin'));
+  assert.ok(!names.includes('logs/structured/linked-symlink.bin'));
+  assert.ok(!names.includes('outside-approved-root.bin'));
+});
