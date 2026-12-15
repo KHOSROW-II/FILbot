@@ -393,6 +393,9 @@ test('dashboard defaults to Overview and retains the chat and events console', a
   assert.match(html, /id="console" class="view console-view hidden"/);
   assert.match(html, /id="consoleChat" class="feed"/);
   assert.match(html, /id="consoleLogs" class="feed"/);
+  assert.match(html, /id="copyChatFeed"/);
+  assert.match(html, /id="copyEventFeed"/);
+  assert.match(html, /function copyConsoleFeed/);
   assert.match(html, /data-view="logs"/);
   assert.match(html, /data-view="tools"/);
   assert.match(html, /data-view="ai-context"/);
@@ -1080,4 +1083,24 @@ test('dashboard backup excludes symlinks and hard links outside approved data ro
   assert.ok(!names.includes('logs/structured/linked-outside.bin'));
   assert.ok(!names.includes('logs/structured/linked-symlink.bin'));
   assert.ok(!names.includes('outside-approved-root.bin'));
+});
+
+
+test('console API returns the latest 700 chat messages and events for independent copying', async t => {
+  const lines = Array.from({ length: 740 }, (_, index) => '[12:00:00] line-' + index);
+  const { base } = await fixture(t, { getConsole: () => ({ chat: lines, logs: lines }) });
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const response = await fetch(base + '/api/console', { headers: { cookie } });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  for (const channel of ['chat', 'logs']) {
+    assert.equal(result[channel].length, 700);
+    assert.equal(result[channel][0], '[12:00:00] line-40');
+    assert.equal(result[channel].at(-1), '[12:00:00] line-739');
+  }
 });
