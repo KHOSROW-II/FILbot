@@ -690,7 +690,7 @@ test('login screen embeds the KOXXH logo and identifies the configured credentia
   const page = await fetch(base + '/');
   assert.equal(page.status, 200);
   const html = await page.text();
-  assert.match(html, /class="login-logo" src="\/assets\/koxxh-logo\.svg" alt="KOXXH logo"/u);
+  assert.match(html, /class="login-logo" src="\\/assets\\/koxxh-logo\\.png" alt="KOXXH logo"/u);
 
   const mode = await fetch(base + '/api/login/mode');
   assert.equal(mode.status, 200);
@@ -737,18 +737,17 @@ test('login mode falls back to the temporary Owner code only when no dashboard p
   assert.deepEqual(await mode.json(), { mode: 'temporary_owner_code' });
 });
 
-test('dashboard serves a valid same-origin KOXXH SVG login logo', async t => {
+test('dashboard serves the original KOXXH PNG logo as a same-origin image', async t => {
   const { base } = await fixture(t);
-  const response = await fetch(base + '/assets/koxxh-logo.svg');
+  const response = await fetch(base + '/assets/koxxh-logo.png');
   assert.equal(response.status, 200);
-  assert.match(response.headers.get('content-type'), /image\/svg\+xml/u);
-  const svg = await response.text();
-  assert.match(svg, /^<svg\b/u);
-  assert.match(svg, /KOXXH/u);
-  assert.match(svg, /<\/svg>\s*$/u);
-  const legacy = await fetch(base + '/assets/koxxh-logo.png', { redirect: 'manual' });
+  assert.match(response.headers.get('content-type'), /image\/png/u);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  assert.ok(bytes.length > 1000);
+  assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  const legacy = await fetch(base + '/assets/koxxh-logo.svg', { redirect: 'manual' });
   assert.equal(legacy.status, 302);
-  assert.equal(legacy.headers.get('location'), '/assets/koxxh-logo.svg');
+  assert.equal(legacy.headers.get('location'), '/assets/koxxh-logo.png');
 });
 
 test('dashboard routes Tools, Code Tools and AI context to the selected bot session', async t => {
@@ -833,6 +832,37 @@ test('dashboard routes Tools, Code Tools and AI context to the selected bot sess
   for (const action of ['tools:list', 'tools:execute', 'tools:toggle', 'developer-tools:list', 'developer-tools:context', 'developer-tools:execute', 'ai-context:get', 'ai-context:set']) {
     assert.ok(calls.some(call => call[0] === action && call[1] === 'bot-0123456789ab'), action);
   }
+});
+
+
+test('dashboard login exposes safe authentication stage diagnostics without secrets', async t => {
+  const password = 'diagnostic-dashboard-password';
+  const { base } = await fixture(t, { password });
+  const rejected = await fetch(base + '/api/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: 'not-the-password' })
+  });
+  assert.equal(rejected.status, 401);
+  assert.equal(rejected.headers.get('x-filbot-auth-result'), 'rejected');
+
+  const login = await fetch(base + '/api/login', {
+    method: 'POST',
+    headers: { 'x-forwarded-proto': 'https', 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: password })
+  });
+  assert.equal(login.status, 200);
+  assert.equal(login.headers.get('x-filbot-auth-result'), 'accepted');
+  assert.match(login.headers.get('set-cookie'), /; Secure(?:;|$)/u);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+
+  const session = await fetch(base + '/api/session', { headers: { cookie } });
+  assert.equal(session.status, 200);
+  assert.equal(session.headers.get('x-filbot-auth-result'), 'valid');
+
+  const missing = await fetch(base + '/api/session');
+  assert.equal(missing.status, 401);
+  assert.equal(missing.headers.get('x-filbot-auth-result'), 'missing_cookie');
 });
 
 test('dashboard rejects cross-origin state-changing requests before authentication', async t => {
