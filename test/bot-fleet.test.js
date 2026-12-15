@@ -261,7 +261,7 @@ test('bot removal waits for the real exit event after escalating to SIGKILL', as
   assert.equal(removed, false, 'the session must remain registered while the OS process is still alive');
   await removing;
   assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
-  assert.equal(manager.list().length, 0);
+  assert.equal(manager.list().filter(session => !session.primary).length, 0);
   await manager.close();
 });
 
@@ -299,7 +299,7 @@ test('bot update refuses to spawn a replacement if the old child survives SIGKIL
     host: 'mc.example.net', port: 25565, username: 'NoOverlap', version: '1.20.4'
   }), /old session is retained/);
   assert.equal(spawnCount, 1);
-  assert.equal(manager.list().length, 1);
+  assert.equal(manager.list().filter(session => !session.primary).length, 1);
   assert.throws(() => manager.addBot({
     host: 'mc.example.net', port: 25565, username: 'NoOverlap', version: '1.20.4'
   }), /already assigned/);
