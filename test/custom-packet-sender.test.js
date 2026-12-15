@@ -141,12 +141,20 @@ test('custom packet settings enforce bounded protocol names and JSON payloads', 
   });
   assert.equal(Buffer.isBuffer(binary.payload.data), true);
   assert.deepEqual([...binary.payload.data], [0, 1, 2, 3]);
+  const binaryLarge = normalizePacketSpec({
+    name: 'custom_payload',
+    payload: { data: { $bytesBase64: Buffer.alloc(3_000_000).toString('base64') } },
+    bytesPerSecond: LOCAL_MAX_BYTES_PER_SECOND
+  }, { isTrustedTarget: true });
+  assert.equal(binaryLarge.payload.data.length, 3_000_000);
+  assert.ok(binaryLarge.estimatedBytes < 3_001_000,
+    'the packet estimate counts decoded binary bytes rather than Base64 expansion');
   assert.throws(() => normalizePacketSpec({
     name: 'custom_payload', payload: { data: { $bytesBase64: 'not valid!' } }
   }), /canonical Base64/);
   assert.ok(spec.estimatedBytes <= MAX_PACKET_BYTES);
   assert.throws(() => normalizePacketSpec({ name: '../raw', payload: {} }), /Packet name/);
-  assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: { value: 'x'.repeat(MAX_PACKET_BYTES + 1) } }), /2000000/);
+  assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: { value: 'x'.repeat(MAX_PACKET_BYTES + 1) } }), /20000000/);
   assert.throws(() => normalizePacketSpec({ name: 'custom_payload', payload: {}, bytesPerSecond: REMOTE_MAX_BYTES_PER_SECOND + 1 }), /Remote bandwidth is limited/);
 });
 
@@ -318,14 +326,18 @@ test('changing configured rate limits does not erase recent sends from the rolli
 
 
 test('Packet Lab keeps remote limits and permits higher rate settings only after loopback allowlisting', () => {
-  const payload = { data: 'x'.repeat(1_900_000) };
+  const payload = { data: 'x'.repeat(19_000_000) };
   const spec = normalizePacketSpec({
     name: 'custom_payload', payload,
-    bytesPerSecond: REMOTE_MAX_BYTES_PER_SECOND,
+    bytesPerSecond: LOCAL_MAX_BYTES_PER_SECOND,
     packetsPerSecond: REMOTE_MAX_PACKETS_PER_SECOND
-  });
+  }, { isTrustedTarget: true });
   assert.ok(spec.estimatedBytes <= MAX_PACKET_BYTES);
-  assert.equal(MAX_PACKET_BYTES, 2_000_000);
+  assert.equal(MAX_PACKET_BYTES, 20_000_000);
+  assert.throws(() => normalizePacketSpec({
+    name: 'custom_payload', payload: { data: 'x'.repeat(20_000_001) },
+    bytesPerSecond: LOCAL_MAX_BYTES_PER_SECOND
+  }, { isTrustedTarget: true }), /20000000 estimated bytes/);
   assert.equal(REMOTE_MAX_BYTES_PER_SECOND, 2_000_000);
   assert.equal(REMOTE_MAX_PACKETS_PER_SECOND, 20);
   assert.equal(LOCAL_MAX_BYTES_PER_SECOND, 20_000_000);

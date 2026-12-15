@@ -7,7 +7,8 @@ const DEFAULT_BYTES_PER_SECOND = 1024;
 const REMOTE_MAX_BYTES_PER_SECOND = 2_000_000;
 const LOCAL_MAX_BYTES_PER_SECOND = 20_000_000;
 const MAX_BYTES_PER_SECOND = LOCAL_MAX_BYTES_PER_SECOND;
-const MAX_PACKET_BYTES = 2_000_000;
+const MAX_PACKET_BYTES = 20_000_000;
+const MAX_PACKET_BASE64_BYTES = Math.ceil(MAX_PACKET_BYTES / 3) * 4;
 const REMOTE_MAX_PACKETS_PER_SECOND = 20;
 const LOCAL_MAX_PACKETS_PER_SECOND = 1_000;
 const MAX_PACKETS_PER_SECOND = LOCAL_MAX_PACKETS_PER_SECOND;
@@ -29,7 +30,7 @@ function inspectJson(value, depth = 0, counters = { nodes: 0 }) {
   if (counters.nodes > 512 || depth > 8) throw new TypeError('Packet payload is too complex');
   if (value === null || typeof value === 'boolean') return;
   if (typeof value === 'string') {
-    if (Buffer.byteLength(value, 'utf8') > MAX_PACKET_BYTES) throw new TypeError('Packet strings must be at most 2000000 bytes');
+    if (Buffer.byteLength(value, 'utf8') > MAX_PACKET_BASE64_BYTES) throw new TypeError('Packet strings exceed the maximum encoded size for a 20 MB packet');
     return;
   }
   if (typeof value === 'number') {
@@ -54,6 +55,21 @@ function inspectJson(value, depth = 0, counters = { nodes: 0 }) {
   }
 }
 
+function estimatePacketValueBytes(value) {
+  if (Buffer.isBuffer(value)) return value.length;
+  if (Array.isArray(value)) {
+    return 2 + value.reduce((total, item, index) =>
+      total + (index ? 1 : 0) + estimatePacketValueBytes(item), 0);
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value);
+    return 2 + entries.reduce((total, [key, item], index) =>
+      total + (index ? 1 : 0) + Buffer.byteLength(JSON.stringify(key), 'utf8') + 1 +
+      estimatePacketValueBytes(item), 0);
+  }
+  return Buffer.byteLength(JSON.stringify(value), 'utf8');
+}
+
 function materializeBinaryFields(value) {
   if (Array.isArray(value)) return value.map(materializeBinaryFields);
   if (!value || typeof value !== 'object') return value;
@@ -66,7 +82,7 @@ function materializeBinaryFields(value) {
     }
     const decoded = Buffer.from(encoded, 'base64');
     if (decoded.length > MAX_PACKET_BYTES || decoded.toString('base64') !== encoded) {
-      throw new RangeError('Decoded binary packet fields may not exceed 2000000 bytes');
+      throw new RangeError('Decoded binary packet fields may not exceed 20000000 bytes');
     }
     return decoded;
   }
@@ -197,16 +213,16 @@ function normalizePacketSpec(input = {}, options = {}) {
       ? 'Trusted-target packet rate must be 1–1000 packets per second'
       : 'Remote packet rate is limited to 1–20 packets per second; higher rates require an explicit loopback target');
   }
-  const estimatedBytes = Buffer.byteLength(JSON.stringify(payload), 'utf8') + Buffer.byteLength(name, 'utf8') + 8;
-  if (estimatedBytes > MAX_PACKET_BYTES) {
-    throw new RangeError('A custom packet may not exceed 2000000 estimated bytes');
-  }
-  if (estimatedBytes > bytesPerSecond) {
-    throw new RangeError('The selected bytes-per-second limit is lower than one packet');
-  }
   const materializedPayload = {};
   for (const [key, value] of Object.entries(payload)) {
     materializedPayload[key] = materializeBinaryFields(value);
+  }
+  const estimatedBytes = estimatePacketValueBytes(materializedPayload) + Buffer.byteLength(name, 'utf8') + 8;
+  if (estimatedBytes > MAX_PACKET_BYTES) {
+    throw new RangeError('A custom packet may not exceed 20000000 estimated bytes');
+  }
+  if (estimatedBytes > bytesPerSecond) {
+    throw new RangeError('The selected bytes-per-second limit is lower than one packet');
   }
   return {
     name, stage, payload: materializedPayload, bytesPerSecond, packetsPerSecond, estimatedBytes,
