@@ -80,8 +80,9 @@ const TRUST_ALL_PACKET_LAB_TARGETS = '0.0.0.0';
 
 function normalizeTrustedHost(input) {
   const value = String(input || '').trim();
-  if (!value || value.length > 253 || /[\\s/:?#@]/u.test(value)) return null;
+  if (!value || value.length > 253) return null;
   if (net.isIP(value)) return value.toLowerCase();
+  if (/[\\s/:?#@]/u.test(value)) return null;
   const ascii = domainToASCII(value.replace(/\\.$/u, '')).toLowerCase();
   if (!ascii || ascii.length > 253) return null;
   const labels = ascii.split('.');
