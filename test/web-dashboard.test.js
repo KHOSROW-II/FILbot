@@ -23,7 +23,7 @@ async function fixture(t, options = {}) {
     { function: { name: 'inspect_world', description: 'Read the live world', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, readOnly: true },
     { function: { name: 'look_at_me', description: 'Turn toward the Owner', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, readOnly: false }
   ]);
-  const toolCatalog = botId => (toolCatalogSource(botId) || []).map(item => {
+  const toolCatalog = async botId => (await toolCatalogSource(botId) || []).map(item => {
     const definition = item && item.function ? item.function : item;
     const name = definition && definition.name;
     return {
@@ -36,6 +36,12 @@ async function fixture(t, options = {}) {
   const dashboard = createWebDashboard({
     root, logDirectory: directory, host: options.host || '127.0.0.1', port: 0,
     password: options.password,
+    maxLoginFailureRecords: options.maxLoginFailureRecords,
+    loginClientKey: options.loginClientKey,
+    backupTimeoutMs: options.backupTimeoutMs,
+    backupMaxBytes: options.backupMaxBytes,
+    backupMaxEntries: options.backupMaxEntries,
+    spawnBackup: options.spawnBackup,
     ownerAuth: { snapshot: () => ({ code: '123456' }) },
     botFleet: options.botFleet,
     getStatus: botId => options.getStatus ? options.getStatus(botId) : ({ connected: true, username: 'testbot' }),
@@ -50,7 +56,7 @@ async function fixture(t, options = {}) {
     onCustomPacket: options.onCustomPacket,
     getPacketStatus: options.getPacketStatus,
     getCommands: options.getCommands || (() => [{ command: 'help', description: 'Show help', insert: 'help' }, { command: '.exit', description: 'Disconnect', insert: '.exit' }]),
-    getTools: toolCatalog,
+    getTools: botId => toolCatalog(botId),
     getDeveloperTools: options.getDeveloperTools || (() => [
       { id: 'check-data-policy', title: 'Data policy check', script: 'check-data-policy.js', category: 'Configuration',
         description: 'Check deployment acknowledgement.', enabled: true, fields: [] },
@@ -68,13 +74,13 @@ async function fixture(t, options = {}) {
     onTool: async (input, botId) => { toolCalls.push(input); return options.onTool ? options.onTool(input, botId) : { status: 'ok', name: input.name, arguments: input.arguments }; },
     onToolToggle: async ({ name, enabled }, botId) => {
       if (options.onToolToggle) return options.onToolToggle({ name, enabled }, botId);
-      if (!toolCatalog().some(item => (item.function ? item.function.name : item.name) === name)) return false;
+      if (!(await toolCatalog(botId)).some(item => (item.function ? item.function.name : item.name) === name)) return false;
       if (enabled) disabledTools.delete(name); else disabledTools.add(name);
       return true;
     },
     onToolToggleAll: async (enabled, botId) => {
       if (options.onToolToggleAll) return options.onToolToggleAll(enabled, botId);
-      for (const item of toolCatalogSource() || []) {
+      for (const item of await toolCatalogSource(botId) || []) {
         const definition = item && item.function ? item.function : item;
         if (definition && definition.name) {
           if (enabled) disabledTools.delete(definition.name); else disabledTools.add(definition.name);
@@ -84,7 +90,7 @@ async function fixture(t, options = {}) {
     },
     onToolAccessChange: async ({ name, access }, botId) => {
       if (options.onToolAccessChange) return options.onToolAccessChange({ name, access }, botId);
-      if (!toolCatalog().some(item => (item.function ? item.function.name : item.name) === name)) return false;
+      if (!(await toolCatalog(botId)).some(item => (item.function ? item.function.name : item.name) === name)) return false;
       toolAccessModes.set(name, access);
       return true;
     },
@@ -97,7 +103,7 @@ async function fixture(t, options = {}) {
     await dashboard.close();
     await fs.rm(root, { recursive: true, force: true });
   });
-  return { dashboard, base: 'http://127.0.0.1:' + address.port, commands, toolCalls };
+  return { dashboard, base: 'http://127.0.0.1:' + address.port, root, commands, toolCalls };
 }
 
 test('dashboard requires the per-run code and exposes status only after login', async t => {
@@ -728,7 +734,7 @@ test('login screen embeds the KOXXH logo and identifies the configured credentia
 });
 
 
-test('dashboard password sessions remain valid across independent dashboard replicas', async t => {
+test('dashboard sessions are instance-bound and Logout revokes the cookie immediately', async t => {
   const password = 'shared-dashboard-password-2026';
   const first = await fixture(t, { password });
   const second = await fixture(t, { password });
@@ -740,16 +746,18 @@ test('dashboard password sessions remain valid across independent dashboard repl
   assert.equal(login.status, 200);
   const cookie = login.headers.get('set-cookie').split(';')[0];
 
-  const session = await fetch(second.base + '/api/session', { headers: { cookie } });
-  assert.equal(session.status, 200);
-  assert.deepEqual(await session.json(), { ok: true, dashboardBase: false });
+  const localSession = await fetch(first.base + '/api/session', { headers: { cookie } });
+  assert.equal(localSession.status, 200);
+  const remoteSession = await fetch(second.base + '/api/session', { headers: { cookie } });
+  assert.equal(remoteSession.status, 401);
 
-  const token = cookie.slice('filbot_session='.length);
-  const changedToken = token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A');
-  const tampered = await fetch(second.base + '/api/session', {
-    headers: { cookie: 'filbot_session=' + changedToken }
+  const logout = await fetch(first.base + '/api/logout', {
+    method: 'POST', headers: { cookie }
   });
-  assert.equal(tampered.status, 401);
+  assert.equal(logout.status, 200);
+  assert.match(logout.headers.get('set-cookie'), /Max-Age=0/u);
+  const revoked = await fetch(first.base + '/api/session', { headers: { cookie } });
+  assert.equal(revoked.status, 401);
 });
 
 test('login mode falls back to the temporary Owner code only when no dashboard password is configured', async t => {
@@ -778,7 +786,7 @@ test('dashboard serves the original KOXXH artwork as a same-origin WebP image', 
 test('dashboard routes Tools, Code Tools and AI context to the selected bot session', async t => {
   const calls = [];
   const { base } = await fixture(t, {
-    getTools: botId => {
+    getTools: async botId => {
       calls.push(['tools:list', botId]);
       return [{ function: { name: 'inspect_world', description: 'Read world', parameters: { type: 'object', properties: {}, required: [] } }, readOnly: true }];
     },
@@ -910,4 +918,166 @@ test('dashboard marks session cookies Secure behind an HTTPS reverse proxy', asy
   });
   assert.equal(response.status, 200);
   assert.match(response.headers.get('set-cookie'), /; Secure(?:;|$)/);
+});
+
+
+
+test('dashboard login failure tracking is capped and evicts old client records', async t => {
+  const { base } = await fixture(t, {
+    maxLoginFailureRecords: 3,
+    loginClientKey: req => req.headers['x-test-client']
+  });
+  for (const client of ['client-a', 'client-b', 'client-c', 'client-d']) {
+    const response = await fetch(base + '/api/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-test-client': client },
+      body: JSON.stringify({ credential: 'wrong' })
+    });
+    assert.equal(response.status, 401);
+  }
+  const evicted = await fetch(base + '/api/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-test-client': 'client-a' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  assert.equal(evicted.status, 200, 'the oldest client record must be evicted instead of growing the Map indefinitely');
+});
+
+
+test('dashboard backup is authenticated, bounded, and rejects concurrent archive jobs', async t => {
+  let spawnCount = 0;
+  const { base, root } = await fixture(t, {
+    spawnBackup: (_command, args) => {
+      spawnCount += 1;
+      const child = new (require('node:events').EventEmitter)();
+      child.stderr = new (require('node:stream').PassThrough)();
+      child.exitCode = null;
+      child.kill = () => {
+        if (child.exitCode !== null) return false;
+        child.exitCode = 1;
+        setImmediate(() => child.emit('close', 1, 'SIGTERM'));
+        return true;
+      };
+      setTimeout(async () => {
+        await fs.writeFile(args[1], Buffer.from('fake-gzip-archive'));
+        child.exitCode = 0;
+        child.emit('close', 0, null);
+      }, 150);
+      return child;
+    }
+  });
+  const denied = await fetch(base + '/api/backup');
+  assert.equal(denied.status, 401);
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const headers = { cookie };
+  const first = fetch(base + '/api/backup', { headers });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  const second = await fetch(base + '/api/backup', { headers });
+  assert.equal(second.status, 429);
+  const result = await first;
+  assert.equal(result.status, 200);
+  assert.equal(await result.text(), 'fake-gzip-archive');
+  assert.equal(spawnCount, 1);
+  assert.ok(await fs.stat(path.join(root, 'logs', 'structured', 'session.jsonl')));
+});
+
+
+test('dashboard backup enforces the raw data size budget before starting tar', async t => {
+  let spawnCount = 0;
+  const { base, root } = await fixture(t, {
+    backupMaxBytes: 1024 * 1024,
+    spawnBackup: () => { spawnCount += 1; throw new Error('tar must not start for oversized input'); }
+  });
+  await fs.writeFile(path.join(root, 'logs', 'structured', 'oversized.bin'), Buffer.alloc(1024 * 1024 + 1));
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const response = await fetch(base + '/api/backup', { headers: { cookie } });
+  assert.equal(response.status, 413);
+  assert.equal(spawnCount, 0);
+});
+
+
+test('dashboard backup terminates a stuck archive process on timeout', async t => {
+  const signals = [];
+  const { base } = await fixture(t, {
+    backupTimeoutMs: 1000,
+    spawnBackup: () => {
+      const child = new (require('node:events').EventEmitter)();
+      child.stderr = new (require('node:stream').PassThrough)();
+      child.exitCode = null;
+      child.kill = signal => {
+        signals.push(signal);
+        if (signal === 'SIGKILL' && child.exitCode === null) {
+          child.exitCode = 1;
+          setImmediate(() => child.emit('close', 1, signal));
+        }
+        return true;
+      };
+      return child;
+    }
+  });
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const response = await fetch(base + '/api/backup', { headers: { cookie } });
+  assert.equal(response.status, 504);
+  assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+});
+
+
+
+test('dashboard backup excludes symlinks and hard links outside approved data roots', async t => {
+  let manifest = null;
+  let tarArgs = null;
+  const { base, root } = await fixture(t, {
+    backupMaxBytes: 1024 * 1024,
+    spawnBackup: (_command, args) => {
+      tarArgs = args;
+      const listPath = args[args.indexOf('--files-from') + 1];
+      manifest = require('node:fs').readFileSync(listPath);
+      const child = new (require('node:events').EventEmitter)();
+      child.stderr = new (require('node:stream').PassThrough)();
+      child.exitCode = null;
+      child.kill = () => {
+        if (child.exitCode !== null) return false;
+        child.exitCode = 1;
+        setImmediate(() => child.emit('close', 1, 'SIGTERM'));
+        return true;
+      };
+      setTimeout(async () => {
+        await fs.writeFile(args[1], Buffer.from('fake-gzip-archive'));
+        child.exitCode = 0;
+        child.emit('close', 0, null);
+      }, 10);
+      return child;
+    }
+  });
+  const external = path.join(root, 'outside-approved-root.bin');
+  const hardLinked = path.join(root, 'logs', 'structured', 'linked-outside.bin');
+  const symbolic = path.join(root, 'logs', 'structured', 'linked-symlink.bin');
+  await fs.writeFile(external, Buffer.alloc(1024 * 1024 + 128, 0x41));
+  await fs.link(external, hardLinked);
+  await fs.symlink(external, symbolic);
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const response = await fetch(base + '/api/backup', { headers: { cookie } });
+  assert.equal(response.status, 200);
+  assert.deepEqual(tarArgs.slice(2, 5), ['--null', '--no-recursion', '--files-from']);
+  const names = manifest.toString('utf8').split('\0').filter(Boolean);
+  assert.ok(names.includes('logs/structured/session.jsonl'));
+  assert.ok(!names.includes('logs/structured/linked-outside.bin'));
+  assert.ok(!names.includes('logs/structured/linked-symlink.bin'));
+  assert.ok(!names.includes('outside-approved-root.bin'));
 });

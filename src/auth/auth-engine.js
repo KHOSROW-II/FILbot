@@ -2,6 +2,7 @@
 
 const ACCOUNT_STATES = new Set(['unknown', 'unregistered', 'registration_pending', 'registered', 'credential_missing']);
 const SESSION_STATES = new Set(['connecting', 'spawned', 'auth_required', 'authenticating', 'authenticated', 'antibot_check', 'transfer_suspected', 'disconnected', 'unknown']);
+const MAX_DIMENSION_HISTORY = 20;
 
 function normalizeServerKey(host, port) {
   return String(host).trim().toLowerCase() + ':' + Number(port);
@@ -29,11 +30,20 @@ function migrateAuthStore(input = {}) {
     delete clean.registerArguments;
     migrated[key] = clean;
   }
-  return {
-    version: 2,
-    accounts: migrated,
-    serverProfiles: source.serverProfiles && typeof source.serverProfiles === 'object' ? source.serverProfiles : {}
-  };
+  const serverProfiles = {};
+  const profiles = source.serverProfiles && typeof source.serverProfiles === 'object' && !Array.isArray(source.serverProfiles)
+    ? source.serverProfiles : {};
+  for (const [key, value] of Object.entries(profiles)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const profile = { ...value };
+    const worldBehavior = profile.worldBehavior && typeof profile.worldBehavior === 'object' && !Array.isArray(profile.worldBehavior)
+      ? { ...profile.worldBehavior } : {};
+    worldBehavior.dimensionChanges = Array.isArray(worldBehavior.dimensionChanges)
+      ? worldBehavior.dimensionChanges.slice(-MAX_DIMENSION_HISTORY) : [];
+    profile.worldBehavior = worldBehavior;
+    serverProfiles[key] = profile;
+  }
+  return { version: 2, accounts: migrated, serverProfiles };
 }
 
 function createServerProfile(host, port) {
@@ -188,7 +198,16 @@ function applyLifecycleEvent(account, session, event, profile) {
     if (next && session.lastDimension && next !== session.lastDimension) {
       session.dimensionChanges.push({ from: session.lastDimension, to: next, at: new Date().toISOString() });
       if (session.dimensionChanges.length > 20) session.dimensionChanges.shift();
-      if (profile) profile.worldBehavior.dimensionChanges.push({ from: session.lastDimension, to: next, at: new Date().toISOString() });
+      if (profile) {
+        if (!profile.worldBehavior || typeof profile.worldBehavior !== 'object' || Array.isArray(profile.worldBehavior)) {
+          profile.worldBehavior = {};
+        }
+        if (!Array.isArray(profile.worldBehavior.dimensionChanges)) profile.worldBehavior.dimensionChanges = [];
+        profile.worldBehavior.dimensionChanges.push({ from: session.lastDimension, to: next, at: new Date().toISOString() });
+        if (profile.worldBehavior.dimensionChanges.length > MAX_DIMENSION_HISTORY) {
+          profile.worldBehavior.dimensionChanges.splice(0, profile.worldBehavior.dimensionChanges.length - MAX_DIMENSION_HISTORY);
+        }
+      }
       if (session.status === 'authenticating') session.status = 'transfer_suspected';
     }
     if (next) session.lastDimension = next;

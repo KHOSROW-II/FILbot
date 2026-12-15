@@ -7,7 +7,9 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const {
+  MAX_AUTH_STORE_BYTES,
   readAuthStoreFile,
+  loadAuthStoreFile,
   writeAuthStoreFile,
   mergeAuthStores,
   resolveAuthStoreFile
@@ -120,4 +122,39 @@ test('symlinked legacy or destination auth stores are rejected instead of follow
   await fsp.writeFile(outside, JSON.stringify({ version: 2, accounts: {}, serverProfiles: {} }));
   await fsp.symlink(outside, path.join(root, 'auth-data.json'));
   assert.throws(() => resolveAuthStoreFile({ root }), /regular, non-linked file/);
+});
+
+
+
+test('oversized authentication store writes are rejected without replacing the existing file', async t => {
+  const root = await makeRoot(t);
+  const target = path.join(root, 'data', 'auth-data.json');
+  const existing = { version: 2, accounts: { 'mc.example.net:25565|Bot': account('mc.example.net', 'Bot', 'keep-this', '2026-01-01T00:00:00.000Z') }, serverProfiles: {} };
+  writeAuthStoreFile(target, existing);
+  const before = await fsp.readFile(target);
+  assert.throws(
+    () => writeAuthStoreFile(target, { version: 2, accounts: {}, serverProfiles: {}, oversized: 'x'.repeat(MAX_AUTH_STORE_BYTES) }),
+    error => error && error.code === 'AUTH_STORE_TOO_LARGE'
+  );
+  assert.deepEqual(await fsp.readFile(target), before);
+  const leftovers = (await fsp.readdir(path.dirname(target))).filter(name => name.includes('.tmp-'));
+  assert.deepEqual(leftovers, []);
+});
+
+
+
+test('missing authentication store initializes empty state but corrupt data is preserved and fails closed', async t => {
+  const root = await makeRoot(t);
+  const target = path.join(root, 'data', 'auth-data.json');
+  const empty = loadAuthStoreFile(target);
+  assert.deepEqual(empty, { version: 2, accounts: {}, serverProfiles: {} });
+
+  await fsp.mkdir(path.dirname(target), { recursive: true });
+  const corrupted = Buffer.from('{"version":2,"accounts":');
+  await fsp.writeFile(target, corrupted, { mode: 0o600 });
+  assert.throws(
+    () => loadAuthStoreFile(target),
+    error => error && error.code === 'AUTH_STORE_READ_FAILED'
+  );
+  assert.deepEqual(await fsp.readFile(target), corrupted);
 });

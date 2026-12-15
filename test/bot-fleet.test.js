@@ -215,3 +215,95 @@ test('bot fleet rejects a duplicate live username on the same server', async t =
   }), /already assigned/);
   await manager.close();
 });
+
+
+
+test('bot removal waits for the real exit event after escalating to SIGKILL', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-fleet-stop-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const signals = [];
+  class Child extends EventEmitter {
+    constructor() {
+      super();
+      this.stdout = new PassThrough();
+      this.stderr = new PassThrough();
+      this.exitCode = null;
+      this.connected = true;
+    }
+    send(message, callback) {
+      if (callback) callback(null);
+      if (message.action === 'stop') setImmediate(() => this.emit('message', {
+        type: 'fleet:response', requestId: message.requestId, ok: true, result: { stopping: true }
+      }));
+      return true;
+    }
+    kill(signal) {
+      signals.push(signal);
+      if (signal === 'SIGKILL') setTimeout(() => {
+        this.exitCode = 0;
+        this.connected = false;
+        this.emit('exit', 0, signal);
+      }, 100);
+      return true;
+    }
+  }
+  const child = new Child();
+  const manager = createBotFleetManager({
+    root,
+    childStopTimeouts: { gracefulMs: 20, terminateMs: 20, killMs: 300 },
+    env: { FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565' },
+    fork: () => child
+  });
+  const bot = manager.addBot({ host: 'mc.example.net', port: 25565, username: 'SlowStop', version: '1.20.4' });
+  let removed = false;
+  const removing = manager.removeBot(bot.id).then(result => { removed = true; return result; });
+  await new Promise(resolve => setTimeout(resolve, 65));
+  assert.equal(removed, false, 'the session must remain registered while the OS process is still alive');
+  await removing;
+  assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+  assert.equal(manager.list().filter(session => !session.primary).length, 0);
+  await manager.close();
+});
+
+
+test('bot update refuses to spawn a replacement if the old child survives SIGKILL', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-fleet-no-overlap-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  let spawnCount = 0;
+  let child;
+  class Child extends EventEmitter {
+    constructor() {
+      super();
+      this.stdout = new PassThrough();
+      this.stderr = new PassThrough();
+      this.exitCode = null;
+      this.connected = true;
+    }
+    send(message, callback) {
+      if (callback) callback(null);
+      if (message.action === 'stop') setImmediate(() => this.emit('message', {
+        type: 'fleet:response', requestId: message.requestId, ok: true, result: { stopping: true }
+      }));
+      return true;
+    }
+    kill() { return true; }
+  }
+  const manager = createBotFleetManager({
+    root,
+    childStopTimeouts: { gracefulMs: 10, terminateMs: 10, killMs: 10 },
+    env: { FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565' },
+    fork: () => { spawnCount += 1; child = new Child(); return child; }
+  });
+  const bot = manager.addBot({ host: 'mc.example.net', port: 25565, username: 'NoOverlap', version: '1.20.4' });
+  await assert.rejects(manager.updateBot(bot.id, {
+    host: 'mc.example.net', port: 25565, username: 'NoOverlap', version: '1.20.4'
+  }), /old session is retained/);
+  assert.equal(spawnCount, 1);
+  assert.equal(manager.list().filter(session => !session.primary).length, 1);
+  assert.throws(() => manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'NoOverlap', version: '1.20.4'
+  }), /already assigned/);
+  child.exitCode = 0;
+  child.emit('exit', 0, 'SIGKILL');
+  await manager.close();
+});
