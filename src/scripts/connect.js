@@ -718,7 +718,7 @@ function observeAuthLifecycle(type, reason = '') {
 }
 const chatLines = [];
 const logLines = [];
-const MAX_LINES = 500;
+const MAX_LINES = 700;
 const panelWidths = { chat: 36, status: 36, logs: 36 };
 const pendingPanelUpdates = new Map();
 let panelRenderTimer = null;
@@ -3798,8 +3798,13 @@ function trackMineflayerLoginIdentity(client) {
 
 function connect() {
   loginIdentitySubmitted = false;
-  if (shuttingDown || scheduleOffline || operatorDisconnected) {
-    log('SCHEDULE', 'Connection start skipped because FILbot is in its scheduled offline window.');
+  if (shuttingDown) return;
+  if (scheduleOffline) {
+    log('SCHEDULE', `Connection start deferred by daily schedule (${agentConfig.scheduleOnlineTime}–${agentConfig.scheduleOfflineTime}; timezone: ${agentConfig.scheduleTimeZone}). Set FILBOT_SCHEDULE_ENABLED=false to connect at all times.`);
+    return;
+  }
+  if (operatorDisconnected) {
+    log('CONNECTION', 'Connection start skipped because the operator requested a manual disconnect.');
     return;
   }
   if (bot && bot._client && bot._client.ended === false) return;
@@ -4600,18 +4605,24 @@ operatingSchedule = createOperatingSchedule({
   onChange: ({ online, changed }) => {
     scheduleOffline = !online;
     if (!changed) {
-      log('SCHEDULE', online ? 'Scheduled operating window is currently open.' : 'Scheduled offline window is currently active.');
+      if (!agentConfig.scheduleEnabled) {
+        log('SCHEDULE', 'Daily connection schedule is disabled; connections are allowed at all times.');
+      } else if (online) {
+        log('SCHEDULE', 'Scheduled online window is open (' + agentConfig.scheduleOnlineTime + '–' + agentConfig.scheduleOfflineTime + '; timezone: ' + agentConfig.scheduleTimeZone + ').');
+      } else {
+        log('SCHEDULE', 'Scheduled offline window is active (' + agentConfig.scheduleOnlineTime + '–' + agentConfig.scheduleOfflineTime + '; timezone: ' + agentConfig.scheduleTimeZone + '). Initial connection will wait until the online window opens. Set FILBOT_SCHEDULE_ENABLED=false to disable this restriction.');
+      }
       return;
     }
     if (!online) {
-      log('SCHEDULE', 'Midnight shutdown window started; disconnecting from Minecraft until ' + agentConfig.scheduleOnlineTime + '.');
+      log('SCHEDULE', 'Scheduled offline window started; disconnecting from Minecraft until ' + agentConfig.scheduleOnlineTime + '.');
       if (reconnectController) reconnectController.cancel();
       const current = bot;
       if (current && typeof current.quit === 'function' && current._client && current._client.ended !== true) {
         try { current.quit('FILbot scheduled offline window'); } catch (_) {}
       }
     } else {
-      log('SCHEDULE', 'Noon operating window started; reconnecting to Minecraft.');
+      log('SCHEDULE', 'Scheduled online window started; reconnecting to Minecraft.');
       if (!shuttingDown && (!bot || !bot._client || bot._client.ended === true)) connect();
     }
   }
