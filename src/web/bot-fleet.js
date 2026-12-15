@@ -311,6 +311,33 @@ function createBotFleetManager(options = {}) {
     return bot;
   }
 
+  function waitForChildExit(child, timeoutMs) {
+    if (!child || child.exitCode !== null) return Promise.resolve(true);
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = exited => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        child.removeListener('exit', onExit);
+        resolve(exited || child.exitCode !== null);
+      };
+      const onExit = () => finish(true);
+      const timer = setTimeout(() => finish(false), timeoutMs);
+      child.once('exit', onExit);
+      if (child.exitCode !== null) finish(true);
+    });
+  }
+
+  async function ensureChildStopped(child, { gracefulMs = 5000, terminateMs = 5000, killMs = 2000 } = {}) {
+    if (!child || child.exitCode !== null) return true;
+    if (await waitForChildExit(child, gracefulMs)) return true;
+    try { child.kill('SIGTERM'); } catch (_) {}
+    if (await waitForChildExit(child, terminateMs)) return true;
+    try { child.kill('SIGKILL'); } catch (_) {}
+    return waitForChildExit(child, killMs);
+  }
+
   function request(id, action, payload = {}, timeoutMs = 5000) {
     const bot = getBot(id);
     if (!bot || !bot.child || bot.child.exitCode !== null || !bot.child.connected) {
@@ -365,15 +392,12 @@ function createBotFleetManager(options = {}) {
 
   async function removeBot(id) {
     const bot = getBot(id);
-    try { await request(bot.id, 'stop', {}, 1500); } catch (_) {}
-    if (bot.child && bot.child.exitCode === null) {
-      await new Promise(resolve => {
-        const timer = setTimeout(() => {
-          try { bot.child.kill('SIGTERM'); } catch (_) {}
-          resolve();
-        }, 10000);
-        bot.child.once('exit', () => { clearTimeout(timer); resolve(); });
-      });
+    try { await request(bot.id, 'stop', {}, 3000); } catch (_) {}
+    const stopped = await ensureChildStopped(bot.child);
+    if (!stopped || (bot.child && bot.child.exitCode === null)) {
+      bot.state = 'failed';
+      publishLine(bot, 'logs', '[FLEET] Stop failed: child process did not exit after SIGTERM/SIGKILL; session retained to prevent an overlapping replacement.');
+      throw new Error('Bot process did not exit; the old session is retained and no replacement was started');
     }
     bots.delete(bot.id);
     return { ok: true, id: bot.id };
@@ -426,20 +450,22 @@ function createBotFleetManager(options = {}) {
   async function close() {
     if (closed) return false;
     closed = true;
-    await Promise.all([...bots.keys()].map(async id => {
+    const results = await Promise.all([...bots.keys()].map(async id => {
       const bot = bots.get(id);
-      if (!bot || !bot.child || bot.child.exitCode !== null) return;
-      try { await request(id, 'stop', {}, 1500); } catch (_) {}
-      if (bot.child.exitCode === null) {
-        await new Promise(resolve => {
-          const timer = setTimeout(() => {
-            try { bot.child.kill('SIGTERM'); } catch (_) {}
-            resolve();
-          }, 15000);
-          bot.child.once('exit', () => { clearTimeout(timer); resolve(); });
-        });
+      if (!bot || !bot.child || bot.child.exitCode !== null) return true;
+      try { await request(id, 'stop', {}, 3000); } catch (_) {}
+      const stopped = await ensureChildStopped(bot.child, { gracefulMs: 3000, terminateMs: 5000, killMs: 2000 });
+      if (!stopped || bot.child.exitCode === null) {
+        bot.state = 'failed';
+        publishLine(bot, 'logs', '[FLEET] Shutdown could not confirm process exit.');
+        return false;
       }
+      return true;
     }));
+    if (results.some(result => !result)) {
+      closed = false;
+      throw new Error('One or more bot child processes did not exit; the fleet remains available for a safe retry');
+    }
     return true;
   }
 
