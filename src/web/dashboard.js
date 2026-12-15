@@ -1017,14 +1017,24 @@ function createWebDashboard(options = {}) {
   const allowedRoots = ['logs/structured', 'data/offline-logs', 'data/ai-usage', 'data/agent-memory', 'data/player-profiles', 'data/social-memory', 'social-memory'];
   const logDirectory = path.resolve(options.logDirectory || path.join(root, 'logs', 'structured'));
   const sessionTtlMs = 8 * 60 * 60 * 1000;
-  const sessionSigningKey = password
-    ? crypto.createHash('sha256').update('filbot-web-dashboard-session-v1:').update(password, 'utf8').digest()
-    : null;
+  const MAX_SESSIONS = 4096;
+  const MAX_FAILURE_RECORDS = 1024;
+  const FAILURE_RECORD_TTL_MS = 30 * 60 * 1000;
   const maxAttempts = 5;
   const lockoutMs = 15 * 60 * 1000;
+  const backupTimeoutMs = options.backupTimeoutMs === undefined ? 120000 : options.backupTimeoutMs;
+  const backupMaxBytes = options.backupMaxBytes === undefined ? 1024 * 1024 * 1024 : options.backupMaxBytes;
+  const backupMaxEntries = options.backupMaxEntries === undefined ? 100000 : options.backupMaxEntries;
+  const spawnBackup = typeof options.spawnBackup === 'function' ? options.spawnBackup : spawn;
+  if (!Number.isInteger(backupTimeoutMs) || backupTimeoutMs < 1000 || backupTimeoutMs > 10 * 60 * 1000 ||
+      !Number.isSafeInteger(backupMaxBytes) || backupMaxBytes < 1024 * 1024 || backupMaxBytes > 8 * 1024 * 1024 * 1024 ||
+      !Number.isInteger(backupMaxEntries) || backupMaxEntries < 1 || backupMaxEntries > 500000) {
+    throw new TypeError('Invalid dashboard backup limits');
+  }
   let server = null;
   let commandInFlight = false;
   let toolInFlight = false;
+  let backupInFlight = false;
 
   function send(res, status, body, headers = {}) {
     const payload = typeof body === 'string' ? body : JSON.stringify(body);
@@ -1040,35 +1050,19 @@ function createWebDashboard(options = {}) {
     return cookie ? cookie.slice('filbot_session='.length) : '';
   }
   function createSessionToken() {
-    if (!sessionSigningKey) return crypto.randomBytes(32).toString('base64url');
-    const issuedAt = Date.now().toString(36);
-    const nonce = crypto.randomBytes(24).toString('base64url');
-    const payload = ['v1', issuedAt, nonce].join('.');
-    const signature = crypto.createHmac('sha256', sessionSigningKey).update(payload).digest('base64url');
-    return payload + '.' + signature;
+    return crypto.randomBytes(32).toString('base64url');
   }
-  function isSignedSessionValid(token) {
-    if (!sessionSigningKey || typeof token !== 'string') return false;
-    const parts = token.split('.');
-    if (parts.length !== 4 || parts[0] !== 'v1' ||
-        !/^[A-Za-z0-9_-]{32}$/u.test(parts[2]) ||
-        !/^[A-Za-z0-9_-]{43}$/u.test(parts[3])) return false;
-    const issuedAt = Number.parseInt(parts[1], 36);
-    if (!Number.isSafeInteger(issuedAt) || parts[1] !== issuedAt.toString(36)) return false;
-    const now = Date.now();
-    if (issuedAt > now + 60_000 || now - issuedAt >= sessionTtlMs) return false;
-    const payload = parts.slice(0, 3).join('.');
-    const expected = crypto.createHmac('sha256', sessionSigningKey).update(payload).digest();
-    const supplied = Buffer.from(parts[3], 'base64url');
-    return supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
+  function pruneExpiredSessions(now = Date.now()) {
+    for (const [token, expiry] of sessions) if (!Number.isSafeInteger(expiry) || expiry <= now) sessions.delete(token);
   }
   function authenticated(req) {
     const token = cookieToken(req);
     if (!token) return false;
-    if (isSignedSessionValid(token)) return true;
+    const now = Date.now();
     const expiry = sessions.get(token);
-    if (!expiry || expiry < Date.now()) { sessions.delete(token); return false; }
-    sessions.set(token, Date.now() + sessionTtlMs);
+    if (!expiry || expiry <= now) { sessions.delete(token); return false; }
+    sessions.delete(token);
+    sessions.set(token, now + sessionTtlMs);
     return true;
   }
   function clearSession(req, res) {
@@ -1096,7 +1090,20 @@ function createWebDashboard(options = {}) {
   }
   function clientKey(req) {
     // Loopback binding is the default. Do not trust forwarded IP headers.
+    if (typeof options.loginClientKey === 'function') {
+      const key = options.loginClientKey(req);
+      return String(key || 'unknown').slice(0, 80);
+    }
     return String(req.socket.remoteAddress || 'unknown').slice(0, 80);
+  }
+  function pruneLoginFailures(now = Date.now()) {
+    for (const [key, record] of failures) {
+      if (!record || !Number.isSafeInteger(record.lastAttemptAt) ||
+          (record.blockedUntil <= now && now - record.lastAttemptAt > FAILURE_RECORD_TTL_MS)) {
+        failures.delete(key);
+      }
+    }
+    while (failures.size > MAX_FAILURE_RECORDS) failures.delete(failures.keys().next().value);
   }
   async function walkFiles(relativeRoot, output, maxFiles = 1000) {
     const absolute = path.join(root, relativeRoot);
@@ -1216,32 +1223,142 @@ function createWebDashboard(options = {}) {
     return { file: relative, lines, truncated: file.stat.size > maxReadBytes };
   }
 
-  async function createBackup(res) {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-backup-'));
-    const archive = path.join(tempDir, 'filbot-backup.tar.gz');
-    const included = [];
-    for (const relative of dataRoots()) {
-      const stat = await fs.lstat(path.join(root, relative)).catch(() => null);
-      if (stat && stat.isDirectory() && !stat.isSymbolicLink()) included.push(relative);
+  async function measureBackupDirectory(directory, state, depth = 0) {
+    if (depth > 32) throw Object.assign(new Error('Backup directory nesting exceeds the safety limit'), { code: 'DASHBOARD_BACKUP_TOO_LARGE' });
+    const entries = await fs.readdir(directory, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const full = path.join(directory, entry.name);
+      const stat = await fs.lstat(full);
+      if (stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) await measureBackupDirectory(full, state, depth + 1);
+      else if (stat.isFile() && stat.nlink === 1) {
+        state.bytes += stat.size;
+        state.entries += 1;
+        if (state.bytes > backupMaxBytes || state.entries > backupMaxEntries) {
+          throw Object.assign(new Error('Backup exceeds the configured size or file-count safety limit'), { code: 'DASHBOARD_BACKUP_TOO_LARGE' });
+        }
+      }
     }
-    if (!included.length) { await fs.rm(tempDir, { recursive: true, force: true }); send(res, 404, { error: 'No backup data is available yet' }); return; }
-    const child = spawn('tar', ['-czf', archive, '--', ...included], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] });
+  }
+
+  async function createBackup(res) {
+    if (backupInFlight) return send(res, 429, { error: 'Another backup is already running' }, { 'retry-after': '5' });
+    backupInFlight = true;
+    let tempDir = null;
+    let child = null;
+    let timeout = null;
+    let forceKillTimer = null;
+    let timedOut = false;
+    let disconnected = false;
     let stderr = '';
-    child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-2000); });
-    child.on('error', async () => { await fs.rm(tempDir, { recursive: true, force: true }); if (!res.headersSent) send(res, 500, { error: 'Could not start tar backup utility' }); });
-    child.on('close', async code => {
-      if (code !== 0) { await fs.rm(tempDir, { recursive: true, force: true }); if (!res.headersSent) send(res, 500, { error: 'Backup failed: ' + stderr.slice(0, 300) }); return; }
-      try {
-        const stat = await fs.stat(archive);
-        res.writeHead(200, { 'content-type': 'application/gzip', 'content-length': stat.size,
-          'content-disposition': 'attachment; filename="filbot-backup.tar.gz"', 'cache-control': 'no-store',
-          'x-content-type-options': 'nosniff' });
-        const stream = require('node:fs').createReadStream(archive);
-        stream.on('error', () => res.destroy());
-        stream.on('close', () => fs.rm(tempDir, { recursive: true, force: true }).catch(() => {}));
+    const onResponseClose = () => {
+      if (res.writableEnded) return;
+      disconnected = true;
+      if (child && child.exitCode === null) {
+        try { child.kill('SIGTERM'); } catch (_) {}
+        forceKillTimer = setTimeout(() => {
+          if (child && child.exitCode === null) { try { child.kill('SIGKILL'); } catch (_) {} }
+        }, 2000);
+        if (forceKillTimer.unref) forceKillTimer.unref();
+      }
+    };
+    res.once('close', onResponseClose);
+    const cleanup = async () => {
+      if (!tempDir) return;
+      const directory = tempDir;
+      tempDir = null;
+      await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
+    };
+    try {
+      const included = [];
+      const totals = { bytes: 0, entries: 0 };
+      for (const relative of dataRoots()) {
+        const stat = await fs.lstat(path.join(root, relative)).catch(() => null);
+        if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) continue;
+        included.push(relative);
+        await measureBackupDirectory(path.join(root, relative), totals);
+        if (disconnected) return;
+      }
+      if (!included.length || totals.entries === 0) {
+        return send(res, 404, { error: 'No backup data is available yet' });
+      }
+      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-backup-'));
+      const archive = path.join(tempDir, 'filbot-backup.tar.gz');
+      child = spawnBackup('tar', ['-czf', archive, '--', ...included], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] });
+      if (child.stderr) child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-2000); });
+      const outcome = await new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = (error, value) => {
+          if (settled) return;
+          settled = true;
+          if (timeout) clearTimeout(timeout);
+          timeout = null;
+          if (forceKillTimer) clearTimeout(forceKillTimer);
+          forceKillTimer = null;
+          child.removeListener('error', onError);
+          child.removeListener('close', onClose);
+          if (error) reject(error); else resolve(value);
+        };
+        const onError = error => finish(error);
+        const onClose = (code, signal) => finish(null, { code, signal });
+        child.once('error', onError);
+        child.once('close', onClose);
+        timeout = setTimeout(() => {
+          timedOut = true;
+          try { child.kill('SIGTERM'); } catch (_) {}
+          forceKillTimer = setTimeout(() => {
+            if (child && child.exitCode === null) { try { child.kill('SIGKILL'); } catch (_) {} }
+          }, 2000);
+          if (forceKillTimer.unref) forceKillTimer.unref();
+        }, backupTimeoutMs);
+        if (timeout.unref) timeout.unref();
+      });
+      if (disconnected) return;
+      if (timedOut) return send(res, 504, { error: 'Backup timed out and the archive process was stopped' });
+      if (outcome.code !== 0) return send(res, 500, { error: 'Backup failed: ' + stderr.slice(0, 300) });
+      const stat = await fs.stat(archive);
+      if (stat.size > backupMaxBytes) return send(res, 413, { error: 'Generated backup exceeds the configured size limit' });
+      res.writeHead(200, { 'content-type': 'application/gzip', 'content-length': stat.size,
+        'content-disposition': 'attachment; filename="filbot-backup.tar.gz"', 'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff' });
+      const stream = require('node:fs').createReadStream(archive);
+      await new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = (error) => {
+          if (settled) return;
+          settled = true;
+          stream.removeListener('error', onError);
+          res.removeListener('finish', onFinish);
+          res.removeListener('close', onClose);
+          if (error) reject(error); else resolve();
+        };
+        const onError = error => finish(error);
+        const onFinish = () => finish();
+        const onClose = () => {
+          if (!res.writableFinished) finish(new Error('Backup download connection closed before completion'));
+        };
+        stream.once('error', onError);
+        res.once('finish', onFinish);
+        res.once('close', onClose);
         stream.pipe(res);
-      } catch (_) { await fs.rm(tempDir, { recursive: true, force: true }); if (!res.headersSent) send(res, 500, { error: 'Could not read backup archive' }); }
-    });
+      });
+    } catch (error) {
+      if (!disconnected) {
+        const status = error && error.code === 'DASHBOARD_BACKUP_TOO_LARGE' ? 413 : 500;
+        if (!res.headersSent && !res.destroyed) send(res, status, { error: status === 413 ? error.message : 'Could not create or stream the backup archive' });
+        else if (!res.destroyed) res.destroy();
+      }
+    } finally {
+      if (timeout) clearTimeout(timeout);
+      if (forceKillTimer) clearTimeout(forceKillTimer);
+      if (child && child.exitCode === null) {
+        try { child.kill('SIGTERM'); } catch (_) {}
+      }
+      res.removeListener('close', onResponseClose);
+      await cleanup();
+      backupInFlight = false;
+    }
   }
 
   async function handler(req, res) {
@@ -1280,9 +1397,13 @@ function createWebDashboard(options = {}) {
     }
     if (req.method === 'GET' && url.pathname === '/') return send(res, 200, PAGE);
     if (req.method === 'POST' && url.pathname === '/api/login') {
+      const now = Date.now();
+      pruneExpiredSessions(now);
+      pruneLoginFailures(now);
+      if (sessions.size >= MAX_SESSIONS) return send(res, 503, { error: 'Dashboard session capacity is full; try again shortly' });
       const key = clientKey(req);
-      const record = failures.get(key) || { attempts: 0, blockedUntil: 0 };
-      if (record.blockedUntil > Date.now()) {
+      const record = failures.get(key) || { attempts: 0, blockedUntil: 0, lastAttemptAt: now };
+      if (record.blockedUntil > now) {
         console.info('[FILbot dashboard auth] POST /api/login result=rate_limited');
         return send(res, 429, { error: 'Too many failed attempts. Try again later.' }, { 'x-filbot-auth-result': 'rate_limited' });
       }
@@ -1294,14 +1415,17 @@ function createWebDashboard(options = {}) {
       const credential = typeof body.credential === 'string' ? body.credential : String(body.code || '');
       if (!safeEqualCredential(credential)) {
         record.attempts += 1;
-        if (record.attempts >= maxAttempts) { record.attempts = 0; record.blockedUntil = Date.now() + lockoutMs; }
+        record.lastAttemptAt = now;
+        if (record.attempts >= maxAttempts) { record.attempts = 0; record.blockedUntil = now + lockoutMs; }
+        failures.delete(key);
+        if (failures.size >= MAX_FAILURE_RECORDS) failures.delete(failures.keys().next().value);
         failures.set(key, record);
         console.warn('[FILbot dashboard auth] POST /api/login result=credential_rejected');
         return send(res, 401, { error: record.blockedUntil ? 'Five attempts failed. Locked for 15 minutes.' : (password ? 'Invalid dashboard password. Check FILBOT_WEB_DASHBOARD_PASSWORD in the deployment environment.' : 'Invalid temporary Owner code. Check the code printed in the dashboard startup log.') }, { 'x-filbot-auth-result': 'rejected' });
       }
       failures.delete(key);
       const token = createSessionToken();
-      if (!sessionSigningKey) sessions.set(token, Date.now() + sessionTtlMs);
+      sessions.set(token, now + sessionTtlMs);
       const secure = (req.socket && req.socket.encrypted === true) || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https';
       console.info('[FILbot dashboard auth] POST /api/login result=accepted cookie_secure=' + String(secure));
       return send(res, 200, { ok: true }, {
@@ -1637,7 +1761,7 @@ function createWebDashboard(options = {}) {
         return send(res, 400, { error: 'A valid tool name and object arguments are required' });
       }
       let available = [];
-      try { available = getTools() || []; } catch (_) {}
+      try { available = await getTools(botId) || []; } catch (_) {}
       const entry = Array.isArray(available) ? available.find(item => {
         const definition = item && item.function ? item.function : item;
         return definition && definition.name === name;
