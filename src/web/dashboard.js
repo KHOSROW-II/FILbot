@@ -496,12 +496,15 @@ function renderEvents(lines){const box=$("consoleLogs");const pinned=box.scrollH
 async function loadConsole(){try{const d=await(await api("/api/console")).json();latestConsoleChat=Array.isArray(d.chat)?d.chat.slice(-700):[];latestConsoleEvents=Array.isArray(d.logs)?d.logs.slice(-700):[];renderChat(latestConsoleChat);renderEvents(latestConsoleEvents)}catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}}
 async function copyTextToClipboard(value,successMessage){
  try{
-  if(navigator.clipboard&&typeof navigator.clipboard.writeText==="function")await navigator.clipboard.writeText(value);
-  else{
-   const area=document.createElement("textarea");area.value=value;area.setAttribute("readonly","");area.style.position="fixed";area.style.opacity="0";document.body.append(area);area.select();
-   let copied=false;try{copied=document.execCommand("copy")}finally{area.remove()}
-   if(!copied)throw new Error("Clipboard access is unavailable");
+  let copied=false;
+  if(navigator.clipboard&&typeof navigator.clipboard.writeText==="function"){
+   try{await navigator.clipboard.writeText(value);copied=true}catch(_){}
   }
+  if(!copied){
+   const area=document.createElement("textarea");area.value=value;area.setAttribute("readonly","");area.style.position="fixed";area.style.opacity="0";document.body.append(area);area.select();
+   try{copied=document.execCommand("copy")}finally{area.remove()}
+  }
+  if(!copied)throw new Error("Clipboard access is unavailable");
   toast(successMessage);return true;
  }catch(_){toast("Could not copy text; check browser clipboard permissions");return false}
 }
