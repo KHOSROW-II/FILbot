@@ -310,6 +310,10 @@ class CustomPacketSender {
         this.streamDurationRemainingMs = Math.max(0, this.streamDurationDeadlineAt - now);
       }
       this.streamDurationDeadlineAt = null;
+      if (this.streamDurationRemainingMs <= 0) {
+        this.stop('duration_limit_reached');
+        return;
+      }
       this.reconnectPausedAt = now;
       this.streamState = 'waiting_for_reconnect';
       this.lastError = 'Waiting for the Minecraft connection to become send-ready';
