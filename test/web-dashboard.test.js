@@ -815,7 +815,7 @@ test('Packet Lab validates uploaded JSON bytes and runs only the restricted shel
     /Invalid JSON syntax/u
   );
   await assert.rejects(
-    () => tools.loadPacketJsonFile({ name: 'array.json', size: 2, arrayBuffer: async () => Buffer.from('[]').buffer }),
+    () => tools.loadPacketJsonFile({ name: 'array.json', size: 2, arrayBuffer: async () => Uint8Array.from(Buffer.from('[]')).buffer }),
     /first token is not/u
   );
 });
