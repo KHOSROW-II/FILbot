@@ -421,7 +421,17 @@ const PACKET_GENERATOR_MAX_BYTES=20000000;
 const PACKET_JSON_UPLOAD_MAX_BYTES=26*1024*1024;
 const PACKET_JSON_INLINE_BYTES=256*1024;
 const packetTextEncoder=new TextEncoder();
-function packetByteLength(value){return packetTextEncoder.encode(String(value)).byteLength}
+function packetByteLength(value){
+ const text=String(value);let bytes=0;
+ for(let i=0;i<text.length;i++){
+  const code=text.charCodeAt(i);
+  if(code<=0x7f)bytes++;
+  else if(code<=0x7ff)bytes+=2;
+  else if(code>=0xd800&&code<=0xdbff&&i+1<text.length&&text.charCodeAt(i+1)>=0xdc00&&text.charCodeAt(i+1)<=0xdfff){bytes+=4;i++}
+  else bytes+=3;
+ }
+ return bytes;
+}
 function inspectPacketUploadJson(value,depth,state){
  state=state||{nodes:0};depth=depth||0;state.nodes++;
  if(state.nodes>512||depth>8)throw new Error("JSON structure exceeds Packet Lab limits (512 nodes, 8 levels)");
@@ -488,6 +498,7 @@ $("packetClearJson").onclick=()=>{
 };
 $("packetPayload").addEventListener("input",()=>{
  if(packetLoadedPayload!==null){packetLoadedPayload=null;packetLoadedFileName="";$("packetJsonFileStatus").textContent="Large in-memory payload cleared; using the JSON editor."}
+ else if(packetLoadedFileName){packetLoadedFileName="";$("packetJsonFileStatus").textContent="Manual JSON editor active; loaded file reference cleared."}
 });
 function packetTemplateValue(type){
  const normalized=String(type||"unknown").toLowerCase();
