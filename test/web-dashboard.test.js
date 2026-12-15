@@ -415,7 +415,7 @@ test('dashboard defaults to Overview and retains the chat and events console', a
   assert.match(html, /data-event-filter="all"/);
   assert.match(html, /data-event-filter="warn"/);
   assert.match(html, /data-event-filter="error"/);
-  assert.match(html, /id="refresh" class="icon"/);
+  assert.match(html, /<button id="refresh"[^>]*class="icon"/);
   assert.equal((html.match(/id="refresh"/g) || []).length, 1, "there should be one compact refresh control");
   assert.match(html, /id="consoleForm" class="console-form"/);
   assert.doesNotMatch(html, /<pre id="packetStatus"/);
