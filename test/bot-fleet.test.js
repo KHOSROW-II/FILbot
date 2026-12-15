@@ -124,6 +124,17 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   children[0].emit('message', { type: 'fleet:line', channel: 'chat', line: '[12:00:00] hello' });
   assert.equal(manager.list(primary)[1].connected, true);
   assert.deepEqual(manager.getConsole(bot.id).chat, ['[12:00:00] hello']);
+  for (let index = 0; index < 740; index++) {
+    children[0].emit('message', { type: 'fleet:line', channel: 'chat', line: 'chat-' + index });
+    children[0].emit('message', { type: 'fleet:line', channel: 'logs', line: 'event-' + index });
+  }
+  const recentConsole = manager.getConsole(bot.id);
+  assert.equal(recentConsole.chat.length, 700);
+  assert.equal(recentConsole.chat[0], 'chat-40');
+  assert.equal(recentConsole.chat.at(-1), 'chat-739');
+  assert.equal(recentConsole.logs.length, 700);
+  assert.equal(recentConsole.logs[0], 'event-40');
+  assert.equal(recentConsole.logs.at(-1), 'event-739');
 
   assert.deepEqual(await manager.sendCommand(bot.id, 'agent status'), { accepted: true });
   assert.equal(children[0].sent.at(-1).action, 'command');
