@@ -417,23 +417,78 @@ async function loadPacketCatalog(){
  }catch(error){$("packetCatalogStatus").textContent=error.message}
 }
 $("packetStage").onchange=loadPacketCatalog;
-$("packetPreset").onchange=()=>{
- const preset=$("packetPreset").value;
- const presets={
-  remote_diagnostic:{bytesPerSecond:256000,packetsPerSecond:5,durationMs:5000,maxTotalPackets:25,maxTotalBytes:262144},
-  local_packet_rate:{bytesPerSecond:20000000,packetsPerSecond:1000,durationMs:5000,maxTotalPackets:5000,maxTotalBytes:134217728},
-  local_throughput:{bytesPerSecond:20000000,packetsPerSecond:20,durationMs:10000,maxTotalPackets:100,maxTotalBytes:134217728}
- };
- const value=presets[preset];if(!value)return;
- $("packetBytesPerSecondUnit").value="bytes";
- $("packetMaxTotalBytesUnit").value="bytes";
- $("packetBytesPerSecond").value=value.bytesPerSecond;
- $("packetPacketsPerSecond").value=value.packetsPerSecond;
- $("packetDurationMs").value=value.durationMs;
- $("packetMaxTotalPackets").value=value.maxTotalPackets;
- $("packetMaxTotalBytes").value=value.maxTotalBytes;
- toast(preset.startsWith("local_")?"Localhost-only stress profile selected":"Conservative remote diagnostic profile selected");
+const PACKET_GENERATOR_MAX_BYTES=20000000;
+const PACKET_JSON_UPLOAD_MAX_BYTES=26*1024*1024;
+const PACKET_JSON_INLINE_BYTES=256*1024;
+const packetTextEncoder=new TextEncoder();
+function packetByteLength(value){return packetTextEncoder.encode(String(value)).byteLength}
+function inspectPacketUploadJson(value,depth,state){
+ state=state||{nodes:0};depth=depth||0;state.nodes++;
+ if(state.nodes>512||depth>8)throw new Error("JSON structure exceeds Packet Lab limits (512 nodes, 8 levels)");
+ if(value===null||typeof value==="boolean")return;
+ if(typeof value==="string"){
+  if(packetByteLength(value)>Math.ceil(PACKET_GENERATOR_MAX_BYTES/3)*4)throw new Error("A JSON string exceeds the encoded 20 MB packet limit");
+  return;
+ }
+ if(typeof value==="number"){if(!Number.isFinite(value))throw new Error("JSON numbers must be finite");return}
+ if(Array.isArray(value)){
+  if(value.length>64)throw new Error("JSON arrays may contain at most 64 items");
+  value.forEach(item=>inspectPacketUploadJson(item,depth+1,state));return;
+ }
+ if(!value||typeof value!=="object"||Object.getPrototypeOf(value)!==Object.prototype)throw new Error("Packet JSON must contain only plain JSON values");
+ const entries=Object.entries(value);if(entries.length>64)throw new Error("JSON objects may contain at most 64 fields");
+ for(const [key,item] of entries){
+  if(!key||key.length>64||["__proto__","prototype","constructor"].includes(key))throw new Error("Invalid JSON field name: "+key);
+  if(key==="$bytesBase64"&&typeof item==="string"&&entries.length===1){
+   if(!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(item))throw new Error("Binary fields must contain canonical Base64");
+   if(Math.floor(item.length*3/4)>PACKET_GENERATOR_MAX_BYTES)throw new Error("Decoded binary field exceeds 20,000,000 bytes");
+  }
+  inspectPacketUploadJson(item,depth+1,state);
+ }
+}
+function setPacketPayloadObject(body,label,estimatedBytes){
+ const textarea=$("packetPayload");packetLoadedFileName=label||"generated payload";
+ if(estimatedBytes>PACKET_JSON_INLINE_BYTES){
+  packetLoadedPayload=body;textarea.value="";textarea.placeholder=label+" is loaded in memory; the large JSON is intentionally not rendered in this editor. Type here to replace it.";
+  $("packetJsonFileStatus").textContent=label+" · "+(estimatedBytes/1024/1024).toFixed(2)+" MiB · held in memory";
+ }else{
+  packetLoadedPayload=null;textarea.value=JSON.stringify(body,null,2);textarea.placeholder="Paste a small JSON object here, or load a JSON file above.";
+  $("packetJsonFileStatus").textContent=label+" · ready";
+ }
+}
+async function loadPacketJsonFile(file){
+ if(!file)return;
+ if(file.size<1)throw new Error("The selected file is empty");
+ if(file.size>PACKET_JSON_UPLOAD_MAX_BYTES)throw new Error("JSON file exceeds the 26 MiB upload limit");
+ const bytes=new Uint8Array(await file.arrayBuffer());
+ if(bytes.length>=3&&bytes[0]===0xef&&bytes[1]===0xbb&&bytes[2]===0xbf)throw new Error("UTF-8 BOM is not accepted; save the JSON as UTF-8 without BOM");
+ let text;
+ try{text=new TextDecoder("utf-8",{fatal:true}).decode(bytes)}catch(_){throw new Error("File bytes are not valid UTF-8; binary or UTF-16/UTF-32 files are rejected")}
+ if(text.trimStart()[0]!=="{")throw new Error("The file must contain a JSON object; its decoded first token is not '{'");
+ let parsed;
+ try{parsed=JSON.parse(text)}catch(error){throw new Error("Invalid JSON syntax: "+String(error&&error.message||error))}
+ if(!parsed||typeof parsed!=="object"||Array.isArray(parsed)||Object.getPrototypeOf(parsed)!==Object.prototype)throw new Error("Packet body must be a top-level JSON object");
+ inspectPacketUploadJson(parsed,0);
+ const label="Loaded "+String(file.name||"JSON file");
+ setPacketPayloadObject(parsed,label,bytes.byteLength);
+ if(bytes.byteLength<=PACKET_JSON_INLINE_BYTES)packetLoadedFileName=String(file.name||"");
+ $("packetGeneratorStatus").textContent="JSON bytes validated · UTF-8 · "+Object.keys(parsed).length+" top-level fields · "+bytes.byteLength.toLocaleString()+" bytes";
+}
+$("packetUploadJson").onclick=()=>$("packetJsonFile").click();
+$("packetJsonFile").addEventListener("change",async event=>{
+ const file=event.target.files&&event.target.files[0];if(!file)return;
+ const button=$("packetUploadJson");button.disabled=true;button.textContent="Checking…";
+ try{await loadPacketJsonFile(file);toast("JSON file validated and loaded")}
+ catch(error){$("packetJsonFileStatus").textContent="Rejected · "+error.message;$("packetGeneratorStatus").textContent=error.message;toast(error.message)}
+ finally{button.disabled=false;button.textContent="Upload JSON";event.target.value=""}
+});
+$("packetClearJson").onclick=()=>{
+ packetLoadedPayload=null;packetLoadedFileName="";$("packetPayload").value="{}";$("packetPayload").placeholder="Paste a small JSON object here, or load a JSON file above.";
+ $("packetJsonFileStatus").textContent="No JSON file loaded";$("packetGeneratorStatus").textContent="Loaded JSON cleared";
 };
+$("packetPayload").addEventListener("input",()=>{
+ if(packetLoadedPayload!==null){packetLoadedPayload=null;packetLoadedFileName="";$("packetJsonFileStatus").textContent="Large in-memory payload cleared; using the JSON editor."}
+});
 function packetTemplateValue(type){
  const normalized=String(type||"unknown").toLowerCase();
  if(["string","pstring"].includes(normalized))return "";
@@ -445,19 +500,177 @@ function packetTemplateValue(type){
  if(["varint","varlong","u8","u16","u32","u64","i8","i16","i32","i64","f32","f64","mapper","bitfield","bitflags"].includes(normalized))return 0;
  return null;
 }
-function generatePacketTemplate(){
- const name=$("packetName").value.trim();
- const packet=packetCatalogEntries.find(item=>item.name===name);
- if(!packet){toast("Choose a packet from the version-aware catalog first");return}
- const body={};
- for(const field of Array.isArray(packet.fields)?packet.fields:[]){
-  if(field.optional)continue;
-  body[field.name]=packetTemplateValue(field.type);
- }
- $("packetPayload").value=JSON.stringify(body,null,2);
- toast("JSON skeleton inserted. Replace null values and complete complex fields before sending.");
+function buildPacketSchemaBody(){
+ const packet=packetCatalogEntries.find(item=>item.name===$("packetName").value.trim());
+ if(!packet)return {};
+ const body={};for(const field of Array.isArray(packet.fields)?packet.fields:[]){if(!field.optional)body[field.name]=packetTemplateValue(field.type)}
+ return body;
 }
-$("packetBuildTemplate").onclick=generatePacketTemplate;
+function packetGeneratorSizeBytes(){
+ const value=Number($("packetGeneratorSize").value);
+ if(!Number.isFinite(value)||!Number.isInteger(value)||value<0)throw new Error("Payload size must be a non-negative integer");
+ const unit=$("packetGeneratorSizeUnit").value;const multiplier=unit==="mib"?1024*1024:unit==="kib"?1024:1;const bytes=value*multiplier;
+ if(!Number.isSafeInteger(bytes)||bytes>PACKET_GENERATOR_MAX_BYTES)throw new Error("Generated payload is capped at 20,000,000 bytes");
+ return bytes;
+}
+function packetPatternBytes(value,encoding){
+ const text=String(value||"");
+ if(encoding==="hex"){
+  const hex=text.replace(/\s+/gu,"");if(!hex||hex.length%2!==0||!/^[0-9a-f]+$/iu.test(hex))throw new Error("Hex input must contain complete byte pairs, for example 414243");
+  const bytes=new Uint8Array(hex.length/2);for(let i=0;i<bytes.length;i++)bytes[i]=parseInt(hex.slice(i*2,i*2+2),16);return bytes;
+ }
+ if(encoding==="base64"){
+  if(!text||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(text))throw new Error("Base64 input is not canonical");
+  let raw;try{raw=atob(text)}catch(_){throw new Error("Invalid Base64 input")}
+  const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);return bytes;
+ }
+ return packetTextEncoder.encode(text);
+}
+function packetRepeatBytes(pattern,size){
+ if(size===0)return new Uint8Array(0);
+ if(!pattern.length)throw new Error("Fill pattern cannot be empty for a non-empty payload");
+ const output=new Uint8Array(size);
+ for(let offset=0;offset<size;offset+=pattern.length)output.set(pattern.subarray(0,Math.min(pattern.length,size-offset)),offset);
+ return output;
+}
+function packetBytesToBase64(bytes){
+ let binary="";const chunkSize=0x8000;
+ for(let offset=0;offset<bytes.length;offset+=chunkSize)binary+=String.fromCharCode(...bytes.subarray(offset,Math.min(bytes.length,offset+chunkSize)));
+ return btoa(binary);
+}
+function packetGeneratedValue(bytes,encoding){
+ if(encoding==="utf8"){
+  try{return new TextDecoder("utf-8",{fatal:true}).decode(bytes)}catch(_){throw new Error("Generated bytes are not valid UTF-8; choose Hex or Base64 for arbitrary binary data")}
+ }
+ return {$bytesBase64:packetBytesToBase64(bytes)};
+}
+function tokenizePacketScriptLine(line){
+ const tokens=[];let value="";let quote="";let expand=true;let active=false;
+ for(let i=0;i<line.length;i++){
+  const char=line[i];
+  if(quote){
+   if(char===quote){quote="";continue}
+   if(char==="\\"&&quote==='"'&&i+1<line.length){value+=line[++i];continue}
+   value+=char;continue;
+  }
+  if(char==='"'||char==="'"){quote=char;expand=char!=="'";active=true;continue}
+  if(/[;|&<>]/u.test(char)||char.charCodeAt(0)===96||(char==="$"&&line[i+1]==="("))throw new Error("Shell operators, command substitution and external commands are disabled");
+  if(/\s/u.test(char)){if(active){tokens.push({value,expand});value="";expand=true;active=false}continue}
+  value+=char;active=true;
+ }
+ if(quote)throw new Error("Unclosed quote in shell-like script");
+ if(active)tokens.push({value,expand});
+ return tokens;
+}
+function expandPacketScriptValue(token,variables){
+ if(!token.expand)return token.value;
+ return token.value.replace(/\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/gu,(_match,braced,bare)=>{
+  const name=braced||bare;
+  if(!Object.prototype.hasOwnProperty.call(variables,name))throw new Error("Undefined shell variable: "+name);
+  return variables[name];
+ });
+}
+function packetSafePrintf(format,args){
+ let output="";let argIndex=0;
+ for(let i=0;i<format.length;i++){
+  const char=format[i];
+  if(char==="\\"&&i+1<format.length){const next=format[++i];output+=next==="n"?"\n":next==="r"?"\r":next==="t"?"\t":next;continue}
+  if(char!=="%"){output+=char;continue}
+  if(i+1>=format.length)throw new Error("Incomplete printf format");
+  const spec=format[++i];if(spec==="%"){output+="%";continue}
+  if(!["s","d","x","X"].includes(spec))throw new Error("printf supports only %s, %d, %x, %X and %%");
+  if(argIndex>=args.length)throw new Error("printf is missing a format argument");
+  const value=args[argIndex++];
+  if(spec==="s")output+=value;
+  else{
+   const number=Number(value);if(!Number.isSafeInteger(number))throw new Error("printf numeric formats require safe integers");
+   if(spec==="d")output+=String(number);else{const hex=number.toString(16);output+=spec==="X"?hex.toUpperCase():hex}
+  }
+ }
+ if(argIndex<args.length)throw new Error("printf received unused arguments");
+ return output;
+}
+function runPacketShellScript(script){
+ if(packetByteLength(script)>32768)throw new Error("Shell-like script is limited to 32 KiB");
+ const lines=String(script||"").split(/\r?\n/u);
+ if(lines.length>64)throw new Error("Shell-like script is limited to 64 lines");
+ const variables=Object.create(null);const chunks=[];let outputBytes=0;
+ function append(text){
+  const bytes=packetByteLength(text);
+  if(outputBytes+bytes>PACKET_GENERATOR_MAX_BYTES)throw new Error("Shell output exceeds 20,000,000 bytes");
+  chunks.push(text);outputBytes+=bytes;
+ }
+ for(let lineNumber=0;lineNumber<lines.length;lineNumber++){
+  const line=lines[lineNumber].trim();if(!line||line.startsWith("#"))continue;
+  const assignment=line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/u);
+  if(assignment){
+   const tokens=tokenizePacketScriptLine(assignment[2]);
+   if(tokens.length>1)throw new Error("Line "+(lineNumber+1)+": variable assignment must contain one quoted or unquoted value");
+   const value=tokens.length?expandPacketScriptValue(tokens[0],variables):"";
+   if(packetByteLength(value)>4096)throw new Error("Shell variables are limited to 4 KiB");
+   variables[assignment[1]]=value;continue;
+  }
+  const tokens=tokenizePacketScriptLine(line);if(!tokens.length)continue;
+  const args=tokens.map(token=>expandPacketScriptValue(token,variables));const command=args.shift();
+  if(command==="repeat"){
+   if(args.length!==2)throw new Error("repeat syntax: repeat COUNT TEXT");
+   const count=Number(args[0]);
+   if(!Number.isSafeInteger(count)||count<0||count>PACKET_GENERATOR_MAX_BYTES)throw new Error("repeat count must be an integer from 0 to 20,000,000");
+   const repeated=args[1];const bytes=packetByteLength(repeated)*count;
+   if(outputBytes+bytes>PACKET_GENERATOR_MAX_BYTES)throw new Error("Shell output exceeds 20,000,000 bytes");
+   append(repeated.repeat(count));
+  }else if(command==="emit"){
+   append(args.join(" "));
+  }else if(command==="echo"){
+   append(args.join(" ")+"\n");
+  }else if(command==="printf"){
+   if(!args.length)throw new Error("printf requires a format string");
+   append(packetSafePrintf(args[0],args.slice(1)));
+  }else{
+   throw new Error("Unsupported shell-like command on line "+(lineNumber+1)+": "+command+". Allowed: repeat, printf, echo, emit");
+  }
+ }
+ return {text:chunks.join(""),bytes:outputBytes};
+}
+function generatePacket(){
+ try{
+  const mode=$("packetGeneratorMode").value;const name=$("packetName").value.trim();
+  if(!/^[a-z][a-z0-9_]{0,63}$/u.test(name))throw new Error("Enter a valid protocol packet name first");
+  if(mode==="schema"){
+   if(!packetCatalogEntries.some(item=>item.name===name))throw new Error("Choose a packet from the version-aware catalog for schema generation");
+   const body=buildPacketSchemaBody();
+   $("packetPayload").value=JSON.stringify(body,null,2);packetLoadedPayload=null;packetLoadedFileName="";
+   $("packetJsonFileStatus").textContent="Generated protocol schema · "+Object.keys(body).length+" fields";
+   $("packetGeneratorStatus").textContent="Protocol field skeleton generated. Complete complex or null fields before sending.";
+   toast("Protocol packet skeleton generated");return;
+  }
+  const field=$("packetGeneratorField").value.trim();
+  if(!/^[A-Za-z][A-Za-z0-9_]{0,63}$/u.test(field)||["__proto__","prototype","constructor"].includes(field))throw new Error("Payload field must be a safe identifier (1–64 characters)");
+  const encoding=$("packetGeneratorEncoding").value;let byteArray;
+  if(mode==="fixed"){
+   const size=packetGeneratorSizeBytes();const pattern=packetPatternBytes($("packetGeneratorFill").value,encoding);
+   byteArray=packetRepeatBytes(pattern,size);
+  }else if(mode==="shell"){
+   const result=runPacketShellScript($("packetShellScript").value);byteArray=packetPatternBytes(result.text,encoding);
+   if(byteArray.length>PACKET_GENERATOR_MAX_BYTES)throw new Error("Shell output exceeds 20,000,000 bytes");
+  }else throw new Error("Unknown packet generator mode");
+  const body=buildPacketSchemaBody();body[field]=packetGeneratedValue(byteArray,encoding);
+  const estimatedBytes=byteArray.length+(encoding==="utf8"?128:Math.ceil(byteArray.length/3)*4+128);
+  setPacketPayloadObject(body,mode==="fixed"?"Generated fixed-size payload":"Generated shell payload",estimatedBytes);
+  $("packetGeneratorStatus").textContent="Generated "+byteArray.length.toLocaleString()+" bytes in "+field+" · "+encoding.toUpperCase()+" · JSON stays in memory when large";
+  toast("Packet payload generated");
+ }catch(error){$("packetGeneratorStatus").textContent="Generation failed · "+error.message;toast(error.message)}
+}
+$("packetBuildTemplate").onclick=generatePacket;
+$("packetGeneratorMode").addEventListener("change",()=>{
+ const mode=$("packetGeneratorMode").value;
+ $("packetShellScript").closest("label").classList.toggle("hidden",mode!=="shell");
+ $("packetGeneratorFill").closest("label").classList.toggle("hidden",mode==="schema");
+ $("packetGeneratorSize").closest("label").classList.toggle("hidden",mode==="schema"||mode==="shell");
+ $("packetGeneratorField").closest("label").classList.toggle("hidden",mode==="schema");
+ $("packetGeneratorEncoding").closest("label").classList.toggle("hidden",mode==="schema");
+});
+$("packetGeneratorMode").dispatchEvent(new Event("change"));
 function renderPacketFlow(status){
  const box=$("packetFlow");if(!box)return;box.replaceChildren();
  const flows=Array.isArray(status?.packetFlows)?status.packetFlows:[];
