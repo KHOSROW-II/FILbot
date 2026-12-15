@@ -163,6 +163,14 @@ function createBotFleetManager(options = {}) {
       username: String(options.primary.username || '').toLowerCase()
     } : null;
   const bots = new Map();
+  const childStopTimeouts = {
+    gracefulMs: options.childStopTimeouts && options.childStopTimeouts.gracefulMs !== undefined ? options.childStopTimeouts.gracefulMs : 5000,
+    terminateMs: options.childStopTimeouts && options.childStopTimeouts.terminateMs !== undefined ? options.childStopTimeouts.terminateMs : 5000,
+    killMs: options.childStopTimeouts && options.childStopTimeouts.killMs !== undefined ? options.childStopTimeouts.killMs : 2000
+  };
+  if (Object.values(childStopTimeouts).some(value => !Number.isInteger(value) || value < 1 || value > 120000)) {
+    throw new TypeError('Invalid bot child shutdown timeouts');
+  }
   let nextRequestId = 0;
   let closed = false;
 
@@ -329,7 +337,7 @@ function createBotFleetManager(options = {}) {
     });
   }
 
-  async function ensureChildStopped(child, { gracefulMs = 5000, terminateMs = 5000, killMs = 2000 } = {}) {
+  async function ensureChildStopped(child, { gracefulMs = childStopTimeouts.gracefulMs, terminateMs = childStopTimeouts.terminateMs, killMs = childStopTimeouts.killMs } = {}) {
     if (!child || child.exitCode !== null) return true;
     if (await waitForChildExit(child, gracefulMs)) return true;
     try { child.kill('SIGTERM'); } catch (_) {}
@@ -454,7 +462,7 @@ function createBotFleetManager(options = {}) {
       const bot = bots.get(id);
       if (!bot || !bot.child || bot.child.exitCode !== null) return true;
       try { await request(id, 'stop', {}, 3000); } catch (_) {}
-      const stopped = await ensureChildStopped(bot.child, { gracefulMs: 3000, terminateMs: 5000, killMs: 2000 });
+      const stopped = await ensureChildStopped(bot.child);
       if (!stopped || bot.child.exitCode === null) {
         bot.state = 'failed';
         publishLine(bot, 'logs', '[FLEET] Shutdown could not confirm process exit.');
