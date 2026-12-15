@@ -696,6 +696,10 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   assert.match(html, /id="packetBytesPerSecond"/);
   assert.match(html, /id="packetPacketsPerSecond"/);
   assert.match(html, /id="packetFlow"/);
+  assert.match(html, /id="packetStreamBadge"/);
+  assert.match(html, /packet-state-pill running/);
+  assert.match(html, /STREAM RUNNING/);
+  assert.match(html, /Minecraft connection: READY/);
   assert.match(html, /id="packetLogContent"/);
   assert.match(html, /id="packetLogFilter"/);
   assert.match(html, /id="packetLogSearch"/);
