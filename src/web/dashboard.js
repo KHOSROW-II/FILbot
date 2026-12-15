@@ -1227,21 +1227,28 @@ function createWebDashboard(options = {}) {
     return { file: relative, lines, truncated: file.stat.size > maxReadBytes };
   }
 
-  async function measureBackupDirectory(directory, state, depth = 0) {
+  async function collectBackupEntries(directory, relativeDirectory, state, depth = 0) {
     if (depth > 32) throw Object.assign(new Error('Backup directory nesting exceeds the safety limit'), { code: 'DASHBOARD_BACKUP_TOO_LARGE' });
     const entries = await fs.readdir(directory, { withFileTypes: true });
     for (const entry of entries) {
+      state.entries += 1;
+      if (state.entries > backupMaxEntries) {
+        throw Object.assign(new Error('Backup exceeds the configured file-count safety limit'), { code: 'DASHBOARD_BACKUP_TOO_LARGE' });
+      }
       if (entry.isSymbolicLink()) continue;
       const full = path.join(directory, entry.name);
+      const relative = path.posix.join(relativeDirectory, entry.name);
       const stat = await fs.lstat(full);
       if (stat.isSymbolicLink()) continue;
-      if (stat.isDirectory()) await measureBackupDirectory(full, state, depth + 1);
-      else if (stat.isFile() && stat.nlink === 1) {
+      if (stat.isDirectory()) {
+        state.paths.push(relative);
+        await collectBackupEntries(full, relative, state, depth + 1);
+      } else if (stat.isFile() && stat.nlink === 1) {
         state.bytes += stat.size;
-        state.entries += 1;
-        if (state.bytes > backupMaxBytes || state.entries > backupMaxEntries) {
-          throw Object.assign(new Error('Backup exceeds the configured size or file-count safety limit'), { code: 'DASHBOARD_BACKUP_TOO_LARGE' });
+        if (state.bytes > backupMaxBytes) {
+          throw Object.assign(new Error('Backup exceeds the configured size safety limit'), { code: 'DASHBOARD_BACKUP_TOO_LARGE' });
         }
+        state.paths.push(relative);
       }
     }
   }
@@ -1275,21 +1282,25 @@ function createWebDashboard(options = {}) {
       await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
     };
     try {
-      const included = [];
-      const totals = { bytes: 0, entries: 0 };
+      const totals = { bytes: 0, entries: 0, paths: [] };
       for (const relative of dataRoots()) {
         const stat = await fs.lstat(path.join(root, relative)).catch(() => null);
         if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) continue;
-        included.push(relative);
-        await measureBackupDirectory(path.join(root, relative), totals);
+        totals.paths.push(relative);
+        await collectBackupEntries(path.join(root, relative), relative, totals);
         if (disconnected) return;
       }
-      if (!included.length || totals.entries === 0) {
+      if (!totals.paths.length) {
         return send(res, 404, { error: 'No backup data is available yet' });
       }
       tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-backup-'));
       const archive = path.join(tempDir, 'filbot-backup.tar.gz');
-      child = spawnBackup('tar', ['-czf', archive, '--', ...included], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] });
+      const fileList = path.join(tempDir, 'backup-files.nul');
+      await fs.writeFile(fileList, Buffer.from(totals.paths.map(value => value + '\0').join(''), 'utf8'), { mode: 0o600 });
+      // Never let tar recursively follow a directory or include hard links
+      // that point outside the approved data roots. Every permitted entry is
+      // explicitly listed using NUL delimiters (filenames may contain newlines).
+      child = spawnBackup('tar', ['-czf', archive, '--null', '--no-recursion', '--files-from', fileList], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] });
       if (child.stderr) child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-2000); });
       const outcome = await new Promise((resolve, reject) => {
         let settled = false;
