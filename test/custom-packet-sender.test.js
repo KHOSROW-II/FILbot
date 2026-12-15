@@ -439,3 +439,21 @@ test('Packet Lab keeps remote limits and permits higher rate settings only after
     name: 'custom_payload', payload: {}, durationMs: MAX_STREAM_DURATION_MS + 1
   }), /1000–30000/);
 });
+
+
+test('preflight Packet Lab rejections are retained in recent packet activity', () => {
+  const sender = createSender({ isReady: () => false });
+  assert.throws(() => sender.sendOnce({ name: 'custom_payload', payload: {} }), /active Minecraft TCP\/login connection/u);
+  let flow = sender.status().packetFlows.at(-1);
+  assert.equal(flow.action, 'send');
+  assert.equal(flow.status, 'rejected');
+  assert.equal(flow.events[0].stage, 'validation');
+  assert.match(flow.events[0].detail, /active Minecraft TCP\/login connection/u);
+
+  assert.throws(() => sender.start({ name: 'custom_payload', payload: {} }), /active Minecraft TCP\/login connection/u);
+  flow = sender.status().packetFlows.at(-1);
+  assert.equal(flow.action, 'start');
+  assert.equal(flow.status, 'rejected');
+  assert.match(flow.events[0].detail, /active Minecraft TCP\/login connection/u);
+  sender.close();
+});
