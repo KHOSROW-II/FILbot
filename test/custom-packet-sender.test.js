@@ -457,3 +457,29 @@ test('preflight Packet Lab rejections are retained in recent packet activity', (
   assert.match(flow.events[0].detail, /active Minecraft TCP\/login connection/u);
   sender.close();
 });
+
+
+test('Packet Lab stream stop reason and final budgets are retained in the activity flow', () => {
+  const client = createFakeClient();
+  const sender = createSender({ getClient: () => client, isReady: () => true });
+  const result = sender.start({
+    name: 'custom_payload',
+    payload: { channel: 'test:bulk', data: 'sample' },
+    bytesPerSecond: 1024,
+    packetsPerSecond: 1,
+    durationMs: 5000,
+    maxTotalPackets: 3,
+    maxTotalBytes: 65536
+  });
+  assert.equal(result.running, true);
+  sender.stop('operator_stopped');
+  const flow = sender.status().packetFlows.at(-1);
+  assert.equal(flow.action, 'start');
+  assert.equal(flow.status, 'stream_stopped');
+  const stopEvent = flow.events.at(-1);
+  assert.equal(stopEvent.stage, 'stream_stop');
+  assert.equal(stopEvent.status, 'done');
+  assert.match(stopEvent.detail, /operator_stopped/u);
+  assert.match(stopEvent.detail, /sent 1\/3 packets/u);
+  sender.close();
+});
