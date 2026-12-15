@@ -738,7 +738,7 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
 test('Packet Lab validates uploaded JSON bytes and runs only the restricted shell-like generator', async t => {
   const { base } = await fixture(t);
   const html = await (await fetch(base + '/')).text();
-  const inlineScript = [...html.matchAll(/<script>([\\s\\S]*?)<\\/script>/gu)][0]?.[1];
+  const inlineScript = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gu)][0]?.[1];
   assert.ok(inlineScript);
   const start = inlineScript.indexOf('const PACKET_GENERATOR_MAX_BYTES');
   const end = inlineScript.indexOf('function renderPacketFlow(status)', start);
@@ -781,7 +781,7 @@ test('Packet Lab validates uploaded JSON bytes and runs only the restricted shel
   vm.runInContext(generatorSource, context);
   const tools = context.packetLabTools;
 
-  const repeated = tools.runPacketShellScript('SIZE=12\\nFILL=xy\\nrepeat "$SIZE" "$FILL"');
+  const repeated = tools.runPacketShellScript('SIZE=12\nFILL=xy\nrepeat "$SIZE" "$FILL"');
   assert.equal(repeated.text, 'xy'.repeat(12));
   assert.equal(repeated.bytes, 24);
   assert.equal(tools.runPacketShellScript('printf "%s-%d-%X" hello 42 255').text, 'hello-42-FF');
