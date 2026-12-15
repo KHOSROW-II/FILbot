@@ -300,6 +300,9 @@ test('bot update refuses to spawn a replacement if the old child survives SIGKIL
   }), /old session is retained/);
   assert.equal(spawnCount, 1);
   assert.equal(manager.list().length, 1);
+  assert.throws(() => manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'NoOverlap', version: '1.20.4'
+  }), /already assigned/);
   child.exitCode = 0;
   child.emit('exit', 0, 'SIGKILL');
   await manager.close();
