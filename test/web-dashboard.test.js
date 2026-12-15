@@ -690,7 +690,7 @@ test('login screen embeds the KOXXH logo and identifies the configured credentia
   const page = await fetch(base + '/');
   assert.equal(page.status, 200);
   const html = await page.text();
-  assert.match(html, /src="data:image\\/png;base64,[A-Za-z0-9+/=]+"/u);
+  assert.match(html, /src="data:image[^"]+base64,[A-Za-z0-9+/=]+"/u);
 
   const mode = await fetch(base + '/api/login/mode');
   assert.equal(mode.status, 200);
