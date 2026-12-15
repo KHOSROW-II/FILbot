@@ -692,7 +692,8 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   assert.match(html, /data-view="developer-tools"/);
   assert.match(html, /data-view="packets"/);
   assert.match(html, /id="packetName"/);
-  assert.match(html, /id="packetPayload"/);
+  assert.match(html, /id="packetPayload" maxlength="5000"/);
+  assert.match(html, /id="packetPayloadCounter"/);
   assert.match(html, /id="packetBytesPerSecond"/);
   assert.match(html, /id="packetPacketsPerSecond"/);
   assert.match(html, /id="packetFlow"/);
@@ -776,7 +777,7 @@ test('Packet Lab validates uploaded JSON bytes and runs only the restricted shel
   };
   vm.createContext(context);
   const generatorSource = inlineScript.slice(start, end) + `
-    globalThis.packetLabTools = { runPacketShellScript, loadPacketJsonFile, inspectPacketUploadJson };
+    globalThis.packetLabTools = { runPacketShellScript, loadPacketJsonFile, inspectPacketUploadJson, packetJsonPreview, setPacketPayloadObject };
   `;
   vm.runInContext(generatorSource, context);
   const tools = context.packetLabTools;
@@ -795,6 +796,18 @@ test('Packet Lab validates uploaded JSON bytes and runs only the restricted shel
     arrayBuffer: async () => Uint8Array.from(valid).buffer
   });
   assert.match($('packetPayload').value, /test:upload/u);
+  assert.equal($('packetPayload').readOnly, false);
+
+  const previewValue = 'p'.repeat(6000);
+  const previewFile = Buffer.from(JSON.stringify({ data: previewValue }), 'utf8');
+  await tools.loadPacketJsonFile({
+    name: 'preview.json', size: previewFile.length,
+    arrayBuffer: async () => Uint8Array.from(previewFile).buffer
+  });
+  assert.equal($('packetPayload').value.length, 5000);
+  assert.equal($('packetPayload').readOnly, true);
+  assert.match($('packetPayloadCounter').textContent, /first 5,000 characters shown/u);
+  assert.equal(vm.runInContext('packetLoadedPayload.data.length', context), previewValue.length);
 
   const largeValue = 'x'.repeat(256 * 1024 + 128);
   const large = Buffer.from(JSON.stringify({ data: largeValue }), 'utf8');
@@ -802,8 +815,16 @@ test('Packet Lab validates uploaded JSON bytes and runs only the restricted shel
     name: 'large.json', size: large.length,
     arrayBuffer: async () => Uint8Array.from(large).buffer
   });
-  assert.equal($('packetPayload').value, '');
+  assert.equal($('packetPayload').value.length, 5000);
+  assert.equal($('packetPayload').readOnly, true);
   assert.equal(vm.runInContext('packetLoadedPayload.data.length', context), largeValue.length);
+
+  const generated = { data: 'g'.repeat(9000) };
+  tools.setPacketPayloadObject(generated, 'Generated payload', 9000);
+  assert.equal($('packetPayload').value.length, 5000);
+  assert.equal($('packetPayload').readOnly, true);
+  assert.equal(vm.runInContext('packetLoadedPayload.data.length', context), 9000);
+  assert.equal(tools.packetJsonPreview({ message: 'say "hi"\\nnow' }).text, '{"message":"say \\"hi\\"\\\\nnow"}');
 
   await assert.rejects(
     () => tools.loadPacketJsonFile({ name: 'binary.json', size: 1, arrayBuffer: async () => Uint8Array.of(0xff).buffer }),
