@@ -3,7 +3,7 @@
 The authenticated Web Control Dashboard adds Bot sessions, Packet Lab and (in Dashboard-First mode) a Dashboard settings workspace:
 
 - **Bot sessions** in the sidebar: normal mode keeps the primary FILbot process and adds up to seven extra processes; Dashboard-First mode creates up to eight sessions with no preconfigured primary. Select a row to route status, chat, logs, commands and Packet Lab to that bot. Each bot has a separate Mineflayer process, a persistent per-server/per-username private auth store under `data/fleet/`, and an isolated structured-log directory. Removing and re-adding the same bot identity reuses its auth store. The gear button edits settings by gracefully stopping and restarting only that bot process.
-- **Packet Lab**: choose the protocol stage (`auto`, `login`, `configuration` or `play`), pick from packet names discovered from the selected bot version, or type a custom protocol name, then edit the JSON object body and send once or start/stop a bounded stream.
+- **Packet Lab**: choose the protocol stage (`auto`, `login`, `configuration` or `play`), pick from packet names discovered from the selected bot version, or type a custom protocol name. Build a schema template, generate a fixed-size payload, use the restricted shell-like generator, or load a JSON file for validation and sending. Large JSON payloads stay in browser memory instead of being rendered in the editor.
 
 
 ## Dashboard-First mode
@@ -49,6 +49,22 @@ Use the gear control beside a bot in the sidebar. The editor loads that session'
 Packet names are enumerated from the selected bot version's serverbound protocol definition for the chosen connection state. The list is an aid, not a bypass: Mineflayer's live protocol serializer remains the final authority and rejects an unknown packet or invalid field layout. The catalog also displays the top-level field names and simple field types for each packet. Complex ProtoDef types remain editable JSON and may require version-specific data. Custom names can still be typed manually.
 
 ## Packet Lab
+
+### JSON file loading and large payload handling
+
+The **Upload JSON** control reads the selected file as raw bytes in the browser. The file name and declared MIME type are not trusted. The loader rejects empty files, files over 26 MiB, UTF-8 BOMs, invalid UTF-8 byte sequences, invalid JSON syntax and non-object top-level values. It then applies the Packet Lab JSON structure limits (512 nodes, nesting depth 8, 64 object fields and 64 items per array) and binary Base64 marker checks. JSON has no universal binary magic signature; the check is strict UTF-8 decoding followed by JSON parsing and the Packet Lab object/structure checks.
+
+Small JSON objects (up to 256 KiB) are placed in the editor. Larger objects remain in browser memory and are not copied into a giant textarea, avoiding the DOM/editor cost that previously made the panel sluggish or unresponsive. The file is not sent to the dashboard host just by selecting it; its parsed object is submitted only when the user chooses **Send once** or **Start stream**. A large payload still has to be serialized into the authenticated Packet Lab request at send time, and the sender's existing per-packet, rate and cumulative stream limits remain authoritative.
+
+### Advanced packet generator
+
+**Generate packet** now has three modes:
+
+- **Protocol schema** builds a version-aware field skeleton for the selected packet. Required fields are included; optional fields are omitted.
+- **Fixed-size payload** repeats a configured pattern to an exact byte size. The size can be expressed in bytes, KiB or MiB, and the input pattern can be UTF-8 text, hexadecimal bytes or Base64 bytes. The target JSON field can be selected.
+- **Shell-like script** generates text or binary input through a restricted in-browser interpreter. It supports simple variable assignment, `repeat COUNT TEXT`, `printf` (only `%s`, `%d`, `%x`, `%X` and `%%`), `echo` and `emit`. Scripts are limited to 32 KiB and 64 lines; generated output is capped at 20,000,000 bytes.
+
+This is deliberately **not an operating-system shell**. Pipelines, redirection, command substitution, process execution, environment access and arbitrary commands are not supported. Executing user-provided Bash from an authenticated web panel would amount to remote command execution on the FILbot host. The constrained interpreter allows custom repeat/format generation without granting that access.
 
 The sender calls Mineflayer's protocol client's `write(packetName, payload)` method while the selected bot is in `login`, `configuration` or `play` state. A TCP socket must exist first; a probe cannot be sent before the connection is established. The `login` stage becomes available only after Mineflayer has submitted its normal `login_start` packet containing the configured username/profile. The sender also requires a non-empty username and server endpoint from the selected bot session and reports both with each send. Once the protocol advances to `configuration` or `play`, the server has advanced past login. The UI status separates TCP connectivity, protocol state and identity submission. `auto` selects the current state; an explicit stage must match the client's live state. The protocol serializer validates packet names and version-specific fields and performs normal framing/encryption. This is not a raw TCP frame editor; unsupported packet names and invalid layouts are rejected. Identity and handshake packets remain owned by Mineflayer; identity spoofing is not supported. JSON bodies may include binary fields using a single-key object such as `{"$bytesBase64":"AAECAw=="}`; the marker is converted to a Node.js `Buffer` before serialization. Base64 must be canonical, and decoded binary fields are capped at 20,000,000 bytes; the enclosing estimated packet-size limit includes the decoded binary length, packet name and serialization overhead.
 
