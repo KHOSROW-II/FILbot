@@ -372,7 +372,10 @@ class CustomPacketSender {
       else if (this.streamBytes >= spec.maxTotalBytes) this.stop('byte_budget_reached');
     } catch (error) {
       this.lastError = String(error && error.message || 'Packet stream failed').slice(0, 200);
-      if (!this._canResumeCurrentStreamConnection(spec)) {
+      if (!this._canResumeCurrentStreamConnection(spec) ||
+          /(?:socket|connection).*(?:closed|ended|reset|destroyed)|(?:ECONNRESET|EPIPE|write after end|not connected)/iu.test(this.lastError)) {
+        const failedClient = this.getClient();
+        if (failedClient) this.streamAwaitingNewClient = failedClient;
         this._pauseResumableStream();
       } else if (/rate limit reached|bandwidth limit reached/iu.test(this.lastError)) {
         this.streamNextSendAt = Date.now() + RESUMABLE_STREAM_POLL_INTERVAL_MS;
@@ -446,7 +449,7 @@ class CustomPacketSender {
         flow.status = 'failed';
         this.lastError = String(writeError.message || writeError).slice(0, 200);
         addFlowEvent('transport_failed', 'Local socket write failed', writeError.message || writeError, 'failed');
-        if (stream && this.timer) {
+        if (stream && this.timer && this.spec === spec) {
           if (this.spec && this.spec.resumeOnReconnect) {
             this.streamAwaitingNewClient = client;
             this._pauseResumableStream();
