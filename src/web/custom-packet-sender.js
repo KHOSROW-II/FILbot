@@ -453,6 +453,7 @@ class CustomPacketSender {
     const flow = {
       id: ++this.nextPacketFlowId,
       packet: spec.name,
+      action: stream ? 'stream' : 'send',
       status: 'processing',
       startedAt: new Date().toISOString(),
       events: []
@@ -465,7 +466,8 @@ class CustomPacketSender {
       if (flow.events.length > 16) flow.events.splice(0, flow.events.length - 16);
       flow.updatedAt = new Date().toISOString();
     };
-    addFlowEvent('request', 'Request received by bot runtime', 'Packet Lab accepted the selected packet request');
+    addFlowEvent('request', 'Request received by bot runtime',
+      'Packet Lab accepted the request · estimated ' + spec.estimatedBytes + ' bytes · protocol stage ' + actualStage);
     const socket = client.socket || client._socket || (client.connection && client.connection.socket) || null;
     let originalSocketWrite = null;
     let socketWriteCount = 0;
