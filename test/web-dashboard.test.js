@@ -690,6 +690,10 @@ test('login screen embeds the KOXXH logo and identifies the configured credentia
   const page = await fetch(base + '/');
   assert.equal(page.status, 200);
   const html = await page.text();
+  const loginFlexRule = html.indexOf(".login-screen{display:flex!important");
+  const loginHiddenOverride = html.indexOf(".login-screen.hidden{display:none!important");
+  assert.ok(loginFlexRule >= 0 && loginHiddenOverride > loginFlexRule,
+    "The login screen must become display:none when showApp adds the hidden class");
   assert.match(html, /class="login-logo" src="\/assets\/koxxh-logo\.webp" alt="KOXXH logo"/u);
 
   const mode = await fetch(base + '/api/login/mode');
