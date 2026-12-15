@@ -60,6 +60,7 @@ Current hard bounds:
 | Estimated byte rate | 128–2,000,000 bytes/sec | 128–20,000,000 bytes/sec |
 | Packet rate | 1–20 packets/sec | 1–1,000 packets/sec |
 | Stream duration | 1–30 seconds | 1–30 seconds |
+| Cumulative reconnect wait (resumable mode) | Not available | Up to 120 seconds |
 | Total packets per stream | 1–50 | 1–5,000 |
 | Total bytes per stream | 1 KiB–256 KiB | 1 KiB–128 MiB |
 
@@ -78,6 +79,8 @@ The target must match one listed host and use a valid port. IPv6 targets must us
 | JSON nesting | 8 levels |
 | JSON nodes | 512 |
 | Object fields / array items | 64 each |
+
+Reconnect-resilient mode is available only for an explicitly trusted target. It keeps the stream controller alive in the bot process, pauses all writes while the Minecraft connection is unavailable, and resumes on the replacement Mineflayer connection after the configured protocol stage and login identity are ready. It does not keep a second socket open or transmit while disconnected. Packet count and cumulative-byte budgets are never reset by reconnects; the stream's 1–30 second duration counts active connected time, with a maximum cumulative reconnect wait of 120 seconds. If the reconnect wait expires, the stream stops.
 
 The byte estimate is calculated from the JSON payload plus packet name and a small overhead allowance. The HTTP dashboard accepts packet request bodies up to 28 MiB to accommodate JSON wrapping and Base64 expansion for binary fields up to the 20 MB per-packet limit. It is not a measurement of the actual encoded/compressed/encrypted wire frame. Both byte and packet rates are enforced over a rolling one-second window. Each stream has independent duration, packet-count and cumulative-byte ceilings; the stream stops when any budget is reached, the bot disconnects, or packet serialization fails.
 
