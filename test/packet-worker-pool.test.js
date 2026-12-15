@@ -161,5 +161,5 @@ test('a partial start failure rolls back every worker stream', async () => {
   const { pool, ids, calls } = setup({ startFailure: 'bot-000000000002' });
   await assert.rejects(pool.start(validInput(ids)), /rolled back/);
   assert.equal(calls.filter(call => call.action === 'packet:stop').length, 2);
-  assert.equal((await pool.status()).state, 'idle');
+  assert.equal((await pool.status()).state, 'stopped');
 });
