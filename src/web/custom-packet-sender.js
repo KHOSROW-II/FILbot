@@ -272,6 +272,35 @@ class CustomPacketSender {
     this.nextPacketFlowId = 0;
   }
 
+  _recordRejectedPacket(action, input, error, previousFlowId) {
+    const latest = this.packetFlows.at(-1);
+    if (latest && latest.id > previousFlowId && latest.status === 'failed') {
+      latest.action = action;
+      return latest;
+    }
+    const now = new Date().toISOString();
+    const flow = {
+      id: ++this.nextPacketFlowId,
+      packet: typeof (input && input.name) === 'string' && input.name.trim()
+        ? input.name.trim().slice(0, 64)
+        : '(invalid packet)',
+      action,
+      status: 'rejected',
+      startedAt: now,
+      updatedAt: now,
+      events: [{
+        stage: 'validation',
+        label: 'Packet request rejected before protocol serialization',
+        detail: String(error && error.message || error || 'Packet request rejected').slice(0, 180),
+        status: 'failed',
+        at: now
+      }]
+    };
+    this.packetFlows.push(flow);
+    if (this.packetFlows.length > 20) this.packetFlows.splice(0, this.packetFlows.length - 20);
+    return flow;
+  }
+
   _refreshWindow(now = Date.now()) {
     this.windowHistory = this.windowHistory.filter(sample => now - sample.at < 1000);
     this.windowBytes = this.windowHistory.reduce((total, sample) => total + sample.bytes, 0);
@@ -554,78 +583,95 @@ class CustomPacketSender {
   }
 
   sendOnce(input) {
-    if (this.timer) throw new Error('Stop the active packet stream before sending a one-off packet');
-    if (input && input.resumeOnReconnect === true) throw new Error('Reconnect-resilient mode is available for streams only');
-    const identity = this.getIdentity() || {};
-    const spec = normalizePacketSpec(input, { isTrustedTarget: isTrustedPacketLabServer(identity.server, this.env) });
-    return this._write(spec);
+    const previousFlowId = this.nextPacketFlowId;
+    try {
+      if (this.timer) throw new Error('Stop the active packet stream before sending a one-off packet');
+      if (input && input.resumeOnReconnect === true) throw new Error('Reconnect-resilient mode is available for streams only');
+      const identity = this.getIdentity() || {};
+      const spec = normalizePacketSpec(input, { isTrustedTarget: isTrustedPacketLabServer(identity.server, this.env) });
+      const result = this._write(spec);
+      const flow = this.packetFlows.find(item => item.id === result.flowId);
+      if (flow) flow.action = 'send';
+      return result;
+    } catch (error) {
+      this._recordRejectedPacket('send', input, error, previousFlowId);
+      throw error;
+    }
   }
 
   start(input) {
-    const identity = this.getIdentity() || {};
-    const spec = normalizePacketSpec(input, { isTrustedTarget: isTrustedPacketLabServer(identity.server, this.env) });
-    if (spec.estimatedBytes > spec.maxTotalBytes) {
-      throw new RangeError('Packet is larger than this stream\'s total-byte budget');
-    }
-    this.stop('replaced');
-    this.spec = spec;
-    this.streamStartedAt = Date.now();
-    this.streamIdentity = { username: identity.username, server: identity.server };
-    this.streamAwaitingNewClient = null;
-    this.streamBytes = 0;
-    this.streamPackets = 0;
-    this.lastError = null;
-    this.streamState = 'running';
-    this.reconnectWaitMs = 0;
-    this.reconnectPausedAt = null;
-    this.streamDurationRemainingMs = spec.durationMs;
+    const previousFlowId = this.nextPacketFlowId;
     try {
-      this._write(spec, true);
+      const identity = this.getIdentity() || {};
+      const spec = normalizePacketSpec(input, { isTrustedTarget: isTrustedPacketLabServer(identity.server, this.env) });
+      if (spec.estimatedBytes > spec.maxTotalBytes) {
+        throw new RangeError('Packet is larger than this stream\'s total-byte budget');
+      }
+      this.stop('replaced');
+      this.spec = spec;
+      this.streamStartedAt = Date.now();
+      this.streamIdentity = { username: identity.username, server: identity.server };
+      this.streamAwaitingNewClient = null;
+      this.streamBytes = 0;
+      this.streamPackets = 0;
+      this.lastError = null;
+      this.streamState = 'running';
+      this.reconnectWaitMs = 0;
+      this.reconnectPausedAt = null;
+      this.streamDurationRemainingMs = spec.durationMs;
+      try {
+        const result = this._write(spec, true);
+        const flow = this.packetFlows.find(item => item.id === result.flowId);
+        if (flow) flow.action = 'start';
+      } catch (error) {
+        this.stop('start_failed');
+        throw error;
+      }
+      if (this.packetFlows.length && this.packetFlows[this.packetFlows.length - 1].status === 'failed') {
+        this.stop('transport_error');
+        return this.status();
+      }
+      if (this.streamPackets >= spec.maxTotalPackets || this.streamBytes >= spec.maxTotalBytes) {
+        this.stop(this.streamPackets >= spec.maxTotalPackets ? 'packet_budget_reached' : 'byte_budget_reached');
+        return this.status();
+      }
+      const intervalMs = Math.max(
+        1000 / spec.packetsPerSecond,
+        spec.estimatedBytes * 1000 / spec.bytesPerSecond
+      );
+      if (spec.resumeOnReconnect) {
+        this.streamIntervalMs = intervalMs;
+        this.streamNextSendAt = Date.now() + intervalMs;
+        this._startResumableDurationTimer();
+        this.timer = setInterval(() => this._tickResumableStream(), RESUMABLE_STREAM_POLL_INTERVAL_MS);
+      } else {
+        this.timer = setInterval(() => {
+          if (this.streamPackets >= spec.maxTotalPackets) {
+            this.stop('packet_budget_reached');
+            return;
+          }
+          if (this.streamBytes + spec.estimatedBytes > spec.maxTotalBytes) {
+            this.stop('byte_budget_reached');
+            return;
+          }
+          try {
+            this._write(spec, true);
+            if (this.streamPackets >= spec.maxTotalPackets) this.stop('packet_budget_reached');
+            else if (this.streamBytes >= spec.maxTotalBytes) this.stop('byte_budget_reached');
+          } catch (error) {
+            this.lastError = String(error && error.message || 'Packet stream failed').slice(0, 200);
+            if (!this.isReady() || !/rate limit reached|bandwidth limit reached/iu.test(this.lastError)) this.stop('send_error');
+          }
+        }, Math.ceil(intervalMs));
+        this.durationTimer = setTimeout(() => this.stop('duration_limit_reached'), spec.durationMs);
+        if (typeof this.durationTimer.unref === 'function') this.durationTimer.unref();
+      }
+      if (typeof this.timer.unref === 'function') this.timer.unref();
+      return this.status();
     } catch (error) {
-      this.stop('start_failed');
+      this._recordRejectedPacket('start', input, error, previousFlowId);
       throw error;
     }
-    if (this.packetFlows.length && this.packetFlows[this.packetFlows.length - 1].status === 'failed') {
-      this.stop('transport_error');
-      return this.status();
-    }
-    if (this.streamPackets >= spec.maxTotalPackets || this.streamBytes >= spec.maxTotalBytes) {
-      this.stop(this.streamPackets >= spec.maxTotalPackets ? 'packet_budget_reached' : 'byte_budget_reached');
-      return this.status();
-    }
-    const intervalMs = Math.max(
-      1000 / spec.packetsPerSecond,
-      spec.estimatedBytes * 1000 / spec.bytesPerSecond
-    );
-    if (spec.resumeOnReconnect) {
-      this.streamIntervalMs = intervalMs;
-      this.streamNextSendAt = Date.now() + intervalMs;
-      this._startResumableDurationTimer();
-      this.timer = setInterval(() => this._tickResumableStream(), RESUMABLE_STREAM_POLL_INTERVAL_MS);
-    } else {
-      this.timer = setInterval(() => {
-        if (this.streamPackets >= spec.maxTotalPackets) {
-          this.stop('packet_budget_reached');
-          return;
-        }
-        if (this.streamBytes + spec.estimatedBytes > spec.maxTotalBytes) {
-          this.stop('byte_budget_reached');
-          return;
-        }
-        try {
-          this._write(spec, true);
-          if (this.streamPackets >= spec.maxTotalPackets) this.stop('packet_budget_reached');
-          else if (this.streamBytes >= spec.maxTotalBytes) this.stop('byte_budget_reached');
-        } catch (error) {
-          this.lastError = String(error && error.message || 'Packet stream failed').slice(0, 200);
-          if (!this.isReady() || !/rate limit reached|bandwidth limit reached/iu.test(this.lastError)) this.stop('send_error');
-        }
-      }, Math.ceil(intervalMs));
-      this.durationTimer = setTimeout(() => this.stop('duration_limit_reached'), spec.durationMs);
-      if (typeof this.durationTimer.unref === 'function') this.durationTimer.unref();
-    }
-    if (typeof this.timer.unref === 'function') this.timer.unref();
-    return this.status();
   }
 
   stop(reason = 'operator_stopped') {
@@ -739,7 +785,7 @@ class CustomPacketSender {
       lastSentAt: this.lastSentAt,
       lastError: this.lastError,
       packetFlows: this.packetFlows.slice(-20).map(flow => ({
-        id: flow.id, packet: flow.packet, status: flow.status,
+        id: flow.id, packet: flow.packet, action: flow.action || null, status: flow.status,
         startedAt: flow.startedAt, updatedAt: flow.updatedAt,
         events: flow.events.map(event => ({ ...event }))
       }))
