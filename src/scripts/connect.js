@@ -1154,6 +1154,13 @@ if (webDashboardEnabled) {
       if (botId && botId !== 'primary') return botFleet.packetStatus(botId);
       return customPacketSender.status();
     },
+    onPacketPoolAction: (action, payload) => {
+      if (shuttingDown) throw new Error('FILbot is shutting down');
+      if (action === 'start') return botFleet.startPacketPool(payload);
+      if (action === 'stop') return botFleet.stopPacketPool();
+      throw new Error('Unsupported Packet Worker Pool action');
+    },
+    getPacketPoolStatus: () => botFleet.packetPoolStatus(),
     getPacketCatalog: (botId, stage) => {
       if (botId && botId !== 'primary') return botFleet.packetCatalog(botId, stage);
       return packetCatalogForStage(stage);
