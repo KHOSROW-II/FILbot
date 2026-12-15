@@ -367,6 +367,7 @@ bindPacketUnit("packetMaxTotalBytes","packetMaxTotalBytesUnit");
 async function packetAction(action){
  const button=$("packet"+(action==="send"?"Send":action==="start"?"Start":"Stop"));
  const original=button.textContent;
+ const actionStartedAt=Date.now();
  button.disabled=true;button.classList.add("is-loading");
  button.textContent=action==="send"?"Sending…":action==="start"?"Starting…":"Stopping…";
  setPacketStreamBadge(action==="send"?"SENDING":action==="start"?"STARTING":"STOPPING","pending");
@@ -379,8 +380,7 @@ async function packetAction(action){
   let payload={};
   if(action!=="stop"){
    let packetBody;
-   try{packetBody=JSON.parse($("packetPayload").value||"{}")}
-   catch(error){recordPacketClientError(action,error,$("packetName").value.trim());throw error}
+   packetBody=JSON.parse($("packetPayload").value||"{}");
    payload={stage:$("packetStage").value,name:$("packetName").value.trim(),payload:packetBody,bytesPerSecond:packetUnitValueToBytes("packetBytesPerSecond","packetBytesPerSecondUnit"),packetsPerSecond:Number($("packetPacketsPerSecond").value),durationMs:Number($("packetDurationMs").value),maxTotalPackets:Number($("packetMaxTotalPackets").value),maxTotalBytes:packetUnitValueToBytes("packetMaxTotalBytes","packetMaxTotalBytesUnit"),resumeOnReconnect:action==="start"&&$("packetReconnectMode").value==="resume"};
   }
   const response=await api("/api/packet/"+action,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
@@ -389,9 +389,14 @@ async function packetAction(action){
   if(action==="stop"&&data.result&&data.result.wasRunning===false)toast("No active packet stream was running");
   else toast(action==="stop"?"Packet stream stopped":action==="start"?"Packet stream started":"Packet request completed");
  }catch(error){
+  await loadPacketStatus();
+  const serverRecordedFailure=packetLogFlows.some(flow=>
+   ["failed","rejected"].includes(String(flow.status||"").toLowerCase()) &&
+   Date.parse(flow.startedAt||"")>=actionStartedAt-1000
+  );
+  if(!serverRecordedFailure)recordPacketClientError(action,error,$("packetName").value.trim());
   setPacketStreamBadge("FAILED","failed");
   $("packetStatus").textContent="REQUEST FAILED · "+String(error&&error.message||error);
-  await loadPacketStatus();
   throw error;
  }finally{button.disabled=false;button.classList.remove("is-loading");button.textContent=original;}
 }
@@ -560,7 +565,11 @@ function packetBytesLabel(value){
 function renderPacketStatus(status){
  const stream=status.stream||null;
  const flows=Array.isArray(status.packetFlows)?status.packetFlows:[];
- const flow=flows.length?flows[flows.length-1]:null;
+ const serverFlow=flows.length?flows[flows.length-1]:null;
+ const localFlows=packetClientLogFlows.filter(item=>item.botId===activeBotId);
+ const localFlow=localFlows.length?localFlows[localFlows.length-1]:null;
+ const localIsNewer=Boolean(localFlow&&(!serverFlow||Date.parse(localFlow.startedAt||"")>Date.parse(serverFlow.startedAt||"")));
+ const flow=localIsNewer?localFlow:serverFlow;
  const active=Boolean(stream&&stream.running===true);
  const paused=Boolean(active&&stream.paused);
  const stopReason=stream&&!active?stream.stopReason:null;
