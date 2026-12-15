@@ -4550,7 +4550,15 @@ function connect() {
         }, retryDelay);
         if (kickReconnectTimer && typeof kickReconnectTimer.unref === 'function') kickReconnectTimer.unref();
       } else {
-        log('WARN', 'Automatic kick-reconnect limit reached. Use .reconnect to start another manual attempt.');
+        diagnostic('connection', 'warn', 'KICK_RECONNECT_EXHAUSTED', {
+          attempts: KICK_RECONNECT_DELAYS_MS.length,
+          stableResetAfterMs: KICK_RECONNECT_STABLE_MS
+        }, { sessionId: connectionSessionId });
+        log('WARN',
+          'Automatic kick-reconnect stopped after ' + KICK_RECONNECT_DELAYS_MS.length +
+          ' attempts (3s, 8s, 20s). The counter resets after ' +
+          Math.round(KICK_RECONNECT_STABLE_MS / 1000) +
+          ' seconds of stable spawn, or immediately with .reconnect.');
       }
     }
     if (sonarReconnectPending && !shuttingDown && !scheduleOffline && !operatorDisconnected) {
