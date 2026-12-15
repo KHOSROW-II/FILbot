@@ -18,7 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const authEngine = require('../auth/auth-engine');
-const { resolveAuthStoreFile, readAuthStoreFile, writeAuthStoreFile } = require('../auth/auth-store-file');
+const { resolveAuthStoreFile, loadAuthStoreFile, writeAuthStoreFile } = require('../auth/auth-store-file');
 const { createOwnerAuth, shouldAcceptOwnerOnlyChat } = require('../auth/owner-auth');
 const ownerAuth = createOwnerAuth();
 const commandCompletion = require('../terminal/command-completion');
@@ -402,22 +402,7 @@ function saveAuthStore() {
 }
 
 function loadAuthStore() {
-  try {
-    const parsed = readAuthStoreFile(authFile);
-    authStore = authEngine.migrateAuthStore(parsed);
-  } catch (error) {
-    if (!error || error.code !== 'ENOENT') {
-      const refusal = new Error(
-        'Authentication data could not be read safely. FILbot refused to replace it with an empty store. ' +
-        'Preserve ' + authFile + ' and inspect the file before restarting. (' +
-        String(error && (error.code || error.message) || 'unknown error') + ')'
-      );
-      refusal.code = 'AUTH_STORE_READ_FAILED';
-      refusal.cause = error;
-      throw refusal;
-    }
-    authStore = authEngine.migrateAuthStore();
-  }
+  authStore = loadAuthStoreFile(authFile);
   if (!authStore.accounts[authKey]) authStore.accounts[authKey] = { host, port, username, password: null, accountStatus: 'unknown', evidence: [] };
   if (!authStore.serverProfiles[serverKey]) authStore.serverProfiles[serverKey] = authEngine.createServerProfile(host, port);
   authProfile = authStore.serverProfiles[serverKey];
