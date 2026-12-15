@@ -666,7 +666,7 @@ function generatePacket(){
    if(byteArray.length>PACKET_GENERATOR_MAX_BYTES)throw new Error("Shell output exceeds 20,000,000 bytes");
   }else throw new Error("Unknown packet generator mode");
   const body=buildPacketSchemaBody();body[field]=packetGeneratedValue(byteArray,encoding);
-  const estimatedBytes=byteArray.length+(encoding==="utf8"?128:Math.ceil(byteArray.length/3)*4+128);
+  const estimatedBytes=byteArray.length*(encoding==="utf8"?6:4/3)+128;
   setPacketPayloadObject(body,mode==="fixed"?"Generated fixed-size payload":"Generated shell payload",estimatedBytes);
   $("packetGeneratorStatus").textContent="Generated "+byteArray.length.toLocaleString()+" bytes in "+field+" · "+encoding.toUpperCase()+" · JSON stays in memory when large";
   toast("Packet payload generated");
