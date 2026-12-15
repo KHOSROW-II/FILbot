@@ -54,6 +54,21 @@ function readAuthStoreFile(filePath) {
   }
 }
 
+function loadAuthStoreFile(filePath) {
+  try {
+    return migrateAuthStore(readAuthStoreFile(filePath));
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return migrateAuthStore();
+    const refusal = new Error(
+      'Authentication data could not be read safely. Refusing to replace it with an empty store. ' +
+      'Preserve the original file and inspect it before restarting.'
+    );
+    refusal.code = 'AUTH_STORE_READ_FAILED';
+    refusal.cause = error;
+    throw refusal;
+  }
+}
+
 function writeAuthStoreFile(filePath, value) {
   const directory = path.dirname(filePath);
   ensureDirectory(directory);
@@ -156,6 +171,7 @@ function resolveAuthStoreFile(options = {}) {
 module.exports = {
   MAX_AUTH_STORE_BYTES,
   readAuthStoreFile,
+  loadAuthStoreFile,
   writeAuthStoreFile,
   mergeAuthStores,
   resolveAuthStoreFile
