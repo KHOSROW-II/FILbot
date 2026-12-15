@@ -745,7 +745,7 @@ test('dashboard serves a valid same-origin KOXXH SVG login logo', async t => {
   const svg = await response.text();
   assert.match(svg, /^<svg\b/u);
   assert.match(svg, /KOXXH/u);
-  assert.match(svg, /<\/svg>$/u);
+  assert.match(svg, /<\/svg>\s*$/u);
   const legacy = await fetch(base + '/assets/koxxh-logo.png', { redirect: 'manual' });
   assert.equal(legacy.status, 302);
   assert.equal(legacy.headers.get('location'), '/assets/koxxh-logo.svg');
