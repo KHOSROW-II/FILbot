@@ -627,6 +627,22 @@ test('dashboard routes authenticated bot-session and packet actions to the selec
     'the packet API should accept payload bodies larger than the former 8 KiB request limit');
   assert.deepEqual(calls.shift(), ['packet', child.id, 'send', 'custom_payload']);
 
+  const resumableStream = await fetch(base + '/api/packet/start', {
+    method: 'POST', headers,
+    body: JSON.stringify({
+      name: 'custom_payload',
+      payload: { channel: 'test:resume' },
+      bytesPerSecond: 1024,
+      packetsPerSecond: 1,
+      durationMs: 5000,
+      maxTotalPackets: 5,
+      maxTotalBytes: 65536,
+      resumeOnReconnect: true
+    })
+  });
+  assert.equal(resumableStream.status, 200);
+  assert.deepEqual(calls.shift(), ['packet', child.id, 'start', 'custom_payload']);
+
   const packetStatus = await fetch(base + '/api/packet/status', {
     headers: { cookie, 'x-filbot-active-bot': child.id }
   });
@@ -671,6 +687,8 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   assert.match(html, /id="packetBytesPerSecond"/);
   assert.match(html, /id="packetPacketsPerSecond"/);
   assert.match(html, /id="packetFlow"/);
+  assert.match(html, /id="packetReconnectMode"/);
+  assert.match(html, /Pause and resume after reconnect/);
   assert.match(html, /Target rate limits and stream budgets are enforced automatically/);
   assert.doesNotMatch(html, /Targets listed exactly in FILBOT_PACKET_LAB_TRUSTED_IPS/);
   assert.match(html, /max="20000000" step="1" value="1024"/);

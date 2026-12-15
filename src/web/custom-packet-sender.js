@@ -15,6 +15,8 @@ const MAX_PACKETS_PER_SECOND = LOCAL_MAX_PACKETS_PER_SECOND;
 const DEFAULT_STREAM_DURATION_MS = 5_000;
 const MIN_STREAM_DURATION_MS = 1_000;
 const MAX_STREAM_DURATION_MS = 30_000;
+const MAX_STREAM_RECONNECT_WAIT_MS = 120_000;
+const RESUMABLE_STREAM_POLL_INTERVAL_MS = 100;
 const DEFAULT_STREAM_TOTAL_PACKETS = 10;
 const REMOTE_MAX_STREAM_TOTAL_PACKETS = 50;
 const LOCAL_MAX_STREAM_TOTAL_PACKETS = 5_000;
@@ -159,6 +161,10 @@ const isTrustedLoopbackServer = isTrustedPacketLabServer;
 
 function normalizePacketSpec(input = {}, options = {}) {
   const localTarget = options.isTrustedTarget === true || options.isLoopbackTarget === true;
+  const resumeOnReconnect = input && input.resumeOnReconnect === true;
+  if (resumeOnReconnect && !localTarget) {
+    throw new RangeError('Reconnect-resilient streams require an explicitly trusted target');
+  }
   const byteRateLimit = localTarget ? LOCAL_MAX_BYTES_PER_SECOND : REMOTE_MAX_BYTES_PER_SECOND;
   const packetRateLimit = localTarget ? LOCAL_MAX_PACKETS_PER_SECOND : REMOTE_MAX_PACKETS_PER_SECOND;
   const streamPacketLimit = localTarget ? LOCAL_MAX_STREAM_TOTAL_PACKETS : REMOTE_MAX_STREAM_TOTAL_PACKETS;
@@ -226,7 +232,7 @@ function normalizePacketSpec(input = {}, options = {}) {
   }
   return {
     name, stage, payload: materializedPayload, bytesPerSecond, packetsPerSecond, estimatedBytes,
-    durationMs, maxTotalPackets, maxTotalBytes,
+    durationMs, maxTotalPackets, maxTotalBytes, resumeOnReconnect,
     targetScope: localTarget ? 'trusted' : 'remote'
   };
 }
@@ -243,6 +249,15 @@ class CustomPacketSender {
     this.durationTimer = null;
     this.spec = null;
     this.streamStartedAt = null;
+    this.streamIdentity = null;
+    this.streamAwaitingNewClient = null;
+    this.streamState = 'idle';
+    this.streamDurationRemainingMs = 0;
+    this.streamDurationDeadlineAt = null;
+    this.streamIntervalMs = 0;
+    this.streamNextSendAt = 0;
+    this.reconnectWaitMs = 0;
+    this.reconnectPausedAt = null;
     this.streamBytes = 0;
     this.streamPackets = 0;
     this.lastStream = null;
@@ -261,6 +276,113 @@ class CustomPacketSender {
     this.windowHistory = this.windowHistory.filter(sample => now - sample.at < 1000);
     this.windowBytes = this.windowHistory.reduce((total, sample) => total + sample.bytes, 0);
     this.windowPackets = this.windowHistory.length;
+  }
+
+  _canResumeCurrentStreamConnection(spec = this.spec) {
+    if (!spec) return false;
+    const client = this.getClient();
+    if (this.streamAwaitingNewClient) {
+      if (client === this.streamAwaitingNewClient) return false;
+      this.streamAwaitingNewClient = null;
+    }
+    if (!client || client.ended === true || !this.isReady()) return false;
+    const stage = String(client.state || '').toLowerCase();
+    if (!['login', 'configuration', 'play'].includes(stage)) return false;
+    if (spec.stage !== 'auto' && spec.stage !== stage) return false;
+    const identity = this.getIdentity() || {};
+    if (typeof identity.username !== 'string' || !identity.username.trim() ||
+        typeof identity.server !== 'string' || !identity.server.trim()) return false;
+    if (this.streamIdentity &&
+        (identity.username !== this.streamIdentity.username || identity.server !== this.streamIdentity.server)) return false;
+    const serverAdvancedPastLogin = stage === 'configuration' || stage === 'play';
+    return this.isIdentitySubmitted() === true || serverAdvancedPastLogin;
+  }
+
+  _startResumableDurationTimer() {
+    if (!this.spec || !this.spec.resumeOnReconnect || this.streamDurationRemainingMs <= 0) return;
+    this.streamDurationDeadlineAt = Date.now() + this.streamDurationRemainingMs;
+    this.durationTimer = setTimeout(() => this.stop('duration_limit_reached'), this.streamDurationRemainingMs);
+    if (typeof this.durationTimer.unref === 'function') this.durationTimer.unref();
+  }
+
+  _pauseResumableStream() {
+    if (!this.spec || !this.spec.resumeOnReconnect) return;
+    const now = Date.now();
+    if (this.streamState !== 'waiting_for_reconnect') {
+      if (this.durationTimer) clearTimeout(this.durationTimer);
+      this.durationTimer = null;
+      if (this.streamDurationDeadlineAt !== null) {
+        this.streamDurationRemainingMs = Math.max(0, this.streamDurationDeadlineAt - now);
+      }
+      this.streamDurationDeadlineAt = null;
+      if (this.streamDurationRemainingMs <= 0) {
+        this.stop('duration_limit_reached');
+        return;
+      }
+      this.reconnectPausedAt = now;
+      this.streamState = 'waiting_for_reconnect';
+      this.lastError = 'Waiting for the Minecraft connection to become send-ready';
+    }
+    const waitingMs = this.reconnectWaitMs + (this.reconnectPausedAt === null ? 0 : now - this.reconnectPausedAt);
+    if (waitingMs >= MAX_STREAM_RECONNECT_WAIT_MS) this.stop('reconnect_wait_limit_reached');
+  }
+
+  _resumeResumableStream() {
+    if (!this.spec || !this.spec.resumeOnReconnect || this.streamState !== 'waiting_for_reconnect') return;
+    const now = Date.now();
+    this.reconnectWaitMs += this.reconnectPausedAt === null ? 0 : now - this.reconnectPausedAt;
+    this.reconnectPausedAt = null;
+    if (this.reconnectWaitMs >= MAX_STREAM_RECONNECT_WAIT_MS) {
+      this.stop('reconnect_wait_limit_reached');
+      return;
+    }
+    this.streamState = 'running';
+    this.lastError = null;
+    this.streamNextSendAt = now + this.streamIntervalMs;
+    this._startResumableDurationTimer();
+  }
+
+  _tickResumableStream() {
+    const spec = this.spec;
+    if (!spec || !spec.resumeOnReconnect || !this.timer) return;
+    const identity = this.getIdentity() || {};
+    if (this.streamIdentity &&
+        (identity.username !== this.streamIdentity.username || identity.server !== this.streamIdentity.server)) {
+      this.stop('stream_identity_changed');
+      return;
+    }
+    if (!this._canResumeCurrentStreamConnection(spec)) {
+      this._pauseResumableStream();
+      return;
+    }
+    if (this.streamState === 'waiting_for_reconnect') this._resumeResumableStream();
+    if (!this.spec || !this.timer || Date.now() < this.streamNextSendAt) return;
+    if (this.streamPackets >= spec.maxTotalPackets) {
+      this.stop('packet_budget_reached');
+      return;
+    }
+    if (this.streamBytes + spec.estimatedBytes > spec.maxTotalBytes) {
+      this.stop('byte_budget_reached');
+      return;
+    }
+    try {
+      this._write(spec, true);
+      this.streamNextSendAt = Date.now() + this.streamIntervalMs;
+      if (this.streamPackets >= spec.maxTotalPackets) this.stop('packet_budget_reached');
+      else if (this.streamBytes >= spec.maxTotalBytes) this.stop('byte_budget_reached');
+    } catch (error) {
+      this.lastError = String(error && error.message || 'Packet stream failed').slice(0, 200);
+      if (!this._canResumeCurrentStreamConnection(spec) ||
+          /(?:socket|connection).*(?:closed|ended|reset|destroyed)|(?:ECONNRESET|EPIPE|write after end|not connected)/iu.test(this.lastError)) {
+        const failedClient = this.getClient();
+        if (failedClient) this.streamAwaitingNewClient = failedClient;
+        this._pauseResumableStream();
+      } else if (/rate limit reached|bandwidth limit reached/iu.test(this.lastError)) {
+        this.streamNextSendAt = Date.now() + RESUMABLE_STREAM_POLL_INTERVAL_MS;
+      } else {
+        this.stop('send_error');
+      }
+    }
   }
 
   _write(spec, stream = false) {
@@ -327,7 +449,14 @@ class CustomPacketSender {
         flow.status = 'failed';
         this.lastError = String(writeError.message || writeError).slice(0, 200);
         addFlowEvent('transport_failed', 'Local socket write failed', writeError.message || writeError, 'failed');
-        if (stream && this.timer) this.stop('transport_error');
+        if (stream && this.timer && this.spec === spec) {
+          if (this.spec && this.spec.resumeOnReconnect) {
+            this.streamAwaitingNewClient = client;
+            this._pauseResumableStream();
+          } else {
+            this.stop('transport_error');
+          }
+        }
       } else {
         flow.status = 'local_write_complete';
         addFlowEvent('transport_complete', 'TCP write callback completed', 'The local socket completed its write callback; remote application receipt is not confirmed', 'done');
@@ -426,6 +555,7 @@ class CustomPacketSender {
 
   sendOnce(input) {
     if (this.timer) throw new Error('Stop the active packet stream before sending a one-off packet');
+    if (input && input.resumeOnReconnect === true) throw new Error('Reconnect-resilient mode is available for streams only');
     const identity = this.getIdentity() || {};
     const spec = normalizePacketSpec(input, { isTrustedTarget: isTrustedPacketLabServer(identity.server, this.env) });
     return this._write(spec);
@@ -440,9 +570,15 @@ class CustomPacketSender {
     this.stop('replaced');
     this.spec = spec;
     this.streamStartedAt = Date.now();
+    this.streamIdentity = { username: identity.username, server: identity.server };
+    this.streamAwaitingNewClient = null;
     this.streamBytes = 0;
     this.streamPackets = 0;
     this.lastError = null;
+    this.streamState = 'running';
+    this.reconnectWaitMs = 0;
+    this.reconnectPausedAt = null;
+    this.streamDurationRemainingMs = spec.durationMs;
     try {
       this._write(spec, true);
     } catch (error) {
@@ -461,27 +597,34 @@ class CustomPacketSender {
       1000 / spec.packetsPerSecond,
       spec.estimatedBytes * 1000 / spec.bytesPerSecond
     );
-    this.timer = setInterval(() => {
-      if (this.streamPackets >= spec.maxTotalPackets) {
-        this.stop('packet_budget_reached');
-        return;
-      }
-      if (this.streamBytes + spec.estimatedBytes > spec.maxTotalBytes) {
-        this.stop('byte_budget_reached');
-        return;
-      }
-      try {
-        this._write(spec, true);
-        if (this.streamPackets >= spec.maxTotalPackets) this.stop('packet_budget_reached');
-        else if (this.streamBytes >= spec.maxTotalBytes) this.stop('byte_budget_reached');
-      } catch (error) {
-        this.lastError = String(error && error.message || 'Packet stream failed').slice(0, 200);
-        if (!this.isReady() || !/rate limit reached|bandwidth limit reached/iu.test(this.lastError)) this.stop('send_error');
-      }
-    }, Math.ceil(intervalMs));
-    this.durationTimer = setTimeout(() => this.stop('duration_limit_reached'), spec.durationMs);
+    if (spec.resumeOnReconnect) {
+      this.streamIntervalMs = intervalMs;
+      this.streamNextSendAt = Date.now() + intervalMs;
+      this._startResumableDurationTimer();
+      this.timer = setInterval(() => this._tickResumableStream(), RESUMABLE_STREAM_POLL_INTERVAL_MS);
+    } else {
+      this.timer = setInterval(() => {
+        if (this.streamPackets >= spec.maxTotalPackets) {
+          this.stop('packet_budget_reached');
+          return;
+        }
+        if (this.streamBytes + spec.estimatedBytes > spec.maxTotalBytes) {
+          this.stop('byte_budget_reached');
+          return;
+        }
+        try {
+          this._write(spec, true);
+          if (this.streamPackets >= spec.maxTotalPackets) this.stop('packet_budget_reached');
+          else if (this.streamBytes >= spec.maxTotalBytes) this.stop('byte_budget_reached');
+        } catch (error) {
+          this.lastError = String(error && error.message || 'Packet stream failed').slice(0, 200);
+          if (!this.isReady() || !/rate limit reached|bandwidth limit reached/iu.test(this.lastError)) this.stop('send_error');
+        }
+      }, Math.ceil(intervalMs));
+      this.durationTimer = setTimeout(() => this.stop('duration_limit_reached'), spec.durationMs);
+      if (typeof this.durationTimer.unref === 'function') this.durationTimer.unref();
+    }
     if (typeof this.timer.unref === 'function') this.timer.unref();
-    if (typeof this.durationTimer.unref === 'function') this.durationTimer.unref();
     return this.status();
   }
 
@@ -493,12 +636,23 @@ class CustomPacketSender {
     this.timer = null;
     this.durationTimer = null;
     if (previousSpec && this.streamStartedAt !== null) {
+      const now = Date.now();
+      const elapsedMs = previousSpec.resumeOnReconnect
+        ? previousSpec.durationMs - (this.streamState === 'waiting_for_reconnect'
+          ? this.streamDurationRemainingMs
+          : Math.max(0, this.streamDurationDeadlineAt === null ? this.streamDurationRemainingMs : this.streamDurationDeadlineAt - now))
+        : now - this.streamStartedAt;
+      const totalReconnectWaitMs = this.reconnectWaitMs +
+        (this.reconnectPausedAt === null ? 0 : now - this.reconnectPausedAt);
       this.lastStream = {
         packet: previousSpec.name,
         requestedStage: previousSpec.stage,
         startedAt: new Date(this.streamStartedAt).toISOString(),
-        stoppedAt: new Date().toISOString(),
-        elapsedMs: Date.now() - this.streamStartedAt,
+        stoppedAt: new Date(now).toISOString(),
+        elapsedMs: Math.max(0, elapsedMs),
+        wallElapsedMs: now - this.streamStartedAt,
+        resumeOnReconnect: previousSpec.resumeOnReconnect === true,
+        reconnectWaitMs: totalReconnectWaitMs,
         sentPackets: this.streamPackets,
         sentBytes: this.streamBytes,
         maxTotalPackets: previousSpec.maxTotalPackets,
@@ -509,6 +663,15 @@ class CustomPacketSender {
     }
     this.spec = null;
     this.streamStartedAt = null;
+    this.streamIdentity = null;
+    this.streamAwaitingNewClient = null;
+    this.streamState = 'idle';
+    this.streamDurationRemainingMs = 0;
+    this.streamDurationDeadlineAt = null;
+    this.streamIntervalMs = 0;
+    this.streamNextSendAt = 0;
+    this.reconnectWaitMs = 0;
+    this.reconnectPausedAt = null;
     return { stopped: true, wasRunning, stopReason: reason };
   }
 
@@ -521,9 +684,22 @@ class CustomPacketSender {
     const identity = this.getIdentity() || {};
     const identityAvailable = typeof identity.username === 'string' && Boolean(identity.username.trim()) &&
       typeof identity.server === 'string' && Boolean(identity.server.trim());
+    const activeElapsedMs = this.spec && this.spec.resumeOnReconnect
+      ? this.spec.durationMs - (this.streamState === 'waiting_for_reconnect'
+        ? this.streamDurationRemainingMs
+        : Math.max(0, this.streamDurationDeadlineAt === null ? this.streamDurationRemainingMs : this.streamDurationDeadlineAt - Date.now()))
+      : this.streamStartedAt === null ? 0 : Date.now() - this.streamStartedAt;
+    const currentReconnectWaitMs = this.reconnectWaitMs +
+      (this.reconnectPausedAt === null ? 0 : Date.now() - this.reconnectPausedAt);
     const stream = this.spec ? {
       running: Boolean(this.timer || this.durationTimer),
-      elapsedMs: this.streamStartedAt === null ? 0 : Date.now() - this.streamStartedAt,
+      state: this.streamState,
+      paused: this.streamState === 'waiting_for_reconnect',
+      elapsedMs: Math.max(0, activeElapsedMs),
+      wallElapsedMs: this.streamStartedAt === null ? 0 : Date.now() - this.streamStartedAt,
+      resumeOnReconnect: this.spec.resumeOnReconnect === true,
+      reconnectWaitMs: currentReconnectWaitMs,
+      maxReconnectWaitMs: this.spec.resumeOnReconnect ? MAX_STREAM_RECONNECT_WAIT_MS : 0,
       durationLimitMs: this.spec.durationMs,
       sentPackets: this.streamPackets,
       maxTotalPackets: this.spec.maxTotalPackets,
@@ -587,6 +763,7 @@ module.exports = {
   DEFAULT_STREAM_DURATION_MS,
   MIN_STREAM_DURATION_MS,
   MAX_STREAM_DURATION_MS,
+  MAX_STREAM_RECONNECT_WAIT_MS,
   DEFAULT_STREAM_TOTAL_PACKETS,
   REMOTE_MAX_STREAM_TOTAL_PACKETS,
   LOCAL_MAX_STREAM_TOTAL_PACKETS,
