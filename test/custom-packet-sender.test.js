@@ -371,10 +371,14 @@ test('packet stream starts immediately and can be stopped', () => {
     bytesPerSecond: 1024, packetsPerSecond: 1
   });
   assert.equal(status.running, true);
+  assert.equal(status.stream.running, true);
+  assert.equal(status.stream.state, 'running');
+  assert.equal(status.stream.sentPackets, 1);
   assert.equal(client.writes.length, 1);
   const stopped = sender.stop();
   assert.equal(stopped.wasRunning, true);
   assert.equal(sender.status().running, false);
+  assert.equal(sender.status().stream.stopReason, 'operator_stopped');
   sender.close();
 });
 
