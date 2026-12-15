@@ -696,6 +696,13 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   assert.match(html, /id="packetBytesPerSecond"/);
   assert.match(html, /id="packetPacketsPerSecond"/);
   assert.match(html, /id="packetFlow"/);
+  assert.match(html, /id="packetLogContent"/);
+  assert.match(html, /id="packetLogFilter"/);
+  assert.match(html, /id="packetLogSearch"/);
+  assert.match(html, /id="packetLogCopy"/);
+  assert.match(html, /Packet activity log/);
+  assert.match(html, /Recent attempts · validation, protocol serialization and TCP transport events/);
+  assert.match(html, /Rejected preflight requests are included/);
   assert.match(html, /id="packetReconnectMode"/);
   assert.match(html, /Pause and resume after reconnect/);
   assert.match(html, /Target rate limits and stream budgets are enforced automatically/);
