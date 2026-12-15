@@ -406,7 +406,16 @@ function loadAuthStore() {
     const parsed = readAuthStoreFile(authFile);
     authStore = authEngine.migrateAuthStore(parsed);
   } catch (error) {
-    if (error.code !== 'ENOENT') log('WARN', 'Could not read auth-data.json: ' + error.message);
+    if (!error || error.code !== 'ENOENT') {
+      const refusal = new Error(
+        'Authentication data could not be read safely. FILbot refused to replace it with an empty store. ' +
+        'Preserve ' + authFile + ' and inspect the file before restarting. (' +
+        String(error && (error.code || error.message) || 'unknown error') + ')'
+      );
+      refusal.code = 'AUTH_STORE_READ_FAILED';
+      refusal.cause = error;
+      throw refusal;
+    }
     authStore = authEngine.migrateAuthStore();
   }
   if (!authStore.accounts[authKey]) authStore.accounts[authKey] = { host, port, username, password: null, accountStatus: 'unknown', evidence: [] };
