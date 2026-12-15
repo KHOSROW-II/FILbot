@@ -188,7 +188,7 @@ th{color:#a1a1aa;text-transform:uppercase;letter-spacing:.07em;font-size:10px}td
 <div id="botDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="botDialogTitle"><div class="modal-card bot-drawer"><div class="bot-drawer-head"><div><h2 id="botDialogTitle">Bot session</h2><p id="botDialogDescription" class="small">Inspect this bot and manage its settings.</p></div><button id="closeBotDialog" type="button" class="icon" aria-label="Close bot details">×</button></div><div id="botDrawerSummary" class="bot-drawer-summary"></div><div id="botDrawerNav" class="bot-drawer-nav"><span class="bot-summary-label">Open selected bot workspace</span><div class="bot-drawer-nav-buttons"><button type="button" data-view="overview">Overview</button><button type="button" data-view="console">Console</button><button type="button" data-view="tools">Tools</button><button type="button" data-view="ai-context">AI context</button><button type="button" data-view="developer-tools">Code tools</button><button type="button" data-view="packets">Packet Lab</button><button type="button" data-view="logs">Logs</button></div></div><div id="botPrimaryNotice" class="bot-primary-notice hidden">The primary bot inherits its connection and agent settings from the process environment. Its connection settings are read-only here.</div><form id="botForm"><div class="modal-form"><label>Server host<input id="botHost" maxlength="253" required placeholder="mc.example.net"></label><label>Port<input id="botPort" type="number" min="1" max="65535" value="25565" required></label><label>Minecraft username<input id="botUsername" maxlength="16" required placeholder="BotTwo"></label><label>Minecraft version<input id="botVersion" value="1.20.4" required placeholder="1.20.4"></label><label>Auto-auth attempts (0–10)<input id="botAutoAuth" type="number" min="0" max="10" value="0"></label><label>Force auth mode<select id="botForceAuth"><option value="">Disabled</option><option value="login">Login</option><option value="register">Register</option></select></label><label class="wide">Additional agent flags<textarea id="botAgentFlags" spellcheck="false" placeholder="--profile man --chat-mode ai --ai-model qwen2.5:7b --ai-base-url http://127.0.0.1:11434 --social-mode off"></textarea><span class="small">AI chat also needs an AI model and base URL, either inherited from the environment or set here. Flags are validated before the bot process starts.</span></label></div><div class="modal-actions"><button type="button" id="cancelBotDialog">Cancel</button><button type="submit" class="primary" id="createBotSubmit">Add and connect</button></div></form></div></div>
 <div id="toast" class="toast hidden"></div>
 <script>
-const $=id=>document.getElementById(id);let poll=null;let packetFlowPoll=null;let currentView="overview";let eventFilter="all";let latestConsoleChat=[];let latestConsoleEvents=[];let activeBotId="primary";let botSessions=[];let editingBotId=null;let packetCatalogEntries=[];let packetLogFlows=[];let packetLogExportText="";let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;let toolCatalog=[];let currentToolName="";let toolsLoaded=false;let toolsLoadPromise=null;let toolSubmitting=false;
+const $=id=>document.getElementById(id);let poll=null;let packetFlowPoll=null;let currentView="overview";let eventFilter="all";let latestConsoleChat=[];let latestConsoleEvents=[];let activeBotId="primary";let botSessions=[];let editingBotId=null;let packetCatalogEntries=[];let packetLogFlows=[];let packetClientLogFlows=[];let packetClientLogSequence=0;let packetLogExportText="";let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;let toolCatalog=[];let currentToolName="";let toolsLoaded=false;let toolsLoadPromise=null;let toolSubmitting=false;
 let developerToolCatalog=[];let developerToolContext={};let currentDeveloperToolId="";let developerToolsLoaded=false;let developerToolsLoadPromise=null;let developerToolSubmitting=false;let lastDeveloperToolResult=null;
 function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>$("toast").classList.add("hidden"),3200)}
 async function api(url,options={}){const headers=new Headers(options.headers||{});headers.set("x-filbot-active-bot",activeBotId);const r=await fetch(url,{credentials:"same-origin",...options,headers});if(r.status===401){showLogin();throw new Error("Session expired")}if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"Request failed")}return r}
@@ -370,7 +370,13 @@ async function packetAction(action){
  button.disabled=true;button.classList.add("is-loading");
  button.textContent=action==="send"?"Sending…":action==="start"?"Starting…":"Stopping…";
  try{
-  const payload=action==="stop"?{}:{stage:$("packetStage").value,name:$("packetName").value.trim(),payload:JSON.parse($("packetPayload").value||"{}"),bytesPerSecond:packetUnitValueToBytes("packetBytesPerSecond","packetBytesPerSecondUnit"),packetsPerSecond:Number($("packetPacketsPerSecond").value),durationMs:Number($("packetDurationMs").value),maxTotalPackets:Number($("packetMaxTotalPackets").value),maxTotalBytes:packetUnitValueToBytes("packetMaxTotalBytes","packetMaxTotalBytesUnit"),resumeOnReconnect:action==="start"&&$("packetReconnectMode").value==="resume"};
+  let payload={};
+  if(action!=="stop"){
+   let packetBody;
+   try{packetBody=JSON.parse($("packetPayload").value||"{}")}
+   catch(error){recordPacketClientError(action,error,$("packetName").value.trim());throw error}
+   payload={stage:$("packetStage").value,name:$("packetName").value.trim(),payload:packetBody,bytesPerSecond:packetUnitValueToBytes("packetBytesPerSecond","packetBytesPerSecondUnit"),packetsPerSecond:Number($("packetPacketsPerSecond").value),durationMs:Number($("packetDurationMs").value),maxTotalPackets:Number($("packetMaxTotalPackets").value),maxTotalBytes:packetUnitValueToBytes("packetMaxTotalBytes","packetMaxTotalBytesUnit"),resumeOnReconnect:action==="start"&&$("packetReconnectMode").value==="resume"};
+  }
   const response=await api("/api/packet/"+action,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
   const data=await response.json();if(!response.ok)throw new Error(data.error||"Packet request failed");
   if(data.status||data.result)$("packetStatus").textContent=JSON.stringify(data.status||data.result,null,2);
@@ -454,16 +460,32 @@ function renderPacketFlow(status){
   content.append(label,detail);item.append(icon,content);box.append(item);
  }
 }
+function recordPacketClientError(action,error,packetName){
+ const now=new Date().toISOString();
+ packetClientLogFlows.push({
+  id:"ui-"+(++packetClientLogSequence),
+  botId:activeBotId,
+  packet:packetName||"(invalid packet body)",
+  action,
+  status:"rejected",
+  startedAt:now,
+  updatedAt:now,
+  events:[{stage:"client_validation",label:"Packet body JSON could not be parsed",detail:String(error&&error.message||error||"Invalid JSON").slice(0,180),status:"failed",at:now}]
+ });
+ if(packetClientLogFlows.length>20)packetClientLogFlows.splice(0,packetClientLogFlows.length-20);
+ renderPacketLogs(packetLogFlows);
+}
 function renderPacketLogs(flows){
  const box=$("packetLogContent");if(!box)return;
  if(Array.isArray(flows))packetLogFlows=flows;
+ const allFlows=packetLogFlows.concat(packetClientLogFlows.filter(flow=>flow.botId===activeBotId)).slice(-20);
  const pinned=box.scrollHeight-box.scrollTop-box.clientHeight<48;
  const query=$("packetLogSearch").value.trim().toLowerCase();
  const mode=$("packetLogFilter").value;
  box.replaceChildren();
  let visibleEvents=0;
  const exportLines=[];
- for(const flow of packetLogFlows){
+ for(const flow of allFlows){
   const events=Array.isArray(flow.events)?flow.events:[];
   const failedFlow=["failed","rejected"].includes(String(flow.status||"").toLowerCase());
   const flowText=[flow.packet,flow.action,flow.status,flow.id].filter(Boolean).join(" ").toLowerCase();
@@ -505,7 +527,7 @@ function renderPacketLogs(flows){
  $("packetLogCount").textContent=String(visibleEvents)+" events";
  if(!visibleEvents){
   const empty=document.createElement("div");empty.className="packet-log-empty";
-  empty.textContent=packetLogFlows.length?"No packet events match this filter.":"No Packet Lab events yet.";
+  empty.textContent=allFlows.length?"No packet events match this filter.":"No Packet Lab events yet.";
   box.append(empty);
  }
  if(pinned)box.scrollTop=box.scrollHeight;
