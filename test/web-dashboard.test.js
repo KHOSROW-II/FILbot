@@ -735,6 +735,91 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   assert.doesNotThrow(() => new vm.Script(inlineScript), 'inline dashboard JavaScript should parse');
   assert.doesNotMatch(html, /<pre id="packetStatus"/);
 });
+test('Packet Lab validates uploaded JSON bytes and runs only the restricted shell-like generator', async t => {
+  const { base } = await fixture(t);
+  const html = await (await fetch(base + '/')).text();
+  const inlineScript = [...html.matchAll(/<script>([\\s\\S]*?)<\\/script>/gu)][0]?.[1];
+  assert.ok(inlineScript);
+  const start = inlineScript.indexOf('const PACKET_GENERATOR_MAX_BYTES');
+  const end = inlineScript.indexOf('function renderPacketFlow(status)', start);
+  assert.ok(start >= 0 && end > start);
+
+  class MockElement {
+    constructor(id) {
+      this.id = id;
+      this.value = id === 'packetGeneratorMode' ? 'schema' : '';
+      this.textContent = '';
+      this.placeholder = '';
+      this.disabled = false;
+      this.files = [];
+      this.handlers = {};
+      this.classList = { toggle() {} };
+    }
+    addEventListener(name, callback) { this.handlers[name] = callback; }
+    dispatchEvent(event) { this.handlers[event.type]?.(event); return true; }
+    click() {}
+    closest() { return { classList: { toggle() {} } }; }
+  }
+  const elements = new Map();
+  const $ = id => {
+    if (!elements.has(id)) elements.set(id, new MockElement(id));
+    return elements.get(id);
+  };
+  class MockEvent { constructor(type) { this.type = type; } }
+  const context = {
+    $, toast() {}, packetCatalogEntries: [], packetLoadedPayload: null, packetLoadedFileName: '',
+    TextEncoder: require('node:util').TextEncoder,
+    TextDecoder: require('node:util').TextDecoder,
+    Event: MockEvent,
+    atob: value => Buffer.from(value, 'base64').toString('binary'),
+    btoa: value => Buffer.from(value, 'binary').toString('base64')
+  };
+  vm.createContext(context);
+  const generatorSource = inlineScript.slice(start, end) + `
+    globalThis.packetLabTools = { runPacketShellScript, loadPacketJsonFile, inspectPacketUploadJson };
+  `;
+  vm.runInContext(generatorSource, context);
+  const tools = context.packetLabTools;
+
+  const repeated = tools.runPacketShellScript('SIZE=12\\nFILL=xy\\nrepeat "$SIZE" "$FILL"');
+  assert.equal(repeated.text, 'xy'.repeat(12));
+  assert.equal(repeated.bytes, 24);
+  assert.equal(tools.runPacketShellScript('printf "%s-%d-%X" hello 42 255').text, 'hello-42-FF');
+  assert.throws(() => tools.runPacketShellScript('cat /etc/passwd'), /Unsupported shell-like command/u);
+  assert.throws(() => tools.runPacketShellScript('emit safe | cat'), /Shell operators/u);
+  assert.throws(() => tools.runPacketShellScript('repeat 20000001 A'), /repeat count/u);
+
+  const valid = Buffer.from('{"channel":"test:upload","data":"hello"}', 'utf8');
+  await tools.loadPacketJsonFile({
+    name: 'packet.json', size: valid.length,
+    arrayBuffer: async () => Uint8Array.from(valid).buffer
+  });
+  assert.match($('packetPayload').value, /test:upload/u);
+
+  const largeValue = 'x'.repeat(256 * 1024 + 128);
+  const large = Buffer.from(JSON.stringify({ data: largeValue }), 'utf8');
+  await tools.loadPacketJsonFile({
+    name: 'large.json', size: large.length,
+    arrayBuffer: async () => Uint8Array.from(large).buffer
+  });
+  assert.equal($('packetPayload').value, '');
+  assert.equal(vm.runInContext('packetLoadedPayload.data.length', context), largeValue.length);
+
+  await assert.rejects(
+    () => tools.loadPacketJsonFile({ name: 'binary.json', size: 1, arrayBuffer: async () => Uint8Array.of(0xff).buffer }),
+    /valid UTF-8/u
+  );
+  const invalid = Buffer.from('{"data":', 'utf8');
+  await assert.rejects(
+    () => tools.loadPacketJsonFile({ name: 'broken.json', size: invalid.length, arrayBuffer: async () => Uint8Array.from(invalid).buffer }),
+    /Invalid JSON syntax/u
+  );
+  await assert.rejects(
+    () => tools.loadPacketJsonFile({ name: 'array.json', size: 2, arrayBuffer: async () => Buffer.from('[]').buffer }),
+    /first token is not/u
+  );
+});
+
 test('login screen embeds the KOXXH logo and identifies the configured credential mode', async t => {
   const { base } = await fixture(t, { password: 'a-secure-dashboard-password' });
   const page = await fetch(base + '/');
