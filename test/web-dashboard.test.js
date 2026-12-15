@@ -690,7 +690,7 @@ test('login screen embeds the KOXXH logo and identifies the configured credentia
   const page = await fetch(base + '/');
   assert.equal(page.status, 200);
   const html = await page.text();
-  assert.match(html, /class="login-logo" src="\\/assets\\/koxxh-logo\\.png" alt="KOXXH logo"/u);
+  assert.match(html, /class="login-logo" src="\\/assets\\/koxxh-logo\\.webp" alt="KOXXH logo"/u);
 
   const mode = await fetch(base + '/api/login/mode');
   assert.equal(mode.status, 200);
@@ -737,17 +737,20 @@ test('login mode falls back to the temporary Owner code only when no dashboard p
   assert.deepEqual(await mode.json(), { mode: 'temporary_owner_code' });
 });
 
-test('dashboard serves the original KOXXH PNG logo as a same-origin image', async t => {
+test('dashboard serves the original KOXXH artwork as a same-origin WebP image', async t => {
   const { base } = await fixture(t);
-  const response = await fetch(base + '/assets/koxxh-logo.png');
+  const response = await fetch(base + '/assets/koxxh-logo.webp');
   assert.equal(response.status, 200);
-  assert.match(response.headers.get('content-type'), /image\/png/u);
+  assert.match(response.headers.get('content-type'), /image\/webp/u);
   const bytes = Buffer.from(await response.arrayBuffer());
   assert.ok(bytes.length > 1000);
-  assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
-  const legacy = await fetch(base + '/assets/koxxh-logo.svg', { redirect: 'manual' });
-  assert.equal(legacy.status, 302);
-  assert.equal(legacy.headers.get('location'), '/assets/koxxh-logo.png');
+  assert.equal(bytes.subarray(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(bytes.subarray(8, 12).toString('ascii'), 'WEBP');
+  for (const legacyPath of ['/assets/koxxh-logo.png', '/assets/koxxh-logo.svg']) {
+    const legacy = await fetch(base + legacyPath, { redirect: 'manual' });
+    assert.equal(legacy.status, 302);
+    assert.equal(legacy.headers.get('location'), '/assets/koxxh-logo.webp');
+  }
 });
 
 test('dashboard routes Tools, Code Tools and AI context to the selected bot session', async t => {
