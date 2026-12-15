@@ -9,6 +9,7 @@ const path = require('node:path');
 const {
   MAX_AUTH_STORE_BYTES,
   readAuthStoreFile,
+  loadAuthStoreFile,
   writeAuthStoreFile,
   mergeAuthStores,
   resolveAuthStoreFile
@@ -138,4 +139,22 @@ test('oversized authentication store writes are rejected without replacing the e
   assert.deepEqual(await fsp.readFile(target), before);
   const leftovers = (await fsp.readdir(path.dirname(target))).filter(name => name.includes('.tmp-'));
   assert.deepEqual(leftovers, []);
+});
+
+
+
+test('missing authentication store initializes empty state but corrupt data is preserved and fails closed', async t => {
+  const root = await makeRoot(t);
+  const target = path.join(root, 'data', 'auth-data.json');
+  const empty = loadAuthStoreFile(target);
+  assert.deepEqual(empty, { version: 2, accounts: {}, serverProfiles: {} });
+
+  await fsp.mkdir(path.dirname(target), { recursive: true });
+  const corrupted = Buffer.from('{"version":2,"accounts":');
+  await fsp.writeFile(target, corrupted, { mode: 0o600 });
+  assert.throws(
+    () => loadAuthStoreFile(target),
+    error => error && error.code === 'AUTH_STORE_READ_FAILED'
+  );
+  assert.deepEqual(await fsp.readFile(target), corrupted);
 });
