@@ -401,6 +401,8 @@ $("packetPreset").onchange=()=>{
   local_throughput:{bytesPerSecond:20000000,packetsPerSecond:20,durationMs:10000,maxTotalPackets:100,maxTotalBytes:134217728}
  };
  const value=presets[preset];if(!value)return;
+ $("packetBytesPerSecondUnit").value="bytes";
+ $("packetMaxTotalBytesUnit").value="bytes";
  $("packetBytesPerSecond").value=value.bytesPerSecond;
  $("packetPacketsPerSecond").value=value.packetsPerSecond;
  $("packetDurationMs").value=value.durationMs;
