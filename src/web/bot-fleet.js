@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const { fork } = require('node:child_process');
 const { authorizeServer, normalizeHost, normalizePort, formatAuthorizationFailure } = require('../behavior/server-authorization');
 const { parseAgentConfig } = require('../agents/config');
+const { createPacketWorkerPool } = require('./packet-worker-pool');
 
 const MAX_BOTS = 8;
 const MAX_FLAGS_LENGTH = 8192;
@@ -481,7 +482,13 @@ function createBotFleetManager(options = {}) {
     return true;
   }
 
-  return Object.freeze({ addBot, updateBot, removeBot, request, sendCommand: (id, command) => request(id, 'command', { command }), sendPacket, packetStatus, packetCatalog, list, getStatus, getConsole, close });
+  const packetWorkerPool = createPacketWorkerPool({
+    listBots: () => [...bots.values()].map(snapshot),
+    getPacketStatus: id => packetStatus(id),
+    sendPacket: (id, action, payload) => sendPacket(id, action, payload)
+  });
+
+  return Object.freeze({ addBot, updateBot, removeBot, request, sendCommand: (id, command) => request(id, 'command', { command }), sendPacket, packetStatus, packetCatalog, startPacketPool: input => packetWorkerPool.start(input), stopPacketPool: () => packetWorkerPool.stop(), packetPoolStatus: () => packetWorkerPool.status(), list, getStatus, getConsole, close });
 }
 
 module.exports = {
