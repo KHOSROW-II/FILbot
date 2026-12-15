@@ -102,6 +102,24 @@ The byte estimate is calculated from the JSON payload plus packet name and a sma
 
 Use Packet Lab only against servers where you own the environment or have explicit permission to perform protocol testing. A valid packet can still trigger server-side actions, disconnect a client, or expose bugs. Start with a low rate and a harmless packet supported by the exact Minecraft protocol version. Never use it to flood public servers, evade limits, or bypass verification.
 
+## Coordinated Packet Worker Pool
+
+Packet Lab also provides a coordinated worker pool over **2–4 existing, already-connected Bot Fleet sessions**. It does not create connections, spoof identities, keep shadow sockets alive or reconnect sessions on the operator's behalf. Each worker must have a distinct Bot Fleet identity and be in the same live Minecraft protocol stage.
+
+The worker pool is server-enforced as an exact IPv4 loopback-only feature. Every selected worker must have target host `127.0.0.1`, the same port, a connected TCP/protocol client, a submitted identity, and trusted Packet Lab scope. Configure:
+
+```dotenv
+FILBOT_PACKET_LAB_TRUSTED_IPS=127.0.0.1
+```
+
+Other loopback aliases, hostnames such as `localhost`, LAN addresses, public IPs, domains and the `0.0.0.0` all-target override are not accepted by the worker-pool coordinator.
+
+The coordinator divides the requested limits between workers before starting any stream. The aggregate ceilings are fixed at **80 packets/sec**, **2,000,000 bytes/sec**, **30 seconds**, **2,000 packets total** and **8 MiB total** across the whole pool, with at most four workers. These are aggregate limits: adding workers does not multiply the configured budgets. Each worker retains the sender's own per-stream validation and counters. A partial start failure triggers a stop request to every selected worker.
+
+All selected workers begin streaming in parallel. If one connection drops, that worker stops contributing and the remaining already-connected workers continue within their pre-allocated portions of the original aggregate budget. The coordinator does not increase survivor rates or spawn a new session. This means the pool can continue without waiting for a replacement login, but it does **not** promise a sub-100-ms reconnect or guarantee that the original throughput is maintained after a worker is lost. Use **Emergency stop pool** to send a stop request to every worker.
+
+The pool always disables per-worker reconnect-resume mode. Its failover model is concurrent ready workers, not reconnect persistence. Every pool ends when a duration or cumulative budget is reached, when all workers stop, or when the operator triggers emergency stop.
+
 ## Operational notes
 
 - Stopping/removing an extra bot terminates its child process; the primary session is not removed from this sidebar.
