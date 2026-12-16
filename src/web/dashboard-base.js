@@ -176,6 +176,7 @@ function createDashboardBase(options = {}) {
       proxyUrl: config.proxyUrl || ''
     })) : [];
     writeSettings(botSessionsPath, { schemaVersion: 1, bots: safeConfigs });
+    savedBotState = { schemaVersion: 1, bots: safeConfigs };
   }
   let savedBotState = { bots: [] };
   try {
