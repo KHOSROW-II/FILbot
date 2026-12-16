@@ -4616,6 +4616,9 @@ function connect() {
 
   bot.on('end', reason => {
     if (connectionBot !== bot) return;
+    if (!kickReconnectPolicy && !kickReconnectEligible && reason) {
+      lastConnectionEventReason = String(reason).slice(0, 400);
+    }
     if (ambientMotion) ambientMotion.close();
     ambientMotion = null;
     closeChatSendQueue('connection_end');
