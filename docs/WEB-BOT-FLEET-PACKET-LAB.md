@@ -104,21 +104,21 @@ Use Packet Lab only against servers where you own the environment or have explic
 
 ## Coordinated Packet Worker Pool
 
-Packet Lab also provides a coordinated worker pool over **2–4 existing, already-connected Bot Fleet sessions**. It does not create connections, spoof identities, keep shadow sockets alive or reconnect sessions on the operator's behalf. Each worker must have a distinct Bot Fleet identity and be in the same live Minecraft protocol stage.
+Packet Lab also provides a coordinated worker pool over **2–4 existing, already-connected sessions**. In the standard dashboard, the primary bot can be combined with additional Bot Fleet sessions; in Dashboard-First mode, all worker choices are Bot Fleet sessions. The coordinator does not create connections, spoof identities, keep shadow sockets alive or reconnect sessions on the operator's behalf. Each worker must have a distinct username on the target server and be in the same live Minecraft protocol stage.
 
-The worker pool is server-enforced as an exact IPv4 loopback-only feature. Every selected worker must have target host `127.0.0.1`, the same port, a connected TCP/protocol client, a submitted identity, and trusted Packet Lab scope. Configure:
+The worker pool accepts a concrete server host only when that exact host is listed in `FILBOT_PACKET_LAB_TRUSTED_IPS`. The chosen workers must use the same host and port, have connected TCP/protocol clients, submitted identities, and trusted Packet Lab scope. For example, to test an explicitly authorized server:
 
 ```dotenv
-FILBOT_PACKET_LAB_TRUSTED_IPS=127.0.0.1
+FILBOT_PACKET_LAB_TRUSTED_IPS=mc-test.example.net
 ```
 
-Other loopback aliases, hostnames such as `localhost`, LAN addresses, public IPs, domains and the `0.0.0.0` all-target override are not accepted by the worker-pool coordinator.
+You may list multiple exact IP addresses or domain names separated by commas. Do not include ports in this variable. Wildcard trust-all entries such as `0.0.0.0`, `::` or `*` are not accepted by the coordinated worker pool; the target host must match an explicit entry. This does **not** impose a `127.0.0.1`-only restriction.
 
-The coordinator divides the requested limits between workers before starting any stream. The aggregate ceilings are fixed at **80 packets/sec**, **2,000,000 bytes/sec**, **30 seconds**, **2,000 packets total** and **8 MiB total** across the whole pool, with at most four workers. These are aggregate limits: adding workers does not multiply the configured budgets. Each worker retains the sender's own per-stream validation and counters. A partial start failure triggers a stop request to every selected worker.
+The coordinator divides the requested limits between workers before starting any stream. The dashboard exposes up to **80 packets/sec**, **2,000,000 bytes/sec**, **30 seconds**, **2,000 packets total** and **8 MiB total** as its configurable aggregate ceilings, with at most four workers. The server validates each worker against the sender's own limits as well. The coordinator estimates the packet size before starting and rejects a configuration when each worker's allocated rate or cumulative byte budget cannot accommodate one packet; the error reports the minimum aggregate value required. A partial start failure triggers a stop request to every selected worker.
 
 All selected workers begin streaming in parallel. If one connection drops, that worker stops contributing and the remaining already-connected workers continue within their pre-allocated portions of the original aggregate budget. The coordinator does not increase survivor rates or spawn a new session. This means the pool can continue without waiting for a replacement login, but it does **not** promise a sub-100-ms reconnect or guarantee that the original throughput is maintained after a worker is lost. Use **Emergency stop pool** to send a stop request to every worker.
 
-The pool always disables per-worker reconnect-resume mode. Its failover model is concurrent ready workers, not reconnect persistence. Every pool ends when a duration or cumulative budget is reached, when all workers stop, or when the operator triggers emergency stop.
+The pool always disables per-worker reconnect-resume mode and will not replace an already-running standalone Packet Lab stream on a selected worker. Its failover model is concurrent ready workers, not reconnect persistence. Every pool ends when a duration or cumulative budget is reached, when all workers stop, or when the operator triggers emergency stop.
 
 ## Operational notes
 
