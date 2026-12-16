@@ -1197,7 +1197,6 @@ function formatReconnectDuration(milliseconds){
  if(minutes)return minutes+"m "+seconds+"s";
  return seconds+"s";
 }
-let playerAnalyzerFullFocus=false;
 async function refresh(){
  const requestedBotId=activeBotId;
  try{
