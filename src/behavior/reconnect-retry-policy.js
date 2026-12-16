@@ -119,6 +119,46 @@ function getKickReconnectPolicy(reason) {
     };
   }
 
+  if (/not\s+whitelisted|whitelist(?:ed)?\s+(?:required|only)|you\s+are\s+not\s+on\s+the\s+whitelist/u.test(text)) {
+    return {
+      kind: 'whitelist_or_network_access',
+      autoReconnect: false,
+      retryMode: 'manual_required',
+      delayMs: null,
+      summary: 'The server denied whitelist or network access. Correct the access settings before reconnecting.'
+    };
+  }
+
+  if (/outdated\s+(?:client|server)|incompatible\s+protocol|unsupported\s+protocol\s+version|invalid\s+protocol\s+version|please\s+use\s+(?:minecraft\s+)?version/u.test(text)) {
+    return {
+      kind: 'version_mismatch',
+      autoReconnect: false,
+      retryMode: 'manual_required',
+      delayMs: null,
+      summary: 'The server rejected the Minecraft client or protocol version. Correct the configured version before reconnecting.'
+    };
+  }
+
+  if (/anti[ -]?bot|captcha|verification\s+challenge|complete\s+verification|prove\s+you\s+are\s+human/u.test(text)) {
+    return {
+      kind: 'verification_required',
+      autoReconnect: false,
+      retryMode: 'manual_required',
+      delayMs: null,
+      summary: 'The server requires an anti-bot or human-verification step. Automatic retries are paused.'
+    };
+  }
+
+  if (/already\s+(?:logged\s+in|connected)|logged\s+in\s+from\s+another\s+(?:location|session)|duplicate\s+(?:login|session)|too\s+many\s+connections/u.test(text)) {
+    return {
+      kind: 'duplicate_or_excess_sessions',
+      autoReconnect: true,
+      retryMode: 'fixed_backoff',
+      delayMs: 30 * 1000,
+      summary: 'The server reports a duplicate or excessive session. Waiting 30 seconds before a retry.'
+    };
+  }
+
   if (/server(?:\s+is)?\s+full|too\s+many\s+players/u.test(text)) {
     return {
       kind: 'server_full',
