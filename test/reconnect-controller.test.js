@@ -139,6 +139,17 @@ test('reconnect forces a stalled socket closed after the disconnect timeout', ()
   assert.equal(events.filter(event => event[0] === 'connect').length, 1);
 });
 
+test('forced socket-close fallback preserves the requested reconnect delay', () => {
+  const bot = new FakeBot({ emitEndOnQuit: false, emitEndOnSocketClose: false });
+  const { clock, events, controller } = createHarness(bot);
+
+  assert.equal(controller.request({ delayMs: 9000 }), true);
+  assert.deepEqual(clock.delays, [50]);
+  clock.runAll();
+  assert.ok(events.some(event => event[0] === 'log' && event[2].includes('9000 ms')));
+  assert.equal(events.filter(event => event[0] === 'connect').length, 1);
+});
+
 test('cancel invalidates a scheduled reconnect before it starts', () => {
   const bot = new FakeBot();
   const { clock, events, controller } = createHarness(bot);
