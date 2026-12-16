@@ -1621,7 +1621,7 @@ test('dashboard backup categories are selectable and never include Bot auth cred
   assert.equal(response.status, 200);
   assert.equal(await response.text(), 'fake-gzip-archive');
   assert.equal(spawnCount, 1);
-  const names = manifest.toString('utf8').split('\\0').filter(Boolean);
+  const names = manifest.toString('utf8').split('\0').filter(Boolean);
   assert.ok(names.includes('data/fleet/bot-data/tool-controls.json'));
   assert.ok(!names.includes('data/fleet/bot-data/auth-data.json'));
   assert.ok(!names.includes('logs/structured/session.jsonl'));
