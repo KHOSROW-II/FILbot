@@ -204,6 +204,35 @@ function createDashboardBase(options = {}) {
   }
   restoringBots = false;
   persistBotSessions(botFleet.list().filter(bot => !bot.primary).map(bot => bot.config));
+  for (const restoreError of restoreErrors) {
+    process.emitWarning('Could not restore a saved Bot Fleet session: ' + restoreError);
+  }
+
+  function getStorageStatus() {
+    const fileStatus = filePath => {
+      try {
+        const stat = fs.lstatSync(filePath);
+        return {
+          exists: stat.isFile() && !stat.isSymbolicLink(),
+          size: stat.isFile() ? stat.size : 0,
+          modifiedAt: stat.isFile() ? stat.mtime.toISOString() : null
+        };
+      } catch (error) {
+        return { exists: false, size: 0, modifiedAt: null, error: error.code === 'ENOENT' ? null : error.message };
+      }
+    };
+    let writable = false;
+    try { fs.accessSync(dataRoot, fs.constants.R_OK | fs.constants.W_OK); writable = true; } catch (_) {}
+    return {
+      dataDirectory: path.relative(root, dataRoot).split(path.sep).join('/'),
+      writable,
+      botDefinitions: fileStatus(botSessionsPath),
+      dashboardSettings: fileStatus(settingsPath),
+      configuredBots: savedBotState.bots.length,
+      restoredBots: botFleet.list().filter(bot => !bot.primary).length,
+      restoreErrors: restoreErrors.slice(0, 20)
+    };
+  }
 
   const { host, port } = resolveDashboardBinding(options, env);
   const password = options.password === undefined
@@ -348,7 +377,8 @@ function createDashboardBase(options = {}) {
       return botFleet.packetCatalog(botId, stage);
     },
     getDashboardSettings: getSettings,
-    onDashboardSettingsChange: updateSettings
+    onDashboardSettingsChange: updateSettings,
+    getStorageStatus
   });
 
   let started = false;
@@ -366,7 +396,7 @@ function createDashboardBase(options = {}) {
     await botFleet.close();
     return true;
   }
-  return Object.freeze({ start, close, ownerAuth, botFleet, proxyPool, getSettings, updateSettings, address: dashboard.address, restoreErrors });
+  return Object.freeze({ start, close, ownerAuth, botFleet, proxyPool, getSettings, updateSettings, getStorageStatus, address: dashboard.address, restoreErrors });
 }
 
 module.exports = {
