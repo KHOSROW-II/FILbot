@@ -62,8 +62,8 @@ const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
 const {
-  getGameupLoginRetryDelayMs,
-  getLinearReconnectDelayMs
+  getTransientReconnectDelayMs,
+  getKickReconnectPolicy
 } = require('../behavior/reconnect-retry-policy');
 const { createOperatingSchedule } = require('../behavior/operating-schedule');
 const { createOfflineChatLogger } = require('../diagnostics/offline-chat-logger');
@@ -383,7 +383,12 @@ let sonarReconnectResetTimer = null;
 let kickReconnectEligible = false;
 let kickReconnectAttempts = 0;
 let kickReconnectDelayOverrideMs = null;
+let kickReconnectPolicy = null;
 let autoReconnectBlocked = false;
+let reconnectScheduledAt = null;
+let lastConnectionEventReason = null;
+let lastReconnectMode = null;
+let lastReconnectDelayMs = null;
 let manualRestartOverrideSchedule = false;
 let networkDiagnosticsTimer = null;
 let networkDiagnosticsClient = null;
@@ -1188,13 +1193,28 @@ if (webDashboardEnabled) {
       const uptimeSeconds = Math.max(0, Math.floor((Date.now() - processStartedAt) / 1000));
       const uptime = [Math.floor(uptimeSeconds / 3600), Math.floor((uptimeSeconds % 3600) / 60), uptimeSeconds % 60]
         .map(value => String(value).padStart(2, '0')).join(':');
+      const connected = Boolean(ready && bot && bot._client && bot._client.state === 'play');
+      const retryInMs = reconnectScheduledAt === null ? null : Math.max(0, reconnectScheduledAt - Date.now());
       const primarySnapshot = {
-        connected: Boolean(ready && bot && bot._client && bot._client.state === 'play'),
+        connected,
+        state: shuttingDown ? 'stopping' : connected ? 'connected'
+          : (autoReconnectBlocked || operatorDisconnected || scheduleOffline) ? 'offline'
+            : reconnectScheduledAt !== null ? 'reconnecting' : 'starting',
         server: host + ':' + port, username, players,
         health: bot && Number.isFinite(bot.health) ? bot.health : null,
         food: bot && Number.isFinite(bot.food) ? bot.food : null,
         dimension: bot && bot.game ? bot.game.dimension : null,
         position: p && [p.x, p.y, p.z].every(Number.isFinite) ? [p.x, p.y, p.z].map(value => value.toFixed(2)).join(', ') : null,
+        ping: bot && bot.player && Number.isFinite(bot.player.ping) ? bot.player.ping : null,
+        protocolState: bot && bot._client ? String(bot._client.state || 'unknown') : 'offline',
+        lastDisconnectReason: lastConnectionEventReason,
+        reconnect: {
+          mode: lastReconnectMode,
+          lastDelayMs: lastReconnectDelayMs,
+          nextAttemptAt: reconnectScheduledAt === null ? null : new Date(reconnectScheduledAt).toISOString(),
+          remainingMs: retryInMs,
+          lastReason: lastConnectionEventReason
+        },
         uptime,
         playerAnalyzerFullFocus: playerAnalyzerFocus.isEnabled()
       };
@@ -2945,6 +2965,8 @@ async function executeCommand(raw) {
     manualRestartOverrideSchedule = forceRestart;
     kickReconnectEligible = false;
     kickReconnectDelayOverrideMs = null;
+    kickReconnectPolicy = null;
+    reconnectScheduledAt = null;
     autoReconnectBlocked = false;
     kickReconnectAttempts = 0;
     // Cancel pending timers/end handlers first so restart works even when the
@@ -3313,11 +3335,16 @@ function startFleetChildReporting() {
     const uptimeSeconds = Math.max(0, Math.floor((Date.now() - processStartedAt) / 1000));
     const uptime = [Math.floor(uptimeSeconds / 3600), Math.floor((uptimeSeconds % 3600) / 60), uptimeSeconds % 60]
       .map(value => String(value).padStart(2, '0')).join(':');
+    const connected = Boolean(ready && bot && bot._client && bot._client.state === 'play');
+    const retryInMs = reconnectScheduledAt === null ? null : Math.max(0, reconnectScheduledAt - Date.now());
+    const state = shuttingDown ? 'stopping' : connected ? 'connected'
+      : (autoReconnectBlocked || operatorDisconnected || scheduleOffline) ? 'offline'
+        : reconnectScheduledAt !== null ? 'reconnecting' : 'starting';
     sendFleetIpc({
       type: 'fleet:status',
       status: {
-        connected: Boolean(ready && bot && bot._client && bot._client.state === 'play'),
-        state: shuttingDown ? 'stopping' : (ready ? 'connected' : 'starting'),
+        connected,
+        state,
         username, server: host + ':' + port,
         players: bot && bot.players ? Object.values(bot.players).filter(player => player && player.username && player.username.toLowerCase() !== username.toLowerCase()).length : 0,
         health: bot && Number.isFinite(bot.health) ? bot.health : null,
@@ -3325,6 +3352,16 @@ function startFleetChildReporting() {
         dimension: bot && bot.game ? bot.game.dimension : null,
         position: position && [position.x, position.y, position.z].every(Number.isFinite)
           ? [position.x, position.y, position.z].map(value => value.toFixed(2)).join(', ') : null,
+        ping: bot && bot.player && Number.isFinite(bot.player.ping) ? bot.player.ping : null,
+        protocolState: bot && bot._client ? String(bot._client.state || 'unknown') : 'offline',
+        lastDisconnectReason: lastConnectionEventReason,
+        reconnect: {
+          mode: lastReconnectMode,
+          lastDelayMs: lastReconnectDelayMs,
+          nextAttemptAt: reconnectScheduledAt === null ? null : new Date(reconnectScheduledAt).toISOString(),
+          remainingMs: retryInMs,
+          lastReason: lastConnectionEventReason
+        },
         uptime
       }
     });
@@ -3977,13 +4014,18 @@ function connect() {
     log('FATAL', error.stack || error.message);
     if (!shuttingDown && !scheduleOffline && !operatorDisconnected && !autoReconnectBlocked && reconnectController) {
       const attempt = ++kickReconnectAttempts;
-      const retryDelay = getLinearReconnectDelayMs(attempt);
+      const retryDelay = getTransientReconnectDelayMs(attempt);
+      lastConnectionEventReason = String(error && error.message || error || 'connection setup failed').slice(0, 400);
+      lastReconnectMode = 'bounded_exponential_backoff';
+      lastReconnectDelayMs = retryDelay;
+      reconnectScheduledAt = Date.now() + retryDelay;
       diagnostic('connection', 'warn', 'CONNECTION_SETUP_RETRY_SCHEDULED', {
-        attempt, retryMode: 'linear_backoff', delayMs: retryDelay
+        attempt, retryMode: lastReconnectMode, delayMs: retryDelay
       }, { sessionId: connectionSessionId });
       log('RECONNECT', 'Connection setup failed before Mineflayer could emit a disconnect event. Retry #' +
-        attempt + ' will start in ' + retryDelay + ' ms.');
+        attempt + ' will start in ' + retryDelay + ' ms using capped exponential backoff.');
       if (!reconnectController.request({ delayMs: retryDelay })) {
+        reconnectScheduledAt = null;
         log('WARN', 'Automatic retry after connection setup failure could not be scheduled.');
       }
     }
@@ -4107,7 +4149,9 @@ function connect() {
     // A successful login resets the sequence of failed connection attempts.
     kickReconnectAttempts = 0;
     kickReconnectDelayOverrideMs = null;
+    kickReconnectPolicy = null;
     kickReconnectEligible = false;
+    reconnectScheduledAt = null;
     autoReconnectBlocked = false;
     manualRestartOverrideSchedule = false;
     if (chatTransportMonitor) chatTransportMonitor.close();
@@ -4134,7 +4178,9 @@ function connect() {
     // A successful Minecraft login ends the current retry streak.
     kickReconnectAttempts = 0;
     kickReconnectDelayOverrideMs = null;
+    kickReconnectPolicy = null;
     kickReconnectEligible = false;
+    reconnectScheduledAt = null;
     autoReconnectBlocked = false;
     manualRestartOverrideSchedule = false;
     if (ambientMotion) ambientMotion.close();
@@ -4492,17 +4538,22 @@ function connect() {
     }
     const reasonText = flattenChatComponentText(reason);
     const detail = reasonText || rawDetail || String(reason || 'server kick');
-    kickReconnectDelayOverrideMs = getGameupLoginRetryDelayMs(detail);
-    kickReconnectEligible = !/\b(?:banned|ban(?:ned)? from|blacklisted|permanently blocked)\b/iu.test(detail);
-    autoReconnectBlocked = !kickReconnectEligible;
-    if (kickReconnectDelayOverrideMs !== null) {
-      const totalSeconds = Math.ceil(kickReconnectDelayOverrideMs / 1000);
+    lastConnectionEventReason = String(detail).slice(0, 400);
+    kickReconnectPolicy = getKickReconnectPolicy(detail);
+    kickReconnectDelayOverrideMs = kickReconnectPolicy.delayMs;
+    kickReconnectEligible = kickReconnectPolicy.autoReconnect;
+    autoReconnectBlocked = !kickReconnectPolicy.autoReconnect;
+    if (kickReconnectPolicy.kind === 'server_rate_limit') {
+      const totalSeconds = Math.ceil(kickReconnectPolicy.delayMs / 1000);
       const minutes = Math.floor(totalSeconds / 60);
       const seconds = totalSeconds % 60;
-      log('WARN', 'GameUp temporarily rate-limited login attempts. The next automatic retry is scheduled in ' +
-        minutes + ' minute(s) and ' + seconds + ' second(s), based on the server countdown.');
+      log('WARN', kickReconnectPolicy.summary + ' Retry in ' + minutes + ' minute(s) and ' +
+        seconds + ' second(s).');
+    } else if (kickReconnectPolicy.autoReconnect) {
+      log('INFO', 'Kick classified as ' + kickReconnectPolicy.kind + '. ' + kickReconnectPolicy.summary);
+    } else {
+      log('WARN', kickReconnectPolicy.summary + ' Automatic reconnect is paused; resolve the cause and use .restart manually.');
     }
-    if (!kickReconnectEligible) log('WARN', 'Automatic reconnect is disabled because the kick reason indicates a ban or permanent block. Use .restart manually after resolving it.');
     const publicSonarSuccess = Boolean(sonarCompatibility && sonarCompatibility.wasVerificationPassed()) &&
       /successfully passed the verification|now able to play on the server when you reconnect/i.test(detail);
     if (publicSonarSuccess && !sonarReconnectAttempted && !shuttingDown) {
@@ -4554,6 +4605,7 @@ function connect() {
     stopGtuiBridge('Bot network/client error');
     observeAuthLifecycle('error', error && error.message ? error.message : 'network/client error');
     const errorDetail = `${error.code || error.name || 'Error'}: ${error.message || error}`;
+    lastConnectionEventReason = String(errorDetail).slice(0, 400);
     if (movementLogger && movementLogger.active) {
       movementLogger.record('connection_error', { reason: errorDetail });
     }
@@ -4594,29 +4646,43 @@ function connect() {
     if (!autoReconnectBlocked && !shuttingDown && !scheduleOffline && !operatorDisconnected &&
         !reconnectAlreadyScheduled) {
       const reconnectCause = kickReconnectEligible ? 'server_kick' : 'connection_end';
+      const policy = kickReconnectPolicy;
       kickReconnectEligible = false;
+      kickReconnectPolicy = null;
       const attempt = ++kickReconnectAttempts;
       const serverDelay = kickReconnectDelayOverrideMs;
       kickReconnectDelayOverrideMs = null;
       const retryDelay = serverDelay === null
-        ? getLinearReconnectDelayMs(attempt)
+        ? getTransientReconnectDelayMs(attempt)
         : serverDelay;
-      const retryMode = serverDelay === null ? 'linear_backoff' : 'server_retry_after';
+      const retryMode = serverDelay === null
+        ? 'bounded_exponential_backoff'
+        : (policy && policy.retryMode || 'server_retry_after');
+      lastReconnectMode = retryMode;
+      lastReconnectDelayMs = retryDelay;
+      reconnectScheduledAt = Date.now() + retryDelay;
       diagnostic('connection', 'warn', 'KICK_RECONNECT_SCHEDULED', {
-        attempt, retryMode, reconnectCause, delayMs: retryDelay
+        attempt, retryMode, reconnectCause, policy: policy && policy.kind || null, delayMs: retryDelay
       }, { sessionId: connectionSessionId });
-      log('RECONNECT', (reconnectCause === 'server_kick' ? 'Server kick' : 'Connection end') + ': automatic retry #' + attempt + ' in ' + retryDelay +
-        ' ms (' + (serverDelay === null ? 'linear backoff' : 'server-provided login cooldown') + ').');
+      log('RECONNECT', (reconnectCause === 'server_kick' ? 'Server kick' : 'Connection end') +
+        ': automatic retry #' + attempt + ' in ' + retryDelay + ' ms (' +
+        (retryMode === 'server_retry_after' ? 'server-provided retry-after' :
+          retryMode === 'fixed_backoff' ? 'server-state backoff' : 'capped exponential backoff') + ').');
       if (reconnectController) {
-        reconnectController.request({ delayMs: retryDelay });
+        if (!reconnectController.request({ delayMs: retryDelay })) {
+          reconnectScheduledAt = null;
+          log('WARN', 'Automatic reconnect was not queued because another reconnect operation is already pending.');
+        }
       } else {
+        reconnectScheduledAt = null;
         log('WARN', 'Automatic reconnect controller is unavailable; no retry was scheduled.');
       }
     }
-    if (sonarReconnectPending && !shuttingDown && !scheduleOffline && !operatorDisconnected) {
+    if (sonarReconnectPending && !autoReconnectBlocked && !shuttingDown && !scheduleOffline && !operatorDisconnected) {
       sonarReconnectPending = false;
       setTimeout(() => {
-        if (reconnectController && !reconnectController.pending && !shuttingDown && !scheduleOffline && !operatorDisconnected) {
+        if (reconnectController && !reconnectController.pending && !autoReconnectBlocked &&
+          !shuttingDown && !scheduleOffline && !operatorDisconnected) {
           reconnectController.request();
         }
       }, 50);
@@ -4648,6 +4714,7 @@ reconnectController = createReconnectController({
   getBot: () => bot,
   cleanup: cleanupConnectionForReconnect,
   connect: () => {
+    reconnectScheduledAt = null;
     if (!shuttingDown) connect();
   },
   onDiagnostic: (event, context) => diagnostic('connection', event.endsWith('_FAILED') || event.endsWith('_TIMEOUT') ? 'warn' : 'info', event, context, { sessionId: connectionSessionId }),
