@@ -97,3 +97,51 @@ test('Proxy Pool rejects a test target outside the configured server allowlist',
     pool.close();
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+
+test('Proxy Pool Start assigns one unique proxy per five-session group and scopes members by server', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-groups-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const botSessions = Array.from({ length: 7 }, (_, index) => ({
+    id: 'bot-' + index,
+    primary: false,
+    username: index === 0 || index === 5 ? 'SameName' : 'Bot' + index,
+    config: {
+      host: index === 5 ? 'other.example.net' : 'mc.example.net',
+      port: 25565,
+      username: index === 0 || index === 5 ? 'SameName' : 'Bot' + index
+    }
+  }));
+  let assignments = [];
+  const pool = createProxyPool({
+    root,
+    getBotSessions: () => botSessions,
+    onAssignments: async groups => { assignments = groups; },
+    fetch: async () => ({ ok: true, status: 200, text: async () =>
+      '1.2.3.4:8080\n8.8.8.8:8080\n9.9.9.9:8080\n4.2.2.2:8080\n' }),
+    probe: async (url, target, settings, options) => options.login
+      ? { ok: true, loginProbe: { state: 'accepted' } }
+      : { ok: true, connectMs: 20, pingMs: 40 },
+    authorizeTarget: () => true
+  });
+  pool.updateSettings({
+    target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/list.txt'],
+    maxPingMs: 100, workers: 4, intervalMs: 5000, failureLimit: 3
+  });
+  await pool.pull();
+  await pool.test();
+  const result = await pool.start();
+  assert.equal(result.groups.length, 2);
+  assert.deepEqual(result.groups.map(group => group.usernames.length), [5, 2]);
+  assert.equal(assignments.length, 2);
+  assert.equal(new Set(assignments.map(group => group.proxyId)).size, 2,
+    'one proxy must not be assigned to more than one group');
+  assert.equal(assignments.reduce((sum, group) => sum + group.members.length, 0), 7);
+  const sameNameMembers = assignments.flatMap(group => group.members)
+    .filter(member => member.username === 'SameName');
+  assert.deepEqual(sameNameMembers.map(member => member.host).sort(), ['mc.example.net', 'other.example.net']);
+  await pool.stop();
+  assert.deepEqual(assignments, [], 'stop releases proxy assignments');
+  pool.close();
+});
