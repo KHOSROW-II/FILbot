@@ -58,3 +58,20 @@ test('bounded chat inspection unwraps typed protocol NBT components without bypa
   assert.equal(inspectChatText(component, { maxDepth: 3 }).reason, 'component_depth_limit');
   assert.equal(inspectChatText(component, { maxNodes: 4 }).reason, 'component_node_limit');
 });
+
+test('decodes a kick reason supplied as serialized JSON chat-component text', () => {
+  const reason = JSON.stringify({
+    text: '',
+    extra: [
+      { text: 'Emkane Login Be Soorate Movaghat Be Dalile' },
+      { text: 'Talash Haye Timeout Ziad Vojood Nadarad.' },
+      { text: ' Dar ' },
+      { text: '9 Daghighe 59 Saniye' },
+      { text: ' Digar Talash Konid.' }
+    ]
+  });
+  assert.equal(
+    flattenChatComponentText(reason),
+    'Emkane Login Be Soorate Movaghat Be DalileTalash Haye Timeout Ziad Vojood Nadarad. Dar 9 Daghighe 59 Saniye Digar Talash Konid.'
+  );
+});
