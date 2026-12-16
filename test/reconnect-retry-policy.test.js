@@ -8,7 +8,9 @@ const {
   isGameupTemporaryLoginTimeout,
   parseGameupRetryCountdownMs,
   getGameupLoginRetryDelayMs,
-  getLinearReconnectDelayMs
+  getLinearReconnectDelayMs,
+  getTransientReconnectDelayMs,
+  getKickReconnectPolicy
 } = require('../src/behavior/reconnect-retry-policy');
 
 const prefix = 'Emkane Login Be Soorate Movaghat Be Dalile Talash Haye Timeout Ziad Vojood Nadarad.';
@@ -62,4 +64,30 @@ test('linear retry delay increases by one second per failed attempt without an a
   assert.deepEqual([1, 2, 3, 4, 5].map(getLinearReconnectDelayMs), [1000, 2000, 3000, 4000, 5000]);
   assert.equal(getLinearReconnectDelayMs(1000), 1000000);
   assert.throws(() => getLinearReconnectDelayMs(0), /positive safe integer/);
+});
+
+test('uses bounded exponential backoff for ordinary transient failures', () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map(getTransientReconnectDelayMs),
+    [1000, 2000, 4000, 8000, 16000, 32000, 60000]);
+  assert.equal(getTransientReconnectDelayMs(1000), 60000);
+});
+
+test('classifies permanent access blocks and rejected credentials as manual intervention', () => {
+  assert.equal(getKickReconnectPolicy('You are banned from this server').autoReconnect, false);
+  assert.equal(getKickReconnectPolicy('You are not whitelisted').retryMode, 'manual_required');
+  assert.equal(getKickReconnectPolicy('Invalid password').kind, 'authentication_rejected');
+});
+
+test('honors GameUp JSON countdown with a one-second safety margin', () => {
+  const policy = getKickReconnectPolicy(
+    'Emkane Login Be Soorate Movaghat Be DalileTalash Haye Timeout Ziad Vojood Nadarad. Dar 9 Daghighe 59 Saniye Digar Talash Konid.'
+  );
+  assert.equal(policy.kind, 'server_rate_limit');
+  assert.equal(policy.retryMode, 'server_retry_after');
+  assert.equal(policy.delayMs, 600000);
+});
+
+test('uses distinct bounded policies for full and maintenance servers', () => {
+  assert.equal(getKickReconnectPolicy('The server is full').delayMs, 15000);
+  assert.equal(getKickReconnectPolicy('Server is under maintenance').delayMs, 30000);
 });
