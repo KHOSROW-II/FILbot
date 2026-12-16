@@ -390,6 +390,8 @@ let lastConnectionEventReason = null;
 let lastReconnectMode = null;
 let lastReconnectDelayMs = null;
 let manualRestartOverrideSchedule = false;
+let scheduleOffline = false;
+let operatingSchedule = null;
 let networkDiagnosticsTimer = null;
 let networkDiagnosticsClient = null;
 let networkPacketListener = null;
@@ -4717,9 +4719,6 @@ const offlineChatControl = createOfflineChatControl({
       ' for ' + host + ':' + port + '. Files are stored under data/offline-logs/.');
   }
 });
-let scheduleOffline = false;
-let operatingSchedule = null;
-
 reconnectController = createReconnectController({
   getBot: () => bot,
   cleanup: cleanupConnectionForReconnect,
