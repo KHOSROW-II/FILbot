@@ -112,6 +112,10 @@ test('pool accepts explicitly trusted non-loopback hosts but rejects untrusted o
   assert.equal(remoteResult.target, 'mc.example.net:25565');
   assert.equal(remoteResult.running, true);
 
+  const ipv6 = setup({ host: '2001:db8::1', trustedIps: '2001:db8::1' });
+  const ipv6Result = await ipv6.pool.start(validInput(ipv6.ids));
+  assert.equal(ipv6Result.target, '[2001:db8::1]:25565');
+
   const differentPort = setup({ port: 25566 });
   differentPort.bots[1].config.port = 25567;
   await assert.rejects(differentPort.pool.start(validInput(differentPort.ids)), /same server port/);
