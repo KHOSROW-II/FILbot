@@ -132,6 +132,12 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   assert.equal(manager.list(primary)[1].status.reconnect.remainingMs, 600000);
   children[0].emit('message', {
     type: 'fleet:status',
+    status: { connected: false, state: 'waiting', reconnect: { remainingMs: 599000 } }
+  });
+  assert.equal(manager.list(primary)[1].state, 'waiting');
+  assert.equal(manager.list(primary)[1].status.reconnect.remainingMs, 599000);
+  children[0].emit('message', {
+    type: 'fleet:status',
     status: { connected: false, state: 'offline' }
   });
   assert.equal(manager.list(primary)[1].state, 'offline');
