@@ -55,6 +55,24 @@ test('uses the 10 minute and 1 second fallback when the temporary timeout has no
   assert.equal(getGameupLoginRetryDelayMs('Some unrelated kick reason'), null);
 });
 
+test('applies the parsed GameUp countdown to the serialized kick component used by Mineflayer', () => {
+  const serializedReason = JSON.stringify({
+    text: '',
+    extra: [
+      { text: 'Emkane Login Be Soorate Movaghat Be Dalile' },
+      { text: 'Talash Haye Timeout Ziad Vojood Nadarad.' },
+      { text: ' Dar ' },
+      { text: '9 Daghighe 59 Saniye' },
+      { text: ' Digar Talash Konid.' }
+    ]
+  });
+  const detail = flattenChatComponentText(serializedReason);
+  const policy = getKickReconnectPolicy(detail);
+  assert.equal(policy.kind, 'server_rate_limit');
+  assert.equal(policy.delayMs, 10 * 60 * 1000);
+  assert.equal(policy.retryMode, 'server_retry_after');
+});
+
 test('parses Persian and Arabic-Indic countdown digits', () => {
   assert.equal(parseGameupRetryCountdownMs('Dar ۹ Daghighe ۲۵ Saniye Digar Talash Konid.'), 565000);
   assert.equal(parseGameupRetryCountdownMs('Dar ٩ Daghighe ٢٥ Saniye Digar Talash Konid.'), 565000);
