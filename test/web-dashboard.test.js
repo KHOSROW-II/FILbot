@@ -537,7 +537,7 @@ test('dashboard defaults to Overview and retains the chat and events console', a
   assert.match(html, /id="storageHealthState"/);
   assert.match(html, /data-view="ai-context"/);
   assert.match(html, /id="ai-context" class="view hidden"/);
-  assert.match(html, /Player-profile contents are never attached to ordinary chat requests/);
+  assert.doesNotMatch(html, /Player-profile contents are never attached to ordinary chat requests/);
   assert.match(html, /data-view="developer-tools"/);
   assert.match(html, /id="developer-tools" class="view hidden"/);
   assert.match(html, /id="developerToolCatalogView"/);
@@ -551,7 +551,7 @@ test('dashboard defaults to Overview and retains the chat and events console', a
   assert.match(html, /id="toolForm"/);
   assert.match(html, /id="toolEnableAll"/);
   assert.match(html, /id="toolDisableAll"/);
-  assert.match(html, /Enable or disable individual Mineflayer capabilities/);
+  assert.doesNotMatch(html, /Enable or disable individual Mineflayer capabilities/);
   assert.match(html, /#tools\//);
   assert.match(html, /id="logFileSelect"/);
   assert.match(html, /id="logContent"/);
