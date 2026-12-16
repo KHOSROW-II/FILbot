@@ -28,3 +28,6 @@ Start groups non-primary Bot Fleet sessions in batches of five. Every group rece
 - data/dashboard-base/settings.json: dashboard settings and allowed server endpoints.
 
 These files are runtime data and should be included in the operator’s persistent deployment volume and backups. They should not be committed to Git. Free proxy services are untrusted third parties; do not route passwords, payment information, or other sensitive traffic through them.
+
+
+Proxy Pool has one configured Minecraft test destination. Start therefore verifies that every managed Bot Fleet session targets that same host and port before assigning proxies; a proxy is not assigned based on a test against some other destination.

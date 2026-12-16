@@ -449,6 +449,9 @@ function createProxyPool(options = {}) {
   }
 
   function updateSettings(input = {}) {
+    if (operationPromise || cyclePromise || reserveCyclePromise) {
+      throw new Error('Wait for Proxy Pool operations and health checks to finish before changing settings');
+    }
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Proxy Pool settings must be an object');
     const targetInput = input.target || state.settings.target;
     const target = parseServerEndpoint(
@@ -484,7 +487,7 @@ function createProxyPool(options = {}) {
   }
 
   async function pull() {
-    if (operationPromise) throw new Error('Another Proxy Pool operation is already running');
+    if (operationPromise || cyclePromise || reserveCyclePromise) throw new Error('Wait for Proxy Pool operations and health checks to finish before pulling sources');
     if (!state.sources.length) throw new Error('Add at least one GitHub repository or raw proxy-list URL first');
     state.buttons.pull = 'running';
     state.lastError = null;
@@ -581,7 +584,7 @@ function createProxyPool(options = {}) {
   }
 
   async function test() {
-    if (operationPromise) throw new Error('Another Proxy Pool operation is already running');
+    if (operationPromise || cyclePromise || reserveCyclePromise) throw new Error('Wait for Proxy Pool operations and health checks to finish before testing proxies');
     if (!state.proxies.length) throw new Error('Pull proxy repositories before running tests');
     const target = getTarget();
     state.buttons.test = 'running';
@@ -642,11 +645,23 @@ function createProxyPool(options = {}) {
   }
 
   async function start() {
-    if (operationPromise) throw new Error('Another Proxy Pool operation is already running');
+    if (operationPromise || cyclePromise || reserveCyclePromise) {
+      throw new Error('Wait for Proxy Pool operations and health checks to finish before starting assignments');
+    }
     if (state.running) return status();
     const members = botSessions().filter(bot => bot && !bot.primary && bot.config && bot.username)
       .map(bot => ({ id: bot.id, username: String(bot.username), config: bot.config }));
     if (!members.length) throw new Error('Add bot sessions in Bot Sessions before starting Proxy Pool');
+    const target = getTarget();
+    const targetKey = target.host.toLowerCase() + ':' + target.port;
+    const mismatched = members.filter(member =>
+      String(member.config.host || '').toLowerCase() + ':' + Number(member.config.port) !== targetKey
+    );
+    if (mismatched.length) {
+      throw new Error('All Bot Fleet sessions must target ' + targetKey +
+        ', because Proxy Pool tested each endpoint against that one server. Mismatched sessions: ' +
+        mismatched.map(member => member.username + '@' + member.config.host + ':' + member.config.port).join(', '));
+    }
     const groups = [];
     for (let index = 0; index < members.length; index += 5) groups.push(members.slice(index, index + 5));
     if (state.activeQueue.length < groups.length) {
@@ -692,9 +707,11 @@ function createProxyPool(options = {}) {
 
   async function stop() {
     if (operationPromise) throw new Error('Another Proxy Pool operation is already running');
-    state.running = false;
     state.autoSetup.enabled = false;
     stopAutoTimer();
+    const pendingCycles = [cyclePromise, reserveCyclePromise].filter(Boolean);
+    if (pendingCycles.length) await Promise.allSettled(pendingCycles);
+    state.running = false;
     state.groups = [];
     state.buttons.start = 'idle';
     persist();
