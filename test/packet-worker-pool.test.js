@@ -145,7 +145,7 @@ test('packet-size preflight reports the minimum per-worker bandwidth and byte bu
     payload: { data: 'x'.repeat(600) },
     bytesPerSecond: 1024
   });
-  await assert.rejects(pool.start(oversizedForWorkerRate), /increase aggregate bytes\/sec to at least/);
+  await assert.rejects(pool.start(oversizedForWorkerRate), /Increase aggregate bytes\/sec to at least/);
 
   const oversizedForWorkerBudget = validInput(ids, {
     payload: { data: 'x'.repeat(2200) },
