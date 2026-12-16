@@ -61,6 +61,10 @@ const { MovementLogger } = require('../diagnostics/movement-logger');
 const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
+const {
+  getGameupLoginRetryDelayMs,
+  getLinearReconnectDelayMs
+} = require('../behavior/reconnect-retry-policy');
 const { createOperatingSchedule } = require('../behavior/operating-schedule');
 const { createOfflineChatLogger } = require('../diagnostics/offline-chat-logger');
 const { createOfflineChatControl } = require('../diagnostics/offline-chat-control');
@@ -378,10 +382,8 @@ let sonarReconnectPending = false;
 let sonarReconnectResetTimer = null;
 let kickReconnectEligible = false;
 let kickReconnectAttempts = 0;
-let kickReconnectTimer = null;
-let kickReconnectStableTimer = null;
-const KICK_RECONNECT_STABLE_MS = 60000;
-const KICK_RECONNECT_DELAYS_MS = [3000, 8000, 20000];
+let kickReconnectDelayOverrideMs = null;
+let autoReconnectBlocked = false;
 let networkDiagnosticsTimer = null;
 let networkDiagnosticsClient = null;
 let networkPacketListener = null;
@@ -2708,6 +2710,7 @@ const COMMAND_CATALOG = [
   { command: '.unfollow / stop', description: 'Stop following and release movement', insert: '.unfollow' },
   { command: '.disconnect', description: 'Disconnect from Minecraft but keep FILbot and the web panel running', insert: '.disconnect' },
   { command: 'reconnect / .reconnect', description: 'Reconnect and restore saved follow target', insert: 'reconnect' },
+  { command: 'restart / .restart', description: 'Force a fresh connection whether the bot is connected or disconnected', insert: 'restart' },
   { command: 'agent status', description: 'Inspect agent profile, goal and state', insert: 'agent status' },
   { command: 'agent profile list', description: 'List available profiles', insert: 'agent profile list' },
   { command: 'agent profile set <ID>', description: 'Switch the active profile', insert: 'agent profile set ' },
@@ -2930,16 +2933,23 @@ async function executeCommand(raw) {
     }
     return;
   }
-  if (cleanCommand === 'reconnect' || cleanCommand === '.reconnect') {
+  if (cleanCommand === 'reconnect' || cleanCommand === '.reconnect' ||
+      cleanCommand === 'restart' || cleanCommand === '.restart') {
+    const forceRestart = cleanCommand === 'restart' || cleanCommand === '.restart';
     operatorDisconnected = false;
     kickReconnectEligible = false;
+    kickReconnectDelayOverrideMs = null;
+    autoReconnectBlocked = false;
     kickReconnectAttempts = 0;
-    if (kickReconnectStableTimer) clearTimeout(kickReconnectStableTimer);
-    kickReconnectStableTimer = null;
-    if (kickReconnectTimer) clearTimeout(kickReconnectTimer);
-    kickReconnectTimer = null;
-    if (!reconnectController || !reconnectController.request()) {
-      log('WARN', 'A reconnect request is already in progress or could not be started.');
+    // Cancel pending timers/end handlers first so restart works even when the
+    // old bot object is already disconnected or a retry is already queued.
+    if (reconnectController) reconnectController.cancel();
+    if (!reconnectController || !reconnectController.request({ delayMs: 1000 })) {
+      log('WARN', 'Reconnect/restart could not be scheduled. Check the daily connection schedule and process state.');
+    } else {
+      log('RECONNECT', forceRestart
+        ? 'Forced restart accepted. A fresh Minecraft connection will be started in 1 second, regardless of current connection state.'
+        : 'Reconnect accepted. A fresh Minecraft connection will be started in 1 second.');
     }
     return;
   }
@@ -4096,12 +4106,11 @@ function connect() {
   });
 
   bot.on('spawn', () => {
-    if (kickReconnectStableTimer) clearTimeout(kickReconnectStableTimer);
-    kickReconnectStableTimer = setTimeout(() => { kickReconnectAttempts = 0; kickReconnectStableTimer = null; }, KICK_RECONNECT_STABLE_MS);
-    if (kickReconnectStableTimer && typeof kickReconnectStableTimer.unref === 'function') kickReconnectStableTimer.unref();
-    if (kickReconnectTimer) clearTimeout(kickReconnectTimer);
-    kickReconnectTimer = null;
+    // A successful Minecraft login ends the current retry streak.
+    kickReconnectAttempts = 0;
+    kickReconnectDelayOverrideMs = null;
     kickReconnectEligible = false;
+    autoReconnectBlocked = false;
     if (ambientMotion) ambientMotion.close();
     ambientMotion = null;
     worldModel.recordEvent('respawn');
@@ -4457,10 +4466,17 @@ function connect() {
     }
     const reasonText = flattenChatComponentText(reason);
     const detail = reasonText || rawDetail || String(reason || 'server kick');
-    if (kickReconnectStableTimer) clearTimeout(kickReconnectStableTimer);
-    kickReconnectStableTimer = null;
+    kickReconnectDelayOverrideMs = getGameupLoginRetryDelayMs(detail);
     kickReconnectEligible = !/\b(?:banned|ban(?:ned)? from|blacklisted|permanently blocked)\b/iu.test(detail);
-    if (!kickReconnectEligible) log('WARN', 'Automatic reconnect is disabled because the kick reason indicates a ban or permanent block. Use .reconnect manually after resolving it.');
+    autoReconnectBlocked = !kickReconnectEligible;
+    if (kickReconnectDelayOverrideMs !== null) {
+      const totalSeconds = Math.ceil(kickReconnectDelayOverrideMs / 1000);
+      const minutes = Math.floor(totalSeconds / 60);
+      const seconds = totalSeconds % 60;
+      log('WARN', 'GameUp temporarily rate-limited login attempts. The next automatic retry is scheduled in ' +
+        minutes + ' minute(s) and ' + seconds + ' second(s), based on the server countdown.');
+    }
+    if (!kickReconnectEligible) log('WARN', 'Automatic reconnect is disabled because the kick reason indicates a ban or permanent block. Use .restart manually after resolving it.');
     const publicSonarSuccess = Boolean(sonarCompatibility && sonarCompatibility.wasVerificationPassed()) &&
       /successfully passed the verification|now able to play on the server when you reconnect/i.test(detail);
     if (publicSonarSuccess && !sonarReconnectAttempted && !shuttingDown) {
@@ -4548,31 +4564,26 @@ function connect() {
     sonarCompatibility = null;
     log('DISCONNECTED', reason || 'Connection ended');
     renderStatus();
-    if (kickReconnectEligible && !shuttingDown && !scheduleOffline && !operatorDisconnected) {
+    const reconnectAlreadyScheduled = Boolean(reconnectController && reconnectController.pending);
+    if (!autoReconnectBlocked && !shuttingDown && !scheduleOffline && !operatorDisconnected &&
+        !reconnectAlreadyScheduled) {
       kickReconnectEligible = false;
-      if (kickReconnectTimer) clearTimeout(kickReconnectTimer);
-      if (kickReconnectAttempts < KICK_RECONNECT_DELAYS_MS.length) {
-        const retryIndex = kickReconnectAttempts++;
-        const retryDelay = KICK_RECONNECT_DELAYS_MS[retryIndex];
-        diagnostic('connection', 'warn', 'KICK_RECONNECT_SCHEDULED', { attempt: retryIndex + 1, maxAttempts: KICK_RECONNECT_DELAYS_MS.length, delayMs: retryDelay }, { sessionId: connectionSessionId });
-        log('RECONNECT', 'Server disconnected the bot. Retry ' + (retryIndex + 1) + '/' + KICK_RECONNECT_DELAYS_MS.length + ' in ' + retryDelay + ' ms.');
-        kickReconnectTimer = setTimeout(() => {
-          kickReconnectTimer = null;
-          if (!shuttingDown && !scheduleOffline && !operatorDisconnected && reconnectController && !reconnectController.pending) {
-            reconnectController.request();
-          }
-        }, retryDelay);
-        if (kickReconnectTimer && typeof kickReconnectTimer.unref === 'function') kickReconnectTimer.unref();
+      const attempt = ++kickReconnectAttempts;
+      const serverDelay = kickReconnectDelayOverrideMs;
+      kickReconnectDelayOverrideMs = null;
+      const retryDelay = serverDelay === null
+        ? getLinearReconnectDelayMs(attempt)
+        : serverDelay;
+      const retryMode = serverDelay === null ? 'linear_backoff' : 'server_retry_after';
+      diagnostic('connection', 'warn', 'KICK_RECONNECT_SCHEDULED', {
+        attempt, retryMode, delayMs: retryDelay
+      }, { sessionId: connectionSessionId });
+      log('RECONNECT', 'Connection ended. Automatic retry #' + attempt + ' in ' + retryDelay +
+        ' ms (' + (serverDelay === null ? 'linear backoff' : 'server-provided login cooldown') + ').');
+      if (reconnectController) {
+        reconnectController.request({ delayMs: retryDelay });
       } else {
-        diagnostic('connection', 'warn', 'KICK_RECONNECT_EXHAUSTED', {
-          attempts: KICK_RECONNECT_DELAYS_MS.length,
-          stableResetAfterMs: KICK_RECONNECT_STABLE_MS
-        }, { sessionId: connectionSessionId });
-        log('WARN',
-          'Automatic kick-reconnect stopped after ' + KICK_RECONNECT_DELAYS_MS.length +
-          ' attempts (3s, 8s, 20s). The counter resets after ' +
-          Math.round(KICK_RECONNECT_STABLE_MS / 1000) +
-          ' seconds of stable spawn, or immediately with .reconnect.');
+        log('WARN', 'Automatic reconnect controller is unavailable; no retry was scheduled.');
       }
     }
     if (sonarReconnectPending && !shuttingDown && !scheduleOffline && !operatorDisconnected) {
