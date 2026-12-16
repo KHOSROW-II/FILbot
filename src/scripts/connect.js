@@ -1033,7 +1033,14 @@ if (!terminalUiEnabled) log('INFO', 'Blessed terminal UI disabled because this p
 if (webDashboardEnabled) {
   botFleet = createBotFleetManager({
     root: process.cwd(), env: process.env, maxBots: 8,
-    primary: { host, port, username }
+    primary: { host, port, username },
+    getPrimaryPacketStatus: () => customPacketSender.status(),
+    sendPrimaryPacket: (action, payload = {}) => {
+      if (shuttingDown) throw new Error('FILbot is shutting down');
+      if (action === 'packet:start') return customPacketSender.start(payload);
+      if (action === 'packet:stop') return customPacketSender.stop();
+      throw new Error('Unsupported primary Packet Worker Pool action');
+    }
   });
   webDashboard = createWebDashboard({
     botFleet,
