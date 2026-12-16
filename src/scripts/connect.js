@@ -2938,6 +2938,9 @@ async function executeCommand(raw) {
   if (cleanCommand === '.disconnect' || cleanCommand === 'disconnect') {
     operatorDisconnected = true;
     manualRestartOverrideSchedule = false;
+    reconnectScheduledAt = null;
+    lastReconnectMode = 'operator_disconnect';
+    lastReconnectDelayMs = null;
     if (reconnectController) reconnectController.cancel();
     if (ambientMotion) ambientMotion.close();
     ambientMotion = null;
@@ -2973,9 +2976,13 @@ async function executeCommand(raw) {
     // old bot object is already disconnected or a retry is already queued.
     if (reconnectController) reconnectController.cancel();
     if (!reconnectController || !reconnectController.request({ delayMs: 1000 })) {
+      reconnectScheduledAt = null;
       manualRestartOverrideSchedule = false;
       log('WARN', 'Reconnect/restart could not be scheduled. Check the process state.');
     } else {
+      reconnectScheduledAt = Date.now() + 1000;
+      lastReconnectMode = 'manual_restart';
+      lastReconnectDelayMs = 1000;
       log('RECONNECT', forceRestart
         ? 'Forced restart accepted. A fresh Minecraft connection will be started in 1 second, regardless of current connection state.'
         : 'Reconnect accepted. A fresh Minecraft connection will be started in 1 second.');
