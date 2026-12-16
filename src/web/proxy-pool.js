@@ -1,0 +1,839 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const net = require('node:net');
+const { openProxyTunnel, parseProxyUrl } = require('../behavior/proxy-connector');
+const { parseServerEndpoint } = require('../behavior/server-authorization');
+
+const MAX_SOURCE_COUNT = 20;
+const MAX_PROXY_COUNT = 2000;
+const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
+const DEFAULT_SETTINGS = Object.freeze({
+  target: { host: '', port: 25565, version: '1.20.4' },
+  maxPingMs: 100,
+  workers: 8,
+  intervalMs: 5000,
+  failureLimit: 3,
+  timeoutMs: 7000
+});
+
+function defaultState() {
+  return {
+    schemaVersion: 1,
+    sources: [],
+    settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
+    proxies: [],
+    activeQueue: [],
+    reserveQueue: [],
+    quarantinedQueue: [],
+    groups: [],
+    running: false,
+    autoSetup: { enabled: false },
+    buttons: { pull: 'idle', test: 'idle', start: 'idle' },
+    lastError: null,
+    updatedAt: new Date().toISOString()
+  };
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function parseVarInt(buffer, offset = 0) {
+  let value = 0;
+  let position = offset;
+  let read = 0;
+  while (position < buffer.length && read < 5) {
+    const byte = buffer[position++];
+    value |= (byte & 0x7f) << (7 * read);
+    read += 1;
+    if ((byte & 0x80) === 0) return { value: value >>> 0, bytes: read };
+  }
+  return null;
+}
+
+function encodeVarInt(value) {
+  let current = Number(value) >>> 0;
+  const output = [];
+  do {
+    let byte = current & 0x7f;
+    current >>>= 7;
+    if (current !== 0) byte |= 0x80;
+    output.push(byte);
+  } while (current !== 0);
+  return Buffer.from(output);
+}
+
+function encodeString(value) {
+  const bytes = Buffer.from(String(value), 'utf8');
+  return Buffer.concat([encodeVarInt(bytes.length), bytes]);
+}
+
+function encodePacket(payload) {
+  return Buffer.concat([encodeVarInt(payload.length), payload]);
+}
+
+function readFrame(socket, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let buffer = Buffer.alloc(0);
+    let settled = false;
+    const timer = setTimeout(() => finish(new Error('Minecraft protocol response timed out')), timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    function finish(error, value) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.removeListener('data', onData);
+      socket.removeListener('error', onError);
+      socket.removeListener('close', onClose);
+      if (error) reject(error);
+      else resolve(value);
+    }
+    function onError(error) { finish(error); }
+    function onClose() { finish(new Error('Minecraft server closed the probe connection')); }
+    function onData(chunk) {
+      buffer = Buffer.concat([buffer, chunk]);
+      const size = parseVarInt(buffer);
+      if (!size) {
+        if (buffer.length > 1024 * 1024) finish(new Error('Minecraft response exceeded the size limit'));
+        return;
+      }
+      if (size.value > 1024 * 1024) {
+        finish(new Error('Minecraft response exceeded the size limit'));
+        return;
+      }
+      if (buffer.length < size.bytes + size.value) return;
+      finish(null, buffer.subarray(size.bytes, size.bytes + size.value));
+    }
+    socket.on('data', onData);
+    socket.once('error', onError);
+    socket.once('close', onClose);
+  });
+}
+
+function protocolNumber(version) {
+  const known = { '1.20.4': 765, '1.20.3': 765, '1.20.2': 764, '1.20.1': 763, '1.20': 763, '1.19.4': 762, '1.19.3': 761, '1.19.2': 760, '1.19.1': 760, '1.19': 759, '1.18.2': 758, '1.18.1': 757, '1.18': 757, '1.17.1': 756, '1.17': 755, '1.16.5': 754 };
+  if (known[version] !== undefined) return known[version];
+  try {
+    const data = require('minecraft-data')(version);
+    const number = Number(data && data.version && data.version.version);
+    if (Number.isInteger(number) && number > 0) return number;
+  } catch (_) {}
+  throw new Error('Unsupported Minecraft probe version: ' + version);
+}
+
+function createHandshake(host, port, version, nextState) {
+  const hostBytes = Buffer.from(String(host), 'utf8');
+  if (hostBytes.length > 255) throw new TypeError('Target host is too long for a Minecraft handshake');
+  const portBytes = Buffer.alloc(2);
+  portBytes.writeUInt16BE(port);
+  return encodePacket(Buffer.concat([
+    encodeVarInt(0),
+    encodeVarInt(protocolNumber(version)),
+    encodeString(host),
+    portBytes,
+    encodeVarInt(nextState)
+  ]));
+}
+
+function decodeMcString(payload, offset) {
+  const size = parseVarInt(payload, offset);
+  if (!size || payload.length < offset + size.bytes + size.value) return '';
+  return payload.subarray(offset + size.bytes, offset + size.bytes + size.value).toString('utf8');
+}
+
+async function minecraftStatusProbe(proxyUrl, target, settings, options = {}) {
+  const startedAt = Date.now();
+  let socket;
+  try {
+    socket = await openProxyTunnel(proxyUrl, target.host, target.port, { timeoutMs: settings.timeoutMs });
+    const connectMs = Date.now() - startedAt;
+    socket.write(createHandshake(target.host, target.port, target.version, 1));
+    const pingStartedAt = Date.now();
+    socket.write(encodePacket(encodeVarInt(0)));
+    const response = await readFrame(socket, settings.timeoutMs);
+    const packetId = parseVarInt(response);
+    if (!packetId || packetId.value !== 0) throw new Error('Minecraft server did not return a status response');
+    const jsonText = decodeMcString(response, packetId.bytes);
+    let status;
+    try { status = JSON.parse(jsonText); } catch (_) { throw new Error('Minecraft server returned invalid status JSON'); }
+    const pingMs = Date.now() - pingStartedAt;
+    return { ok: true, connectMs, pingMs, status };
+  } finally {
+    if (socket) socket.destroy();
+  }
+}
+
+async function minecraftLoginProbe(proxyUrl, target, settings, username) {
+  let socket;
+  try {
+    socket = await openProxyTunnel(proxyUrl, target.host, target.port, { timeoutMs: settings.timeoutMs });
+    socket.write(createHandshake(target.host, target.port, target.version, 2));
+    const loginStart = Buffer.concat([encodeVarInt(0), encodeString(username), Buffer.from([0])]);
+    socket.write(encodePacket(loginStart));
+    const response = await readFrame(socket, settings.timeoutMs);
+    const packetId = parseVarInt(response);
+    if (!packetId) throw new Error('Minecraft server returned an invalid login response');
+    if (packetId.value === 2) return { state: 'accepted', detail: 'The server returned Login Success.' };
+    if (packetId.value === 1) return { state: 'online_mode_auth_required', detail: 'The server requested authenticated online-mode encryption.' };
+    if (packetId.value === 0) {
+      const reason = decodeMcString(response, packetId.bytes);
+      let message = reason;
+      try {
+        const parsed = JSON.parse(reason);
+        message = typeof parsed === 'string' ? parsed : JSON.stringify(parsed);
+      } catch (_) {}
+      throw new Error('Minecraft login probe rejected: ' + message.slice(0, 180));
+    }
+    throw new Error('Unexpected Minecraft login packet ' + packetId.value);
+  } finally {
+    if (socket) socket.destroy();
+  }
+}
+
+function randomProbeUsername(random = Math.random) {
+  return 'player_' + Math.floor(Math.max(0, Math.min(0.999999999, random())) * 10000);
+}
+
+function parseProxyCandidates(text, source) {
+  const input = String(text || '').slice(0, MAX_SOURCE_BYTES);
+  const values = new Set();
+  const patterns = [
+    /(?:https?|socks4a?|socks5h?):\/\/[^\s"'<>),;]+/giu,
+    /(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}/gu,
+    /\[[0-9a-f:]+\]:\d{1,5}/giu
+  ];
+  for (const pattern of patterns) {
+    let match;
+    while ((match = pattern.exec(input)) !== null) {
+      const candidate = match[0].replace(/[)\]}.,]+$/u, '');
+      try { values.add(parseProxyUrl(candidate).url); } catch (_) {}
+      if (values.size >= MAX_PROXY_COUNT) break;
+    }
+    if (values.size >= MAX_PROXY_COUNT) break;
+  }
+  return [...values].map(url => ({ url, source }));
+}
+
+function validateSourceUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw || raw.length > 2048) throw new TypeError('Repository source URL is invalid');
+  let url;
+  try { url = new URL(raw); } catch (_) { throw new TypeError('Repository source URL must be a valid HTTPS URL'); }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) {
+    throw new TypeError('Repository sources must use HTTPS without embedded credentials or custom ports');
+  }
+  const host = url.hostname.toLowerCase();
+  if (!['github.com', 'raw.githubusercontent.com', 'gist.githubusercontent.com', 'gitlab.com'].includes(host)) {
+    throw new TypeError('Supported sources are GitHub and GitLab HTTPS repository or raw-file URLs');
+  }
+  return url.toString();
+}
+
+function safeJsonFileRead(filename, fallback) {
+  let descriptor;
+  try {
+    const stat = fs.lstatSync(filename);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16 * 1024 * 1024) return fallback;
+    descriptor = fs.openSync(filename, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    const value = JSON.parse(fs.readFileSync(descriptor, 'utf8'));
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : fallback;
+  } catch (error) {
+    if (error.code === 'ENOENT') return fallback;
+    return fallback;
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+}
+
+function safeJsonFileWrite(filename, value) {
+  const directory = path.dirname(filename);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(directory);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Proxy Pool data directory is not a safe directory');
+  try { fs.chmodSync(directory, 0o700); } catch (_) {}
+  const temporary = filename + '.tmp-' + process.pid + '-' + crypto.randomBytes(6).toString('hex');
+  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0);
+  const descriptor = fs.openSync(temporary, flags, 0o600);
+  try {
+    fs.writeFileSync(descriptor, JSON.stringify(value, null, 2) + '\n');
+    fs.fsyncSync(descriptor);
+  } catch (error) {
+    try { fs.closeSync(descriptor); } catch (_) {}
+    try { fs.unlinkSync(temporary); } catch (_) {}
+    throw error;
+  }
+  fs.closeSync(descriptor);
+  try {
+    fs.renameSync(temporary, filename);
+    try { fs.chmodSync(filename, 0o600); } catch (_) {}
+  } catch (error) {
+    try { fs.unlinkSync(temporary); } catch (_) {}
+    throw error;
+  }
+}
+
+async function fetchText(url, fetchImpl, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(url, {
+      method: 'GET',
+      redirect: 'error',
+      signal: controller.signal,
+      headers: { 'user-agent': 'FILbot-Proxy-Pool/1.0', accept: 'application/vnd.github+json, text/plain, application/json' }
+    });
+    if (!response.ok) throw new Error('Source returned HTTP ' + response.status);
+    const content = await response.text();
+    if (Buffer.byteLength(content, 'utf8') > MAX_SOURCE_BYTES) throw new Error('Repository file exceeds the 2 MiB limit');
+    return content;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchRepositoryProxyFiles(sourceUrl, fetchImpl) {
+  const url = new URL(sourceUrl);
+  const pieces = url.pathname.split('/').filter(Boolean);
+  if (url.hostname === 'raw.githubusercontent.com' || url.hostname === 'gist.githubusercontent.com') {
+    return [{ url: sourceUrl, text: await fetchText(sourceUrl, fetchImpl) }];
+  }
+  if (url.hostname === 'github.com' && pieces.length >= 5 && pieces[2] === 'blob') {
+    const rawUrl = 'https://raw.githubusercontent.com/' + pieces[0] + '/' + pieces[1] + '/' + pieces[3] + '/' + pieces.slice(4).join('/');
+    return [{ url: rawUrl, text: await fetchText(rawUrl, fetchImpl) }];
+  }
+  if (url.hostname === 'gitlab.com' && pieces.length >= 2 && pieces[pieces.length - 2] === '-') {
+    const rawUrl = 'https://gitlab.com/' + pieces.slice(0, -1).join('/') + '/-/raw/' + pieces[pieces.length - 1];
+    return [{ url: rawUrl, text: await fetchText(rawUrl, fetchImpl) }];
+  }
+  if (url.hostname !== 'github.com' || pieces.length < 2) {
+    return [{ url: sourceUrl, text: await fetchText(sourceUrl, fetchImpl) }];
+  }
+  const owner = pieces[0], repository = pieces[1].replace(/\.git$/u, '');
+  const metadataText = await fetchText('https://api.github.com/repos/' + owner + '/' + repository, fetchImpl);
+  const metadata = JSON.parse(metadataText);
+  const branch = String(metadata.default_branch || 'main');
+  const treeText = await fetchText('https://api.github.com/repos/' + owner + '/' + repository + '/git/trees/' + encodeURIComponent(branch) + '?recursive=1', fetchImpl);
+  const tree = JSON.parse(treeText);
+  if (!Array.isArray(tree.tree)) throw new Error('GitHub repository tree is unavailable');
+  const candidates = tree.tree.filter(item => item && item.type === 'blob' &&
+    /\.(?:txt|csv|json)$/iu.test(item.path || '') &&
+    /(?:proxy|proxies|socks|http|all|list)/iu.test(item.path || ''))
+    .slice(0, 24);
+  if (!candidates.length) throw new Error('No proxy list files were found in this repository');
+  const output = [];
+  for (const item of candidates) {
+    const rawUrl = 'https://raw.githubusercontent.com/' + owner + '/' + repository + '/' + encodeURIComponent(branch) + '/' +
+      item.path.split('/').map(encodeURIComponent).join('/');
+    try { output.push({ url: rawUrl, text: await fetchText(rawUrl, fetchImpl) }); } catch (_) {}
+  }
+  return output;
+}
+
+async function mapLimit(items, concurrency, callback) {
+  const results = new Array(items.length);
+  let index = 0;
+  const count = Math.max(1, Math.min(items.length || 1, concurrency));
+  await Promise.all(Array.from({ length: count }, async () => {
+    while (true) {
+      const current = index++;
+      if (current >= items.length) return;
+      try { results[current] = await callback(items[current], current); }
+      catch (error) { results[current] = { ok: false, error: String(error && error.message || error) }; }
+    }
+  }));
+  return results;
+}
+
+function createProxyPool(options = {}) {
+  const root = path.resolve(options.root || process.cwd());
+  const directory = path.join(root, 'data', 'proxy-pool');
+  const statePath = path.join(directory, 'state.json');
+  const fetchImpl = typeof options.fetch === 'function' ? options.fetch : globalThis.fetch;
+  const probe = typeof options.probe === 'function' ? options.probe : null;
+  const botSessions = typeof options.getBotSessions === 'function' ? options.getBotSessions : () => [];
+  const onAssignments = typeof options.onAssignments === 'function' ? options.onAssignments : async () => {};
+  const authorizeTarget = typeof options.authorizeTarget === 'function' ? options.authorizeTarget : () => true;
+  if (typeof fetchImpl !== 'function') throw new TypeError('Proxy Pool requires a fetch implementation');
+
+  const saved = safeJsonFileRead(statePath, {});
+  const state = {
+    ...defaultState(),
+    ...saved,
+    settings: {
+      ...DEFAULT_SETTINGS,
+      ...(saved.settings || {}),
+      target: { ...DEFAULT_SETTINGS.target, ...((saved.settings && saved.settings.target) || {}) }
+    },
+    autoSetup: { enabled: Boolean(saved.autoSetup && saved.autoSetup.enabled) },
+    buttons: { pull: 'idle', test: 'idle', start: 'idle', ...((saved.buttons && saved.buttons) || {}) },
+    proxies: Array.isArray(saved.proxies) ? saved.proxies : [],
+    sources: Array.isArray(saved.sources) ? saved.sources : [],
+    activeQueue: Array.isArray(saved.activeQueue) ? saved.activeQueue : [],
+    reserveQueue: Array.isArray(saved.reserveQueue) ? saved.reserveQueue : [],
+    quarantinedQueue: Array.isArray(saved.quarantinedQueue) ? saved.quarantinedQueue : [],
+    groups: Array.isArray(saved.groups) ? saved.groups : [],
+    running: Boolean(saved.running)
+  };
+  state.buttons.pull = 'idle';
+  state.buttons.test = 'idle';
+  state.buttons.start = state.running ? 'ready' : 'idle';
+  let autoTimer = null;
+  let cyclePromise = null;
+  let operationPromise = null;
+  let closed = false;
+
+  function persist() {
+    state.updatedAt = new Date().toISOString();
+    safeJsonFileWrite(statePath, state);
+  }
+
+  function getTarget() {
+    const parsed = parseServerEndpoint(state.settings.target.host + ':' + state.settings.target.port);
+    const target = { host: parsed.host, port: parsed.port, version: String(state.settings.target.version || '1.20.4') };
+    if (!/^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?$/u.test(target.version)) throw new TypeError('Minecraft test version must look like 1.20.4');
+    if (!authorizeTarget(target.host, target.port)) throw new Error('The Proxy Pool test target must be included in the dashboard authorized-server list');
+    return target;
+  }
+
+  function getProxy(id) {
+    return state.proxies.find(proxy => proxy.id === id) || null;
+  }
+
+  function proxySnapshot(proxy) {
+    return {
+      id: proxy.id,
+      endpoint: proxy.endpoint,
+      protocol: proxy.protocol,
+      source: proxy.source,
+      state: proxy.state,
+      pingMs: Number.isFinite(proxy.pingMs) ? proxy.pingMs : null,
+      connectMs: Number.isFinite(proxy.connectMs) ? proxy.connectMs : null,
+      consecutiveFailures: Number(proxy.consecutiveFailures || 0),
+      checks: Number(proxy.checks || 0),
+      lastCheckedAt: proxy.lastCheckedAt || null,
+      lastError: proxy.lastError || null,
+      loginProbe: proxy.loginProbe || null
+    };
+  }
+
+  function status() {
+    return {
+      settings: clone(state.settings),
+      sources: clone(state.sources),
+      proxies: state.proxies.map(proxySnapshot),
+      activeQueue: state.activeQueue.map(getProxy).filter(Boolean).map(proxySnapshot),
+      reserveQueue: state.reserveQueue.map(getProxy).filter(Boolean).map(proxySnapshot),
+      quarantinedQueue: state.quarantinedQueue.map(getProxy).filter(Boolean).map(proxySnapshot),
+      groups: clone(state.groups),
+      running: state.running,
+      autoSetup: clone(state.autoSetup),
+      buttons: clone(state.buttons),
+      counts: {
+        total: state.proxies.length,
+        active: state.activeQueue.length,
+        reserve: state.reserveQueue.length,
+        quarantined: state.quarantinedQueue.length,
+        assignedGroups: state.groups.length,
+        usernamesAssigned: state.groups.reduce((sum, group) => sum + group.usernames.length, 0)
+      },
+      lastError: state.lastError,
+      updatedAt: state.updatedAt
+    };
+  }
+
+  function updateSettings(input = {}) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Proxy Pool settings must be an object');
+    const targetInput = input.target || state.settings.target;
+    const target = parseServerEndpoint(
+      String(targetInput.host || '').trim() + ':' + String(targetInput.port === undefined ? 25565 : targetInput.port)
+    );
+    const version = String(targetInput.version || '1.20.4').trim();
+    if (!/^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?$/u.test(version)) throw new TypeError('Minecraft test version must look like 1.20.4');
+    if (!authorizeTarget(target.host, target.port)) throw new Error('The Proxy Pool test target must be included in the dashboard authorized-server list');
+    const maxPingMs = input.maxPingMs === undefined ? state.settings.maxPingMs : Number(input.maxPingMs);
+    const workers = input.workers === undefined ? state.settings.workers : Number(input.workers);
+    const intervalMs = input.intervalMs === undefined ? state.settings.intervalMs : Number(input.intervalMs);
+    const failureLimit = input.failureLimit === undefined ? state.settings.failureLimit : Number(input.failureLimit);
+    const timeoutMs = input.timeoutMs === undefined ? state.settings.timeoutMs : Number(input.timeoutMs);
+    if (!Number.isInteger(maxPingMs) || maxPingMs < 1 || maxPingMs > 5000) throw new RangeError('Maximum ping must be between 1 and 5000 ms');
+    if (!Number.isInteger(workers) || workers < 1 || workers > 32) throw new RangeError('Proxy test workers must be between 1 and 32');
+    if (!Number.isInteger(intervalMs) || intervalMs < 5000 || intervalMs > 60000) throw new RangeError('Auto Setup interval must be between 5 and 60 seconds');
+    if (!Number.isInteger(failureLimit) || failureLimit < 1 || failureLimit > 10) throw new RangeError('Failure threshold must be between 1 and 10');
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 30000) throw new RangeError('Proxy timeout must be between 500 and 30000 ms');
+    const sourceInput = input.sources === undefined ? state.sources : input.sources;
+    if (!Array.isArray(sourceInput) || sourceInput.length > MAX_SOURCE_COUNT) throw new RangeError('Add at most 20 repository sources');
+    const sources = [...new Set(sourceInput.map(validateSourceUrl))];
+    state.settings = {
+      target: { host: target.host, port: target.port, version },
+      maxPingMs, workers, intervalMs, failureLimit, timeoutMs
+    };
+    state.sources = sources;
+    persist();
+    return status();
+  }
+
+  async function pull() {
+    if (operationPromise) throw new Error('Another Proxy Pool operation is already running');
+    if (!state.sources.length) throw new Error('Add at least one GitHub repository or raw proxy-list URL first');
+    state.buttons.pull = 'running';
+    state.lastError = null;
+    persist();
+    operationPromise = (async () => {
+      const collected = [];
+      const failures = [];
+      for (const source of state.sources) {
+        try {
+          const files = await fetchRepositoryProxyFiles(source, fetchImpl);
+          for (const file of files) collected.push(...parseProxyCandidates(file.text, source));
+        } catch (error) {
+          failures.push(source + ': ' + String(error && error.message || error).slice(0, 180));
+        }
+      }
+      const unique = new Map();
+      for (const item of collected) {
+        if (!unique.has(item.url)) unique.set(item.url, item);
+        if (unique.size >= MAX_PROXY_COUNT) break;
+      }
+      const existing = new Map(state.proxies.map(proxy => [proxy.endpoint, proxy]));
+      state.proxies = [...unique.values()].map(item => {
+        const parsed = parseProxyUrl(item.url);
+        const old = existing.get(item.url);
+        return old ? { ...old, source: item.source } : {
+          id: 'proxy-' + crypto.createHash('sha256').update(item.url).digest('hex').slice(0, 14),
+          url: item.url,
+          endpoint: parsed.host + ':' + parsed.port,
+          protocol: parsed.protocol,
+          source: item.source,
+          state: 'untested',
+          pingMs: null,
+          connectMs: null,
+          consecutiveFailures: 0,
+          checks: 0,
+          lastCheckedAt: null,
+          lastError: null,
+          loginProbe: null
+        };
+      });
+      state.activeQueue = [];
+      state.reserveQueue = [];
+      state.quarantinedQueue = [];
+      state.groups = [];
+      state.running = false;
+      state.lastError = failures.length ? failures.join('\n').slice(0, 1200) : null;
+      state.buttons.pull = 'complete';
+      persist();
+      return { found: state.proxies.length, sources: state.sources.length, failures };
+    })();
+    try { return await operationPromise; }
+    catch (error) {
+      state.buttons.pull = 'failed';
+      state.lastError = String(error && error.message || error);
+      persist();
+      throw error;
+    } finally { operationPromise = null; }
+  }
+
+  async function performTest(proxy, target, loginProbe) {
+    const started = Date.now();
+    const testUsername = randomProbeUsername();
+    try {
+      const statusResult = probe
+        ? await probe(proxy.url, target, state.settings, { login: false, username: testUsername })
+        : await minecraftStatusProbe(proxy.url, target, state.settings);
+      if (!statusResult || statusResult.ok !== true) throw new Error(statusResult && statusResult.error || 'Proxy could not reach the Minecraft status endpoint');
+      const connectMs = Number(statusResult.connectMs);
+      const pingMs = Number(statusResult.pingMs);
+      if (!Number.isFinite(connectMs) || connectMs < 0 || !Number.isFinite(pingMs) || pingMs < 0) {
+        throw new Error('Proxy returned invalid timing measurements');
+      }
+      if (pingMs > state.settings.maxPingMs) {
+        return {
+          ok: false, username: testUsername, connectMs, pingMs,
+          error: 'Server status ping ' + Math.round(pingMs) + ' ms exceeds the ' + state.settings.maxPingMs + ' ms limit'
+        };
+      }
+      let login = { state: 'not_requested', detail: 'Status probe only' };
+      if (loginProbe) {
+        login = probe
+          ? await probe(proxy.url, target, state.settings, { login: true, username: testUsername })
+          : await minecraftLoginProbe(proxy.url, target, state.settings, testUsername);
+        if (!login || login.ok === false) throw new Error(login && login.error || 'Minecraft login probe was rejected');
+        login = login.loginProbe || login;
+        if (!['accepted', 'online_mode_auth_required'].includes(login.state)) {
+          throw new Error(login.detail || 'Minecraft login probe did not reach an accepted login stage');
+        }
+      }
+      return { ok: true, username: testUsername, connectMs, pingMs, loginProbe: login, durationMs: Date.now() - started };
+    } catch (error) {
+      return { ok: false, username: testUsername, error: String(error && error.message || error).slice(0, 220), durationMs: Date.now() - started };
+    }
+  }
+
+  async function test() {
+    if (operationPromise) throw new Error('Another Proxy Pool operation is already running');
+    if (!state.proxies.length) throw new Error('Pull proxy repositories before running tests');
+    const target = getTarget();
+    state.buttons.test = 'running';
+    state.lastError = null;
+    persist();
+    operationPromise = (async () => {
+      const results = await mapLimit(state.proxies, state.settings.workers, async proxy => {
+        proxy.state = 'testing';
+        const result = await performTest(proxy, target, true);
+        proxy.checks = Number(proxy.checks || 0) + 1;
+        proxy.lastCheckedAt = new Date().toISOString();
+        proxy.connectMs = Number.isFinite(result.connectMs) ? result.connectMs : null;
+        proxy.pingMs = Number.isFinite(result.pingMs) ? result.pingMs : null;
+        proxy.lastError = result.ok ? null : result.error;
+        proxy.loginProbe = result.loginProbe || null;
+        proxy.consecutiveFailures = result.ok ? 0 : Number(proxy.consecutiveFailures || 0) + 1;
+        proxy.state = result.ok ? 'healthy' : 'failed';
+        return { id: proxy.id, ...result };
+      });
+      const healthy = state.proxies.filter(proxy => proxy.state === 'healthy')
+        .sort((a, b) => a.pingMs - b.pingMs || a.connectMs - b.connectMs);
+      const activeCount = Math.ceil(healthy.length / 2);
+      state.activeQueue = healthy.slice(0, activeCount).map(proxy => proxy.id);
+      state.reserveQueue = healthy.slice(activeCount).map(proxy => proxy.id);
+      state.quarantinedQueue = state.proxies.filter(proxy => proxy.state !== 'healthy').map(proxy => proxy.id);
+      state.groups = [];
+      state.running = false;
+      state.buttons.test = 'complete';
+      state.lastError = null;
+      persist();
+      return {
+        tested: results.length,
+        accepted: healthy.length,
+        rejected: results.length - healthy.length,
+        active: state.activeQueue.length,
+        reserve: state.reserveQueue.length,
+        results
+      };
+    })();
+    try { return await operationPromise; }
+    catch (error) {
+      state.buttons.test = 'failed';
+      state.lastError = String(error && error.message || error);
+      persist();
+      throw error;
+    } finally { operationPromise = null; }
+  }
+
+  async function applyCurrentGroups() {
+    const assignments = state.groups.map(group => ({
+      id: group.id,
+      proxyId: group.proxyId,
+      usernames: [...group.usernames],
+      proxyUrl: getProxy(group.proxyId) && getProxy(group.proxyId).url
+    }));
+    await onAssignments(assignments, { clear: !state.running });
+  }
+
+  async function start() {
+    if (operationPromise) throw new Error('Another Proxy Pool operation is already running');
+    if (state.running) return status();
+    const members = botSessions().filter(bot => bot && !bot.primary && bot.config && bot.username)
+      .map(bot => ({ id: bot.id, username: String(bot.username), config: bot.config }));
+    if (!members.length) throw new Error('Add bot sessions in Bot Sessions before starting Proxy Pool');
+    const groups = [];
+    for (let index = 0; index < members.length; index += 5) groups.push(members.slice(index, index + 5));
+    if (state.activeQueue.length < groups.length) {
+      throw new Error('Not enough active proxies: ' + groups.length + ' unique proxies are required for ' + groups.length + ' username groups');
+    }
+    const used = new Set();
+    const assignments = groups.map((group, index) => {
+      const proxyId = state.activeQueue[index];
+      if (!proxyId || used.has(proxyId)) throw new Error('Proxy Pool cannot assign one proxy to multiple username groups');
+      used.add(proxyId);
+      return {
+        id: 'group-' + (index + 1),
+        proxyId,
+        usernames: group.map(member => member.username)
+      };
+    });
+    state.buttons.start = 'running';
+    state.lastError = null;
+    persist();
+    operationPromise = (async () => {
+      state.groups = assignments;
+      state.running = true;
+      await applyCurrentGroups();
+      state.buttons.start = 'ready';
+      persist();
+      return status();
+    })();
+    try { return await operationPromise; }
+    catch (error) {
+      state.groups = [];
+      state.running = false;
+      state.buttons.start = 'failed';
+      state.lastError = String(error && error.message || error);
+      persist();
+      throw error;
+    } finally { operationPromise = null; }
+  }
+
+  async function stop() {
+    if (operationPromise) throw new Error('Another Proxy Pool operation is already running');
+    state.running = false;
+    state.autoSetup.enabled = false;
+    stopAutoTimer();
+    state.groups = [];
+    state.buttons.start = 'idle';
+    persist();
+    await onAssignments([], { clear: true });
+    return status();
+  }
+
+  async function replaceFailedProxy(proxyId) {
+    const activeIndex = state.activeQueue.indexOf(proxyId);
+    if (activeIndex < 0) return false;
+    const reserveIndex = state.reserveQueue.findIndex(id => {
+      const candidate = getProxy(id);
+      return candidate && candidate.state === 'healthy' &&
+        candidate.consecutiveFailures < state.settings.failureLimit;
+    });
+    const failed = getProxy(proxyId);
+    if (failed) {
+      failed.state = 'quarantined';
+      failed.lastError = failed.lastError || 'Removed after consecutive health-check failures';
+      if (!state.quarantinedQueue.includes(proxyId)) state.quarantinedQueue.push(proxyId);
+    }
+    state.activeQueue.splice(activeIndex, 1);
+    if (reserveIndex >= 0) {
+      const replacementId = state.reserveQueue.splice(reserveIndex, 1)[0];
+      state.activeQueue.splice(activeIndex, 0, replacementId);
+      const replacement = getProxy(replacementId);
+      if (replacement) replacement.state = 'healthy';
+      for (const group of state.groups) {
+        if (group.proxyId === proxyId) group.proxyId = replacementId;
+      }
+      if (state.running) await applyCurrentGroups();
+    } else {
+      for (const group of state.groups) {
+        if (group.proxyId === proxyId) group.proxyId = null;
+      }
+      if (state.running) await applyCurrentGroups();
+    }
+    return true;
+  }
+
+  async function healthCycle() {
+    if (closed || cyclePromise || operationPromise || !state.autoSetup.enabled || !state.proxies.length) return false;
+    cyclePromise = (async () => {
+      const target = getTarget();
+      const monitoredIds = [...new Set([...state.activeQueue, ...state.reserveQueue])];
+      const monitored = monitoredIds.map(getProxy).filter(Boolean);
+      await mapLimit(monitored, state.settings.workers, async proxy => {
+        const result = probe
+          ? await probe(proxy.url, target, state.settings, { login: false, health: true })
+          : await minecraftStatusProbe(proxy.url, target, state.settings);
+        proxy.checks = Number(proxy.checks || 0) + 1;
+        proxy.lastCheckedAt = new Date().toISOString();
+        const ok = Boolean(result && result.ok === true &&
+          Number.isFinite(result.pingMs) && result.pingMs <= state.settings.maxPingMs);
+        if (ok) {
+          proxy.state = 'healthy';
+          proxy.pingMs = result.pingMs;
+          proxy.connectMs = Number.isFinite(result.connectMs) ? result.connectMs : proxy.connectMs;
+          proxy.consecutiveFailures = 0;
+          proxy.lastError = null;
+        } else {
+          proxy.consecutiveFailures = Number(proxy.consecutiveFailures || 0) + 1;
+          proxy.state = 'degraded';
+          proxy.lastError = String(result && result.error ||
+            (!result || !result.ok ? 'Proxy status check failed' : 'Ping exceeded configured threshold')).slice(0, 220);
+        }
+      });
+      const failedActive = state.activeQueue.filter(id => {
+        const proxy = getProxy(id);
+        return !proxy || proxy.consecutiveFailures >= state.settings.failureLimit;
+      });
+      for (const id of failedActive) await replaceFailedProxy(id);
+      const failedReserve = state.reserveQueue.filter(id => {
+        const proxy = getProxy(id);
+        return !proxy || proxy.consecutiveFailures >= state.settings.failureLimit;
+      });
+      state.reserveQueue = state.reserveQueue.filter(id => !failedReserve.includes(id));
+      for (const id of failedReserve) {
+        const proxy = getProxy(id);
+        if (proxy) {
+          proxy.state = 'quarantined';
+          if (!state.quarantinedQueue.includes(id)) state.quarantinedQueue.push(id);
+        }
+      }
+      persist();
+      return true;
+    })();
+    try { return await cyclePromise; }
+    catch (error) {
+      state.lastError = String(error && error.message || error).slice(0, 500);
+      persist();
+      return false;
+    } finally { cyclePromise = null; }
+  }
+
+  function stopAutoTimer() {
+    if (autoTimer) clearInterval(autoTimer);
+    autoTimer = null;
+  }
+
+  function startAutoTimer() {
+    if (closed || autoTimer) return;
+    autoTimer = setInterval(() => { healthCycle().catch(() => {}); }, state.settings.intervalMs);
+    if (typeof autoTimer.unref === 'function') autoTimer.unref();
+    healthCycle().catch(() => {});
+  }
+
+  function setAutoSetup(enabled) {
+    state.autoSetup.enabled = Boolean(enabled);
+    persist();
+    if (state.autoSetup.enabled) startAutoTimer();
+    else stopAutoTimer();
+    return status();
+  }
+
+  function close() {
+    closed = true;
+    stopAutoTimer();
+    return true;
+  }
+
+  if (state.autoSetup.enabled) startAutoTimer();
+
+  return Object.freeze({
+    status,
+    updateSettings,
+    pull,
+    test,
+    start,
+    stop,
+    setAutoSetup,
+    healthCycle,
+    close,
+    statePath
+  });
+}
+
+module.exports = {
+  MAX_SOURCE_COUNT,
+  MAX_PROXY_COUNT,
+  DEFAULT_SETTINGS,
+  defaultState,
+  parseVarInt,
+  encodeVarInt,
+  encodeString,
+  encodePacket,
+  readFrame,
+  createHandshake,
+  randomProbeUsername,
+  parseProxyCandidates,
+  validateSourceUrl,
+  mapLimit,
+  minecraftStatusProbe,
+  minecraftLoginProbe,
+  createProxyPool
+};
