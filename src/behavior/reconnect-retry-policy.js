@@ -170,7 +170,7 @@ function getKickReconnectPolicy(reason) {
     };
   }
 
-  if (/maintenance|server\s+restarting|temporarily\s+unavailable/u.test(text)) {
+  if (/maintenance|server(?:\s+is)?\s+restarting|temporarily\s+unavailable/u.test(text)) {
     return {
       kind: 'server_maintenance',
       autoReconnect: true,
