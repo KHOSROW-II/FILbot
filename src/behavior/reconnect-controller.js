@@ -146,7 +146,7 @@ function createReconnectController(options = {}) {
       if (pending && ticket === generation) {
         disconnectTimer = setTimeoutFn(() => {
           disconnectTimer = null;
-          finish(ticket, 'manual_reconnect_forced_close');
+          finish(ticket, 'manual_reconnect_forced_close', requestedDelayMs);
         }, retryGraceMs);
       }
     }, disconnectTimeoutMs);
@@ -166,7 +166,7 @@ function createReconnectController(options = {}) {
       try {
         if (client && typeof client.end === 'function') client.end('Manual reconnect');
       } catch (_) {}
-      if (pending && ticket === generation) finish(ticket, 'manual_reconnect_quit_error');
+      if (pending && ticket === generation) finish(ticket, 'manual_reconnect_quit_error', requestedDelayMs);
     }
 
     return true;
