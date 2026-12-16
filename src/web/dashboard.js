@@ -1248,7 +1248,104 @@ async function refresh(){
 }
 async function refreshCurrent(){const button=$("refresh");if(button){button.classList.add("refresh-spin");button.disabled=true}try{await refresh();if(currentView==="console")await loadConsole();else if(currentView==="files")await loadFiles();else if(currentView==="logs")await loadLogs();else if(currentView==="tools")await loadTools(true);else if(currentView==="ai-context")await loadAiContextSettings(true);else if(currentView==="packets")await loadPacketStatus()}finally{if(button){button.classList.remove("refresh-spin");button.disabled=false}}}
 function splitTime(line){const match=/^\[([^\]]{4,24})\]\s*/u.exec(line);return match?{time:match[1],text:line.slice(match[0].length)}:{time:"",text:line}}
-function renderChat(lines){const box=$("consoleChat");const pinned=box.scrollHeight-box.scrollTop-box.clientHeight<48;box.replaceChildren();const safe=Array.isArray(lines)?lines.slice(-160):[];$("chatCount").textContent=String(safe.length);if(!safe.length){const empty=document.createElement("div");empty.className="feed-empty";empty.textContent="No chat messages yet";box.append(empty);return}for(const line of safe){const item=splitTime(String(line));const row=document.createElement("div");row.className="chat-row";const time=document.createElement("span");time.className="feed-time";time.textContent=item.time;const body=document.createElement("div");body.className="chat-body";const match=/^([^:]{1,24}):\s*(.*)$/u.exec(item.text);if(match){const speaker=document.createElement("span");speaker.className="chat-speaker";speaker.textContent=match[1];const message=document.createElement("span");message.textContent=match[2];body.append(speaker,message)}else body.textContent=item.text;row.append(time,body);box.append(row)}if(pinned)box.scrollTop=box.scrollHeight}
+function parseAnsiSgrSegments(value){
+ const source=String(value??"");
+ const segments=[];
+ const state={fg:null,bg:null,bold:false,dim:false,italic:false,underline:false,strike:false,inverse:false};
+ const palette=["#000000","#aa0000","#00aa00","#aa5500","#0000aa","#aa00aa","#00aaaa","#aaaaaa","#555555","#ff5555","#55ff55","#ffff55","#5555ff","#ff55ff","#55ffff","#ffffff"];
+ const toHex=channel=>Math.max(0,Math.min(255,channel)).toString(16).padStart(2,"0");
+ const xtermColor=index=>{
+  const n=Math.max(0,Math.min(255,Math.floor(index)));
+  if(n<16)return palette[n];
+  if(n>=232){const gray=8+(n-232)*10;return "#"+toHex(gray)+toHex(gray)+toHex(gray)}
+  const cube=n-16,levels=[0,95,135,175,215,255];
+  return "#"+toHex(levels[Math.floor(cube/36)])+toHex(levels[Math.floor(cube%36/6)])+toHex(levels[cube%6]);
+ };
+ const snapshot=()=>{
+  const style={};
+  const foreground=state.inverse?(state.bg||"#0b1119"):state.fg;
+  const background=state.inverse?(state.fg||"#e7edf5"):state.bg;
+  if(foreground)style.color=foreground;
+  if(background)style.backgroundColor=background;
+  if(state.bold)style.fontWeight="700";
+  if(state.dim)style.opacity="0.72";
+  if(state.italic)style.fontStyle="italic";
+  const decorations=[];
+  if(state.underline)decorations.push("underline");
+  if(state.strike)decorations.push("line-through");
+  if(decorations.length)style.textDecoration=decorations.join(" ");
+  return style;
+ };
+ const append=(text)=>{
+  if(text)segments.push({text,style:snapshot()});
+ };
+ const apply=(raw)=>{
+  const codes=raw===""?[0]:raw.split(/[;:]/u).map(part=>part===""?0:Number(part));
+  for(let i=0;i<codes.length;i++){
+   const code=Number.isFinite(codes[i])?codes[i]:0;
+   if(code===0){state.fg=null;state.bg=null;state.bold=false;state.dim=false;state.italic=false;state.underline=false;state.strike=false;state.inverse=false;continue}
+   if(code===1){state.bold=true;continue}
+   if(code===2){state.dim=true;continue}
+   if(code===3){state.italic=true;continue}
+   if(code===4){state.underline=true;continue}
+   if(code===7){state.inverse=true;continue}
+   if(code===9){state.strike=true;continue}
+   if(code===22){state.bold=false;state.dim=false;continue}
+   if(code===23){state.italic=false;continue}
+   if(code===24){state.underline=false;continue}
+   if(code===27){state.inverse=false;continue}
+   if(code===29){state.strike=false;continue}
+   if(code===39){state.fg=null;continue}
+   if(code===49){state.bg=null;continue}
+   if(code>=30&&code<=37){state.fg=palette[code-30];continue}
+   if(code>=40&&code<=47){state.bg=palette[code-40];continue}
+   if(code>=90&&code<=97){state.fg=palette[code-90+8];continue}
+   if(code>=100&&code<=107){state.bg=palette[code-100+8];continue}
+   if(code===38||code===48){
+    const target=code===38?"fg":"bg";
+    const mode=codes[i+1];
+    if(mode===5&&Number.isFinite(codes[i+2])){
+     state[target]=xtermColor(codes[i+2]);i+=2;continue;
+    }
+    if(mode===2&&[codes[i+2],codes[i+3],codes[i+4]].every(Number.isFinite)){
+     state[target]="#"+toHex(codes[i+2])+toHex(codes[i+3])+toHex(codes[i+4]);i+=4;continue;
+    }
+   }
+  }
+ };
+ const sgr=/(?:\u001b\[|\u009b|\[)([0-9;:]*)m/gu;
+ let cursor=0,match;
+ while((match=sgr.exec(source))!==null){
+  append(source.slice(cursor,match.index));
+  apply(match[1]);
+  cursor=sgr.lastIndex;
+ }
+ let tail=source.slice(cursor);
+ tail=tail
+  .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/gu,"")
+  .replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu,"")
+  .replace(/\u009b[0-?]*[ -/]*[@-~]/gu,"")
+  .replace(/\u001b/gu,"")
+  .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu,"");
+ append(tail);
+ return segments;
+}
+function appendAnsiText(target,value){
+ for(const segment of parseAnsiSgrSegments(value)){
+  if(!segment.text)continue;
+  const span=document.createElement("span");
+  const style=segment.style;
+  if(style.color)span.style.color=style.color;
+  if(style.backgroundColor)span.style.backgroundColor=style.backgroundColor;
+  if(style.fontWeight)span.style.fontWeight=style.fontWeight;
+  if(style.fontStyle)span.style.fontStyle=style.fontStyle;
+  if(style.opacity)span.style.opacity=style.opacity;
+  if(style.textDecoration)span.style.textDecoration=style.textDecoration;
+  span.append(document.createTextNode(segment.text));
+  target.append(span);
+ }
+}
+function renderChat(lines){const box=$("consoleChat");const pinned=box.scrollHeight-box.scrollTop-box.clientHeight<48;box.replaceChildren();const safe=Array.isArray(lines)?lines.slice(-160):[];$("chatCount").textContent=String(safe.length);if(!safe.length){const empty=document.createElement("div");empty.className="feed-empty";empty.textContent="No chat messages yet";box.append(empty);return}for(const line of safe){const item=splitTime(String(line));const row=document.createElement("div");row.className="chat-row";const time=document.createElement("span");time.className="feed-time";time.textContent=item.time;const body=document.createElement("div");body.className="chat-body";const match=/^([^:]{1,24}):\s*(.*)$/u.exec(item.text);if(match){const speaker=document.createElement("span");speaker.className="chat-speaker";appendAnsiText(speaker,match[1]);const message=document.createElement("span");appendAnsiText(message,match[2]);body.append(speaker,message)}else appendAnsiText(body,item.text);row.append(time,body);box.append(row)}if(pinned)box.scrollTop=box.scrollHeight}
 function eventKind(text){if(/\[(?:ERROR|FATAL)\]|\b(?:error|fatal|exception|crash)\b/iu.test(text))return"error";if(/\[(?:WARN|WARNING)\]|\b(?:warning|blocked|timeout)\b/iu.test(text))return"warn";if(/\[(?:AUTH|CONNECTED|SUCCESS)\]|\b(?:connected|authenticated|ready|success)\b/iu.test(text))return"success";return"info"}
 function renderEvents(lines){const box=$("consoleLogs");const pinned=box.scrollHeight-box.scrollTop-box.clientHeight<48;box.replaceChildren();const safe=Array.isArray(lines)?lines.slice(-160):[];const filtered=safe.filter(line=>eventFilter==="all"||eventKind(String(line))===eventFilter);$("eventCount").textContent=String(safe.length);if(!filtered.length){const empty=document.createElement("div");empty.className="feed-empty";empty.textContent=safe.length?"No events match this filter":"No runtime events yet";box.append(empty);return}for(const line of filtered){const item=splitTime(String(line));const row=document.createElement("div");row.className="event-row "+eventKind(item.text);const time=document.createElement("span");time.className="feed-time";time.textContent=item.time;const tag=document.createElement("span");tag.className="event-tag";const label=/\[([A-Z_-]{2,12})\]/u.exec(item.text);tag.textContent=label?label[1]:eventKind(item.text).toUpperCase();const body=document.createElement("div");body.className="event-body";body.textContent=item.text.replace(/^\[[A-Z_-]{2,12}\]\s*/u,"");row.append(time,tag,body);box.append(row)}if(pinned)box.scrollTop=box.scrollHeight}
 async function loadConsole(){try{const d=await(await api("/api/console")).json();latestConsoleChat=Array.isArray(d.chat)?d.chat.slice(-700):[];latestConsoleEvents=Array.isArray(d.logs)?d.logs.slice(-700):[];renderChat(latestConsoleChat);renderEvents(latestConsoleEvents)}catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}}
