@@ -47,7 +47,7 @@ async function fixture(t, options = {}) {
     ownerAuth: { snapshot: () => ({ code: '123456' }) },
     botFleet: options.botFleet,
     proxyPool: options.proxyPool,
-    getLogDirectory: options.getLogDirectory,
+    getLogDirectory: options.getLogDirectory ? botId => options.getLogDirectory(botId, root) : undefined,
     getStorageStatus: options.getStorageStatus,
     getStatus: botId => options.getStatus ? options.getStatus(botId) : ({ connected: true, username: 'testbot' }),
     getAiContextSettings: botId => options.getAiContextSettings ? options.getAiContextSettings(botId) : ({ ...aiContextSettings, playerProfile: false }),
@@ -1539,4 +1539,43 @@ test('secondary dashboard password must not duplicate the primary credential', a
     }),
     ownerAuth: { snapshot: () => ({ code: '123456' }) }
   }), /different from the primary credential/);
+});
+
+
+
+test('structured logs and safe file browsing follow the selected Bot workspace', async t => {
+  const childId = 'bot-0123456789ab';
+  const { base, root } = await fixture(t, {
+    getLogDirectory: (botId, fixtureRoot) => path.join(fixtureRoot, 'data', 'fleet', 'bot-data', 'logs', 'structured')
+  });
+  const botLogDirectory = path.join(root, 'data', 'fleet', 'bot-data', 'logs', 'structured');
+  await fs.mkdir(botLogDirectory, { recursive: true });
+  await fs.writeFile(path.join(botLogDirectory, 'bot-session.jsonl'), '{"event":"bot-only"}\\n');
+  await fs.mkdir(path.join(root, 'data', 'fleet', 'bot-data'), { recursive: true });
+  await fs.writeFile(path.join(root, 'data', 'fleet', 'bot-data', 'tool-controls.json'), '{"schemaVersion":1}');
+  await fs.writeFile(path.join(root, 'data', 'fleet', 'bot-data', 'auth-data.json'), '{"password":"must-not-appear"}');
+
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const headers = { cookie, 'x-filbot-active-bot': childId };
+
+  const logFiles = await fetch(base + '/api/log-files', { headers });
+  assert.equal(logFiles.status, 200);
+  assert.deepEqual((await logFiles.json()).files.map(file => file.path), ['bot-session.jsonl']);
+
+  const selectedLog = await fetch(base + '/api/log-file?file=bot-session.jsonl', { headers });
+  assert.equal(selectedLog.status, 200);
+  assert.match((await selectedLog.json()).lines.join('\\n'), /bot-only/);
+
+  const files = await fetch(base + '/api/files', { headers });
+  assert.equal(files.status, 200);
+  const names = (await files.json()).files.map(file => file.path);
+  assert.ok(names.includes('data/fleet/bot-data/tool-controls.json'));
+  assert.ok(!names.includes('data/fleet/bot-data/auth-data.json'));
+
+  const deniedSecret = await fetch(base + '/api/download?file=' + encodeURIComponent('data/fleet/bot-data/auth-data.json'), { headers });
+  assert.equal(deniedSecret.status, 404);
 });
