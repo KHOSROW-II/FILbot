@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { flattenChatComponentText } = require('../src/behavior/chat-component-text');
 const {
   GAMEUP_LOGIN_TIMEOUT_FALLBACK_MS,
   isGameupTemporaryLoginTimeout,
@@ -21,6 +22,30 @@ test('parses the exact retry countdown from the GameUp kick text', () => {
   assert.equal(parseGameupRetryCountdownMs(prefix + ' Dar 10 Daghighe 1 Saniye Digar Talash Konid.'), 601000);
   assert.equal(getGameupLoginRetryDelayMs(prefix + ' Dar 9 Daghighe 25 Saniye Digar Talash Konid.'), 565000);
   assert.equal(parseGameupRetryCountdownMs('Dar 42 Saniye Digar Talash Konid.'), 42000);
+});
+
+test('recognizes the actual nested GameUp JSON component and its countdown', () => {
+  const component = {
+    text: '',
+    extra: [
+      { bold: true, color: 'red', text: 'GAMEUP' },
+      { text: '\\n' },
+      { color: 'gray', text: 'Emkane Login Be Soorate Movaghat Be Dalile' },
+      { color: 'gray', text: 'Talash Haye Timeout Ziad Vojood Nadarad.' },
+      { text: '\\n \\n' },
+      {
+        color: 'yellow',
+        text: 'Dar ',
+        extra: [
+          { color: 'white', text: '9 Daghighe 25 Saniye' },
+          { text: ' Digar Talash Konid.' }
+        ]
+      }
+    ]
+  };
+  const flattened = flattenChatComponentText(component);
+  assert.match(flattened, /DalileTalash/u);
+  assert.equal(getGameupLoginRetryDelayMs(flattened), 565000);
 });
 
 test('uses the 10 minute and 1 second fallback when the temporary timeout has no countdown', () => {
