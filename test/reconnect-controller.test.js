@@ -102,6 +102,34 @@ test('reconnect delay overrides reject unsafe timer values', () => {
   assert.throws(() => controller.request({ delayMs: 2147483648 }), /between 0 and/);
 });
 
+test('temporary cleanup failures are retried before a new connection starts', () => {
+  const clock = createFakeClock();
+  const events = [];
+  let cleanupCalls = 0;
+  const controller = createReconnectController({
+    getBot: () => new FakeBot({ ended: true }),
+    cleanup: () => {
+      cleanupCalls += 1;
+      if (cleanupCalls === 1) throw new Error('temporary cleanup failure');
+    },
+    connect: () => events.push('connect'),
+    log: message => events.push(message),
+    setTimeoutFn: clock.setTimeout.bind(clock),
+    clearTimeoutFn: clock.clearTimeout.bind(clock),
+    delayMs: 2000,
+    retryGraceMs: 5
+  });
+
+  assert.equal(controller.request({ delayMs: 2000 }), true);
+  assert.equal(cleanupCalls, 1);
+  assert.equal(controller.pending, true);
+  clock.runAll();
+  assert.equal(cleanupCalls, 2);
+  assert.equal(events.filter(event => event === 'connect').length, 1);
+  assert.ok(events.some(event => typeof event === 'string' && event.includes('Cleanup will be retried')));
+  assert.equal(controller.pending, false);
+});
+
 test('reconnect from an already disconnected state starts without waiting for another end event', () => {
   const bot = new FakeBot({ ended: true });
   const { clock, events, controller } = createHarness(bot);
