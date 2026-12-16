@@ -3897,7 +3897,10 @@ function connect() {
   if (sessionLogger.filePath) log('INFO', 'Detailed diagnostics are being written to ' + path.relative(process.cwd(), sessionLogger.filePath));
   else log('WARN', 'Structured diagnostics are unavailable; logging status reports rejected records.');
   loadAuthStore();
-  log('INFO', `Connecting directly to ${host}:${port}`);
+  const proxyConfigured = Boolean(String(process.env.FILBOT_PROXY_URL || '').trim());
+  log('INFO', proxyConfigured
+    ? `Connecting to ${host}:${port} through the configured proxy.`
+    : `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
   log('INFO', 'Creative follow flight sends the vanilla toggle only with server-granted mayFly; server ability updates and position corrections remain authoritative. Target-flight inference is heuristic, not vanilla equivalence.');
   log('INFO', 'Follow intent is retained across manual reconnects. Unintentional connection ends retry indefinitely with a 1-second linear backoff; server login cooldown messages override that delay.');

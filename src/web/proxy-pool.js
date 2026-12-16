@@ -635,6 +635,7 @@ function createProxyPool(options = {}) {
       id: group.id,
       proxyId: group.proxyId,
       usernames: [...group.usernames],
+      members: Array.isArray(group.members) ? clone(group.members) : [],
       proxyUrl: getProxy(group.proxyId) && getProxy(group.proxyId).url
     }));
     await onAssignments(assignments, { clear: !state.running });
@@ -659,7 +660,12 @@ function createProxyPool(options = {}) {
       return {
         id: 'group-' + (index + 1),
         proxyId,
-        usernames: group.map(member => member.username)
+        usernames: group.map(member => member.username),
+        members: group.map(member => ({
+          username: member.username,
+          host: member.config.host,
+          port: member.config.port
+        }))
       };
     });
     state.buttons.start = 'running';

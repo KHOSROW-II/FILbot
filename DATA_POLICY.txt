@@ -40,6 +40,13 @@ provider's data-handling terms and configuration. AI usage accounting and ordina
 SQLite social-memory databases are not encrypted by this profile encryption
 feature.
 
+Proxy Pool source URLs, extracted proxy endpoints, health measurements,
+active/reserve queues and group assignments are stored in data/proxy-pool/state.json.
+Dashboard-managed Bot Fleet definitions and proxy selections are stored in
+data/dashboard-base/bots.json. Public free proxies are third-party network
+intermediaries; review source repositories, avoid sending passwords or sensitive
+traffic through them, and expect endpoints and availability to change.
+
 3. KEYS AND SECURITY
 The operator must configure all three FILBOT_PROFILE_* environment variables:
 one 64-bit hexadecimal key and two 128-bit hexadecimal key shares. FILbot

@@ -240,14 +240,19 @@ function createDashboardBase(options = {}) {
     getBotSessions: () => botFleet.list().filter(bot => !bot.primary),
     authorizeTarget: (hostName, targetPort) => authorizeServer(hostName, targetPort, env.FILBOT_ALLOWED_SERVERS).allowed,
     onAssignments: async (assignments, context = {}) => {
-      const byUsername = new Map();
+      const assignmentKey = (username, hostName, targetPort) =>
+        String(hostName || '').toLowerCase() + ':' + Number(targetPort) + '\u0000' + String(username || '').toLowerCase();
+      const byServerUsername = new Map();
       for (const group of assignments) {
         const proxyUrl = String(group.proxyUrl || '');
-        for (const username of group.usernames || []) byUsername.set(String(username).toLowerCase(), proxyUrl);
+        for (const member of group.members || []) {
+          byServerUsername.set(assignmentKey(member.username, member.host, member.port), proxyUrl);
+        }
       }
       const current = botFleet.list().filter(bot => !bot.primary);
       for (const bot of current) {
-        const desiredProxyUrl = context.clear === true ? '' : (byUsername.get(String(bot.username).toLowerCase()) || '');
+        const desiredProxyUrl = context.clear === true ? '' :
+          (byServerUsername.get(assignmentKey(bot.username, bot.config && bot.config.host, bot.config && bot.config.port)) || '');
         const existingProxyUrl = String((bot.config && bot.config.proxyUrl) || '');
         if (desiredProxyUrl === existingProxyUrl) continue;
         await botFleet.updateBot(bot.id, { ...bot.config, proxyUrl: desiredProxyUrl });
