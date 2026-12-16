@@ -384,6 +384,7 @@ let kickReconnectEligible = false;
 let kickReconnectAttempts = 0;
 let kickReconnectDelayOverrideMs = null;
 let autoReconnectBlocked = false;
+let manualRestartOverrideSchedule = false;
 let networkDiagnosticsTimer = null;
 let networkDiagnosticsClient = null;
 let networkPacketListener = null;
@@ -2913,6 +2914,7 @@ async function executeCommand(raw) {
   if (command === '.exit' || command === 'exit' || command === 'quit') return shutdown();
   if (cleanCommand === '.disconnect' || cleanCommand === 'disconnect') {
     operatorDisconnected = true;
+    manualRestartOverrideSchedule = false;
     if (reconnectController) reconnectController.cancel();
     if (ambientMotion) ambientMotion.close();
     ambientMotion = null;
@@ -2937,6 +2939,7 @@ async function executeCommand(raw) {
       cleanCommand === 'restart' || cleanCommand === '.restart') {
     const forceRestart = cleanCommand === 'restart' || cleanCommand === '.restart';
     operatorDisconnected = false;
+    manualRestartOverrideSchedule = forceRestart;
     kickReconnectEligible = false;
     kickReconnectDelayOverrideMs = null;
     autoReconnectBlocked = false;
@@ -2945,7 +2948,8 @@ async function executeCommand(raw) {
     // old bot object is already disconnected or a retry is already queued.
     if (reconnectController) reconnectController.cancel();
     if (!reconnectController || !reconnectController.request({ delayMs: 1000 })) {
-      log('WARN', 'Reconnect/restart could not be scheduled. Check the daily connection schedule and process state.');
+      manualRestartOverrideSchedule = false;
+      log('WARN', 'Reconnect/restart could not be scheduled. Check the process state.');
     } else {
       log('RECONNECT', forceRestart
         ? 'Forced restart accepted. A fresh Minecraft connection will be started in 1 second, regardless of current connection state.'
@@ -3823,8 +3827,8 @@ function trackMineflayerLoginIdentity(client) {
 function connect() {
   loginIdentitySubmitted = false;
   if (shuttingDown) return;
-  if (scheduleOffline) {
-    log('SCHEDULE', `Connection start deferred by daily schedule (${agentConfig.scheduleOnlineTime}–${agentConfig.scheduleOfflineTime}; timezone: ${agentConfig.scheduleTimeZone}). Set FILBOT_SCHEDULE_ENABLED=false to connect at all times.`);
+  if (scheduleOffline && !manualRestartOverrideSchedule) {
+    log('SCHEDULE', `Connection start deferred by daily schedule (${agentConfig.scheduleOnlineTime}–${agentConfig.scheduleOfflineTime}; timezone: ${agentConfig.scheduleTimeZone}). Use .restart to force one connection attempt, or set FILBOT_SCHEDULE_ENABLED=false to connect at all times.`);
     return;
   }
   if (operatorDisconnected) {
@@ -4102,6 +4106,7 @@ function connect() {
     kickReconnectDelayOverrideMs = null;
     kickReconnectEligible = false;
     autoReconnectBlocked = false;
+    manualRestartOverrideSchedule = false;
     if (chatTransportMonitor) chatTransportMonitor.close();
     chatTransportMonitor = createChatTransportMonitor(connectionBot, {
       botName: connectionBot.username,
@@ -4128,6 +4133,7 @@ function connect() {
     kickReconnectDelayOverrideMs = null;
     kickReconnectEligible = false;
     autoReconnectBlocked = false;
+    manualRestartOverrideSchedule = false;
     if (ambientMotion) ambientMotion.close();
     ambientMotion = null;
     worldModel.recordEvent('respawn');
@@ -4643,7 +4649,7 @@ reconnectController = createReconnectController({
   },
   onDiagnostic: (event, context) => diagnostic('connection', event.endsWith('_FAILED') || event.endsWith('_TIMEOUT') ? 'warn' : 'info', event, context, { sessionId: connectionSessionId }),
   log: (message, level = 'INFO') => log(level === 'WARN' ? 'WARN' : 'RECONNECT', message),
-  isActive: () => !shuttingDown && !scheduleOffline && !operatorDisconnected,
+  isActive: () => !shuttingDown && (!scheduleOffline || manualRestartOverrideSchedule) && !operatorDisconnected,
   delayMs: 1000,
   disconnectTimeoutMs: 3000
 });
@@ -4666,10 +4672,12 @@ operatingSchedule = createOperatingSchedule({
       return;
     }
     if (!online) {
-      log('SCHEDULE', 'Scheduled offline window started; disconnecting from Minecraft until ' + agentConfig.scheduleOnlineTime + '.');
-      if (reconnectController) reconnectController.cancel();
+      log('SCHEDULE', manualRestartOverrideSchedule
+        ? 'Scheduled offline window started; the explicit .restart override remains active until Minecraft login succeeds.'
+        : 'Scheduled offline window started; disconnecting from Minecraft until ' + agentConfig.scheduleOnlineTime + '.');
+      if (!manualRestartOverrideSchedule && reconnectController) reconnectController.cancel();
       const current = bot;
-      if (current && typeof current.quit === 'function' && current._client && current._client.ended !== true) {
+      if (!manualRestartOverrideSchedule && current && typeof current.quit === 'function' && current._client && current._client.ended !== true) {
         try { current.quit('FILbot scheduled offline window'); } catch (_) {}
       }
     } else {
