@@ -163,6 +163,10 @@ function createBotFleetManager(options = {}) {
       port: normalizePort(options.primary.port),
       username: String(options.primary.username || '').toLowerCase()
     } : null;
+  const getPrimaryPacketStatus = typeof options.getPrimaryPacketStatus === 'function'
+    ? options.getPrimaryPacketStatus : null;
+  const sendPrimaryPacket = typeof options.sendPrimaryPacket === 'function'
+    ? options.sendPrimaryPacket : null;
   const bots = new Map();
   const childStopTimeouts = {
     gracefulMs: options.childStopTimeouts && options.childStopTimeouts.gracefulMs !== undefined ? options.childStopTimeouts.gracefulMs : 5000,
@@ -420,11 +424,12 @@ function createBotFleetManager(options = {}) {
     const primary = {
       id: 'primary',
       primary: true,
-      username: String(primaryStatus.username || 'Main session'),
-      server: String(primaryStatus.server || '—'),
+      username: String(primaryStatus.username || (primaryConfig && primaryConfig.username) || 'Main session'),
+      server: String(primaryStatus.server || (primaryConfig && primaryConfig.host + ':' + primaryConfig.port) || '—'),
       connected: Boolean(primaryStatus.connected),
       state: primaryStatus.connected ? 'connected' : 'disconnected',
-      status: primaryStatus
+      status: primaryStatus,
+      config: primaryConfig ? { host: primaryConfig.host, port: primaryConfig.port } : null
     };
     return includePrimary ? [primary, ...[...bots.values()].map(snapshot)] : [...bots.values()].map(snapshot);
   }
@@ -484,9 +489,23 @@ function createBotFleetManager(options = {}) {
 
   const packetWorkerPool = createPacketWorkerPool({
     env,
-    listBots: () => [...bots.values()].map(snapshot),
-    getPacketStatus: id => packetStatus(id),
-    sendPacket: (id, action, payload) => sendPacket(id, action, payload)
+    listBots: () => {
+      const primaryWorker = includePrimary && primaryConfig && getPrimaryPacketStatus && sendPrimaryPacket
+        ? [{
+          id: 'primary',
+          primary: true,
+          username: primaryConfig.username,
+          config: { host: primaryConfig.host, port: primaryConfig.port }
+        }]
+        : [];
+      return [...primaryWorker, ...[...bots.values()].map(snapshot)];
+    },
+    getPacketStatus: id => id === 'primary' && getPrimaryPacketStatus
+      ? getPrimaryPacketStatus()
+      : packetStatus(id),
+    sendPacket: (id, action, payload) => id === 'primary' && sendPrimaryPacket
+      ? sendPrimaryPacket(action, payload)
+      : sendPacket(id, action, payload)
   });
 
   return Object.freeze({ addBot, updateBot, removeBot, request, sendCommand: (id, command) => request(id, 'command', { command }), sendPacket, packetStatus, packetCatalog, startPacketPool: input => packetWorkerPool.start(input), stopPacketPool: () => packetWorkerPool.stop(), packetPoolStatus: () => packetWorkerPool.status(), list, getStatus, getConsole, close });
