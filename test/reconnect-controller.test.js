@@ -84,6 +84,24 @@ test('reconnect waits for the old bot to end, then starts a new connection', () 
   assert.equal(controller.pending, false);
 });
 
+test('a reconnect request uses its exact per-request delay override', () => {
+  const bot = new FakeBot();
+  const { clock, events, controller } = createHarness(bot);
+
+  assert.equal(controller.request({ delayMs: 2000 }), true);
+  assert.deepEqual(clock.delays, [2000]);
+  clock.runAll();
+  assert.equal(events.filter(event => event[0] === 'connect').length, 1);
+  assert.equal(controller.pending, false);
+});
+
+test('reconnect delay overrides reject unsafe timer values', () => {
+  const bot = new FakeBot();
+  const { controller } = createHarness(bot);
+  assert.throws(() => controller.request({ delayMs: -1 }), /between 0 and/);
+  assert.throws(() => controller.request({ delayMs: 2147483648 }), /between 0 and/);
+});
+
 test('reconnect from an already disconnected state starts without waiting for another end event', () => {
   const bot = new FakeBot({ ended: true });
   const { clock, events, controller } = createHarness(bot);
