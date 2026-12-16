@@ -158,6 +158,131 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   await manager.close();
 });
 
+test('primary dashboard session can join a Packet Worker Pool with one Bot Fleet session', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-fleet-primary-pool-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const children = [];
+  const primaryCalls = [];
+  const primaryState = {
+    targetScope: 'trusted',
+    identity: { username: 'Primary', server: 'mc.example.net:25565' },
+    connection: { tcpConnected: true, canSend: true, protocolState: 'play' },
+    stream: null,
+    lastStream: null
+  };
+
+  class Child extends EventEmitter {
+    constructor() {
+      super();
+      this.stdout = new PassThrough();
+      this.stderr = new PassThrough();
+      this.exitCode = null;
+      this.connected = true;
+      this.sent = [];
+      this.packetState = {
+        targetScope: 'trusted',
+        identity: { username: 'Secondary', server: 'mc.example.net:25565' },
+        connection: { tcpConnected: true, canSend: true, protocolState: 'play' },
+        stream: null,
+        lastStream: null
+      };
+    }
+    send(message, callback) {
+      this.sent.push(message);
+      if (callback) callback(null);
+      setImmediate(() => {
+        const respond = (result = {}, ok = true) => this.emit('message', {
+          type: 'fleet:response', requestId: message.requestId, ok, result
+        });
+        if (message.action === 'stop') {
+          respond({ stopping: true });
+          this.exitCode = 0;
+          this.connected = false;
+          this.emit('exit', 0, null);
+        } else if (message.action === 'packet:status') {
+          respond(this.packetState);
+        } else if (message.action === 'packet:start') {
+          this.packetState.stream = { running: true, sentPackets: 0, sentBytes: 0 };
+          respond({ running: true });
+        } else if (message.action === 'packet:stop') {
+          this.packetState.lastStream = this.packetState.stream || { sentPackets: 0, sentBytes: 0 };
+          this.packetState.stream = { running: false, sentPackets: 0, sentBytes: 0 };
+          respond({ stopped: true });
+        } else if (message.requestId) {
+          respond({ accepted: true });
+        }
+      });
+      return true;
+    }
+    kill() {
+      if (this.exitCode !== null) return false;
+      this.exitCode = 0;
+      this.connected = false;
+      this.emit('exit', 0, null);
+      return true;
+    }
+  }
+
+  const manager = createBotFleetManager({
+    root,
+    maxBots: 3,
+    primary: { host: 'mc.example.net', port: 25565, username: 'Primary' },
+    env: {
+      FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565',
+      FILBOT_PACKET_LAB_TRUSTED_IPS: 'mc.example.net'
+    },
+    getPrimaryPacketStatus: () => ({ ...primaryState }),
+    sendPrimaryPacket: async (action, payload = {}) => {
+      primaryCalls.push({ action, payload });
+      if (action === 'packet:start') {
+        primaryState.stream = { running: true, sentPackets: 0, sentBytes: 0 };
+        return { running: true };
+      }
+      if (action === 'packet:stop') {
+        primaryState.lastStream = primaryState.stream || { sentPackets: 0, sentBytes: 0 };
+        primaryState.stream = { running: false, sentPackets: 0, sentBytes: 0 };
+        return { stopped: true };
+      }
+      throw new Error('Unsupported primary packet action');
+    },
+    fork: () => {
+      const child = new Child();
+      children.push(child);
+      return child;
+    }
+  });
+
+  const bot = manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'Secondary', version: '1.20.4'
+  });
+  const primaryListing = manager.list({
+    username: 'Primary', server: 'mc.example.net:25565', connected: true
+  })[0];
+  assert.deepEqual(primaryListing.config, { host: 'mc.example.net', port: 25565 });
+
+  const started = await manager.startPacketPool({
+    workerIds: ['primary', bot.id],
+    stage: 'play',
+    name: 'custom_payload',
+    payload: { channel: 'filbot:primary-pool-test' },
+    bytesPerSecond: 1024,
+    packetsPerSecond: 2,
+    durationMs: 5000,
+    maxTotalPackets: 2,
+    maxTotalBytes: 4096
+  });
+  assert.equal(started.running, true);
+  assert.equal(started.activeWorkers, 2);
+  assert.ok(primaryCalls.some(call => call.action === 'packet:start'));
+  assert.ok(children[0].sent.some(message => message.action === 'packet:start'));
+
+  const stopped = await manager.stopPacketPool();
+  assert.equal(stopped.stopped, true);
+  assert.ok(primaryCalls.some(call => call.action === 'packet:stop'));
+  assert.ok(children[0].sent.some(message => message.action === 'packet:stop'));
+  await manager.close();
+});
+
 test('dashboard-first fleet omits the placeholder primary and can use all configured slots', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-fleet-base-test-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
