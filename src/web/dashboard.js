@@ -229,7 +229,7 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
 </nav><div class="sidefoot">REMOTE OPERATOR PANEL<br>AUTHENTICATED SESSION</div></aside>
 <main class="main"><div id="sectionLockOverlay" class="section-lock-overlay hidden" role="status" aria-live="polite"><div class="section-lock-card"><div class="section-lock-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div><div class="eyebrow">Restricted section</div><div id="sectionLockMessage" class="section-lock-message"></div></div></div><div id="visitorBanner" class="visitor-banner hidden" role="status">READ-ONLY VISITOR MODE · controls are disabled</div><header class="top"><div class="top-left"><h1 id="pageTitle" class="page-title">Overview</h1><div id="pageSubtitle" class="page-subtitle">Live bot status and controls</div></div><div class="page-actions"><span class="small" id="liveIndicator">LIVE · AUTO REFRESH</span><button id="refresh" type="button" class="icon" title="Refresh current view" aria-label="Refresh current view">↻</button></div></header>
 <section id="bots" class="view hidden">
- <div class="bots-page-head"><div class="bots-page-title"><h2 class="section-title">Bots</h2><span id="overviewBotCount" class="count">0</span></div><button id="addBotButton" type="button" class="primary">＋ Add bot</button></div>
+ <div class="bots-page-head"><div class="bots-page-title"><h2 class="section-title">Bots</h2><span id="botsHeaderCount" class="count">0</span></div><button id="addBotButton" type="button" class="primary">＋ Add bot</button></div>
  <div class="card bots-page-card"><div class="section-head"><h3 class="section-title">Bot sessions</h3><span class="small">Select a bot to manage its connection and runtime controls.</span></div><div id="botWorkspaceList" class="bot-workspace-list"><div class="feed-empty">No bot sessions configured yet.</div></div></div>
 </section>
 <section id="console" class="view console-view hidden"><div class="console-grid"><section class="console-card"><div class="console-head"><div class="console-heading"><span>Server chat</span><span id="chatCount" class="count">0</span></div><div class="head-actions"><button type="button" class="copy-feed" id="copyChatFeed" title="Copy latest 700 chat messages" aria-label="Copy latest 700 chat messages">⧉</button><span class="small">Live messages</span></div></div><div id="consoleChat" class="feed" aria-live="polite"><div class="feed-empty">Waiting for chat…</div></div></section><section class="console-card"><div class="console-head"><div class="console-heading"><span>Events</span><span id="eventCount" class="count">0</span></div><div class="head-actions"><button class="filter active" data-event-filter="all">All</button><button class="filter" data-event-filter="warn">Warn</button><button class="filter" data-event-filter="error">Errors</button><button type="button" class="copy-feed" id="copyEventFeed" title="Copy latest 700 events" aria-label="Copy latest 700 events">⧉</button></div></div><div id="consoleLogs" class="feed" aria-live="polite"><div class="feed-empty">Waiting for events…</div></div></section></div><div class="command-dock"><form id="consoleForm" class="console-form"><input id="consoleCommand" type="text" autocomplete="off" maxlength="1024" placeholder="Command: help · agent status · force-lock status" required><button class="primary" type="submit">Run ↵</button></form><div class="command-hints"><span class="small">Quick:</span><button class="hint" data-command="help">help</button><button class="hint" data-command="agent status">agent status</button><button class="hint" data-command="force-lock status">force-lock status</button><button class="hint" id="toggleCommandDirectory" type="button">All commands ▾</button></div><div id="commandDirectory" class="command-directory hidden"></div></div></section>
@@ -587,6 +587,7 @@ function renderOverviewFleet(){
 }
 function renderBotSessions(){
  const box=$("botWorkspaceList");if(!box)return;box.replaceChildren();
+ const headerCount=$("botsHeaderCount");if(headerCount)headerCount.textContent=String(botSessions.length);
  for(const bot of botSessions){
   const state=getBotVisualState(bot);
   const card=document.createElement("article");card.className="bot-workspace-item"+(bot.id===activeBotId?" active":"");
@@ -2343,7 +2344,7 @@ function createWebDashboard(options = {}) {
     const normalized = String(relative || '').replace(/\\/gu, '/').toLowerCase();
     const parts = normalized.split('/');
     const name = parts.at(-1) || '';
-    if (parts.some(part => part === '.env' || part === 'secrets' || part === 'credentials')) return true;
+    if (parts.some(part => part === 'secrets' || part === 'credentials') || name === '.env' || name.startsWith('.env.')) return true;
     if (name === 'auth-data.json' || name.startsWith('auth-data.json.') ||
         name === 'owner-auth.json' || name === 'token-store.json' ||
         name === 'credentials.json' || name === 'secrets.json') return true;
