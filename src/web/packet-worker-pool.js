@@ -1,5 +1,13 @@
 'use strict';
 
+const {
+  normalizePacketSpec,
+  LOCAL_MAX_BYTES_PER_SECOND,
+  LOCAL_MAX_STREAM_TOTAL_PACKETS,
+  LOCAL_MAX_STREAM_TOTAL_BYTES,
+  MAX_STREAM_DURATION_MS: SENDER_MAX_STREAM_DURATION_MS
+} = require('./custom-packet-sender');
+
 const MAX_WORKERS = 4;
 const LOOPBACK_HOST = '127.0.0.1';
 const WILDCARD_HOSTS = new Set(['0.0.0.0', '::', '*']);
@@ -35,7 +43,7 @@ function normalizeHost(value, label = 'Server host') {
   if (/[\s/:?#]/u.test(host) && !IPV6_PATTERN.test(host)) {
     throw new TypeError(label + ' must be a bare hostname or IP address');
   }
-  if (WILDCARD_HOSTS.has(host)) return host === '::' || host === '*' ? '::1' : LOOPBACK_HOST;
+  if (WILDCARD_HOSTS.has(host)) throw new TypeError(label + ' must be a concrete destination, not a wildcard address');
   return host;
 }
 
@@ -61,7 +69,7 @@ function normalizePacketPoolInput(input) {
   }
   const workerIds = input.workerIds;
   if (!Array.isArray(workerIds) || workerIds.length < 2 || workerIds.length > MAX_WORKERS ||
-      workerIds.some(id => typeof id !== 'string' || !/^bot-[a-f0-9]{12}$/u.test(id)) ||
+      workerIds.some(id => typeof id !== 'string' || (id !== 'primary' && !/^bot-[a-f0-9]{12}$/u.test(id))) ||
       new Set(workerIds).size !== workerIds.length) {
     throw new TypeError('Select between 2 and ' + MAX_WORKERS + ' distinct Bot Fleet sessions');
   }
@@ -71,7 +79,7 @@ function normalizePacketPoolInput(input) {
     throw new TypeError('Unsupported protocol stage');
   }
   const name = String(input.name || '').trim();
-  if (!/^[a-z0-9_]{1,64}$/iu.test(name)) throw new TypeError('Packet name is invalid');
+  if (!/^[a-z][a-z0-9_]{0,63}$/u.test(name)) throw new TypeError('Packet name must be a lowercase protocol identifier');
   const payload = input.payload === undefined ? {} : input.payload;
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new TypeError('Packet body must be a JSON object');
@@ -81,9 +89,10 @@ function normalizePacketPoolInput(input) {
     MAX_AGGREGATE_BYTES_PER_SECOND, 'Aggregate bandwidth');
   const packetsPerSecond = integerInRange(input.packetsPerSecond, workerCount,
     MAX_AGGREGATE_PACKETS_PER_SECOND, 'Aggregate packet rate');
-  const durationMs = integerInRange(input.durationMs, 1_000, MAX_STREAM_DURATION_MS, 'Duration');
+  const durationMs = integerInRange(input.durationMs, 1_000,
+    Math.min(MAX_STREAM_DURATION_MS, SENDER_MAX_STREAM_DURATION_MS), 'Duration');
   const maxTotalPackets = integerInRange(input.maxTotalPackets, workerCount,
-    MAX_AGGREGATE_TOTAL_PACKETS, 'Aggregate packet budget');
+    Math.min(MAX_AGGREGATE_TOTAL_PACKETS, workerCount * LOCAL_MAX_STREAM_TOTAL_PACKETS), 'Aggregate packet budget');
   const maxTotalBytes = integerInRange(input.maxTotalBytes, workerCount * MIN_TOTAL_BYTES_PER_WORKER,
     MAX_AGGREGATE_TOTAL_BYTES, 'Aggregate byte budget');
 
@@ -117,12 +126,12 @@ function createPacketWorkerPool(options = {}) {
   const explicitlyTrustsHost = host => {
     const entries = trustedEntries();
     if (!entries.length) return false;
+    // Worker pools require a concrete, exact allowlist entry. A global
+    // trust-all token is deliberately insufficient for coordinated workers.
+    if (entries.some(entry => WILDCARD_HOSTS.has(entry))) return false;
     if (entries.includes(host)) return true;
-    if (host === LOOPBACK_HOST &&
-        (entries.includes('localhost') || entries.includes('::1') || entries.includes('[::1]'))) {
-      return true;
-    }
-    return entries.includes('0.0.0.0') || entries.includes('::') || entries.includes('*');
+    return host === LOOPBACK_HOST &&
+      (entries.includes('localhost') || entries.includes('::1') || entries.includes('[::1]'));
   };
 
   let current = null;
@@ -198,8 +207,8 @@ function createPacketWorkerPool(options = {}) {
     const allBots = options.listBots();
     const byId = new Map(allBots.map(bot => [bot.id, bot]));
     const selected = workerIds.map(id => byId.get(id));
-    if (selected.some(bot => !bot || bot.primary === true || !bot.config)) {
-      throw new Error('Worker Pool can use only existing non-primary Bot Fleet sessions');
+    if (selected.some(bot => !bot || !bot.config)) {
+      throw new Error('Worker Pool can use only existing sessions with a configured server endpoint');
     }
     const endpoints = selected.map(bot => {
       if (!Number.isInteger(bot.config.port) || bot.config.port < 1 || bot.config.port > 65535) {
@@ -236,8 +245,8 @@ function createPacketWorkerPool(options = {}) {
       const { bots, host, target } = selection;
 
       if (!explicitlyTrustsHost(host)) {
-        throw new Error('Add the target host ' + host +
-          ' to FILBOT_PACKET_LAB_TRUSTED_IPS (or set it to 0.0.0.0 to trust every target)');
+        throw new Error('Add the exact target host ' + host +
+          ' to FILBOT_PACKET_LAB_TRUSTED_IPS; wildcard trust-all entries are not accepted for Worker Pool');
       }
 
       const states = await Promise.all(bots.map(async bot => {
@@ -248,8 +257,11 @@ function createPacketWorkerPool(options = {}) {
         if (!status.connection || status.connection.canSend !== true || !status.connection.tcpConnected) {
           throw new Error('Every selected worker must have a connected, identity-ready Minecraft session');
         }
+        if (status.stream && status.stream.running) {
+          throw new Error('Worker ' + (bot.username || bot.id) + ' already has an active Packet Lab stream; stop it before starting a pool');
+        }
         if (!status.identity || normalizeServerString(status.identity.server) !== target ||
-            status.identity.username !== bot.username) {
+            String(status.identity.username || '').toLowerCase() !== String(bot.username || '').toLowerCase()) {
           throw new Error('Worker identity does not match the selected ' + target + ' target');
         }
         const protocolState = status.connection.protocolState;
@@ -277,6 +289,36 @@ function createPacketWorkerPool(options = {}) {
           perWorker.maxTotalPackets.some(value => value < 1) ||
           perWorker.maxTotalBytes.some(value => value < MIN_TOTAL_BYTES_PER_WORKER)) {
         throw new RangeError('Aggregate budgets are too small for the selected worker count');
+      }
+
+      // Use the packet sender's own validation/estimator before starting any
+      // worker. The sender rejects a packet larger than its per-worker rate or
+      // cumulative byte budget; catch that here with an actionable pool error.
+      const packetSpec = normalizePacketSpec({
+        name: spec.name,
+        stage: spec.stage,
+        payload: spec.payload,
+        bytesPerSecond: LOCAL_MAX_BYTES_PER_SECOND,
+        packetsPerSecond: 1,
+        durationMs: 1_000,
+        maxTotalPackets: 1,
+        maxTotalBytes: LOCAL_MAX_STREAM_TOTAL_BYTES,
+        resumeOnReconnect: false
+      }, { isTrustedTarget: true });
+      const estimatedPacketBytes = packetSpec.estimatedBytes;
+      const minimumWorkerRate = Math.min(...perWorker.bytesPerSecond);
+      const minimumWorkerByteBudget = Math.min(...perWorker.maxTotalBytes);
+      if (minimumWorkerRate < estimatedPacketBytes) {
+        const requiredAggregateRate = estimatedPacketBytes * count;
+        throw new RangeError('Packet is estimated at ' + estimatedPacketBytes +
+          ' bytes; each worker needs at least that many bytes/sec. Increase aggregate bytes/sec to at least ' +
+          requiredAggregateRate + ' for ' + count + ' workers.');
+      }
+      if (minimumWorkerByteBudget < estimatedPacketBytes) {
+        const requiredAggregateBudget = estimatedPacketBytes * count;
+        throw new RangeError('Packet is estimated at ' + estimatedPacketBytes +
+          ' bytes; increase the aggregate total byte budget to at least ' +
+          requiredAggregateBudget + ' for ' + count + ' workers.');
       }
 
       const pool = {
