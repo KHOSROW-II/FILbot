@@ -2,10 +2,12 @@
 
 const MAX_WORKERS = 4;
 const LOOPBACK_HOST = '127.0.0.1';
+const WILDCARD_HOSTS = new Set(['0.0.0.0', '::', '*']);
+const IPV6_PATTERN = /^[0-9a-f:.]+$/iu;
 const MAX_AGGREGATE_BYTES_PER_SECOND = 2_000_000;
-const MAX_AGGREGATE_PACKETS_PER_SECOND = 80;
-const MAX_STREAM_DURATION_MS = 30_000;
-const MAX_AGGREGATE_TOTAL_PACKETS = 2_000;
+const MAX_AGGREGATE_PACKETS_PER_SECOND = 1000;
+const MAX_STREAM_DURATION_MS = 300_000;
+const MAX_AGGREGATE_TOTAL_PACKETS = 2_000_000;
 const MAX_AGGREGATE_TOTAL_BYTES = 8 * 1024 * 1024;
 const MIN_BYTES_PER_WORKER = 128;
 const MIN_TOTAL_BYTES_PER_WORKER = 1024;
@@ -22,6 +24,35 @@ function integerInRange(value, min, max, label) {
     throw new RangeError(label + ' must be an integer between ' + min + ' and ' + max);
   }
   return number;
+}
+
+function normalizeHost(value, label = 'Server host') {
+  const raw = String(value === undefined || value === null ? '' : value).trim();
+  if (!raw) throw new TypeError(label + ' must not be empty');
+  const unbracketed = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
+  const host = unbracketed.toLowerCase();
+  if (!host || host.length > 253) throw new TypeError(label + ' is invalid');
+  if (/[\s/:?#]/u.test(host) && !IPV6_PATTERN.test(host)) {
+    throw new TypeError(label + ' must be a bare hostname or IP address');
+  }
+  if (WILDCARD_HOSTS.has(host)) return host === '::' || host === '*' ? '::1' : LOOPBACK_HOST;
+  return host;
+}
+
+function formatTarget(host, port) {
+  return (host.includes(':') ? '[' + host + ']' : host) + ':' + port;
+}
+
+function normalizeServerString(value) {
+  const raw = String(value === undefined || value === null ? '' : value).trim().toLowerCase();
+  if (!raw) return '';
+  const match = /^(?:\[([^\]]+)\]|([^:]+)):(\d{1,5})$/u.exec(raw);
+  if (!match) return raw;
+  try {
+    return formatTarget(normalizeHost(match[1] || match[2]), Number(match[3]));
+  } catch {
+    return raw;
+  }
 }
 
 function normalizePacketPoolInput(input) {
@@ -77,11 +108,21 @@ function createPacketWorkerPool(options = {}) {
   }
 
   const env = options.env || process.env;
-  const explicitlyTrustsLoopback = () => {
-    const raw = String(env.FILBOT_PACKET_LAB_TRUSTED_IPS || '').trim();
-    if (!raw) return false;
-    const entries = raw.split(',').map(value => value.trim());
-    return entries.includes(LOOPBACK_HOST) && !entries.includes('0.0.0.0');
+
+  const trustedEntries = () => String(env.FILBOT_PACKET_LAB_TRUSTED_IPS || '')
+    .split(',')
+    .map(value => value.trim().toLowerCase())
+    .filter(Boolean);
+
+  const explicitlyTrustsHost = host => {
+    const entries = trustedEntries();
+    if (!entries.length) return false;
+    if (entries.includes(host)) return true;
+    if (host === LOOPBACK_HOST &&
+        (entries.includes('localhost') || entries.includes('::1') || entries.includes('[::1]'))) {
+      return true;
+    }
+    return entries.includes('0.0.0.0') || entries.includes('::') || entries.includes('*');
   };
 
   let current = null;
@@ -160,17 +201,23 @@ function createPacketWorkerPool(options = {}) {
     if (selected.some(bot => !bot || bot.primary === true || !bot.config)) {
       throw new Error('Worker Pool can use only existing non-primary Bot Fleet sessions');
     }
-    for (const bot of selected) {
-      if (bot.config.host !== LOOPBACK_HOST) {
-        throw new Error('Packet Worker Pool is restricted to the exact IPv4 loopback address 127.0.0.1');
-      }
+    const endpoints = selected.map(bot => {
       if (!Number.isInteger(bot.config.port) || bot.config.port < 1 || bot.config.port > 65535) {
         throw new Error('Worker session has an invalid server port');
       }
-    }
-    const ports = new Set(selected.map(bot => bot.config.port));
-    if (ports.size !== 1) throw new Error('All workers must connect to the same 127.0.0.1 port');
-    return selected;
+      return {
+        bot,
+        host: normalizeHost(bot.config.host, 'Worker session server host'),
+        port: bot.config.port
+      };
+    });
+    const hosts = new Set(endpoints.map(endpoint => endpoint.host));
+    const ports = new Set(endpoints.map(endpoint => endpoint.port));
+    if (hosts.size !== 1) throw new Error('All workers must connect to the same server host');
+    if (ports.size !== 1) throw new Error('All workers must connect to the same server port');
+    const host = endpoints[0].host;
+    const port = endpoints[0].port;
+    return { bots: selected, host, port, target: formatTarget(host, port) };
   }
 
   async function start(input) {
@@ -185,22 +232,25 @@ function createPacketWorkerPool(options = {}) {
       }
 
       const spec = normalizePacketPoolInput(input);
-      if (!explicitlyTrustsLoopback()) {
-        throw new Error('Set FILBOT_PACKET_LAB_TRUSTED_IPS=127.0.0.1 explicitly; the 0.0.0.0 all-target override is not accepted');
+      const selection = selectedBots(spec.workerIds);
+      const { bots, host, target } = selection;
+
+      if (!explicitlyTrustsHost(host)) {
+        throw new Error('Add the target host ' + host +
+          ' to FILBOT_PACKET_LAB_TRUSTED_IPS (or set it to 0.0.0.0 to trust every target)');
       }
-      const bots = selectedBots(spec.workerIds);
-      const target = LOOPBACK_HOST + ':' + bots[0].config.port;
+
       const states = await Promise.all(bots.map(async bot => {
         const status = await options.getPacketStatus(bot.id);
         if (!status || status.targetScope !== 'trusted') {
-          throw new Error('Add 127.0.0.1 to FILBOT_PACKET_LAB_TRUSTED_IPS before starting a Worker Pool');
+          throw new Error('Add ' + host + ' to FILBOT_PACKET_LAB_TRUSTED_IPS before starting a Worker Pool');
         }
         if (!status.connection || status.connection.canSend !== true || !status.connection.tcpConnected) {
           throw new Error('Every selected worker must have a connected, identity-ready Minecraft session');
         }
-        if (!status.identity || status.identity.server !== target ||
+        if (!status.identity || normalizeServerString(status.identity.server) !== target ||
             status.identity.username !== bot.username) {
-          throw new Error('Worker identity does not match the selected 127.0.0.1 target');
+          throw new Error('Worker identity does not match the selected ' + target + ' target');
         }
         const protocolState = status.connection.protocolState;
         if (!['login', 'configuration', 'play'].includes(protocolState)) {
@@ -304,6 +354,8 @@ module.exports = {
   MAX_AGGREGATE_TOTAL_PACKETS,
   MAX_AGGREGATE_TOTAL_BYTES,
   splitInteger,
+  normalizeHost,
+  formatTarget,
   normalizePacketPoolInput,
   createPacketWorkerPool
 };
