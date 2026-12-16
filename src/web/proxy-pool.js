@@ -507,6 +507,7 @@ function createProxyPool(options = {}) {
   let reserveTimer = null;
   let cyclePromise = null;
   let reserveCyclePromise = null;
+  let autoHealthCyclePromise = null;
   let operationPromise = null;
   let closed = false;
   let persistQueue = Promise.resolve();
@@ -991,7 +992,7 @@ function createProxyPool(options = {}) {
     if (operationPromise) throw new Error('Another Proxy Pool operation is already running');
     state.autoSetup.enabled = false;
     stopAutoTimer();
-    const pendingCycles = [cyclePromise, reserveCyclePromise].filter(Boolean);
+    const pendingCycles = [cyclePromise, reserveCyclePromise, autoHealthCyclePromise].filter(Boolean);
     if (pendingCycles.length) await Promise.allSettled(pendingCycles);
     state.running = false;
     state.groups = [];
@@ -1103,14 +1104,24 @@ function createProxyPool(options = {}) {
     reserveTimer = null;
   }
 
+  function runAutoHealthCycle() {
+    if (closed || !state.autoSetup.enabled) return Promise.resolve(false);
+    if (autoHealthCyclePromise) return autoHealthCyclePromise;
+    autoHealthCyclePromise = (async () => {
+      // Check the main queue first. This leaves healthy reserves available for
+      // immediate promotion before their own health check runs.
+      await healthCycle();
+      if (state.autoSetup.enabled) await reserveHealthCycle();
+      return true;
+    })().finally(() => { autoHealthCyclePromise = null; });
+    return autoHealthCyclePromise;
+  }
+
   function startAutoTimer() {
-    if (closed || activeTimer || reserveTimer) return;
-    activeTimer = setInterval(() => { healthCycle().catch(() => {}); }, state.settings.intervalMs);
-    reserveTimer = setInterval(() => { reserveHealthCycle().catch(() => {}); }, state.settings.intervalMs);
+    if (closed || activeTimer || autoHealthCyclePromise) return;
+    activeTimer = setInterval(() => { runAutoHealthCycle().catch(() => {}); }, state.settings.intervalMs);
     if (typeof activeTimer.unref === 'function') activeTimer.unref();
-    if (typeof reserveTimer.unref === 'function') reserveTimer.unref();
-    healthCycle().catch(() => {});
-    reserveHealthCycle().catch(() => {});
+    runAutoHealthCycle().catch(() => {});
   }
 
   async function setAutoSetup(enabled) {
@@ -1119,7 +1130,7 @@ function createProxyPool(options = {}) {
     state.autoSetup.enabled = nextEnabled;
     if (!nextEnabled) {
       stopAutoTimer();
-      const pendingCycles = [cyclePromise, reserveCyclePromise].filter(Boolean);
+      const pendingCycles = [cyclePromise, reserveCyclePromise, autoHealthCyclePromise].filter(Boolean);
       if (pendingCycles.length) await Promise.allSettled(pendingCycles);
     }
     await persistAsync();

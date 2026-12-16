@@ -262,19 +262,22 @@ test('queued proxies are removed after three consecutive health-check failures',
 
   failHealthChecks = true;
   await pool.setAutoSetup(true);
-  await Promise.all([pool.healthCycle(), pool.reserveHealthCycle()]);
+  await pool.healthCycle();
+  await pool.reserveHealthCycle();
   let progress = pool.progress();
   assert.equal(progress.counts.active, 1);
   assert.equal(progress.counts.reserve, 1);
   assert.equal(progress.counts.removed, 0);
 
-  await Promise.all([pool.healthCycle(), pool.reserveHealthCycle()]);
+  await pool.healthCycle();
+  await pool.reserveHealthCycle();
   progress = pool.progress();
   assert.equal(progress.counts.active, 1);
   assert.equal(progress.counts.reserve, 1);
   assert.equal(progress.counts.removed, 0);
 
-  await Promise.all([pool.healthCycle(), pool.reserveHealthCycle()]);
+  await pool.healthCycle();
+  await pool.reserveHealthCycle();
   progress = pool.progress();
   assert.equal(progress.counts.total, 0, 'third consecutive failure removes both dead proxies');
   assert.equal(progress.counts.active, 0);
