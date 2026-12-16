@@ -397,6 +397,15 @@ test('dashboard defaults to Overview and retains the chat and events console', a
   assert.match(html, /id="console" class="view console-view hidden"/);
   assert.match(html, /id="consoleChat" class="feed"/);
   assert.match(html, /id="consoleLogs" class="feed"/);
+  assert.match(html, /id="fleetConnected"/);
+  assert.match(html, /id="fleetConnecting"/);
+  assert.match(html, /id="fleetOffline"/);
+  assert.match(html, /id="overviewBotList"/);
+  assert.match(html, /id="sLastReason"/);
+  assert.match(html, /id="sNextRetry"/);
+  assert.match(html, /overview-bot-card/);
+  assert.match(html, /botStatusPulse/);
+  assert.doesNotMatch(html, /Ambient movement/);
   assert.match(html, /id="copyChatFeed"/);
   assert.match(html, /id="copyEventFeed"/);
   assert.match(html, /function copyConsoleFeed/);
