@@ -108,6 +108,7 @@ test('honors GameUp JSON countdown with a one-second safety margin', () => {
 test('uses distinct bounded policies for full and maintenance servers', () => {
   assert.equal(getKickReconnectPolicy('The server is full').delayMs, 15000);
   assert.equal(getKickReconnectPolicy('Server is under maintenance').delayMs, 30000);
+  assert.equal(getKickReconnectPolicy('Server is restarting').delayMs, 30000);
 });
 
 test('pauses for whitelist, version and verification issues but spaces duplicate-session retries', () => {
