@@ -326,7 +326,7 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
    </div>
    <div class="overview-proxy-footer"><span id="overviewProxyTracked">Currently tracked: —</span><span id="overviewProxyUpdated">Waiting for pool status</span></div>
   </div>
-  <div class="card section"><div class="section-head"><h3 class="section-title">Connection diagnostics</h3></div><div class="overview-diagnostics>
+  <div class="card section"><div class="section-head"><h3 class="section-title">Connection diagnostics</h3></div><div class="overview-diagnostics">
  <div class="overview-diagnostic"><div class="label">Last kick / disconnect</div><strong id="sLastReason">No recent disconnect</strong></div>
  <div class="overview-diagnostic"><div class="label">Next retry</div><strong id="sNextRetry">No retry scheduled</strong></div>
  <div class="overview-diagnostic"><div class="label">Retry strategy</div><strong id="sRetryPolicy">—</strong></div>
