@@ -66,7 +66,18 @@ function createReconnectController(options = {}) {
       cleanup(reason);
     } catch (error) {
       diagnostic('RECONNECT_CLEANUP_FAILED');
-      report('Reconnect cleanup failed: ' + (error && error.message ? error.message : String(error)), 'WARN');
+      report('Reconnect cleanup failed: ' + (error && error.message ? error.message : String(error)) +
+        '. Cleanup will be retried.', 'WARN');
+
+      // Do not abandon automatic reconnect because one cleanup operation
+      // temporarily failed. Retry cleanup before allowing a new connection.
+      reconnectTimer = setTimeoutFn(() => {
+        reconnectTimer = null;
+        if (ticket !== generation || !isActive()) return;
+        pending = true;
+        finish(ticket, reason, requestedDelayMs);
+      }, retryGraceMs);
+      if (reconnectTimer && typeof reconnectTimer.unref === 'function') reconnectTimer.unref();
       return false;
     }
 
