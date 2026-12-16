@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { createOwnerAuth } = require('../auth/owner-auth');
 const {
   parseServerEndpoint,
@@ -310,6 +311,15 @@ function createDashboardBase(options = {}) {
       ? { connected: false, username: 'Dashboard host', server: 'No bot selected' }
       : botFleet.getStatus(botId),
     getConsole: botId => botId === 'primary' ? { chat: [], logs: [] } : botFleet.getConsole(botId),
+    getLogDirectory: botId => {
+      if (!botId || botId === 'primary') return path.join(root, 'logs', 'structured');
+      const bot = botFleet.list().find(item => item.id === botId && item.config);
+      if (!bot) throw new Error('Unknown bot session');
+      const identityKey = crypto.createHash('sha256')
+        .update(bot.config.host + ':' + bot.config.port + '|' + bot.config.username.toLowerCase())
+        .digest('hex').slice(0, 24);
+      return path.join(root, 'data', 'fleet', identityKey, 'logs', 'structured');
+    },
     getCommands: () => [],
     getAiContextSettings: botId => {
       if (!botId || botId === 'primary') throw new Error('Select a bot session first');
