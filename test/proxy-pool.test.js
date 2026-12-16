@@ -9,7 +9,8 @@ const {
   parseProxyCandidates,
   randomProbeUsername,
   createProxyPool,
-  createHandshake
+  createHandshake,
+  createProbeUsernameAllocator
 } = require('../src/web/proxy-pool');
 
 test('proxy candidates are normalized, deduplicated and invalid/private endpoints are ignored', () => {
@@ -29,8 +30,15 @@ test('proxy candidates are normalized, deduplicated and invalid/private endpoint
 });
 
 test('probe usernames use the player_ prefix and at most four digits', () => {
-  assert.equal(randomProbeUsername(() => 0), 'player_0');
+  assert.equal(randomProbeUsername(() => 0), 'player_0000');
   assert.equal(randomProbeUsername(() => 0.99999), 'player_9999');
+  const allocator = createProbeUsernameAllocator(250, () => 0);
+  const allocated = Array.from({ length: 250 }, () => allocator.next());
+  assert.equal(new Set(allocated).size, 250);
+  assert.ok(allocated.every(name => /^player_\\d{4}$/u.test(name)));
+  assert.equal(allocator.allocated, 250);
+  assert.throws(() => allocator.next(), /exhausted/);
+  assert.throws(() => createProbeUsernameAllocator(10001), /10000 unique/);
 });
 
 test('Minecraft handshake frame encodes the configured endpoint and status state', () => {
@@ -76,6 +84,11 @@ test('Proxy Pool pulls sources, runs randomized Minecraft login probes, splits q
   assert.equal(new Set([...snapshot.activeQueue, ...snapshot.reserveQueue].map(item => item.id)).size, 4);
   assert.equal(probeUsernames.length, 4);
   assert.ok(probeUsernames.every(name => /^player_\d{1,4}$/u.test(name)));
+  assert.equal(new Set(probeUsernames).size, 4, 'every proxy in a full test run must get a unique username');
+  assert.equal(tested.uniqueUsernames, 4);
+  assert.equal(pool.status().testProgress.stage, 'complete');
+  assert.equal(pool.status().testProgress.completed, 4);
+  assert.equal(pool.status().testProgress.batchSize, 50);
   const stateFile = pool.statePath;
   assert.ok(fs.existsSync(path.dirname(stateFile)));
   pool.setAutoSetup(false);
@@ -173,5 +186,54 @@ test('Proxy Pool Start refuses sessions that do not match the configured test de
   await pool.test();
   await assert.rejects(pool.start(), /must target mc\\.example\\.net:25565/);
   assert.equal(pool.status().running, false);
+  pool.close();
+});
+
+
+test('Proxy Pool tests in waves of 50 with unique player usernames across all waves', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-batches-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const proxies = Array.from({ length: 65 }, (_, index) =>
+    '8.' + Math.floor(index / 256) + '.' + (index % 256) + '.1:8080'
+  );
+  const usernames = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const pool = createProxyPool({
+    root,
+    fetch: async () => ({ ok: true, status: 200, text: async () => proxies.join('\n') }),
+    probe: async (url, target, settings, options) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      if (options.login) usernames.push(options.username);
+      await new Promise(resolve => setTimeout(resolve, 15));
+      inFlight -= 1;
+      return options.login
+        ? { ok: true, loginProbe: { state: 'accepted', detail: 'Login Success' } }
+        : { ok: true, connectMs: 8, pingMs: 25 };
+    },
+    authorizeTarget: () => true
+  });
+  pool.updateSettings({
+    target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/list.txt'],
+    maxPingMs: 100, workers: 50, intervalMs: 5000, failureLimit: 3
+  });
+  await pool.pull();
+  assert.equal(pool.status().proxies.length, 65);
+  const result = await pool.test();
+  assert.equal(result.tested, 65);
+  assert.equal(result.batches, 2);
+  assert.equal(result.batchSize, 50);
+  assert.equal(result.uniqueUsernames, 65);
+  assert.equal(maxInFlight, 50, 'the first wave should run 50 proxy tests concurrently');
+  assert.equal(usernames.length, 65);
+  assert.equal(new Set(usernames).size, 65, 'username collisions are forbidden across both batches');
+  assert.ok(usernames.every(name => /^player_\d{4}$/u.test(name)));
+  const progress = pool.status().testProgress;
+  assert.equal(progress.stage, 'complete');
+  assert.equal(progress.completed, 65);
+  assert.equal(progress.batch, 2);
+  assert.equal(progress.batches, 2);
   pool.close();
 });

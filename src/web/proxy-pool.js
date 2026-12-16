@@ -10,10 +10,12 @@ const { parseServerEndpoint } = require('../behavior/server-authorization');
 const MAX_SOURCE_COUNT = 20;
 const MAX_PROXY_COUNT = 2000;
 const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
+const PROXY_TEST_BATCH_SIZE = 50;
+const PROBE_USERNAME_SPACE = 10000;
 const DEFAULT_SETTINGS = Object.freeze({
   target: { host: '', port: 25565, version: '1.20.4' },
   maxPingMs: 100,
-  workers: 8,
+  workers: PROXY_TEST_BATCH_SIZE,
   intervalMs: 5000,
   failureLimit: 3,
   timeoutMs: 7000
@@ -21,7 +23,7 @@ const DEFAULT_SETTINGS = Object.freeze({
 
 function defaultState() {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     sources: [],
     settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
     proxies: [],
@@ -33,6 +35,7 @@ function defaultState() {
     running: false,
     autoSetup: { enabled: false },
     buttons: { pull: 'idle', test: 'idle', start: 'idle' },
+    testProgress: { stage: 'idle', completed: 0, total: 0, batch: 0, batches: 0, batchSize: PROXY_TEST_BATCH_SIZE, startedAt: null, finishedAt: null },
     lastError: null,
     updatedAt: new Date().toISOString()
   };
@@ -195,7 +198,37 @@ async function minecraftLoginProbe(proxyUrl, target, settings, username) {
 }
 
 function randomProbeUsername(random = Math.random) {
-  return 'player_' + Math.floor(Math.max(0, Math.min(0.999999999, random())) * 10000);
+  const value = Math.floor(Math.max(0, Math.min(0.999999999, random())) * PROBE_USERNAME_SPACE);
+  return 'player_' + String(value).padStart(4, '0');
+}
+
+function createProbeUsernameAllocator(count, randomInt = crypto.randomInt) {
+  const total = Number(count);
+  if (!Number.isInteger(total) || total < 0 || total > PROBE_USERNAME_SPACE) {
+    throw new RangeError('A single Proxy Pool test run supports between 0 and 10000 unique probe usernames');
+  }
+  if (typeof randomInt !== 'function') throw new TypeError('Username allocator requires a random integer function');
+  const values = Array.from({ length: PROBE_USERNAME_SPACE }, (_, index) => index);
+  const usernames = new Array(total);
+  for (let index = 0; index < total; index += 1) {
+    const remaining = values.length - index;
+    const offset = Number(randomInt(remaining));
+    if (!Number.isInteger(offset) || offset < 0 || offset >= remaining) {
+      throw new RangeError('Random integer provider returned an invalid username slot');
+    }
+    const selected = index + offset;
+    [values[index], values[selected]] = [values[selected], values[index]];
+    usernames[index] = 'player_' + String(values[index]).padStart(4, '0');
+  }
+  let cursor = 0;
+  return Object.freeze({
+    next() {
+      if (cursor >= usernames.length) throw new RangeError('Unique probe username allocation is exhausted');
+      return usernames[cursor++];
+    },
+    get allocated() { return cursor; },
+    get remaining() { return usernames.length - cursor; }
+  });
 }
 
 function parseProxyCandidates(text, source) {
@@ -351,6 +384,17 @@ async function mapLimit(items, concurrency, callback) {
   return results;
 }
 
+function loadProxyPoolSettings(saved) {
+  const previous = saved && saved.settings && typeof saved.settings === 'object' ? saved.settings : {};
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    ...previous,
+    target: { ...DEFAULT_SETTINGS.target, ...(previous.target || {}) }
+  };
+  if (!saved || Number(saved.schemaVersion || 1) < 2) settings.workers = PROXY_TEST_BATCH_SIZE;
+  return settings;
+}
+
 function createProxyPool(options = {}) {
   const root = path.resolve(options.root || process.cwd());
   const directory = path.join(root, 'data', 'proxy-pool');
@@ -366,11 +410,8 @@ function createProxyPool(options = {}) {
   const state = {
     ...defaultState(),
     ...saved,
-    settings: {
-      ...DEFAULT_SETTINGS,
-      ...(saved.settings || {}),
-      target: { ...DEFAULT_SETTINGS.target, ...((saved.settings && saved.settings.target) || {}) }
-    },
+    schemaVersion: 2,
+    settings: loadProxyPoolSettings(saved),
     autoSetup: { enabled: Boolean(saved.autoSetup && saved.autoSetup.enabled) },
     buttons: { pull: 'idle', test: 'idle', start: 'idle', ...((saved.buttons && saved.buttons) || {}) },
     proxies: Array.isArray(saved.proxies) ? saved.proxies : [],
@@ -380,12 +421,18 @@ function createProxyPool(options = {}) {
     quarantinedQueue: Array.isArray(saved.quarantinedQueue) ? saved.quarantinedQueue : [],
     sourceFiles: Array.isArray(saved.sourceFiles) ? saved.sourceFiles : [],
     groups: Array.isArray(saved.groups) ? saved.groups : [],
+    testProgress: saved.testProgress && typeof saved.testProgress === 'object'
+      ? saved.testProgress
+      : defaultState().testProgress,
     running: Boolean(saved.running)
   };
   for (const key of ['pull', 'test', 'start']) {
     if (state.buttons[key] === 'running') state.buttons[key] = 'interrupted';
   }
   if (state.running) state.buttons.start = 'ready';
+  if (state.testProgress.stage === 'running') {
+    state.testProgress = { ...state.testProgress, stage: 'interrupted', finishedAt: new Date().toISOString() };
+  }
   let activeTimer = null;
   let reserveTimer = null;
   let cyclePromise = null;
@@ -458,6 +505,7 @@ function createProxyPool(options = {}) {
       reserveQueue: state.reserveQueue.map(getProxy).filter(Boolean).map(proxySnapshot),
       quarantinedQueue: state.quarantinedQueue.map(getProxy).filter(Boolean).map(proxySnapshot),
       groups: clone(state.groups),
+      testProgress: clone(state.testProgress),
       running: state.running,
       autoSetup: clone(state.autoSetup),
       buttons: clone(state.buttons),
@@ -492,7 +540,7 @@ function createProxyPool(options = {}) {
     const failureLimit = input.failureLimit === undefined ? state.settings.failureLimit : Number(input.failureLimit);
     const timeoutMs = input.timeoutMs === undefined ? state.settings.timeoutMs : Number(input.timeoutMs);
     if (!Number.isInteger(maxPingMs) || maxPingMs < 1 || maxPingMs > 5000) throw new RangeError('Maximum ping must be between 1 and 5000 ms');
-    if (!Number.isInteger(workers) || workers < 1 || workers > 32) throw new RangeError('Proxy test workers must be between 1 and 32');
+    if (!Number.isInteger(workers) || workers < 1 || workers > PROXY_TEST_BATCH_SIZE) throw new RangeError('Proxy test workers must be between 1 and 50');
     if (!Number.isInteger(intervalMs) || intervalMs < 5000 || intervalMs > 60000) throw new RangeError('Auto Setup interval must be between 5 and 60 seconds');
     if (!Number.isInteger(failureLimit) || failureLimit < 1 || failureLimit > 10) throw new RangeError('Failure threshold must be between 1 and 10');
     if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 30000) throw new RangeError('Proxy timeout must be between 500 and 30000 ms');
@@ -577,9 +625,11 @@ function createProxyPool(options = {}) {
     } finally { operationPromise = null; }
   }
 
-  async function performTest(proxy, target, loginProbe) {
+  async function performTest(proxy, target, loginProbe, testUsername) {
     const started = Date.now();
-    const testUsername = randomProbeUsername();
+    if (!/^player_\\d{4}$/u.test(String(testUsername || ''))) {
+      return { ok: false, error: 'A unique four-digit probe username is required' };
+    }
     try {
       const statusResult = probe
         ? await probe(proxy.url, target, state.settings, { login: false, username: testUsername })
@@ -617,23 +667,41 @@ function createProxyPool(options = {}) {
     if (operationPromise || cyclePromise || reserveCyclePromise) throw new Error('Wait for Proxy Pool operations and health checks to finish before testing proxies');
     if (!state.proxies.length) throw new Error('Pull proxy repositories before running tests');
     const target = getTarget();
+    const total = state.proxies.length;
+    const usernameAllocator = createProbeUsernameAllocator(total);
+    const batchCount = Math.ceil(total / PROXY_TEST_BATCH_SIZE);
     state.buttons.test = 'running';
+    state.testProgress = {
+      stage: 'running', completed: 0, total, batch: 0, batches: batchCount,
+      batchSize: PROXY_TEST_BATCH_SIZE, startedAt: new Date().toISOString(), finishedAt: null
+    };
     state.lastError = null;
     persist();
     operationPromise = (async () => {
-      const results = await mapLimit(state.proxies, state.settings.workers, async proxy => {
-        proxy.state = 'testing';
-        const result = await performTest(proxy, target, true);
-        proxy.checks = Number(proxy.checks || 0) + 1;
-        proxy.lastCheckedAt = new Date().toISOString();
-        proxy.connectMs = Number.isFinite(result.connectMs) ? result.connectMs : null;
-        proxy.pingMs = Number.isFinite(result.pingMs) ? result.pingMs : null;
-        proxy.lastError = result.ok ? null : result.error;
-        proxy.loginProbe = result.loginProbe || null;
-        proxy.consecutiveFailures = result.ok ? 0 : Number(proxy.consecutiveFailures || 0) + 1;
-        proxy.state = result.ok ? 'healthy' : 'failed';
-        return { id: proxy.id, ...result };
-      });
+      const results = [];
+      for (let offset = 0; offset < total; offset += PROXY_TEST_BATCH_SIZE) {
+        const batch = state.proxies.slice(offset, offset + PROXY_TEST_BATCH_SIZE);
+        state.testProgress.batch = Math.floor(offset / PROXY_TEST_BATCH_SIZE) + 1;
+        for (const proxy of batch) proxy.state = 'testing';
+        persist();
+        const batchResults = await mapLimit(batch, Math.min(PROXY_TEST_BATCH_SIZE, state.settings.workers), async proxy => {
+          const username = usernameAllocator.next();
+          const result = await performTest(proxy, target, true, username);
+          proxy.checks = Number(proxy.checks || 0) + 1;
+          proxy.lastCheckedAt = new Date().toISOString();
+          proxy.connectMs = Number.isFinite(result.connectMs) ? result.connectMs : null;
+          proxy.pingMs = Number.isFinite(result.pingMs) ? result.pingMs : null;
+          proxy.lastError = result.ok ? null : result.error;
+          proxy.loginProbe = result.loginProbe || null;
+          proxy.probeUsername = username;
+          proxy.consecutiveFailures = result.ok ? 0 : Number(proxy.consecutiveFailures || 0) + 1;
+          proxy.state = result.ok ? 'healthy' : 'failed';
+          return { id: proxy.id, ...result };
+        });
+        results.push(...batchResults);
+        state.testProgress.completed = results.length;
+        persist();
+      }
       const healthy = state.proxies.filter(proxy => proxy.state === 'healthy')
         .sort((a, b) => a.pingMs - b.pingMs || a.connectMs - b.connectMs);
       const activeCount = Math.ceil(healthy.length / 2);
@@ -643,20 +711,25 @@ function createProxyPool(options = {}) {
       state.groups = [];
       state.running = false;
       state.buttons.test = 'complete';
+      state.testProgress = {
+        ...state.testProgress, stage: 'complete', completed: results.length, finishedAt: new Date().toISOString()
+      };
       state.lastError = null;
       persist();
       return {
-        tested: results.length,
-        accepted: healthy.length,
-        rejected: results.length - healthy.length,
-        active: state.activeQueue.length,
-        reserve: state.reserveQueue.length,
+        tested: results.length, accepted: healthy.length, rejected: results.length - healthy.length,
+        active: state.activeQueue.length, reserve: state.reserveQueue.length,
+        batches: batchCount, batchSize: PROXY_TEST_BATCH_SIZE, uniqueUsernames: usernameAllocator.allocated,
         results
       };
     })();
     try { return await operationPromise; }
     catch (error) {
       state.buttons.test = 'failed';
+      state.testProgress = {
+        ...state.testProgress, stage: 'failed',
+        error: String(error && error.message || error), finishedAt: new Date().toISOString()
+      };
       state.lastError = String(error && error.message || error);
       persist();
       throw error;
@@ -908,6 +981,8 @@ function createProxyPool(options = {}) {
 module.exports = {
   MAX_SOURCE_COUNT,
   MAX_PROXY_COUNT,
+  PROXY_TEST_BATCH_SIZE,
+  PROBE_USERNAME_SPACE,
   DEFAULT_SETTINGS,
   defaultState,
   parseVarInt,
@@ -917,6 +992,7 @@ module.exports = {
   readFrame,
   createHandshake,
   randomProbeUsername,
+  createProbeUsernameAllocator,
   parseProxyCandidates,
   validateSourceUrl,
   mapLimit,
