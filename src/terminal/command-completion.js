@@ -28,6 +28,8 @@ const LOCAL_COMMANDS = [
   '.help',
   'reconnect',
   '.reconnect',
+  'restart',
+  '.restart',
   '.exit'
 ];
 
