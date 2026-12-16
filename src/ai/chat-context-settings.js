@@ -23,20 +23,45 @@ function normalizeChatContextSettings(value) {
   return result;
 }
 
-function createChatContextSettings({ filePath = path.resolve(process.cwd(), 'data/ai/chat-context-settings.json') } = {}) {
-  if (typeof filePath !== 'string' || !filePath.trim() || filePath.length > 2048) {
+function createChatContextSettings({
+  filePath = path.resolve(process.cwd(), 'data/ai/chat-context-settings.json'),
+  legacyFilePath = null
+} = {}) {
+  if (typeof filePath !== 'string' || !filePath.trim() || filePath.length > 2048 ||
+      (legacyFilePath !== null && (typeof legacyFilePath !== 'string' || !legacyFilePath.trim() || legacyFilePath.length > 2048))) {
     throw new TypeError('Invalid AI chat-context settings path');
   }
   filePath = path.resolve(filePath);
+  legacyFilePath = legacyFilePath === null ? null : path.resolve(legacyFilePath);
   let settings = { ...DEFAULT_CHAT_CONTEXT_SETTINGS };
+  let loadedFromLegacy = false;
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     settings = normalizeChatContextSettings(parsed);
   } catch (error) {
-    if (!error || error.code !== 'ENOENT') {
+    if (error && error.code === 'ENOENT' && legacyFilePath && legacyFilePath !== filePath) {
+      try {
+        settings = normalizeChatContextSettings(JSON.parse(fs.readFileSync(legacyFilePath, 'utf8')));
+        loadedFromLegacy = true;
+      } catch (_) {
+        settings = { ...DEFAULT_CHAT_CONTEXT_SETTINGS };
+      }
+    } else if (!error || error.code !== 'ENOENT') {
       // Invalid or partially-written settings must never prevent the bot from
       // starting; safe defaults are used until an operator saves valid values.
       settings = { ...DEFAULT_CHAT_CONTEXT_SETTINGS };
+    }
+  }
+  if (loadedFromLegacy) {
+    const directory = path.dirname(filePath);
+    const temporary = filePath + '.' + process.pid + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
+    try {
+      fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(temporary, JSON.stringify(settings, null, 2) + '\n', { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      fs.renameSync(temporary, filePath);
+      try { fs.chmodSync(filePath, 0o600); } catch (_) {}
+    } catch (_) {
+      try { fs.unlinkSync(temporary); } catch (_) {}
     }
   }
 
