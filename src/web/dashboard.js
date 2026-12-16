@@ -67,8 +67,19 @@ input[type=number]{appearance:textfield;-moz-appearance:textfield}input[type=num
 .overview-diagnostic{min-width:0;padding:10px;border:1px solid #25303d;border-radius:8px;background:#0d141d}
 .overview-diagnostic .label{font-size:9px;text-transform:uppercase;letter-spacing:.08em}
 .overview-diagnostic strong{display:block;margin-top:5px;font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+ .overview-proxy-card{border-color:#344252;background:linear-gradient(145deg,#151e29,#101720 72%);box-shadow:inset 3px 0 0 #a3e63522}
+ .overview-proxy-state{display:inline-flex;align-items:center;border:1px solid #354354;border-radius:99px;padding:5px 8px;color:#a8b7ca;font-size:9px;font-weight:800;letter-spacing:.08em;white-space:nowrap}
+ .overview-proxy-state.ready{border-color:#86efac55;color:#86efac;background:#14532d22}
+ .overview-proxy-state.monitoring{border-color:#fbbf2455;color:#fbbf24;background:#78350f22}
+ .overview-proxy-state.empty{border-color:#fb718555;color:#fda4af;background:#7f1d1d22}
+ .overview-proxy-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+ .overview-proxy-stat{display:grid;gap:4px;min-width:0;padding:11px 12px;border:1px solid #2a3746;border-radius:9px;background:#0b121a}
+ .overview-proxy-stat span{font-size:9px;color:#9aa8bb;text-transform:uppercase;letter-spacing:.09em}
+ .overview-proxy-stat strong{font-size:22px;line-height:1.15;font-weight:780;letter-spacing:-.04em}
+ .overview-proxy-stat small{font-size:9px;color:#76869a;overflow-wrap:anywhere}
+ .overview-proxy-footer{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:9px;color:#8594a8;font-size:9px}
 @media(max-width:900px){.overview-layout{grid-template-columns:1fr}.overview-bot-list{max-height:260px}}
-@media(max-width:600px){.overview-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.overview-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.overview-diagnostics{grid-template-columns:1fr}}
+@media(max-width:600px){.overview-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.overview-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.overview-diagnostics{grid-template-columns:1fr}.overview-proxy-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.overview-proxy-card .section-head{flex-direction:column}.overview-proxy-footer{flex-direction:column}}
 .main .view.packet-view{overflow:auto}
 .packet-layout{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(230px,.8fr);gap:12px}
 .packet-card{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:14px;min-width:0}
@@ -261,7 +272,20 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
  </div>
  <div class="card overview-card"><div class="section-head"><div><h3 class="section-title">Bot sessions</h3><div class="section-note">Select a bot to switch the active workspace.</div></div><span class="count" id="overviewBotCount">0</span></div><div id="overviewBotList" class="overview-bot-list"><div class="feed-empty">Loading bot sessions…</div></div></div>
 </div>
-<div class="card section"><div class="section-head"><div><h3 class="section-title">Connection diagnostics</h3><div class="section-note">Most recent disconnect and retry scheduler state for the selected bot.</div></div><button id="playerAnalyzerFocusToggle" type="button">Profile analysis: OFF</button></div><div class="overview-diagnostics">
+<div class="card section overview-proxy-card" id="overviewProxyCard">
+   <div class="section-head">
+    <div><h3 class="section-title">Proxy infrastructure</h3><div class="section-note">Live inventory and queue health · queued proxies are removed after 3 consecutive failures.</div></div>
+    <div class="actions"><span id="overviewProxyState" class="overview-proxy-state">NOT LOADED</span><button type="button" data-jump="proxy-pool">Open Proxy Pool →</button></div>
+   </div>
+   <div class="overview-proxy-grid">
+    <div class="overview-proxy-stat"><span>Fetched</span><strong id="overviewProxyReceived">—</strong><small>Latest source pull</small></div>
+    <div class="overview-proxy-stat"><span>Main queue</span><strong id="overviewProxyMain">—</strong><small>Healthy active proxies</small></div>
+    <div class="overview-proxy-stat"><span>Waiting queue</span><strong id="overviewProxyWaiting">—</strong><small>Healthy reserve proxies</small></div>
+    <div class="overview-proxy-stat"><span>Removed</span><strong id="overviewProxyRemoved">—</strong><small>Failed three checks in a row</small></div>
+   </div>
+   <div class="overview-proxy-footer"><span id="overviewProxyTracked">Currently tracked: —</span><span id="overviewProxyUpdated">Waiting for pool status</span></div>
+  </div>
+  <div class="card section"><div class="section-head"><div><h3 class="section-title">Connection diagnostics</h3><div class="section-note">Most recent disconnect and retry scheduler state for the selected bot.</div></div><button id="playerAnalyzerFocusToggle" type="button">Profile analysis: OFF</button></div><div class="overview-diagnostics">
  <div class="overview-diagnostic"><div class="label">Last kick / disconnect</div><strong id="sLastReason">No recent disconnect</strong></div>
  <div class="overview-diagnostic"><div class="label">Next retry</div><strong id="sNextRetry">No retry scheduled</strong></div>
  <div class="overview-diagnostic"><div class="label">Retry strategy</div><strong id="sRetryPolicy">—</strong></div>
@@ -272,19 +296,19 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
  <div class="proxy-pool-layout">
   <div class="proxy-pool-card"><form id="proxyPoolForm" style="display:grid;gap:11px">
    <label class="settings-field">Proxy repository URLs (one GitHub repository or raw file URL per line)<textarea id="proxyPoolSources" class="proxy-source-list" spellcheck="false" placeholder="https://github.com/example/free-proxy-list&#10;https://raw.githubusercontent.com/example/proxies/main/socks5.txt"></textarea><span class="small">Sources, downloaded list snapshots, and inventory are stored under data/proxy-pool/. Maximum 20 sources and 2,000 unique endpoints.</span></label>
-   <div><h3 class="settings-group-title">Minecraft test target</h3><div class="proxy-pool-grid"><label>Server host<input id="proxyPoolHost" maxlength="253" placeholder="mc.example.net" required></label><label>Port<input id="proxyPoolPort" type="number" min="1" max="65535" value="25565" required></label><label>Minecraft version<input id="proxyPoolVersion" value="1.20.4" required></label><label>Maximum status ping (ms)<input id="proxyPoolMaxPing" type="number" min="1" max="150" value="150" required></label></div></div>
-   <div><h3 class="settings-group-title">Workers and health policy</h3><div class="proxy-pool-grid"><label>Concurrent tests per batch<input id="proxyPoolWorkers" type="number" min="1" max="50" value="50"></label><label>Auto Setup interval (ms)<input id="proxyPoolInterval" type="number" min="5000" max="60000" step="1000" value="5000"></label><label>Failures before replacement<input id="proxyPoolFailures" type="number" min="1" max="10" value="3"></label><label>Proxy connection timeout (ms)<input id="proxyPoolTimeout" type="number" min="500" max="30000" step="250" value="7000"><span class="small">Connection timeout only; this is not the ping limit.</span></label></div></div>
+   <div><h3 class="settings-group-title">Minecraft test target</h3><div class="proxy-pool-grid"><label>Server host<input id="proxyPoolHost" maxlength="253" placeholder="mc.example.net" required></label><label>Port<input id="proxyPoolPort" type="number" min="1" max="65535" value="25565" required></label><label>Minecraft version<input id="proxyPoolVersion" value="1.20.4" required></label><label>Maximum status ping (ms)<input id="proxyPoolMaxPing" type="number" min="1" max="5000" value="1000" required><span class="small">1,000 ms is a practical starting point for public proxies; lower limits reject distant routes.</span></label></div></div>
+   <div><h3 class="settings-group-title">Workers and health policy</h3><div class="proxy-pool-grid"><label>Concurrent tests per batch<input id="proxyPoolWorkers" type="number" min="1" max="50" value="50"></label><label>Auto Setup interval (ms)<input id="proxyPoolInterval" type="number" min="5000" max="60000" step="1000" value="5000"></label><label>Remove after consecutive failures<input id="proxyPoolFailures" type="number" min="1" max="10" value="3"><span class="small">Default: remove from inventory after 3 consecutive failed health checks. A successful check resets the counter.</span></label><label>Proxy connection timeout (ms)<input id="proxyPoolTimeout" type="number" min="500" max="30000" step="250" value="7000"><span class="small">Connection timeout only; this is not the ping limit.</span></label></div></div>
    <div class="proxy-pool-actions"><button type="submit" class="primary" id="proxyPoolSave">Save configuration</button><span class="small" id="proxyPoolSaveStatus" aria-live="polite"></span></div>
   </form>
   <div class="proxy-pool-actions"><button type="button" id="proxyPoolPull">Pull repositories</button><button type="button" id="proxyPoolTest">Test all proxies</button><span id="proxyPoolTestProgress" class="small" aria-live="polite">50-proxy batches · unique usernames</span><button type="button" id="proxyPoolAuto">Auto Setup: OFF</button><button type="button" class="primary" id="proxyPoolStart">Start assignments</button><button type="button" id="proxyPoolStop">Stop / release</button></div>
   <p class="small" style="margin:9px 0 0">Manual Test sends a short Login probe using a generated <code>player_####</code> name after status ping. Auto Setup health checks use status pings only. Target must be authorized in Dashboard Settings.</p><div id="proxyPoolError" class="proxy-error" role="status" aria-live="polite"></div></div>
   <div class="proxy-pool-card"><div class="section-head"><div><h3 class="section-title">Pool overview</h3><div class="section-note">Healthy proxies are split between active and reserve queues.</div></div><span class="count" id="proxyPoolRunning">STOPPED</span></div>
-   <div class="proxy-pool-kpis"><div class="proxy-pool-kpi"><div class="label">Total</div><strong id="proxyPoolTotal">0</strong></div><div class="proxy-pool-kpi"><div class="label">Active</div><strong id="proxyPoolActive">0</strong></div><div class="proxy-pool-kpi"><div class="label">Reserve</div><strong id="proxyPoolReserve">0</strong></div><div class="proxy-pool-kpi"><div class="label">Quarantined</div><strong id="proxyPoolQuarantine">0</strong></div></div>
+   <div class="proxy-pool-kpis"><div class="proxy-pool-kpi"><div class="label">Fetched</div><strong id="proxyPoolTotal">0</strong></div><div class="proxy-pool-kpi"><div class="label">Main queue</div><strong id="proxyPoolActive">0</strong></div><div class="proxy-pool-kpi"><div class="label">Waiting queue</div><strong id="proxyPoolReserve">0</strong></div><div class="proxy-pool-kpi"><div class="label">Removed</div><strong id="proxyPoolRemoved">0</strong></div></div>
    <div class="section" style="margin-top:12px"><div class="section-head"><h3 class="section-title">Assigned groups</h3><span class="count" id="proxyPoolGroupCount">0</span></div><div id="proxyPoolGroups" class="proxy-groups"><div class="small">No assignments yet.</div></div></div>
   </div>
  </div>
- <div class="proxy-pool-card section"><div class="section-head"><div><h3 class="section-title">Proxy inventory</h3><div class="section-note">Browse the pool in pages; only the visible page is refreshed live.</div></div><span class="count" id="proxyPoolProxyCount">0</span></div><div class="proxy-pool-actions"><span class="small" id="proxyPoolPageInfo">No proxies loaded</span><button type="button" id="proxyPoolPrev" disabled>Previous</button><button type="button" id="proxyPoolNext" disabled>Next</button></div><div class="proxy-table-wrap"><table class="proxy-table"><thead><tr><th>Endpoint</th><th>Protocol</th><th>State</th><th>Ping</th><th>Connect</th><th>Failures</th><th>Last checked</th><th>Login probe</th></tr></thead><tbody id="proxyPoolTable"><tr><td colspan="8" class="small">Pull a repository to load proxy endpoints.</td></tr></tbody></table></div></div>
- <div class="proxy-pool-layout section"><div class="proxy-pool-card"><div class="section-head"><h3 class="section-title">Active queue</h3><span class="count" id="proxyPoolActiveListCount">0</span></div><div id="proxyPoolActiveList" class="proxy-queue-list"><div class="small">No active proxies.</div></div></div><div class="proxy-pool-card"><div class="section-head"><h3 class="section-title">Reserve queue</h3><span class="count" id="proxyPoolReserveListCount">0</span></div><div id="proxyPoolReserveList" class="proxy-queue-list"><div class="small">No reserve proxies.</div></div></div></div>
+ <div class="proxy-pool-card section"><div class="section-head"><div><h3 class="section-title">Proxy inventory</h3><div class="section-note">Browse the pool in pages; only the visible page is refreshed live.</div></div><span class="count" id="proxyPoolProxyCount">0</span></div><div class="proxy-pool-actions"><span class="small" id="proxyPoolPageInfo">No proxies loaded</span><button type="button" id="proxyPoolPrev" disabled>Previous</button><button type="button" id="proxyPoolNext" disabled>Next</button></div><div class="proxy-table-wrap"><table class="proxy-table"><thead><tr><th>Endpoint</th><th>Protocol</th><th>State</th><th>Ping</th><th>Connect</th><th>Consecutive failures</th><th>Last checked</th><th>Login probe</th></tr></thead><tbody id="proxyPoolTable"><tr><td colspan="8" class="small">Pull a repository to load proxy endpoints.</td></tr></tbody></table></div></div>
+ <div class="proxy-pool-layout section"><div class="proxy-pool-card"><div class="section-head"><h3 class="section-title">Main queue</h3><span class="count" id="proxyPoolActiveListCount">0</span></div><div id="proxyPoolActiveList" class="proxy-queue-list"><div class="small">No active proxies.</div></div></div><div class="proxy-pool-card"><div class="section-head"><h3 class="section-title">Waiting queue</h3><span class="count" id="proxyPoolReserveListCount">0</span></div><div id="proxyPoolReserveList" class="proxy-queue-list"><div class="small">No reserve proxies.</div></div></div></div>
 </section>
 
 <section id="files" class="view hidden"><div class="section-head"><div><h2 class="section-title">Data & files</h2><div class="section-note">Approved runtime data only. Secrets and .env are excluded.</div></div><div class="files-toolbar"><input id="fileSearch" type="search" placeholder="Filter files…"><span id="fileCount" class="count">0</span></div></div><div class="card" style="padding:0"><div id="fileList" class="table-wrap"><div class="muted" style="padding:14px">Loading…</div></div></div></section>
@@ -294,7 +318,7 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
 <div id="toast" class="toast hidden"></div>
 <script>
 const $=id=>document.getElementById(id);let dashboardAccess={account:'primary',visitor:false,disabledSections:[],sectionMessages:{},defaultSectionMessage:''};let dashboardAccessObserver=null;let poll=null;let packetFlowPoll=null;let currentView="overview";let eventFilter="all";let latestConsoleChat=[];let latestConsoleEvents=[];let activeBotId="primary";let botSessions=[];let editingBotId=null;let editingBotProxyUrl="";let proxyPoolState=null;let proxyPoolSaving=false;let packetCatalogEntries=[];let packetLoadedPayload=null;let packetLoadedFileName="";let packetLogFlows=[];let packetClientLogFlows=[];let packetClientLogSequence=0;let packetClientLastError=null;let packetLogExportText="";let packetPoolLastError="";let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;let toolCatalog=[];let currentToolName="";let toolsLoaded=false;let toolsLoadPromise=null;let toolSubmitting=false;
-let developerToolCatalog=[];let developerToolContext={};let currentDeveloperToolId="";let developerToolsLoaded=false;let developerToolsLoadPromise=null;let developerToolSubmitting=false;let lastDeveloperToolResult=null;let proxyPoolPage=1;const proxyPoolPageSize=50;let proxyPoolPageLoading=false;let proxyPoolProgressLoading=false;let proxyPoolPageLastRefresh=0;
+let developerToolCatalog=[];let developerToolContext={};let currentDeveloperToolId="";let developerToolsLoaded=false;let developerToolsLoadPromise=null;let developerToolSubmitting=false;let lastDeveloperToolResult=null;let overviewProxyLastRefresh=0;let overviewProxyLoading=false;let proxyPoolPage=1;const proxyPoolPageSize=50;let proxyPoolPageLoading=false;let proxyPoolProgressLoading=false;let proxyPoolPageLastRefresh=0;
 function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>$("toast").classList.add("hidden"),3200)}
 async function api(url,options={}){const method=String(options.method||"GET").toUpperCase();const pathname=new URL(url,location.origin).pathname;if(dashboardAccess.visitor&&!["GET","HEAD","OPTIONS"].includes(method)&&pathname!=="/api/logout")throw new Error("Visitor mode is read-only");const headers=new Headers(options.headers||{});headers.set("x-filbot-active-bot",activeBotId);const r=await fetch(url,{credentials:"same-origin",...options,headers});if(r.status===401){showLogin();throw new Error("Session expired")}if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"Request failed")}return r}
 function showLogin(){if(dashboardAccessObserver){dashboardAccessObserver.disconnect();dashboardAccessObserver=null}dashboardAccess={account:"primary",visitor:false,disabledSections:[],sectionMessages:{},defaultSectionMessage:""};document.body.classList.remove("visitor-mode");$("app").classList.add("hidden");$("login").classList.remove("hidden");if(poll)clearInterval(poll);if(packetFlowPoll){clearInterval(packetFlowPoll);packetFlowPoll=null}}
@@ -441,6 +465,44 @@ function getBotVisualState(bot){
 }
 function getBotStateLabel(state){
  return state==="connected"?"CONNECTED":state==="waiting"?"WAITING TO RETRY":state==="connecting"?"CONNECTING":"OFFLINE";
+}
+async function refreshOverviewProxyStats(force=false){
+  const card=$("overviewProxyCard");
+  if(!card)return;
+  const allowed=!isSectionDisabled("proxy-pool");
+  card.classList.toggle("hidden",!allowed);
+  if(!allowed||currentView!=="overview"||overviewProxyLoading)return;
+  if(!force&&Date.now()-overviewProxyLastRefresh<5000)return;
+  overviewProxyLoading=true;
+  try{
+   const response=await api("/api/proxy-pool/progress");
+   const payload=await response.json();
+   const progress=payload.progress||{},counts=progress.counts||{};
+   $("overviewProxyReceived").textContent=String(counts.received??counts.total??0);
+   $("overviewProxyMain").textContent=String(counts.active||0);
+   $("overviewProxyWaiting").textContent=String(counts.reserve||0);
+   $("overviewProxyRemoved").textContent=String(counts.removed||0);
+   $("overviewProxyTracked").textContent="Currently tracked: "+String(counts.total||0);
+   $("overviewProxyUpdated").textContent=progress.updatedAt
+    ?"Updated "+new Date(progress.updatedAt).toLocaleTimeString()
+    :"No saved pool state yet";
+   const status=$("overviewProxyState");
+   if(progress.autoSetup&&progress.autoSetup.enabled){
+    status.textContent="AUTO MONITORING";status.className="overview-proxy-state monitoring";
+   }else if(Number(counts.received??counts.total)>0){
+    status.textContent=progress.running?"ASSIGNMENTS ACTIVE":"POOL READY";
+    status.className="overview-proxy-state ready";
+   }else{
+    status.textContent="POOL EMPTY";status.className="overview-proxy-state empty";
+   }
+   overviewProxyLastRefresh=Date.now();
+  }catch(error){
+   if(!String(error.message).includes("Session expired")){
+    $("overviewProxyState").textContent="STATUS UNAVAILABLE";
+    $("overviewProxyState").className="overview-proxy-state empty";
+    $("overviewProxyUpdated").textContent=error.message;
+   }
+  }finally{overviewProxyLoading=false}
 }
 function renderOverviewFleet(){
  const list=$("overviewBotList");if(!list)return;
@@ -595,16 +657,16 @@ async function loadProxyPool(resetPage=false){
   if(document.activeElement!==$("proxyPoolHost"))$("proxyPoolHost").value=t.host||"";
   if(document.activeElement!==$("proxyPoolPort"))$("proxyPoolPort").value=String(t.port||25565);
   if(document.activeElement!==$("proxyPoolVersion"))$("proxyPoolVersion").value=t.version||"1.20.4";
-  if(document.activeElement!==$("proxyPoolMaxPing"))$("proxyPoolMaxPing").value=String(s.maxPingMs??100);
+  if(document.activeElement!==$("proxyPoolMaxPing"))$("proxyPoolMaxPing").value=String(s.maxPingMs??1000);
   if(document.activeElement!==$("proxyPoolWorkers"))$("proxyPoolWorkers").value=String(s.workers??50);
   if(document.activeElement!==$("proxyPoolInterval"))$("proxyPoolInterval").value=String(s.intervalMs??5000);
   if(document.activeElement!==$("proxyPoolFailures"))$("proxyPoolFailures").value=String(s.failureLimit??3);
   if(document.activeElement!==$("proxyPoolTimeout"))$("proxyPoolTimeout").value=String(s.timeoutMs??7000);
   const c=d.counts||{};
-  $("proxyPoolTotal").textContent=String(c.total||0);
+  $("proxyPoolTotal").textContent=String(c.received??c.total??0);
   $("proxyPoolActive").textContent=String(c.active||0);
   $("proxyPoolReserve").textContent=String(c.reserve||0);
-  $("proxyPoolQuarantine").textContent=String(c.quarantined||0);
+  $("proxyPoolRemoved").textContent=String(c.removed||0);
   $("proxyPoolGroupCount").textContent=String(c.assignedGroups||0);
   $("proxyPoolProxyCount").textContent=String(c.total||0);
   $("proxyPoolActiveListCount").textContent=String(c.active||0);
@@ -1416,6 +1478,7 @@ async function refresh(){
   $("sRetryPolicy").textContent=reconnect.mode||"No retry policy recorded";
   $("sUpdatedAt").textContent=new Date().toLocaleTimeString();
   renderOverviewFleet();
+  refreshOverviewProxyStats();
  }catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}
 }
 async function refreshCurrent(){const button=$("refresh");if(button){button.classList.add("refresh-spin");button.disabled=true}try{await refresh();if(currentView==="console")await loadConsole();else if(currentView==="files")await loadFiles();else if(currentView==="logs")await loadLogs();else if(currentView==="tools")await loadTools(true);else if(currentView==="ai-context")await loadAiContextSettings(true);else if(currentView==="packets")await loadPacketStatus()}finally{if(button){button.classList.remove("refresh-spin");button.disabled=false}}}
