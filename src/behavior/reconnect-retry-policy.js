@@ -12,8 +12,11 @@ function normalizeDigits(value) {
 }
 
 function isGameupTemporaryLoginTimeout(reason) {
-  const text = normalizeDigits(reason).toLowerCase().replace(/\s+/gu, ' ').trim();
-  return /emkane\s+login\s+be\s+soorate\s+movaghat\s+be\s+dalile\s+talash\s+haye\s+timeout\s+ziad\s+vojood\s+nadarad/u.test(text);
+  // Chat component flattening may concatenate adjacent components without
+  // inserting a separator (for example "Dalile" + "Talash"). Match the
+  // known provider phrase independent of those component boundaries.
+  const compact = normalizeDigits(reason).toLowerCase().replace(/[^a-z0-9]/gu, '');
+  return compact.includes('emkaneloginbesooratemovaghatbedaliletalashhayetimeoutziadvojoodnadarad');
 }
 
 function parseGameupRetryCountdownMs(reason) {
