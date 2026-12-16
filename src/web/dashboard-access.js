@@ -1,8 +1,8 @@
 'use strict';
 
 const DASHBOARD_SECTION_IDS = Object.freeze([
-  'overview', 'bot-sessions', 'console', 'logs', 'tools', 'ai-context',
-  'developer-tools', 'packets', 'proxy-pool', 'dashboard-settings', 'files', 'backups'
+  'overview', 'bots', 'console', 'logs', 'tools', 'ai-context',
+  'developer-tools', 'packets', 'proxy-pool', 'dashboard-settings', 'files'
 ]);
 const SECTION_SET = new Set(DASHBOARD_SECTION_IDS);
 const DEFAULT_SECONDARY_SECTION_MESSAGE = 'Access to this section is disabled for this account.';
@@ -19,7 +19,8 @@ function parseDisabledSections(value) {
   if (value === undefined || value === null || String(value).trim() === '') return [];
   const sections = new Set();
   for (const raw of String(value).split(',')) {
-    const section = raw.trim().toLowerCase();
+    const requested = raw.trim().toLowerCase();
+    const section = requested === 'bot-sessions' ? 'bots' : requested === 'backups' ? 'files' : requested;
     if (!section) continue;
     if (!SECTION_SET.has(section)) {
       throw new TypeError('Unknown dashboard section in FILBOT_WEB_DASHBOARD_SECONDARY_DISABLED_SECTIONS: ' + section);
@@ -43,7 +44,8 @@ function parseSectionMessages(value) {
   }
   const output = {};
   for (const [rawSection, rawMessage] of Object.entries(parsed)) {
-    const section = rawSection.trim().toLowerCase();
+    const requested = rawSection.trim().toLowerCase();
+    const section = requested === 'bot-sessions' ? 'bots' : requested === 'backups' ? 'files' : requested;
     if (!SECTION_SET.has(section)) throw new TypeError('Unknown dashboard section message key: ' + section);
     if (typeof rawMessage !== 'string') throw new TypeError('Dashboard section messages must be strings');
     const message = rawMessage.trim();
@@ -90,7 +92,7 @@ function parseDashboardAccessConfig(env = process.env) {
 function sectionForApiPath(pathname) {
   if (pathname === '/api/status' || pathname === '/api/player-analyzer-focus' ||
       pathname === '/api/ambient' || pathname === '/api/ambient/stop') return 'overview';
-  if (pathname === '/api/bots' || pathname.startsWith('/api/bots/')) return 'bot-sessions';
+  if (pathname === '/api/bots' || pathname.startsWith('/api/bots/')) return 'bots';
   if (pathname === '/api/console' || pathname === '/api/commands' || pathname === '/api/command') return 'console';
   if (pathname === '/api/log-files' || pathname === '/api/log-file') return 'logs';
   if (pathname === '/api/tools' || pathname.startsWith('/api/tools/')) return 'tools';
@@ -99,8 +101,7 @@ function sectionForApiPath(pathname) {
   if (/^\/api\/packet(?:\/|$)/u.test(pathname)) return 'packets';
   if (/^\/api\/proxy-pool(?:\/|$)/u.test(pathname)) return 'proxy-pool';
   if (pathname === '/api/dashboard-settings') return 'dashboard-settings';
-  if (pathname === '/api/files' || pathname === '/api/download') return 'files';
-  if (pathname === '/api/backup') return 'backups';
+  if (pathname === '/api/files' || pathname === '/api/download' || pathname === '/api/storage/status' || pathname === '/api/backup') return 'files';
   return null;
 }
 
