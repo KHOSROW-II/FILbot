@@ -17,7 +17,7 @@ function normalizeDigits(value) {
 }
 
 function normalizedText(reason) {
-  return normalizeDigits(reason).toLowerCase().replace(/\\s+/gu, ' ').trim();
+  return normalizeDigits(reason).toLowerCase().replace(/\s+/gu, ' ').trim();
 }
 
 function compactText(reason) {
@@ -33,14 +33,14 @@ function isGameupTemporaryLoginTimeout(reason) {
 
 function parseGameupRetryCountdownMs(reason) {
   const text = normalizedText(reason);
-  const minuteMatch = /\\bdar\\s+(\\d+)\\s+daghigh(?:e|eh)?(?:\\s+(\\d+)\\s+saniye)?\\s+digar\\s+talash\\s+konid\\b/u.exec(text);
+  const minuteMatch = /\bdar\s+(\d+)\s+daghigh(?:e|eh)?(?:\s+(\d+)\s+saniye)?\s+digar\s+talash\s+konid\b/u.exec(text);
   if (minuteMatch) {
     const minutes = Number(minuteMatch[1]);
     const seconds = Number(minuteMatch[2] || 0);
     if (!Number.isSafeInteger(minutes) || !Number.isSafeInteger(seconds) || seconds > 59) return null;
     return Math.min(MAX_TIMEOUT_MS, (minutes * 60 + seconds) * 1000);
   }
-  const secondsMatch = /\\bdar\\s+(\\d+)\\s+saniye\\s+digar\\s+talash\\s+konid\\b/u.exec(text);
+  const secondsMatch = /\bdar\s+(\d+)\s+saniye\s+digar\s+talash\s+konid\b/u.exec(text);
   if (secondsMatch) {
     const seconds = Number(secondsMatch[1]);
     if (!Number.isSafeInteger(seconds)) return null;
@@ -98,7 +98,7 @@ function getKickReconnectPolicy(reason) {
     };
   }
 
-  if (/\\b(?:ban|banned|blacklisted|blacklist|permanent(?:ly)? blocked)\\b/u.test(text) ||
+  if (/\b(?:ban|banned|blacklisted|blacklist|permanent(?:ly)? blocked)\b/u.test(text) ||
       /notwhitelisted|notonwhitelist|ipblocked|permanentban/u.test(compact)) {
     return {
       kind: 'permanent_access_block',
@@ -109,7 +109,7 @@ function getKickReconnectPolicy(reason) {
     };
   }
 
-  if (/(?:invalid|incorrect|wrong)\\s+(?:password|credentials)|(?:authentication|login)\\s+(?:failed|rejected)|failed\\s+to\\s+verify\\s+username|not\\s+authenticated/u.test(text)) {
+  if (/(?:invalid|incorrect|wrong)\s+(?:password|credentials)|(?:authentication|login)\s+(?:failed|rejected)|failed\s+to\s+verify\s+username|not\s+authenticated/u.test(text)) {
     return {
       kind: 'authentication_rejected',
       autoReconnect: false,
@@ -119,7 +119,7 @@ function getKickReconnectPolicy(reason) {
     };
   }
 
-  if (/server(?:\\s+is)?\\s+full|too\\s+many\\s+players/u.test(text)) {
+  if (/server(?:\s+is)?\s+full|too\s+many\s+players/u.test(text)) {
     return {
       kind: 'server_full',
       autoReconnect: true,
@@ -129,7 +129,7 @@ function getKickReconnectPolicy(reason) {
     };
   }
 
-  if (/maintenance|server\\s+restarting|temporarily\\s+unavailable/u.test(text)) {
+  if (/maintenance|server\s+restarting|temporarily\s+unavailable/u.test(text)) {
     return {
       kind: 'server_maintenance',
       autoReconnect: true,
