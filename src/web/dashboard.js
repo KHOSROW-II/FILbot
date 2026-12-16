@@ -25,12 +25,47 @@ input[type=number]{appearance:textfield;-moz-appearance:textfield}input[type=num
 .bot-session-row{display:flex;align-items:center;gap:3px}
 .bot-session-select{min-width:0;flex:1;display:flex;align-items:center;gap:7px;overflow:hidden;padding:7px 6px;font-size:11px}
 .bot-session-select .bot-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bot-session-select .bot-dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#738096}
-.bot-session-select .bot-dot.live{background:var(--accent);box-shadow:0 0 8px #a3e63566}
+.bot-session-select .bot-dot,.overview-bot-card .bot-dot{width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:var(--red)}
+.bot-session-select .bot-dot.connected,.overview-bot-card .bot-dot.connected{background:var(--green);box-shadow:0 0 8px #86efac66}
+.bot-session-select .bot-dot.connecting,.overview-bot-card .bot-dot.connecting{background:var(--amber);box-shadow:0 0 8px #fbbf2466;animation:botStatusPulse 1s ease-in-out infinite alternate}
+.bot-session-select .bot-dot.offline,.overview-bot-card .bot-dot.offline{background:var(--red);box-shadow:0 0 8px #fb718566}
+@keyframes botStatusPulse{to{opacity:.5;box-shadow:0 0 2px #fbbf2433}}
 .bot-session-row.active .bot-session-select{background:#1b2735;border-color:#2a3a4e;color:#f5f8fc}
 .bot-remove{flex:0 0 25px;width:25px;padding:3px;color:#8a98ab;background:transparent}
 .add-bot-button{width:100%;margin-top:5px;border-style:dashed;background:transparent;color:#a6b3c5;font-size:11px}
 .side .sub.bot-sub{display:flex;align-items:center;justify-content:space-between}
+.overview-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+.overview-layout{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(260px,.75fr);gap:10px;margin-top:10px}
+.overview-card{min-width:0}
+.overview-selected-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.overview-selected-title{font-size:14px;font-weight:750;margin:2px 0 0;overflow-wrap:anywhere}
+.overview-selected-subtitle{font-size:10px;color:var(--muted);margin-top:3px;overflow-wrap:anywhere}
+.overview-state-pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:99px;background:#0d141d;padding:6px 9px;font-size:10px;font-weight:750;white-space:nowrap}
+.overview-state-pill .dot{width:7px;height:7px;border-radius:50%;background:var(--red)}
+.overview-state-pill.connected .dot{background:var(--green);box-shadow:0 0 8px #86efac66}
+.overview-state-pill.connecting .dot{background:var(--amber);box-shadow:0 0 8px #fbbf2466}
+.overview-state-pill.offline .dot{background:var(--red);box-shadow:0 0 8px #fb718566}
+.overview-metric-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.overview-metric{min-width:0;padding:10px;border:1px solid #25303d;border-radius:8px;background:#0d141d}
+.overview-metric .label{font-size:9px;letter-spacing:.08em;text-transform:uppercase}
+.overview-metric .value{font-size:13px;font-weight:680;letter-spacing:0;margin:5px 0 0;line-height:1.45;overflow-wrap:anywhere}
+.overview-bot-list{display:grid;gap:6px;max-height:410px;overflow:auto}
+.overview-bot-card{width:100%;min-width:0;display:flex;align-items:center;gap:9px;text-align:left;padding:9px;background:#0d141d;border:1px solid #263342;border-radius:8px}
+.overview-bot-card:hover{background:#172231;border-color:#53657c}
+.overview-bot-card.active{background:#192637;border-color:#6b83a2}
+.overview-bot-card .overview-bot-copy{display:grid;gap:3px;min-width:0;flex:1}
+.overview-bot-card .overview-bot-name{font-size:11px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.overview-bot-card .overview-bot-server{font-size:9px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.overview-bot-card .overview-bot-state{flex:0 0 auto;font-size:9px;font-weight:750;letter-spacing:.04em}
+.overview-bot-card.connected .overview-bot-state{color:var(--green)}
+.overview-bot-card.connecting .overview-bot-state{color:var(--amber)}
+.overview-bot-card.offline .overview-bot-state{color:#fda4af}
+.overview-diagnostics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.overview-diagnostic{min-width:0;padding:10px;border:1px solid #25303d;border-radius:8px;background:#0d141d}
+.overview-diagnostic .label{font-size:9px;text-transform:uppercase;letter-spacing:.08em}
+.overview-diagnostic strong{display:block;margin-top:5px;font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+@media(max-width:900px){.overview-layout{grid-template-columns:1fr}.overview-bot-list{max-height:260px}}
+@media(max-width:600px){.overview-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.overview-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.overview-diagnostics{grid-template-columns:1fr}}
 .main .view.packet-view{overflow:auto}
 .packet-layout{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(230px,.8fr);gap:12px}
 .packet-card{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:14px;min-width:0}
@@ -196,8 +231,36 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
  </section>
  <section id="packets" class="view hidden packet-view"><div class="section-head"><div><h2 class="section-title">Packet Lab</h2><div class="section-note">Build and monitor protocol packets for the selected bot.</div></div><span class="small" id="packetBotLabel">Selected bot</span></div><div class="packet-layout"><div class="packet-card"><form id="packetForm" class="packet-form"><label>Protocol stage<select id="packetStage"><option value="auto">Auto-detect current stage</option><option value="login">Login</option><option value="configuration">Configuration</option><option value="play">Play</option></select></label><label>Packet name<input id="packetName" list="packetCatalog" maxlength="64" required spellcheck="false" placeholder="e.g. custom_payload"><datalist id="packetCatalog"></datalist><span class="small" id="packetCatalogStatus">Loading packet catalog…</span></label><button type="button" id="packetBuildTemplate">Generate packet</button><div class="packet-file-tools"><input id="packetJsonFile" type="file" accept=".json,application/json,text/json" hidden><button type="button" id="packetUploadJson">Upload JSON</button><button type="button" id="packetClearJson">Clear loaded JSON</button><span id="packetJsonFileStatus" class="packet-file-status" aria-live="polite">No JSON file loaded</span></div><label>Packet body<textarea id="packetPayload" maxlength="5000" spellcheck="false" placeholder="Paste JSON here (maximum 5,000 editable characters), or upload a JSON file for larger bodies.">{}</textarea><span class="small" id="packetPayloadCounter">2 / 5,000 characters · larger bodies show a 5,000-character preview</span><details class="packet-help"><summary>Binary fields</summary><code>{"$bytesBase64":"AAECAw=="}</code> converts to a protocol Buffer.</details></label><details class="packet-generator" open><summary>Advanced packet generator</summary><div class="packet-generator-grid"><label>Generator mode<select id="packetGeneratorMode"><option value="schema">Protocol schema</option><option value="fixed">Fixed-size payload</option><option value="shell">Shell-like script</option></select></label><label>Payload field<input id="packetGeneratorField" maxlength="64" value="data" spellcheck="false"></label><label>Payload size<div class="packet-unit-field"><input id="packetGeneratorSize" type="number" min="0" max="20000000" step="1" value="1024"><select id="packetGeneratorSizeUnit" aria-label="Generator size unit"><option value="bytes">B</option><option value="kib">KiB</option><option value="mib">MiB</option></select></div></label><label>Pattern / input encoding<select id="packetGeneratorEncoding"><option value="utf8">UTF-8 text</option><option value="hex">Hex bytes</option><option value="base64">Base64 bytes</option></select></label><label>Fill pattern<input id="packetGeneratorFill" maxlength="128" value="A" spellcheck="false"></label></div><label>Safe Shell-like script<textarea id="packetShellScript" spellcheck="false">SIZE=4096&#10;FILL=A&#10;repeat "$SIZE" "$FILL"</textarea></label><div class="packet-generator-note">The script is interpreted by a restricted in-browser generator. Supported statements: variable assignments, repeat, printf, echo and emit. It does not launch an OS shell or allow pipes, redirection, subprocesses or command substitution. Generated output is capped at 20,000,000 bytes.</div><div id="packetGeneratorStatus" class="packet-file-status" aria-live="polite">Choose a mode and select Generate packet.</div></details><label>Stream lifecycle<select id="packetReconnectMode"><option value="stop">Stop when disconnected</option><option value="resume">Pause and resume after reconnect (trusted targets only)</option></select><span class="small">While disconnected, no packets are sent. The stream resumes on a fresh ready connection, keeping its original budgets; reconnect wait is capped at 120 seconds.</span></label><div class="packet-controls"><label>Bandwidth<div class="packet-unit-field"><input id="packetBytesPerSecond" type="number" min="128" max="20000000" step="1" value="1024"><select id="packetBytesPerSecondUnit" aria-label="Bandwidth unit"><option value="bytes">B</option><option value="mb">MB</option></select></div></label><label>Packets/sec<input id="packetPacketsPerSecond" type="number" min="1" max="1000" step="1" value="1"></label><label>Duration (ms)<input id="packetDurationMs" type="number" min="1000" max="30000" step="1000" value="5000"></label><label>Packet budget<input id="packetMaxTotalPackets" type="number" min="1" max="5000" step="1" value="10"></label><label>Byte budget<div class="packet-unit-field"><input id="packetMaxTotalBytes" type="number" min="1024" max="134217728" step="1024" value="65536"><select id="packetMaxTotalBytesUnit" aria-label="Byte budget unit"><option value="bytes">B</option><option value="mb">MB</option></select></div></label></div><div class="packet-actions"><button type="button" class="primary" id="packetSend">Send once</button><button type="button" id="packetStart">Start stream</button><button type="button" id="packetStop">Stop stream</button></div><div class="packet-compact-note">20 MB maximum per packet. Target rate limits and stream budgets are enforced automatically.</div></form></div><div class="packet-card"><div class="section-head"><h3 class="section-title">Live packet path</h3><span id="packetStreamBadge" class="packet-state-pill idle" role="status" aria-live="polite">IDLE</span></div><div id="packetFlow" class="packet-flow" aria-live="polite"><div class="packet-flow-empty">Send a packet to see its route.</div></div><div id="packetStatus" class="packet-status" aria-live="polite">No packet activity yet.</div><p class="small packet-ack-note">The TCP write callback confirms local socket completion, not application-level receipt by the remote server.</p></div></div><div class="packet-card packet-pool-card"><div class="section-head"><div><h3 class="section-title">Coordinated worker pool</h3><div class="small">Run one bounded test across existing Bot Fleet sessions.</div></div><span id="packetPoolBadge" class="packet-state-pill idle" role="status">IDLE</span></div><p class="packet-pool-note">Select 2–4 already-connected worker sessions. Every worker must target the same host and port, and that exact host must be listed in FILBOT_PACKET_LAB_TRUSTED_IPS. Aggregate ceilings apply across the whole pool; workers do not auto-create replacement connections. A disconnected worker drops out while remaining active workers continue. Duration and packet/byte budgets stop the pool automatically.</p><div class="packet-pool-grid"><label>Worker sessions<select id="packetPoolWorkers" multiple size="4" aria-label="Select two to four worker sessions"></select></label><div style="display:grid;gap:9px"><label>Aggregate packets / sec<input id="packetPoolPps" type="number" min="2" max="80" step="1" value="2"></label><label>Aggregate bytes / sec<input id="packetPoolBps" type="number" min="256" max="2000000" step="1" value="1024"></label><label>Duration (ms)<input id="packetPoolDuration" type="number" min="1000" max="30000" step="1000" value="5000"></label><label>Total packet budget<input id="packetPoolPackets" type="number" min="2" max="2000" step="1" value="20"></label><label>Total byte budget<input id="packetPoolBytes" type="number" min="2048" max="8388608" step="1024" value="65536"></label></div></div><div class="packet-actions" style="margin-top:10px"><button type="button" class="primary" id="packetPoolStart">Start worker pool</button><button type="button" id="packetPoolStop">Emergency stop pool</button><span class="small" id="packetPoolSelectionNote">Choose at least two connected bot sessions.</span></div><div id="packetPoolStatus" class="packet-status packet-pool-status" aria-live="polite">No worker-pool activity yet.</div></div><div class="packet-card packet-activity-card"><div class="section-head"><div><h3 class="section-title">Packet activity log</h3><div class="small">Recent attempts · validation, protocol serialization and TCP transport events</div></div><span class="count" id="packetLogCount">0</span></div><div class="packet-log-toolbar"><select id="packetLogFilter" aria-label="Filter Packet Lab logs"><option value="all">All events</option><option value="errors">Errors only</option><option value="transport">Protocol / TCP</option></select><input id="packetLogSearch" type="search" placeholder="Search packet, stage or error…"><button type="button" id="packetLogCopy">Copy logs</button></div><div id="packetLogContent" class="packet-log-content" aria-live="polite"><div class="packet-log-empty">No Packet Lab events yet.</div></div><p class="small">Shows the latest 20 packet attempts for the selected bot. Rejected preflight requests are included. Raw packet bodies are never copied into this log.</p></div></section>
 <section id="dashboard-settings" class="view hidden"><div class="section-head"><div><h2 class="section-title">Dashboard settings</h2><div class="section-note">Manage authorized servers and default behavior for new bot sessions.</div></div><span class="small">Private local configuration</span></div><form id="dashboardSettingsForm" class="card settings-workspace" style="display:grid;gap:14px"><div><h3 class="settings-group-title">Server access</h3><label class="settings-field">Authorized server targets (one host:port per line)<textarea id="settingsAllowedServers" spellcheck="false" placeholder="mc.example.net:25565"></textarea><span class="small">A bot can connect only to an exact authorized endpoint.</span></label></div><div><h3 class="settings-group-title">Connection defaults</h3><div class="settings-grid"><label class="settings-field">Minecraft version<input id="settingsDefaultVersion" value="1.20.4"></label><label class="settings-field">Auto-auth attempts<input id="settingsAutoAuth" type="number" min="0" max="10" value="0"></label><label class="settings-field">Force-auth mode<select id="settingsForceAuth"><option value="">Disabled</option><option value="login">Login</option><option value="register">Register</option></select></label><label class="settings-field">Player profile<select id="settingsDefaultProfile"><option value="">Inherit / unset</option><option value="default">Default</option><option value="boy">Boy</option><option value="cool-girl">Cool girl</option><option value="man">Man</option><option value="cool-boy">Cool boy</option></select></label><label class="settings-field">Agent mode<select id="settingsAgentMode"><option value="">Inherit / unset</option><option value="default">Default</option><option value="llm">LLM</option><option value="hybrid">Hybrid</option><option value="assisted">Assisted</option></select></label><label class="settings-field">Chat mode<select id="settingsChatMode"><option value="">Inherit / unset</option><option value="off">Off</option><option value="canned">Canned</option><option value="ai">AI</option></select></label><label class="settings-field">Social mode<select id="settingsSocialMode"><option value="">Inherit / unset</option><option value="off">Off</option><option value="quiet">Quiet</option><option value="balanced">Balanced</option><option value="active">Active</option></select></label><label class="settings-field">Chat cooldown (ms)<input id="settingsChatCooldown" type="number" min="10000" max="600000" step="1000" value="10000"></label></div></div><div><h3 class="settings-group-title">AI connection</h3><div class="settings-grid"><label class="settings-field">AI provider<select id="settingsAiProvider"><option value="">Inherit / unset</option><option value="ollama">Ollama</option><option value="openai-compatible">OpenAI-compatible</option></select></label><label class="settings-field">AI model<input id="settingsAiModel" placeholder="qwen2.5:7b"></label><label class="settings-field">AI base URL<input id="settingsAiBaseUrl" placeholder="http://127.0.0.1:11434"></label></div><p class="small">API keys remain in the private environment and are never shown or stored here.</p></div><div><h3 class="settings-group-title">Permissions</h3><div class="settings-checks"><label><input id="settingsOwnerOnly" type="checkbox"> Owner-only interaction</label><label><input id="settingsAllowWorldChanges" type="checkbox"> Allow world changes</label><label><input id="settingsAllowCreativeFollowFlight" type="checkbox"> Allow creative follow flight</label></div></div><details class="settings-advanced"><summary>Advanced agent, scheduling and AI settings</summary><div class="settings-grid"><label class="settings-field">Agent goal<input id="settingsGoal" placeholder="auto, collect_logs, follow:Player"></label><label class="settings-field">Profile directory<input id="settingsProfileDir" placeholder="./data/profiles"></label><label class="settings-field">Social identity policy<select id="settingsSocialIdentityPolicy"><option value="">Inherit / unset</option><option value="disabled">Disabled</option><option value="session">Session</option></select></label><label class="settings-field">Chat control users<input id="settingsChatControlUsers" placeholder="PlayerOne,PlayerTwo"></label><label class="settings-field">Chat requests / minute<input id="settingsChatMaxRequestsPerMinute" type="number" min="1" max="600" placeholder="20"></label><label class="settings-field">Concurrent chat requests<input id="settingsChatMaxConcurrentRequests" type="number" min="1" max="16" placeholder="4"></label><label class="settings-field">Chat send interval (ms)<input id="settingsChatSendInterval" type="number" min="500" max="60000" placeholder="1500"></label><label class="settings-field">Memory shutdown timeout (ms)<input id="settingsMemoryShutdownTimeout" type="number" min="1000" max="120000" placeholder="10000"></label><label class="settings-field">Social memory directory<input id="settingsSocialMemoryDir" placeholder="./data/social-memory"></label><label class="settings-field">Schedule online time<input id="settingsScheduleOnlineTime" placeholder="12:00"></label><label class="settings-field">Schedule offline time<input id="settingsScheduleOfflineTime" placeholder="00:00"></label><label class="settings-field">Schedule timezone<input id="settingsScheduleTimezone" placeholder="Europe/Berlin or system"></label><label class="settings-field">AI API key environment variable<input id="settingsAiApiKeyEnv" placeholder="GROQ_API_KEY"></label><label class="settings-field">AI secondary provider<select id="settingsAiSecondaryProvider"><option value="">Disabled / unset</option><option value="ollama">Ollama</option><option value="openai-compatible">OpenAI-compatible</option></select></label><label class="settings-field">AI secondary model<input id="settingsAiSecondaryModel"></label><label class="settings-field">AI secondary base URL<input id="settingsAiSecondaryBaseUrl" placeholder="https://api.example.com/v1"></label><label class="settings-field">Secondary API key ENV name<input id="settingsAiSecondaryApiKeyEnv" placeholder="SECONDARY_API_KEY"></label><label class="settings-field">Profile analysis endpoint ID<input id="settingsAiProfileAnalysisEndpoint" placeholder="profile-ollama"></label><label class="settings-field">AI request timeout (ms)<input id="settingsAiTimeout" type="number" min="100" max="60000" placeholder="60000"></label><label class="settings-field">AI queue timeout (ms)<input id="settingsAiQueueTimeout" type="number" min="1000" max="120000" placeholder="120000"></label><label class="settings-field">AI turn timeout (ms)<input id="settingsAiTurnTimeout" type="number" min="1000" max="600000" placeholder="600000"></label><label class="settings-field">Reasoning effort<select id="settingsAiReasoningEffort"><option value="">Inherit / unset</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label><label class="settings-field">Maximum queued AI requests<input id="settingsAiMaxQueued" type="number" min="1" max="128" placeholder="128"></label><label class="settings-field">Maximum active AI requests<input id="settingsAiMaxActive" type="number" min="1" max="32" placeholder="8"></label><label class="settings-field">Maximum requests per model<input id="settingsAiMaxPerModel" type="number" min="1" max="32" placeholder="4"></label><label class="settings-field">Maximum requests per category<input id="settingsAiMaxPerCategory" type="number" min="1" max="128" placeholder="64"></label><label class="settings-field">Chat output tokens<input id="settingsAiChatMaxOutputTokens" type="number" min="128" max="65536" placeholder="1024"></label><label class="settings-field">Tool output tokens<input id="settingsAiToolMaxOutputTokens" type="number" min="128" max="65536" placeholder="512"></label><label class="settings-field">AI budget mode<select id="settingsAiBudgetMode"><option value="">Inherit / unset</option><option value="off">Off</option><option value="warn">Warn</option><option value="strict">Strict</option></select></label><label class="settings-field">Decision interval (ms)<input id="settingsDecisionInterval" type="number" min="1000" max="300000" placeholder="10000"></label><label class="settings-field">AI usage directory<input id="settingsAiUsageDir" placeholder="./data/ai-usage"></label><label class="settings-field">AI endpoint pool (JSON)<textarea id="settingsAiEndpoints" spellcheck="false" placeholder='[{"id":"local","provider":"ollama","model":"qwen2.5:7b","baseUrl":"http://127.0.0.1:11434","apiKeyEnv":""}]'></textarea></label><label class="settings-field">Model limits (JSON)<textarea id="settingsAiModelLimits" spellcheck="false" placeholder='{"qwen2.5:7b":{"context":32768,"maxInput":12000,"maxOutput":4096,"margin":512}}'></textarea></label><label class="settings-field">AI rate limits (JSON)<textarea id="settingsAiRateLimits" spellcheck="false" placeholder='{"providers":{"groq-account-1":{"requestsPerMinute":30,"tokensPerMinute":8000}}}'></textarea></label></div><p class="small">API key values are never stored here. Enter environment-variable names only. Strict budgets require matching quota limits in the deployment environment. Endpoint pools require valid model limits for every configured model.</p></details><div><h3 class="settings-group-title">Additional agent flags</h3><label class="settings-field">Other supported CLI flags<textarea id="settingsAgentFlags" spellcheck="false" placeholder="--ai-budget-mode warn --decision-interval 10000"></textarea><span class="small">Use this for any option not shown above. The server validates every flag; nothing is executed through a shell.</span></label><div class="settings-checks"><span class="small">Unchecked permission switches inherit the process environment defaults.</span></div></div><div class="actions"><button type="submit" class="primary" id="saveDashboardSettings">Save settings</button><span class="small" id="dashboardSettingsStatus" aria-live="polite"></span></div></form></section>
-<section id="overview" class="view"><div class="section-head"><div><h2 class="section-title">Overview</h2><div class="section-note">Compact live snapshot of the bot process.</div></div><div class="actions"><span class="small">Live status</span><button id="refresh" type="button" class="icon" title="Refresh overview" aria-label="Refresh overview">↻</button></div></div><div class="grid"><div class="card stat"><div class="label">Connection</div><div class="value" id="sConnection">—</div><div class="small" id="sServer">Server not available</div></div><div class="card stat"><div class="label">Players online</div><div class="value" id="sPlayers">—</div><div class="small">Visible to Mineflayer</div></div><div class="card stat"><div class="label">Health / Food</div><div class="value" id="sVitals">—</div><div class="small" id="sDimension">Dimension —</div></div><div class="card stat"><div class="label">Position</div><div class="value" id="sPosition">—</div><div class="small">Server coordinates</div></div></div>
-<div class="split"><div class="card"><div class="section-head"><h3 class="section-title">Ambient movement</h3><span class="pill"><i class="dot" id="motionDot"></i><span id="motionState">Disabled</span></span></div><p class="motion-desc">Visible head turns and short vanilla walking bursts, kept within a 5-block radius of the point where Ambient movement was enabled.</p><div class="row"><span>Roam boundary</span><strong id="sMotionRadius">5 blocks</strong></div><div class="row"><span>Current distance</span><strong id="sMotionDistance">—</strong></div><div class="row"><span>Next action interval</span><strong id="sMotionInterval">20–40 sec</strong></div><div class="row"><span>Walking burst</span><strong id="sMotionStep">800–1600 ms</strong></div><div class="row"><span>Last cycle</span><strong id="sLastCycle">Never</strong></div><div class="actions" style="margin-top:9px"><button class="primary" id="motionToggle">Enable motion</button><button id="motionStop">Stop now</button></div></div><div class="card"><div class="section-head"><h3 class="section-title">Runtime</h3><button id="playerAnalyzerFocusToggle" type="button">Profile analysis: OFF</button></div><div class="row"><span>Bot username</span><strong id="sUsername">—</strong></div><div class="row"><span>Uptime</span><strong id="sUptime">—</strong></div><div class="row"><span>Web panel</span><strong id="sPanel">Authenticated</strong></div></div></div><div class="card section"><div class="section-head"><h3 class="section-title">Quick actions</h3><span class="small">Local to this process</span></div><div class="actions"><button class="primary" id="downloadBackup">Create & download backup</button><button data-jump="console">Open console →</button><button data-jump="files">Browse data →</button></div></div></section>
+<section id="overview" class="view"><div class="section-head"><div><h2 class="section-title">Overview</h2><div class="section-note" id="overviewSelectedName">Live status across all Bot Fleet sessions.</div></div><div class="actions"><span class="small">LIVE · AUTO REFRESH</span><button id="refresh" type="button" class="icon" title="Refresh overview" aria-label="Refresh overview">↻</button></div></div>
+<div class="grid overview-kpis">
+ <div class="card stat"><div class="label">Fleet sessions</div><div class="value" id="fleetTotal">0</div><div class="small">Configured bot sessions</div></div>
+ <div class="card stat"><div class="label">Connected</div><div class="value" id="fleetConnected">0</div><div class="small">Minecraft play state</div></div>
+ <div class="card stat"><div class="label">Connecting</div><div class="value" id="fleetConnecting">0</div><div class="small">Starting or retrying</div></div>
+ <div class="card stat"><div class="label">Offline</div><div class="value" id="fleetOffline">0</div><div class="small">Disconnected or stopped</div></div>
+</div>
+<div class="overview-layout">
+ <div class="card overview-card">
+  <div class="overview-selected-head"><div><div class="eyebrow">SELECTED SESSION</div><h3 class="overview-selected-title" id="overviewSelectedTitle">No bot selected</h3><div class="overview-selected-subtitle" id="sServer">Server not available</div></div><span class="overview-state-pill offline" id="sStatusPill"><i class="dot" id="sStatusDot"></i><span id="sConnection">Offline</span></span></div>
+  <div class="overview-metric-grid">
+   <div class="overview-metric"><div class="label">Username</div><div class="value" id="sUsername">—</div></div>
+   <div class="overview-metric"><div class="label">Uptime</div><div class="value" id="sUptime">—</div></div>
+   <div class="overview-metric"><div class="label">Latency</div><div class="value" id="sPing">—</div></div>
+   <div class="overview-metric"><div class="label">Players online</div><div class="value" id="sPlayers">—</div></div>
+   <div class="overview-metric"><div class="label">Health / Food</div><div class="value" id="sVitals">—</div></div>
+   <div class="overview-metric"><div class="label">Dimension</div><div class="value" id="sDimension">—</div></div>
+   <div class="overview-metric"><div class="label">Position</div><div class="value" id="sPosition">—</div></div>
+   <div class="overview-metric"><div class="label">Protocol state</div><div class="value" id="sProtocol">—</div></div>
+   <div class="overview-metric"><div class="label">Dashboard access</div><div class="value" id="sPanel">Authenticated</div></div>
+  </div>
+ </div>
+ <div class="card overview-card"><div class="section-head"><div><h3 class="section-title">Bot sessions</h3><div class="section-note">Select a bot to switch the active workspace.</div></div><span class="count" id="overviewBotCount">0</span></div><div id="overviewBotList" class="overview-bot-list"><div class="feed-empty">Loading bot sessions…</div></div></div>
+</div>
+<div class="card section"><div class="section-head"><div><h3 class="section-title">Connection diagnostics</h3><div class="section-note">Most recent disconnect and retry scheduler state for the selected bot.</div></div><button id="playerAnalyzerFocusToggle" type="button">Profile analysis: OFF</button></div><div class="overview-diagnostics">
+ <div class="overview-diagnostic"><div class="label">Last kick / disconnect</div><strong id="sLastReason">No recent disconnect</strong></div>
+ <div class="overview-diagnostic"><div class="label">Next retry</div><strong id="sNextRetry">No retry scheduled</strong></div>
+ <div class="overview-diagnostic"><div class="label">Retry strategy</div><strong id="sRetryPolicy">—</strong></div>
+ <div class="overview-diagnostic"><div class="label">Last status update</div><strong id="sUpdatedAt">—</strong></div>
+</div><div class="actions" style="margin-top:10px"><button class="primary" id="downloadBackup">Create & download backup</button><button data-jump="console">Open console →</button><button data-jump="packets">Open Packet Lab →</button></div></div></section>
 <section id="files" class="view hidden"><div class="section-head"><div><h2 class="section-title">Data & files</h2><div class="section-note">Approved runtime data only. Secrets and .env are excluded.</div></div><div class="files-toolbar"><input id="fileSearch" type="search" placeholder="Filter files…"><span id="fileCount" class="count">0</span></div></div><div class="card" style="padding:0"><div id="fileList" class="table-wrap"><div class="muted" style="padding:14px">Loading…</div></div></div></section>
 <section id="backups" class="view hidden"><div class="section-head"><div><h2 class="section-title">Backups</h2><div class="section-note">Download a compressed snapshot of approved runtime data.</div></div></div><div class="backup-layout"><div class="card backup-card"><h3>Runtime data archive</h3><p>Includes structured logs, offline chat, AI usage, agent memory and encrypted player/social profiles. Credentials and private environment configuration are never included.</p><div class="tag-list"><span class="tag">logs/structured</span><span class="tag">data/offline-logs</span><span class="tag">data/ai-usage</span><span class="tag">agent memory</span><span class="tag">encrypted profiles</span></div><button id="backup2" class="primary">Create backup archive</button></div><div class="card backup-card"><h3>Excluded by design</h3><p>The backup does not include credentials or plaintext secrets.</p><div class="tag-list"><span class="tag">.env</span><span class="tag">API keys</span><span class="tag">auth-data.json</span><span class="tag">plain passwords</span></div></div></div></section>
 </main></div>
@@ -299,6 +362,7 @@ async function loadBots(){
   if(!botSessions.some(bot=>bot.id===activeBotId)){const firstBot=botSessions.find(bot=>!bot.primary);activeBotId=firstBot?firstBot.id:"primary";}
   renderBotSessions();
   renderPacketPoolWorkers();
+  renderOverviewFleet();
  }catch(error){if(!String(error.message).includes("Session expired"))toast(error.message)}
 }
 function syncPacketPoolSelection(){
@@ -339,18 +403,62 @@ function renderPacketPoolWorkers(){
  syncPacketPoolSelection();
 }
 $("packetPoolWorkers").addEventListener("change",syncPacketPoolSelection);
+function getBotVisualState(bot){
+ const status=bot&&bot.status&&typeof bot.status==="object"?bot.status:{};
+ if((bot&&bot.connected===true)||status.connected===true)return "connected";
+ const state=String((bot&&bot.state)||status.state||"").toLowerCase();
+ if(["starting","connecting","reconnecting","stopping","waiting","retrying"].includes(state))return "connecting";
+ return "offline";
+}
+function getBotStateLabel(state){
+ return state==="connected"?"CONNECTED":state==="connecting"?"CONNECTING":"OFFLINE";
+}
+function renderOverviewFleet(){
+ const list=$("overviewBotList");if(!list)return;
+ const counts={connected:0,connecting:0,offline:0};
+ for(const bot of botSessions)counts[getBotVisualState(bot)]+=1;
+ $("fleetTotal").textContent=String(botSessions.length);
+ $("fleetConnected").textContent=String(counts.connected);
+ $("fleetConnecting").textContent=String(counts.connecting);
+ $("fleetOffline").textContent=String(counts.offline);
+ $("overviewBotCount").textContent=String(botSessions.length);
+ list.replaceChildren();
+ if(!botSessions.length){const empty=document.createElement("div");empty.className="feed-empty";empty.textContent="No bot sessions configured yet.";list.append(empty);return}
+ for(const bot of botSessions){
+  const state=getBotVisualState(bot);
+  const button=document.createElement("button");button.type="button";
+  button.className="overview-bot-card "+state+(bot.id===activeBotId?" active":"");
+  const dot=document.createElement("i");dot.className="bot-dot "+state;
+  const copy=document.createElement("span");copy.className="overview-bot-copy";
+  const name=document.createElement("span");name.className="overview-bot-name";name.textContent=(bot.primary?"PRIMARY · ":"")+(bot.username||bot.id);
+  const server=document.createElement("span");server.className="overview-bot-server";server.textContent=bot.server||"Server unavailable";
+  const badge=document.createElement("span");badge.className="overview-bot-state";badge.textContent=getBotStateLabel(state);
+  copy.append(name,server);button.append(dot,copy,badge);
+  button.title="Switch workspace to "+(bot.username||bot.id)+" · "+(bot.server||"");
+  button.onclick=()=>focusBotFromOverview(bot.id);
+  list.append(button);
+ }
+}
 function renderBotSessions(){
  const box=$("botSessionList");if(!box)return;box.replaceChildren();
  for(const bot of botSessions){
+  const state=getBotVisualState(bot);
   const row=document.createElement("div");row.className="bot-session-row"+(bot.id===activeBotId?" active":"");
   const select=document.createElement("button");select.type="button";select.className="bot-session-select";
-  const dot=document.createElement("i");dot.className="bot-dot"+(bot.connected?" live":"");
+  const dot=document.createElement("i");dot.className="bot-dot "+state;
   const label=document.createElement("span");label.className="bot-label";label.textContent=bot.username||"Bot";
-  select.append(dot,label);select.title=(bot.username||"Bot")+" @ "+(bot.server||"");select.onclick=()=>selectBot(bot.id);
+  select.append(dot,label);select.title=(bot.username||"Bot")+" @ "+(bot.server||"")+" · "+getBotStateLabel(state);select.onclick=()=>selectBot(bot.id);
   row.append(select);
   if(!bot.primary){const remove=document.createElement("button");remove.type="button";remove.className="bot-remove";remove.textContent="×";remove.title="Stop and remove this bot";remove.onclick=()=>removeBot(bot.id,remove);row.append(remove)}
   box.append(row);
  }
+}
+async function focusBotFromOverview(id){
+ if(!botSessions.some(bot=>bot.id===id))return;
+ activeBotId=id;
+ renderBotSessions();renderOverviewFleet();
+ await refreshCurrent();
+ if(currentView==="packets")await loadPacketStatus();
 }
 async function selectBot(id){
  if(!botSessions.some(bot=>bot.id===id))return;
@@ -1081,7 +1189,58 @@ function view(name,push=true){
  if(push){const hash="#"+name;if(location.hash!==hash)history.pushState({view:name},"",hash)}
 }
 let playerAnalyzerFullFocus=false;
-async function refresh(){try{const d=await(await api("/api/status")).json();playerAnalyzerFullFocus=d.playerAnalyzerFullFocus===true;const focusButton=$("playerAnalyzerFocusToggle");if(focusButton){focusButton.textContent=playerAnalyzerFullFocus?"Profile analysis: ON":"Profile analysis: OFF";focusButton.classList.toggle("primary",playerAnalyzerFullFocus);focusButton.setAttribute("aria-pressed",String(playerAnalyzerFullFocus));focusButton.disabled=d.primary===false;focusButton.title=d.primary===false?"This control belongs to the primary session":"Toggle profile-only analysis";}$("motionToggle").disabled=d.primary===false;$("motionStop").disabled=d.primary===false;$("sConnection").textContent=d.connected?"Online":"Offline";$("sServer").textContent=d.server||"Server not available";$("sPlayers").textContent=d.players??"—";$("sVitals").textContent=d.health==null?"—":d.health+" / "+(d.food??"—");$("sDimension").textContent="Dimension "+(d.dimension||"—");$("sPosition").textContent=d.position||"—";$("sUsername").textContent=d.username||"—";$("sUptime").textContent=d.uptime||"—";const m=d.ambient||{};$("motionState").textContent=m.enabled?(m.state||"Enabled"):"Disabled";$("motionDot").classList.toggle("live",m.enabled);$("motionToggle").textContent=m.enabled?"Disable motion":"Enable motion";$("sMotionRadius").textContent=(Number.isFinite(m.maxRadiusBlocks)?m.maxRadiusBlocks:5)+" blocks";$("sMotionDistance").textContent=Number.isFinite(m.distanceFromAnchor)?m.distanceFromAnchor.toFixed(2)+" / "+(Number.isFinite(m.maxRadiusBlocks)?m.maxRadiusBlocks:5)+" blocks":"—";$("sMotionInterval").textContent=((m.minIntervalMs||20000)/1000)+"–"+((m.maxIntervalMs||40000)/1000)+" sec";$("sMotionStep").textContent=(m.minStepMs||800)+"–"+(m.maxStepMs||1600)+" ms";$("sLastCycle").textContent=m.lastActionAt?new Date(m.lastActionAt).toLocaleTimeString():"Never"}catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}}
+function formatReconnectDuration(milliseconds){
+ if(!Number.isFinite(milliseconds))return "—";
+ const total=Math.max(0,Math.ceil(milliseconds/1000));
+ const hours=Math.floor(total/3600),minutes=Math.floor((total%3600)/60),seconds=total%60;
+ if(hours)return hours+"h "+minutes+"m";
+ if(minutes)return minutes+"m "+seconds+"s";
+ return seconds+"s";
+}
+let playerAnalyzerFullFocus=false;
+async function refresh(){
+ const requestedBotId=activeBotId;
+ try{
+  const d=await(await api("/api/status")).json();
+  if(requestedBotId!==activeBotId)return;
+  playerAnalyzerFullFocus=d.playerAnalyzerFullFocus===true;
+  const focusButton=$("playerAnalyzerFocusToggle");
+  if(focusButton){
+   focusButton.textContent=playerAnalyzerFullFocus?"Profile analysis: ON":"Profile analysis: OFF";
+   focusButton.classList.toggle("primary",playerAnalyzerFullFocus);
+   focusButton.setAttribute("aria-pressed",String(playerAnalyzerFullFocus));
+   focusButton.disabled=d.primary===false;
+   focusButton.title=d.primary===false?"This control belongs to the primary session":"Toggle profile-only analysis";
+  }
+  $("downloadBackup").disabled=d.primary===false;
+  const kind=getBotVisualState(d);
+  const stateLabel=getBotStateLabel(kind);
+  $("overviewSelectedTitle").textContent=d.username||"No bot selected";
+  $("overviewSelectedName").textContent=(d.username||"Selected bot")+" · Live session overview";
+  $("sConnection").textContent=stateLabel;
+  $("sStatusPill").className="overview-state-pill "+kind;
+  $("sStatusDot").className="dot";
+  $("sServer").textContent=d.server||"Server not available";
+  $("sUsername").textContent=d.username||"—";
+  $("sUptime").textContent=d.uptime||"—";
+  $("sPing").textContent=Number.isFinite(d.ping)?d.ping+" ms":"—";
+  $("sPlayers").textContent=d.players??"—";
+  $("sVitals").textContent=d.health==null?"—":d.health+" / "+(d.food??"—");
+  $("sDimension").textContent=d.dimension||"—";
+  $("sPosition").textContent=d.position||"—";
+  $("sProtocol").textContent=String(d.protocolState||"—").toUpperCase();
+  $("sPanel").textContent=dashboardAccess.visitor?"Visitor · Read only":"Authenticated";
+  const reconnect=d.reconnect&&typeof d.reconnect==="object"?d.reconnect:{};
+  const retryMs=Number.isFinite(reconnect.remainingMs)?reconnect.remainingMs:null;
+  $("sLastReason").textContent=d.lastDisconnectReason||reconnect.lastReason||"No recent disconnect";
+  $("sNextRetry").textContent=retryMs===null
+   ? (kind==="connected"?"No retry scheduled":d.state==="offline"?"Automatic retry paused":"Waiting for retry state")
+   : "Retry in "+formatReconnectDuration(retryMs);
+  $("sRetryPolicy").textContent=reconnect.mode||"No retry policy recorded";
+  $("sUpdatedAt").textContent=new Date().toLocaleTimeString();
+  renderOverviewFleet();
+ }catch(e){if(!String(e.message).includes("Session expired"))toast(e.message)}
+}
 async function refreshCurrent(){const button=$("refresh");if(button){button.classList.add("refresh-spin");button.disabled=true}try{await refresh();if(currentView==="console")await loadConsole();else if(currentView==="files")await loadFiles();else if(currentView==="logs")await loadLogs();else if(currentView==="tools")await loadTools(true);else if(currentView==="ai-context")await loadAiContextSettings(true);else if(currentView==="packets")await loadPacketStatus()}finally{if(button){button.classList.remove("refresh-spin");button.disabled=false}}}
 function splitTime(line){const match=/^\[([^\]]{4,24})\]\s*/u.exec(line);return match?{time:match[1],text:line.slice(match[0].length)}:{time:"",text:line}}
 function renderChat(lines){const box=$("consoleChat");const pinned=box.scrollHeight-box.scrollTop-box.clientHeight<48;box.replaceChildren();const safe=Array.isArray(lines)?lines.slice(-160):[];$("chatCount").textContent=String(safe.length);if(!safe.length){const empty=document.createElement("div");empty.className="feed-empty";empty.textContent="No chat messages yet";box.append(empty);return}for(const line of safe){const item=splitTime(String(line));const row=document.createElement("div");row.className="chat-row";const time=document.createElement("span");time.className="feed-time";time.textContent=item.time;const body=document.createElement("div");body.className="chat-body";const match=/^([^:]{1,24}):\s*(.*)$/u.exec(item.text);if(match){const speaker=document.createElement("span");speaker.className="chat-speaker";speaker.textContent=match[1];const message=document.createElement("span");message.textContent=match[2];body.append(speaker,message)}else body.textContent=item.text;row.append(time,body);box.append(row)}if(pinned)box.scrollTop=box.scrollHeight}
@@ -1593,8 +1752,6 @@ $("fileSearch").addEventListener("input",renderFiles);
 function formatBytes(n){if(n<1024)return n+" B";if(n<1048576)return(n/1024).toFixed(1)+" KB";return(n/1048576).toFixed(1)+" MB"}
 async function download(url,name){const r=await api(url);const blob=await r.blob();const a=document.createElement("a");const objectUrl=URL.createObjectURL(blob);a.href=objectUrl;a.download=name||"filbot-backup.tar.gz";a.click();setTimeout(()=>URL.revokeObjectURL(objectUrl),1000)}
 async function backup(){try{toast("Building backup archive…");await download("/api/backup","filbot-backup.tar.gz");toast("Backup downloaded")}catch(e){toast(e.message)}}
-$("motionToggle").onclick=async()=>{try{const d=await(await api("/api/ambient",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({enabled:$("motionToggle").textContent.startsWith("Enable")})})).json();toast(d.enabled?"Ambient motion enabled":"Ambient motion disabled");refresh()}catch(e){toast(e.message)}};
-$("motionStop").onclick=async()=>{try{await api("/api/ambient/stop",{method:"POST"});toast("Movement stopped");refresh()}catch(e){toast(e.message)}};
 $("refresh").onclick=refreshCurrent;$("downloadBackup").onclick=backup;$("backup2").onclick=backup;
 fetch("/api/session",{credentials:"same-origin"}).then(r=>r.ok?showApp():showLogin()).catch(showLogin);
 </script></body></html>`;
