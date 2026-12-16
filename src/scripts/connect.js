@@ -2754,6 +2754,9 @@ const COMMAND_HELP_NOTES = [
   '--owner-only         Ignore player chat/actions unless the sender authenticated as Owner',
   'Incoming TPA         Clear incoming requests that ask the bot to use /tpaccept are handled automatically',
   'Auto-auth            --auto-auth [1..10], default: 2 password arguments',
+  'Reconnect            Unexpected disconnects retry forever: 1s, 2s, 3s, …',
+  'GameUp cooldown      Respects the server countdown; fallback is 10 minutes 1 second',
+  'restart / .restart   Forces a fresh connection, even from a disconnected state',
   'Tab                  Complete local commands or server commands after cmd (terminal only)',
   'Plain text           Also sends a public chat message'
 ];
