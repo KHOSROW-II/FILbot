@@ -430,6 +430,6 @@ test('Proxy Pool migrates old saved worker limits to the new 50-proxy batch defa
   await pool.setAutoSetup(false);
   pool.close();
   const migrated = JSON.parse(fs.readFileSync(statePath, 'utf8'));
-  assert.equal(migrated.schemaVersion, 2);
+  assert.equal(migrated.schemaVersion, 3);
   assert.equal(migrated.settings.workers, 50);
 });
