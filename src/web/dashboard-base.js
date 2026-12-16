@@ -192,6 +192,7 @@ function createDashboardBase(options = {}) {
     writeSettings(settingsPath, next);
     settings = next;
     env.FILBOT_ALLOWED_SERVERS = settings.allowedServers.join(',');
+    fleetEnv.FILBOT_ALLOWED_SERVERS = env.FILBOT_ALLOWED_SERVERS;
     return getSettings();
   }
 
