@@ -47,7 +47,7 @@ test('Proxy Pool accepts up to 5,000 unique endpoints', () => {
     return `8.8.${thirdOctet}.${fourthOctet}:8080`;
   });
   const parsed = parseProxyCandidates(
-    candidates.join('\\n'),
+    candidates.join('\n'),
     'https://raw.githubusercontent.com/example/list/main/http.txt'
   );
   assert.equal(parsed.length, 5000);
