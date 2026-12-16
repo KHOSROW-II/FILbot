@@ -2135,6 +2135,8 @@ function createWebDashboard(options = {}) {
     }
     const session = currentSession(req);
     if (!session) return send(res, 401, { error: 'Authentication required' });
+    const botId = String(req.headers['x-filbot-active-bot'] || url.searchParams.get('bot') || 'primary');
+    if (!/^(?:primary|bot-[a-f0-9]{12})$/u.test(botId)) return send(res, 400, { error: 'Invalid bot session identifier' });
     const section = sectionForApiPath(url.pathname);
     if (session.account === 'secondary' && section && secondaryDisabledSections.includes(section)) {
       return send(res, 403, {
@@ -2143,14 +2145,19 @@ function createWebDashboard(options = {}) {
         section
       });
     }
+    if (session.account === 'secondary' && botId !== 'primary' && secondaryDisabledSections.includes('bot-sessions')) {
+      return send(res, 403, {
+        error: sectionMessageFor(accessConfig, 'bot-sessions'),
+        code: 'SECTION_DISABLED',
+        section: 'bot-sessions'
+      });
+    }
     if (session.visitor === true && (isUnsafeMethod || url.pathname === '/api/backup')) {
       return send(res, 403, {
         error: 'Visitor mode is read-only. This account can view data but cannot perform actions.',
         code: 'VISITOR_READ_ONLY'
       });
     }
-    const botId = String(req.headers['x-filbot-active-bot'] || url.searchParams.get('bot') || 'primary');
-    if (!/^(?:primary|bot-[a-f0-9]{12})$/u.test(botId)) return send(res, 400, { error: 'Invalid bot session identifier' });
     const primaryOnlyRoutes = [
       '/api/log-files', '/api/log-file',
       '/api/player-analyzer-focus', '/api/ambient', '/api/ambient/stop',

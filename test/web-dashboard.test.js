@@ -1355,7 +1355,7 @@ test('secondary Visitor account can read dashboard data but cannot perform actio
 test('secondary account section restrictions are enforced for reads and return configured messages', async t => {
   const accessConfig = require('../src/web/dashboard-access').parseDashboardAccessConfig({
     FILBOT_WEB_DASHBOARD_SECONDARY_PASSWORD: 'secondary-operator-account-password',
-    FILBOT_WEB_DASHBOARD_SECONDARY_DISABLED_SECTIONS: 'packets,tools',
+    FILBOT_WEB_DASHBOARD_SECONDARY_DISABLED_SECTIONS: 'bot-sessions,packets,tools',
     FILBOT_WEB_DASHBOARD_SECONDARY_SECTION_MESSAGE: 'This section is not enabled for this account.',
     FILBOT_WEB_DASHBOARD_SECONDARY_SECTION_MESSAGES: '{"packets":"Packet Lab is disabled for this account."}'
   });
@@ -1377,6 +1377,12 @@ test('secondary account section restrictions are enforced for reads and return c
   const tools = await fetch(base + '/api/tools', { headers: { cookie } });
   assert.equal(tools.status, 403);
   assert.equal((await tools.json()).error, 'This section is not enabled for this account.');
+
+  const hiddenBotStatus = await fetch(base + '/api/status', {
+    headers: { cookie, 'x-filbot-active-bot': 'bot-aaaaaaaaaaaa' }
+  });
+  assert.equal(hiddenBotStatus.status, 403);
+  assert.equal((await hiddenBotStatus.json()).section, 'bot-sessions');
 
   const overview = await fetch(base + '/api/status', { headers: { cookie } });
   assert.equal(overview.status, 200);
