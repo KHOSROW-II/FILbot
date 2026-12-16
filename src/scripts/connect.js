@@ -91,9 +91,15 @@ const { createPlayerConversation } = require('../ai/player-conversation');
 const { createChatContextSettings } = require('../ai/chat-context-settings');
 const { createGameTools, parseRankPriorityOverrides, ALL_TOOLS, READ_ONLY_TOOL_NAMES } = require('../ai/game-tools');
 const { createToolControls } = require('../ai/tool-controls');
-const toolControls = createToolControls({ tools: ALL_TOOLS });
+const toolControls = createToolControls({
+  tools: ALL_TOOLS,
+  filePath: process.env.FILBOT_TOOL_CONTROLS_FILE ||
+    path.resolve(process.cwd(), 'data', 'ai', 'tool-controls.json')
+});
+const sharedChatContextSettingsPath = path.resolve(process.cwd(), 'data', 'ai', 'chat-context-settings.json');
 const chatContextSettings = createChatContextSettings({
-  filePath: path.resolve(process.cwd(), 'data', 'ai', 'chat-context-settings.json')
+  filePath: process.env.FILBOT_AI_CONTEXT_SETTINGS_FILE || sharedChatContextSettingsPath,
+  legacyFilePath: process.env.FILBOT_AI_CONTEXT_SETTINGS_FILE ? sharedChatContextSettingsPath : null
 });
 const { scopeForServer } = require('../social/memory-store');
 const { createAsyncMemoryStore } = require('../social/async-memory-store');
