@@ -9,12 +9,13 @@ const { parseServerEndpoint } = require('../behavior/server-authorization');
 
 const MAX_SOURCE_COUNT = 20;
 const MAX_PROXY_COUNT = 2000;
+const MAX_PROXY_PING_MS = 5000;
 const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 const PROXY_TEST_BATCH_SIZE = 50;
 const PROBE_USERNAME_SPACE = 10000;
 const DEFAULT_SETTINGS = Object.freeze({
   target: { host: '', port: 25565, version: '1.20.4' },
-  maxPingMs: 150,
+  maxPingMs: 1000,
   workers: PROXY_TEST_BATCH_SIZE,
   intervalMs: 5000,
   failureLimit: 3,
@@ -23,7 +24,9 @@ const DEFAULT_SETTINGS = Object.freeze({
 
 function defaultState() {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
+    receivedCount: 0,
+    removedCount: 0,
     sources: [],
     settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
     proxies: [],
@@ -442,10 +445,16 @@ function loadProxyPoolSettings(saved) {
     ...previous,
     target: { ...DEFAULT_SETTINGS.target, ...(previous.target || {}) }
   };
-  if (!saved || Number(saved.schemaVersion || 1) < 2) settings.workers = PROXY_TEST_BATCH_SIZE;
+  const savedVersion = Number(saved && saved.schemaVersion || 1);
+  if (!saved || savedVersion < 2) settings.workers = PROXY_TEST_BATCH_SIZE;
+  // Version 2 used 150 ms as its default ceiling. Migrate only that old default;
+  // other explicitly configured values are preserved.
+  if (saved && savedVersion < 3 && Number(settings.maxPingMs) === 150) {
+    settings.maxPingMs = DEFAULT_SETTINGS.maxPingMs;
+  }
   const configuredMaxPingMs = Number(settings.maxPingMs);
   settings.maxPingMs = Number.isInteger(configuredMaxPingMs) && configuredMaxPingMs >= 1
-    ? Math.min(configuredMaxPingMs, 150)
+    ? Math.min(configuredMaxPingMs, MAX_PROXY_PING_MS)
     : DEFAULT_SETTINGS.maxPingMs;
   return settings;
 }
@@ -465,7 +474,13 @@ function createProxyPool(options = {}) {
   const state = {
     ...defaultState(),
     ...saved,
-    schemaVersion: 2,
+    schemaVersion: 3,
+    receivedCount: Number.isSafeInteger(saved.receivedCount) && saved.receivedCount >= 0
+      ? saved.receivedCount
+      : (Array.isArray(saved.proxies) ? saved.proxies.length : 0),
+    removedCount: Number.isSafeInteger(saved.removedCount) && saved.removedCount >= 0
+      ? saved.removedCount
+      : 0,
     settings: loadProxyPoolSettings(saved),
     autoSetup: { enabled: Boolean(saved.autoSetup && saved.autoSetup.enabled) },
     buttons: { pull: 'idle', test: 'idle', start: 'idle', ...((saved.buttons && saved.buttons) || {}) },
@@ -562,6 +577,18 @@ function createProxyPool(options = {}) {
     return proxyIndex.get(id) || null;
   }
 
+  function removeProxyFromInventory(proxyId) {
+    const proxy = getProxy(proxyId);
+    if (!proxy) return null;
+    state.proxies = state.proxies.filter(item => item.id !== proxyId);
+    proxyIndex.delete(proxyId);
+    state.activeQueue = state.activeQueue.filter(id => id !== proxyId);
+    state.reserveQueue = state.reserveQueue.filter(id => id !== proxyId);
+    state.quarantinedQueue = state.quarantinedQueue.filter(id => id !== proxyId);
+    state.removedCount = Number(state.removedCount || 0) + 1;
+    return proxy;
+  }
+
   function proxySnapshot(proxy) {
     return {
       id: proxy.id,
@@ -599,6 +626,8 @@ function createProxyPool(options = {}) {
       buttons: clone(state.buttons),
       counts: {
         total: state.proxies.length,
+        received: state.receivedCount,
+        removed: state.removedCount,
         active: state.activeQueue.length,
         reserve: state.reserveQueue.length,
         quarantined: state.quarantinedQueue.length,
@@ -640,6 +669,8 @@ function createProxyPool(options = {}) {
       buttons: clone(state.buttons),
       counts: {
         total: state.proxies.length,
+        received: state.receivedCount,
+        removed: state.removedCount,
         active: state.activeQueue.length,
         reserve: state.reserveQueue.length,
         quarantined: state.quarantinedQueue.length,
@@ -673,7 +704,7 @@ function createProxyPool(options = {}) {
     const intervalMs = input.intervalMs === undefined ? state.settings.intervalMs : Number(input.intervalMs);
     const failureLimit = input.failureLimit === undefined ? state.settings.failureLimit : Number(input.failureLimit);
     const timeoutMs = input.timeoutMs === undefined ? state.settings.timeoutMs : Number(input.timeoutMs);
-    if (!Number.isInteger(maxPingMs) || maxPingMs < 1 || maxPingMs > 150) throw new RangeError('Maximum ping must be between 1 and 150 ms');
+    if (!Number.isInteger(maxPingMs) || maxPingMs < 1 || maxPingMs > MAX_PROXY_PING_MS) throw new RangeError('Maximum ping must be between 1 and 5000 ms');
     if (!Number.isInteger(workers) || workers < 1 || workers > PROXY_TEST_BATCH_SIZE) throw new RangeError('Proxy test workers must be between 1 and 50');
     if (!Number.isInteger(intervalMs) || intervalMs < 5000 || intervalMs > 60000) throw new RangeError('Auto Setup interval must be between 5 and 60 seconds');
     if (!Number.isInteger(failureLimit) || failureLimit < 1 || failureLimit > 10) throw new RangeError('Failure threshold must be between 1 and 10');
@@ -748,6 +779,8 @@ function createProxyPool(options = {}) {
         };
       });
       rebuildProxyIndex();
+      state.receivedCount = state.proxies.length;
+      state.removedCount = 0;
       state.activeQueue = [];
       state.reserveQueue = [];
       state.quarantinedQueue = [];
@@ -769,7 +802,7 @@ function createProxyPool(options = {}) {
 
   async function performTest(proxy, target, loginProbe, testUsername) {
     const started = Date.now();
-    if (!/^player_\\d{4}$/u.test(String(testUsername || ''))) {
+    if (!/^player_\d{4}$/u.test(String(testUsername || ''))) {
       return { ok: false, error: 'A unique four-digit probe username is required' };
     }
     try {
@@ -976,12 +1009,6 @@ function createProxyPool(options = {}) {
       return candidate && candidate.state === 'healthy' &&
         candidate.consecutiveFailures < state.settings.failureLimit;
     });
-    const failed = getProxy(proxyId);
-    if (failed) {
-      failed.state = 'quarantined';
-      failed.lastError = failed.lastError || 'Removed after consecutive health-check failures';
-      if (!state.quarantinedQueue.includes(proxyId)) state.quarantinedQueue.push(proxyId);
-    }
     state.activeQueue.splice(activeIndex, 1);
     if (reserveIndex >= 0) {
       const replacementId = state.reserveQueue.splice(reserveIndex, 1)[0];
@@ -991,13 +1018,15 @@ function createProxyPool(options = {}) {
       for (const group of state.groups) {
         if (group.proxyId === proxyId) group.proxyId = replacementId;
       }
-      if (state.running) await applyCurrentGroups();
     } else {
       for (const group of state.groups) {
         if (group.proxyId === proxyId) group.proxyId = null;
       }
-      if (state.running) await applyCurrentGroups();
     }
+    // A queued proxy gets failureLimit consecutive chances. On the final failure,
+    // delete it from inventory and every queue rather than retaining a dead entry.
+    removeProxyFromInventory(proxyId);
+    if (state.running) await applyCurrentGroups();
     return true;
   }
 
@@ -1039,22 +1068,15 @@ function createProxyPool(options = {}) {
         const proxy = getProxy(id);
         return !proxy || proxy.consecutiveFailures >= state.settings.failureLimit;
       });
-      state.reserveQueue = state.reserveQueue.filter(id => !failedReserve.includes(id));
-      for (const id of failedReserve) {
-        const proxy = getProxy(id);
-        if (proxy) {
-          proxy.state = 'quarantined';
-          proxy.lastError = proxy.lastError || 'Reserve health check exceeded the failure threshold';
-          if (!state.quarantinedQueue.includes(id)) state.quarantinedQueue.push(id);
-        }
-      }
+      for (const id of failedReserve) removeProxyFromInventory(id);
     }
     await persistAsync();
     return true;
   }
 
   async function healthCycle() {
-    if (closed || cyclePromise || operationPromise || !state.autoSetup.enabled) return false;
+    if (closed || operationPromise || !state.autoSetup.enabled) return false;
+    if (cyclePromise) return cyclePromise;
     cyclePromise = runQueueHealthCheck('active').catch(async error => {
       state.lastError = String(error && error.message || error).slice(0, 500);
       await persistAsync();
@@ -1064,7 +1086,8 @@ function createProxyPool(options = {}) {
   }
 
   async function reserveHealthCycle() {
-    if (closed || reserveCyclePromise || operationPromise || !state.autoSetup.enabled) return false;
+    if (closed || operationPromise || !state.autoSetup.enabled) return false;
+    if (reserveCyclePromise) return reserveCyclePromise;
     reserveCyclePromise = runQueueHealthCheck('reserve').catch(async error => {
       state.lastError = String(error && error.message || error).slice(0, 500);
       await persistAsync();
@@ -1134,6 +1157,7 @@ function createProxyPool(options = {}) {
 module.exports = {
   MAX_SOURCE_COUNT,
   MAX_PROXY_COUNT,
+  MAX_PROXY_PING_MS,
   PROXY_TEST_BATCH_SIZE,
   PROBE_USERNAME_SPACE,
   DEFAULT_SETTINGS,

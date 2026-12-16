@@ -44,7 +44,7 @@ test('probe usernames use the player_ prefix and at most four digits', () => {
   const allocator = createProbeUsernameAllocator(250, () => 0);
   const allocated = Array.from({ length: 250 }, () => allocator.next());
   assert.equal(new Set(allocated).size, 250);
-  assert.ok(allocated.every(name => /^player_\\d{4}$/u.test(name)));
+  assert.ok(allocated.every(name => /^player_\d{4}$/u.test(name)));
   assert.equal(allocator.allocated, 250);
   assert.throws(() => allocator.next(), /exhausted/);
   assert.throws(() => createProbeUsernameAllocator(10001), /10000 unique/);
@@ -165,21 +165,21 @@ test('dashboard status is compact and proxy inventory is paginated', async t => 
   pool.close();
 });
 
-test('maximum proxy status ping is capped at 150 ms and legacy saved values are clamped', t => {
+test('proxy status ping supports realistic public-proxy latency and migrates the old 150 ms default', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-ping-limit-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const pool = createProxyPool({
     root,
     fetch: async () => ({ ok: true, status: 200, text: async () => '' })
   });
-  assert.equal(pool.status().settings.maxPingMs, 150);
+  assert.equal(pool.status().settings.maxPingMs, 1000);
   pool.updateSettings({
     target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
-    maxPingMs: 150
+    maxPingMs: 5000
   });
-  assert.equal(pool.status().settings.maxPingMs, 150);
-  assert.throws(() => pool.updateSettings({ maxPingMs: 151 }), /between 1 and 150 ms/);
-  assert.throws(() => pool.updateSettings({ maxPingMs: 500 }), /between 1 and 150 ms/);
+  assert.equal(pool.status().settings.maxPingMs, 5000);
+  assert.throws(() => pool.updateSettings({ maxPingMs: 5001 }), /between 1 and 5000 ms/);
+  assert.throws(() => pool.updateSettings({ maxPingMs: 10000 }), /between 1 and 5000 ms/);
   pool.close();
 
   const legacyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-ping-legacy-'));
@@ -188,7 +188,7 @@ test('maximum proxy status ping is capped at 150 ms and legacy saved values are 
   fs.mkdirSync(legacyDirectory, { recursive: true });
   fs.writeFileSync(path.join(legacyDirectory, 'state.json'), JSON.stringify({
     schemaVersion: 2,
-    settings: { maxPingMs: 500 },
+    settings: { maxPingMs: 150 },
     proxies: [],
     sources: []
   }));
@@ -196,8 +196,25 @@ test('maximum proxy status ping is capped at 150 ms and legacy saved values are 
     root: legacyRoot,
     fetch: async () => ({ ok: true, status: 200, text: async () => '' })
   });
-  assert.equal(legacyPool.status().settings.maxPingMs, 150);
+  assert.equal(legacyPool.status().settings.maxPingMs, 1000);
   legacyPool.close();
+
+  const boundedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-ping-bounded-'));
+  t.after(() => fs.rmSync(boundedRoot, { recursive: true, force: true }));
+  const boundedDirectory = path.join(boundedRoot, 'data', 'proxy-pool');
+  fs.mkdirSync(boundedDirectory, { recursive: true });
+  fs.writeFileSync(path.join(boundedDirectory, 'state.json'), JSON.stringify({
+    schemaVersion: 2,
+    settings: { maxPingMs: 9000 },
+    proxies: [],
+    sources: []
+  }));
+  const boundedPool = createProxyPool({
+    root: boundedRoot,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '' })
+  });
+  assert.equal(boundedPool.status().settings.maxPingMs, 5000);
+  boundedPool.close();
 });
 
 test('Proxy Pool rejects a test target outside the configured server allowlist', () => {
@@ -213,7 +230,59 @@ test('Proxy Pool rejects a test target outside the configured server allowlist',
 });
 
 
-test('Proxy Pool Start assigns one unique proxy per five-session group and scopes members by server', async t => {
+test('queued proxies are removed after three consecutive health-check failures', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-three-failures-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let failHealthChecks = false;
+  const pool = createProxyPool({
+    root,
+    fetch: async () => ({
+      ok: true, status: 200,
+      text: async () => '8.8.8.8:8080\n9.9.9.9:8080\n'
+    }),
+    probe: async (url, target, settings, options) => {
+      if (options.health && failHealthChecks) return { ok: false, error: 'simulated health failure' };
+      if (options.login) return { ok: true, loginProbe: { state: 'accepted', detail: 'Login Success' } };
+      return { ok: true, connectMs: 20, pingMs: 80 };
+    },
+    authorizeTarget: () => true
+  });
+  t.after(() => pool.close());
+  pool.updateSettings({
+    target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/list.txt'],
+    maxPingMs: 1000, workers: 2, intervalMs: 60000, failureLimit: 3, timeoutMs: 3000
+  });
+  await pool.pull();
+  const initial = await pool.test();
+  assert.equal(initial.accepted, 2);
+  assert.equal(pool.dashboardStatus().counts.received, 2);
+  assert.equal(pool.dashboardStatus().counts.active, 1);
+  assert.equal(pool.dashboardStatus().counts.reserve, 1);
+
+  failHealthChecks = true;
+  await pool.setAutoSetup(true);
+  await Promise.all([pool.healthCycle(), pool.reserveHealthCycle()]);
+  let progress = pool.progress();
+  assert.equal(progress.counts.active, 1);
+  assert.equal(progress.counts.reserve, 1);
+  assert.equal(progress.counts.removed, 0);
+
+  await Promise.all([pool.healthCycle(), pool.reserveHealthCycle()]);
+  progress = pool.progress();
+  assert.equal(progress.counts.active, 1);
+  assert.equal(progress.counts.reserve, 1);
+  assert.equal(progress.counts.removed, 0);
+
+  await Promise.all([pool.healthCycle(), pool.reserveHealthCycle()]);
+  progress = pool.progress();
+  assert.equal(progress.counts.total, 0, 'third consecutive failure removes both dead proxies');
+  assert.equal(progress.counts.active, 0);
+  assert.equal(progress.counts.reserve, 0);
+  assert.equal(progress.counts.received, 2, 'received count remains the last pull total');
+  assert.equal(progress.counts.removed, 2);
+  await pool.setAutoSetup(false);
+});test('Proxy Pool Start assigns one unique proxy per five-session group and scopes members by server', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-groups-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const botSessions = Array.from({ length: 7 }, (_, index) => ({
