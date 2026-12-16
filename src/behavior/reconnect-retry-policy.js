@@ -3,6 +3,11 @@
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const LINEAR_RETRY_STEP_MS = 1000;
 const GAMEUP_LOGIN_TIMEOUT_FALLBACK_MS = 10 * 60 * 1000 + 1000;
+const TRANSIENT_RETRY_BASE_MS = 1000;
+const TRANSIENT_RETRY_MAX_MS = 60 * 1000;
+const SERVER_FULL_RETRY_MS = 15 * 1000;
+const SERVER_MAINTENANCE_RETRY_MS = 30 * 1000;
+const SERVER_COUNTDOWN_SAFETY_MS = 1000;
 
 function normalizeDigits(value) {
   return String(value || '').replace(/[۰-۹٠-٩]/gu, digit => {
@@ -11,24 +16,31 @@ function normalizeDigits(value) {
   });
 }
 
+function normalizedText(reason) {
+  return normalizeDigits(reason).toLowerCase().replace(/\\s+/gu, ' ').trim();
+}
+
+function compactText(reason) {
+  return normalizedText(reason).replace(/[^a-z0-9]/gu, '');
+}
+
 function isGameupTemporaryLoginTimeout(reason) {
   // Chat component flattening may concatenate adjacent components without
   // inserting a separator (for example "Dalile" + "Talash"). Match the
   // known provider phrase independent of those component boundaries.
-  const compact = normalizeDigits(reason).toLowerCase().replace(/[^a-z0-9]/gu, '');
-  return compact.includes('emkaneloginbesooratemovaghatbedaliletalashhayetimeoutziadvojoodnadarad');
+  return compactText(reason).includes('emkaneloginbesooratemovaghatbedaliletalashhayetimeoutziadvojoodnadarad');
 }
 
 function parseGameupRetryCountdownMs(reason) {
-  const text = normalizeDigits(reason).toLowerCase().replace(/\s+/gu, ' ').trim();
-  const minuteMatch = /\bdar\s+(\d+)\s+daghigh(?:e|eh)?(?:\s+(\d+)\s+saniye)?\s+digar\s+talash\s+konid\b/u.exec(text);
+  const text = normalizedText(reason);
+  const minuteMatch = /\\bdar\\s+(\\d+)\\s+daghigh(?:e|eh)?(?:\\s+(\\d+)\\s+saniye)?\\s+digar\\s+talash\\s+konid\\b/u.exec(text);
   if (minuteMatch) {
     const minutes = Number(minuteMatch[1]);
     const seconds = Number(minuteMatch[2] || 0);
     if (!Number.isSafeInteger(minutes) || !Number.isSafeInteger(seconds) || seconds > 59) return null;
     return Math.min(MAX_TIMEOUT_MS, (minutes * 60 + seconds) * 1000);
   }
-  const secondsMatch = /\bdar\s+(\d+)\s+saniye\s+digar\s+talash\s+konid\b/u.exec(text);
+  const secondsMatch = /\\bdar\\s+(\\d+)\\s+saniye\\s+digar\\s+talash\\s+konid\\b/u.exec(text);
   if (secondsMatch) {
     const seconds = Number(secondsMatch[1]);
     if (!Number.isSafeInteger(seconds)) return null;
@@ -42,6 +54,20 @@ function getGameupLoginRetryDelayMs(reason) {
   return parseGameupRetryCountdownMs(reason) ?? GAMEUP_LOGIN_TIMEOUT_FALLBACK_MS;
 }
 
+function getTransientReconnectDelayMs(attempt, options = {}) {
+  if (!Number.isSafeInteger(attempt) || attempt < 1) {
+    throw new RangeError('Reconnect attempt must be a positive safe integer');
+  }
+  const baseDelayMs = options.baseDelayMs === undefined ? TRANSIENT_RETRY_BASE_MS : Number(options.baseDelayMs);
+  const maxDelayMs = options.maxDelayMs === undefined ? TRANSIENT_RETRY_MAX_MS : Number(options.maxDelayMs);
+  if (!Number.isSafeInteger(baseDelayMs) || baseDelayMs < 1 || baseDelayMs > MAX_TIMEOUT_MS ||
+      !Number.isSafeInteger(maxDelayMs) || maxDelayMs < baseDelayMs || maxDelayMs > MAX_TIMEOUT_MS) {
+    throw new RangeError('Reconnect backoff bounds are invalid');
+  }
+  const exponent = Math.min(30, attempt - 1);
+  return Math.min(maxDelayMs, baseDelayMs * (2 ** exponent));
+}
+
 function getLinearReconnectDelayMs(attempt) {
   if (!Number.isSafeInteger(attempt) || attempt < 1) {
     throw new RangeError('Reconnect attempt must be a positive safe integer');
@@ -49,12 +75,91 @@ function getLinearReconnectDelayMs(attempt) {
   return Math.min(MAX_TIMEOUT_MS, attempt * LINEAR_RETRY_STEP_MS);
 }
 
+function getKickReconnectPolicy(reason) {
+  const text = normalizedText(reason);
+  const compact = compactText(reason);
+
+  if (isGameupTemporaryLoginTimeout(reason)) {
+    const parsedCountdownMs = parseGameupRetryCountdownMs(reason);
+    const providerDelayMs = getGameupLoginRetryDelayMs(reason);
+    // The provider's countdown is authoritative. Add a one-second margin so
+    // scheduler and display rounding cannot cause an early login attempt.
+    const delayMs = parsedCountdownMs === null
+      ? providerDelayMs
+      : Math.min(MAX_TIMEOUT_MS, providerDelayMs + SERVER_COUNTDOWN_SAFETY_MS);
+    return {
+      kind: 'server_rate_limit',
+      autoReconnect: true,
+      retryMode: 'server_retry_after',
+      delayMs,
+      summary: parsedCountdownMs === null
+        ? 'GameUp temporary login limit; using the 10 minute 1 second fallback.'
+        : 'GameUp temporary login limit; respecting the server countdown plus a 1 second safety margin.'
+    };
+  }
+
+  if (/\\b(?:ban|banned|blacklisted|blacklist|permanent(?:ly)? blocked)\\b/u.test(text) ||
+      /notwhitelisted|notonwhitelist|ipblocked|permanentban/u.test(compact)) {
+    return {
+      kind: 'permanent_access_block',
+      autoReconnect: false,
+      retryMode: 'manual_required',
+      delayMs: null,
+      summary: 'The server reported a ban, blacklist or permanent access block.'
+    };
+  }
+
+  if (/(?:invalid|incorrect|wrong)\\s+(?:password|credentials)|(?:authentication|login)\\s+(?:failed|rejected)|failed\\s+to\\s+verify\\s+username|not\\s+authenticated/u.test(text)) {
+    return {
+      kind: 'authentication_rejected',
+      autoReconnect: false,
+      retryMode: 'manual_required',
+      delayMs: null,
+      summary: 'Authentication was rejected; automatic retries are paused to avoid repeated failed logins.'
+    };
+  }
+
+  if (/server(?:\\s+is)?\\s+full|too\\s+many\\s+players/u.test(text)) {
+    return {
+      kind: 'server_full',
+      autoReconnect: true,
+      retryMode: 'fixed_backoff',
+      delayMs: SERVER_FULL_RETRY_MS,
+      summary: 'The server is full; retrying after a 15 second pause.'
+    };
+  }
+
+  if (/maintenance|server\\s+restarting|temporarily\\s+unavailable/u.test(text)) {
+    return {
+      kind: 'server_maintenance',
+      autoReconnect: true,
+      retryMode: 'fixed_backoff',
+      delayMs: SERVER_MAINTENANCE_RETRY_MS,
+      summary: 'The server appears to be restarting or under maintenance; retrying after a 30 second pause.'
+    };
+  }
+
+  return {
+    kind: 'transient_kick',
+    autoReconnect: true,
+    retryMode: 'bounded_exponential_backoff',
+    delayMs: null,
+    summary: 'Unclassified kick; using bounded exponential reconnect backoff.'
+  };
+}
+
 module.exports = {
   MAX_TIMEOUT_MS,
   LINEAR_RETRY_STEP_MS,
   GAMEUP_LOGIN_TIMEOUT_FALLBACK_MS,
+  TRANSIENT_RETRY_BASE_MS,
+  TRANSIENT_RETRY_MAX_MS,
+  SERVER_FULL_RETRY_MS,
+  SERVER_MAINTENANCE_RETRY_MS,
   isGameupTemporaryLoginTimeout,
   parseGameupRetryCountdownMs,
   getGameupLoginRetryDelayMs,
-  getLinearReconnectDelayMs
+  getLinearReconnectDelayMs,
+  getTransientReconnectDelayMs,
+  getKickReconnectPolicy
 };
