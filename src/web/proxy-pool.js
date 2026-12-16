@@ -494,6 +494,7 @@ function createProxyPool(options = {}) {
   let reserveCyclePromise = null;
   let operationPromise = null;
   let closed = false;
+  let persistQueue = Promise.resolve();
   const proxyIndex = new Map();
   function rebuildProxyIndex() {
     proxyIndex.clear();
@@ -508,26 +509,43 @@ function createProxyPool(options = {}) {
 
   async function persistAsync() {
     state.updatedAt = new Date().toISOString();
-    await safeJsonFileWriteAsync(statePath, JSON.stringify(state, null, 2) + '\n');
+    const serialized = JSON.stringify(state, null, 2) + '\n';
+    const write = () => safeJsonFileWriteAsync(statePath, serialized);
+    const pending = persistQueue.then(write, write);
+    persistQueue = pending.catch(() => {});
+    await pending;
   }
 
-  function cacheSourceFile(source, file) {
+  async function cacheSourceFile(source, file) {
     const sourceDirectory = path.join(directory, 'sources');
-    fs.mkdirSync(sourceDirectory, { recursive: true, mode: 0o700 });
-    const directoryStat = fs.lstatSync(sourceDirectory);
-    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) throw new Error('Proxy Pool source cache directory is not a safe directory');
-    try { fs.chmodSync(sourceDirectory, 0o700); } catch (_) {}
+    await fs.promises.mkdir(sourceDirectory, { recursive: true, mode: 0o700 });
+    const directoryStat = await fs.promises.lstat(sourceDirectory);
+    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) {
+      throw new Error('Proxy Pool source cache directory is not a safe directory');
+    }
+    try { await fs.promises.chmod(sourceDirectory, 0o700); } catch (_) {}
     const filename = crypto.createHash('sha256').update(file.url).digest('hex') + '.txt';
     const targetPath = path.join(sourceDirectory, filename);
     const temporary = targetPath + '.tmp-' + process.pid + '-' + crypto.randomBytes(6).toString('hex');
     const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0);
-    const descriptor = fs.openSync(temporary, flags, 0o600);
-    try { fs.writeFileSync(descriptor, file.text, 'utf8'); fs.fsyncSync(descriptor); }
-    catch (error) { try { fs.closeSync(descriptor); } catch (_) {} try { fs.unlinkSync(temporary); } catch (_) {} throw error; }
-    fs.closeSync(descriptor);
-    try { fs.renameSync(temporary, targetPath); try { fs.chmodSync(targetPath, 0o600); } catch (_) {} }
-    catch (error) { try { fs.unlinkSync(temporary); } catch (_) {} throw error; }
-    return { source, url: file.url, path: 'sources/' + filename, bytes: Buffer.byteLength(file.text, 'utf8'), cachedAt: new Date().toISOString() };
+    let handle;
+    try {
+      handle = await fs.promises.open(temporary, flags, 0o600);
+      await handle.writeFile(file.text, 'utf8');
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      await fs.promises.rename(temporary, targetPath);
+      try { await fs.promises.chmod(targetPath, 0o600); } catch (_) {}
+    } catch (error) {
+      if (handle) { try { await handle.close(); } catch (_) {} }
+      try { await fs.promises.unlink(temporary); } catch (_) {}
+      throw error;
+    }
+    return {
+      source, url: file.url, path: 'sources/' + filename,
+      bytes: Buffer.byteLength(file.text, 'utf8'), cachedAt: new Date().toISOString()
+    };
   }
 
   function getTarget() {
@@ -617,18 +635,24 @@ function createProxyPool(options = {}) {
   }
 
   function progress() {
-    const summary = dashboardStatus();
     return {
-      testProgress: summary.testProgress,
-      buttons: summary.buttons,
-      counts: summary.counts,
-      running: summary.running,
-      autoSetup: summary.autoSetup,
-      activeQueue: summary.activeQueue,
-      reserveQueue: summary.reserveQueue,
-      groups: summary.groups,
-      lastError: summary.lastError,
-      updatedAt: summary.updatedAt
+      testProgress: clone(state.testProgress),
+      buttons: clone(state.buttons),
+      counts: {
+        total: state.proxies.length,
+        active: state.activeQueue.length,
+        reserve: state.reserveQueue.length,
+        quarantined: state.quarantinedQueue.length,
+        assignedGroups: state.groups.length,
+        usernamesAssigned: state.groups.reduce((sum, group) => sum + group.usernames.length, 0)
+      },
+      running: state.running,
+      autoSetup: clone(state.autoSetup),
+      activeQueue: state.activeQueue.slice(0, 30).map(getProxy).filter(Boolean).map(proxySnapshot),
+      reserveQueue: state.reserveQueue.slice(0, 30).map(getProxy).filter(Boolean).map(proxySnapshot),
+      groups: clone(state.groups),
+      lastError: state.lastError,
+      updatedAt: state.updatedAt
     };
   }
 
@@ -676,26 +700,34 @@ function createProxyPool(options = {}) {
     state.lastError = null;
     operationPromise = (async () => {
       await persistAsync();
-      const collected = [];
+      const unique = new Map();
       const failures = [];
       state.sourceFiles = [];
+      let reachedProxyLimit = false;
       for (const source of state.sources) {
+        if (reachedProxyLimit) break;
         try {
           const files = await fetchRepositoryProxyFiles(source, fetchImpl);
           for (const file of files) {
-            state.sourceFiles.push(cacheSourceFile(source, file));
-            collected.push(...parseProxyCandidates(file.text, file.url || source));
+            state.sourceFiles.push(await cacheSourceFile(source, file));
+            const candidates = parseProxyCandidates(file.text, file.url || source);
+            for (const item of candidates) {
+              if (!unique.has(item.url)) unique.set(item.url, item);
+              if (unique.size >= MAX_PROXY_COUNT) {
+                reachedProxyLimit = true;
+                break;
+              }
+            }
+            if (reachedProxyLimit) break;
           }
         } catch (error) {
           failures.push(source + ': ' + String(error && error.message || error).slice(0, 180));
         }
       }
-      const unique = new Map();
-      for (const item of collected) {
-        if (!unique.has(item.url)) unique.set(item.url, item);
-        if (unique.size >= MAX_PROXY_COUNT) break;
+      if (reachedProxyLimit) {
+        failures.push('The 2,000 unique proxy limit was reached; remaining source files were skipped.');
       }
-      const existing = new Map(state.proxies.map(proxy => [proxy.endpoint, proxy]));
+      const existing = new Map(state.proxies.map(proxy => [proxy.url || proxy.endpoint, proxy]));
       state.proxies = [...unique.values()].map(item => {
         const parsed = parseProxyUrl(item.url);
         const old = existing.get(item.url);
@@ -902,13 +934,13 @@ function createProxyPool(options = {}) {
     });
     state.buttons.start = 'running';
     state.lastError = null;
-    persist();
     operationPromise = (async () => {
+      await persistAsync();
       state.groups = assignments;
       state.running = true;
       await applyCurrentGroups();
       state.buttons.start = 'ready';
-      persist();
+      await persistAsync();
       return status();
     })();
     try { return await operationPromise; }
@@ -917,7 +949,7 @@ function createProxyPool(options = {}) {
       state.running = false;
       state.buttons.start = 'failed';
       state.lastError = String(error && error.message || error);
-      persist();
+      await persistAsync();
       throw error;
     } finally { operationPromise = null; }
   }
@@ -931,7 +963,7 @@ function createProxyPool(options = {}) {
     state.running = false;
     state.groups = [];
     state.buttons.start = 'idle';
-    persist();
+    await persistAsync();
     await onAssignments([], { clear: true });
     return status();
   }
@@ -1058,12 +1090,19 @@ function createProxyPool(options = {}) {
     reserveHealthCycle().catch(() => {});
   }
 
-  function setAutoSetup(enabled) {
-    state.autoSetup.enabled = Boolean(enabled);
-    persist();
-    if (state.autoSetup.enabled) startAutoTimer();
+  async function setAutoSetup(enabled) {
+    if (operationPromise) throw new Error('Wait for the current Proxy Pool operation to finish before changing Auto Setup');
+    const nextEnabled = Boolean(enabled);
+    state.autoSetup.enabled = nextEnabled;
+    if (!nextEnabled) {
+      stopAutoTimer();
+      const pendingCycles = [cyclePromise, reserveCyclePromise].filter(Boolean);
+      if (pendingCycles.length) await Promise.allSettled(pendingCycles);
+    }
+    await persistAsync();
+    if (nextEnabled) startAutoTimer();
     else stopAutoTimer();
-    return status();
+    return dashboardStatus();
   }
 
   function close() {

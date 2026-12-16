@@ -100,7 +100,7 @@ test('Proxy Pool pulls sources, runs randomized Minecraft login probes, splits q
   assert.equal(pool.status().testProgress.batchSize, 50);
   const stateFile = pool.statePath;
   assert.ok(fs.existsSync(path.dirname(stateFile)));
-  pool.setAutoSetup(false);
+  await pool.setAutoSetup(false);
   pool.close();
   const stored = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   assert.equal(stored.settings.maxPingMs, 100);
@@ -355,7 +355,7 @@ test('Proxy Pool migrates old saved worker limits to the new 50-proxy batch defa
     fetch: async () => ({ ok: true, status: 200, text: async () => '' })
   });
   assert.equal(pool.status().settings.workers, 50);
-  pool.setAutoSetup(false);
+  await pool.setAutoSetup(false);
   pool.close();
   const migrated = JSON.parse(fs.readFileSync(statePath, 'utf8'));
   assert.equal(migrated.schemaVersion, 2);

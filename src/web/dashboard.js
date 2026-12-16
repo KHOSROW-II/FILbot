@@ -2700,7 +2700,7 @@ function createWebDashboard(options = {}) {
         try { body = await bodyJson(req, 4096); } catch (error) { return send(res, 400, { error: error.message }); }
         if (typeof body.enabled !== 'boolean') return send(res, 400, { error: 'Auto Setup enabled must be a boolean' });
         try {
-          proxyPool.setAutoSetup(body.enabled);
+          await proxyPool.setAutoSetup(body.enabled);
           return send(res, 200, { ok: true, status: proxyPool.dashboardStatus() });
         } catch (error) {
           return send(res, 400, { error: String(error && error.message || 'Could not change Auto Setup').slice(0, 400) });
@@ -2708,16 +2708,16 @@ function createWebDashboard(options = {}) {
       }
       if (req.method === 'POST' && url.pathname === '/api/proxy-pool/start') {
         try {
-          const result = await proxyPool.start();
-          return send(res, 200, { ok: true, result, status: proxyPool.dashboardStatus() });
+          await proxyPool.start();
+          return send(res, 200, { ok: true, status: proxyPool.dashboardStatus() });
         } catch (error) {
           return send(res, 400, { error: String(error && error.message || 'Could not start Proxy Pool').slice(0, 500), status: proxyPool.dashboardStatus() });
         }
       }
       if (req.method === 'POST' && url.pathname === '/api/proxy-pool/stop') {
         try {
-          const result = await proxyPool.stop();
-          return send(res, 200, { ok: true, result, status: proxyPool.dashboardStatus() });
+          await proxyPool.stop();
+          return send(res, 200, { ok: true, status: proxyPool.dashboardStatus() });
         } catch (error) {
           return send(res, 400, { error: String(error && error.message || 'Could not stop Proxy Pool').slice(0, 500), status: proxyPool.dashboardStatus() });
         }
