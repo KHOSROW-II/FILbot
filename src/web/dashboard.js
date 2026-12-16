@@ -354,7 +354,7 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
 
 <section id="files" class="view hidden">
  <div class="section-head"><div></div><div class="files-toolbar"><input id="fileSearch" type="search" placeholder="Filter files…"><span id="fileCount" class="count">0</span></div></div>
- <div class="card storage-health-card"><div class="storage-health-head"><strong>Persistent data</strong><span id="storageHealthState" class="storage-health-state">Checking…</span></div><div class="storage-health-grid"><div><span class="small">Data directory</span><strong id="storageDataPath">data/</strong></div><div><span class="small">Saved bots</span><strong id="storageBotCounts">—</strong></div><div><span class="small">Bot definitions</span><strong id="storageBotFile">—</strong></div></div><div id="storageRestoreErrors" class="storage-restore-errors hidden"></div><div id="storageVolumeHint" class="small">For data to survive a deployment, mount a persistent volume at the data directory shown above.</div></div>
+ <div class="card storage-health-card"><div class="storage-health-head"><strong>Runtime data</strong><span id="storageHealthState" class="storage-health-state">Checking…</span></div><div class="storage-health-grid"><div><span class="small">Data directory</span><strong id="storageDataPath">data/</strong></div><div><span class="small">Saved bots</span><strong id="storageBotCounts">—</strong></div><div><span class="small">Bot definitions</span><strong id="storageBotFile">—</strong></div></div><div id="storageRestoreErrors" class="storage-restore-errors hidden"></div><div id="storageVolumeHint" class="small">For data to survive a deployment, mount a persistent volume at the data directory shown above.</div></div>
  <div class="card backup-card backup-options-card"><div class="backup-options-head"><div><h3 class="section-title">Create backup</h3></div><button id="backup2" class="primary" type="button">Create archive</button></div>
   <div class="backup-scope-grid">
    <label><input type="checkbox" data-backup-scope value="dashboard" checked> Dashboard settings &amp; AI settings</label>
@@ -2143,7 +2143,7 @@ async function loadStorageStatus(){
   $("storageBotFile").textContent=storage.botDefinitions&&storage.botDefinitions.exists?"Saved":"Not found";
   const state=$("storageHealthState");
   const hasErrors=Array.isArray(storage.restoreErrors)&&storage.restoreErrors.length>0;
-  state.textContent=storage.writable===false?"NOT WRITABLE":hasErrors?"RESTORE WARNINGS":"DATA DIRECTORY READY";
+  state.textContent=storage.writable===false?"NOT WRITABLE":hasErrors?"RESTORE WARNINGS":"WRITABLE · VOLUME NOT VERIFIED";
   state.className="storage-health-state "+(storage.writable!==false&&!hasErrors?"ok":"warn");
   const errors=$("storageRestoreErrors");
   if(hasErrors){errors.textContent=storage.restoreErrors.join("\\n");errors.classList.remove("hidden")}
