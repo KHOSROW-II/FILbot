@@ -46,6 +46,7 @@ async function fixture(t, options = {}) {
     spawnBackup: options.spawnBackup,
     ownerAuth: { snapshot: () => ({ code: '123456' }) },
     botFleet: options.botFleet,
+    proxyPool: options.proxyPool,
     getStatus: botId => options.getStatus ? options.getStatus(botId) : ({ connected: true, username: 'testbot' }),
     getAiContextSettings: botId => options.getAiContextSettings ? options.getAiContextSettings(botId) : ({ ...aiContextSettings, playerProfile: false }),
     onAiContextSettingChange: async ({ key, enabled }, botId) => {
@@ -379,6 +380,70 @@ test('configured panel password replaces the per-run Owner code', async t => {
   assert.equal(login.status, 200);
 });
 
+
+test('Proxy Pool dashboard APIs expose status and operator controls to authenticated sessions', async t => {
+  const calls = [];
+  let snapshot = {
+    settings: { target: { host: 'mc.example.net', port: 25565, version: '1.20.4' }, maxPingMs: 100 },
+    sources: [],
+    proxies: [],
+    activeQueue: [],
+    reserveQueue: [],
+    quarantinedQueue: [],
+    groups: [],
+    running: false,
+    autoSetup: { enabled: false },
+    buttons: { pull: 'idle', test: 'idle', start: 'idle' },
+    counts: { total: 0, active: 0, reserve: 0, quarantined: 0, assignedGroups: 0 },
+    lastError: null
+  };
+  const proxyPool = {
+    status: () => snapshot,
+    updateSettings: input => { calls.push(['config', input]); snapshot = { ...snapshot, sources: input.sources }; return snapshot; },
+    pull: async () => { calls.push(['pull']); return { found: 4 }; },
+    test: async () => { calls.push(['test']); return { tested: 4, accepted: 3, rejected: 1 }; },
+    setAutoSetup: enabled => { calls.push(['auto', enabled]); snapshot = { ...snapshot, autoSetup: { enabled } }; return snapshot; },
+    start: async () => { calls.push(['start']); snapshot = { ...snapshot, running: true }; return snapshot; },
+    stop: async () => { calls.push(['stop']); snapshot = { ...snapshot, running: false }; return snapshot; }
+  };
+  const password = 'proxy-pool-dashboard-test-password';
+  const { base } = await fixture(t, { proxyPool, password });
+  const login = await fetch(base + '/api/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: password })
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const headers = { cookie, 'content-type': 'application/json' };
+
+  const status = await fetch(base + '/api/proxy-pool/status', { headers });
+  assert.equal(status.status, 200);
+  assert.equal((await status.json()).status.settings.maxPingMs, 100);
+
+  const config = await fetch(base + '/api/proxy-pool/config', {
+    method: 'POST', headers,
+    body: JSON.stringify({
+      sources: ['https://raw.githubusercontent.com/example/proxies/main/list.txt'],
+      target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
+      maxPingMs: 100, workers: 4, intervalMs: 5000, failureLimit: 3, timeoutMs: 7000
+    })
+  });
+  assert.equal(config.status, 200);
+  assert.equal((await config.json()).status.sources.length, 1);
+
+  for (const [action, expectedStatus] of [['pull', 200], ['test', 200], ['auto-setup', 200], ['start', 200], ['stop', 200]]) {
+    const body = action === 'auto-setup' ? { enabled: true } : {};
+    const response = await fetch(base + '/api/proxy-pool/' + action, {
+      method: 'POST', headers, body: JSON.stringify(body)
+    });
+    assert.equal(response.status, expectedStatus, action);
+    await response.json();
+  }
+  assert.deepEqual(calls.map(call => call[0]), ['config', 'pull', 'test', 'auto', 'start', 'stop']);
+  assert.equal(calls.find(call => call[0] === 'auto')[1], true);
+});
+
 test('public dashboard binding requires a long explicit password', async () => {
   const ownerAuth = { snapshot: () => ({ code: '123456' }) };
   assert.throws(() => createWebDashboard({ ownerAuth, host: '0.0.0.0', port: 0 }), /FILBOT_WEB_DASHBOARD_PASSWORD/);
@@ -406,6 +471,15 @@ test('dashboard defaults to Overview and retains the chat and events console', a
   assert.match(html, /id="sLastReason"/);
   assert.match(html, /id="sNextRetry"/);
   assert.match(html, /overview-bot-card/);
+  assert.match(html, /data-view="proxy-pool"/);
+  assert.match(html, /id="proxy-pool" class="view hidden"/);
+  assert.match(html, /id="proxyPoolForm"/);
+  assert.match(html, /id="proxyPoolPull"/);
+  assert.match(html, /id="proxyPoolTest"/);
+  assert.match(html, /id="proxyPoolAuto"/);
+  assert.match(html, /id="proxyPoolStart"/);
+  assert.match(html, /id="proxyPoolStop"/);
+  assert.match(html, /function renderProxyPool/);
   assert.match(html, /botStatusBlink/);
   assert.match(html, /WAITING TO RETRY/);
   assert.match(html, /state==="waiting"/);
@@ -438,14 +512,14 @@ test('dashboard defaults to Overview and retains the chat and events console', a
   assert.match(html, /data-view="logs"/);
   const sectionViews = [
     "overview", "console", "logs", "tools", "ai-context",
-    "developer-tools", "packets", "dashboard-settings", "files", "backups"
+    "developer-tools", "packets", "proxy-pool", "dashboard-settings", "files", "backups"
   ];
   for (const section of sectionViews) {
     const button = html.match(new RegExp(`<button[^>]*data-view="${section}"[^>]*>([\\s\\S]*?)<\\/button>`));
     assert.ok(button, `navigation entry ${section} must exist`);
     assert.match(button[1], /<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">/);
   }
-  assert.equal((html.match(/<svg class="nav-icon"/g) || []).length, 11,
+  assert.equal((html.match(/<svg class="nav-icon"/g) || []).length, 12,
     "every workspace section and the lock action must use a dedicated SVG icon");
   assert.match(html, /<button id="logout"[^>]*><span class="ico"><svg class="nav-icon"/);
   assert.doesNotMatch(html, /<span class="ico">[◫⌘≋⚒◉⌁⚙▤⤓▣]/u,
