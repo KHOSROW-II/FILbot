@@ -406,9 +406,10 @@ test('dashboard defaults to Overview and retains the chat and events console', a
   assert.match(html, /overview-bot-card/);
   assert.match(html, /botStatusPulse/);
   assert.doesNotMatch(html, /Ambient movement/);
-  const browserScript = /<script>([\\s\\S]*?)<\\/script>/u.exec(html);
-  assert.ok(browserScript, 'dashboard browser script must be present');
-  assert.doesNotThrow(() => new vm.Script(browserScript[1]), 'dashboard browser script must parse');
+  const scriptStart = html.indexOf('<script>');
+  const scriptEnd = html.indexOf('</script>', scriptStart);
+  assert.ok(scriptStart >= 0 && scriptEnd > scriptStart, 'dashboard browser script must be present');
+  assert.doesNotThrow(() => new vm.Script(html.slice(scriptStart + 8, scriptEnd)), 'dashboard browser script must parse');
   assert.match(html, /id="copyChatFeed"/);
   assert.match(html, /id="copyEventFeed"/);
   assert.match(html, /function copyConsoleFeed/);
