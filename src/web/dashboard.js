@@ -2143,8 +2143,8 @@ async function loadStorageStatus(){
   $("storageBotFile").textContent=storage.botDefinitions&&storage.botDefinitions.exists?"Saved":"Not found";
   const state=$("storageHealthState");
   const hasErrors=Array.isArray(storage.restoreErrors)&&storage.restoreErrors.length>0;
-  state.textContent=!storage.writable?"NOT WRITABLE":hasErrors?"RESTORE WARNINGS":"DATA DIRECTORY READY";
-  state.className="storage-health-state "+(storage.writable&&!hasErrors?"ok":"warn");
+  state.textContent=storage.writable===false?"NOT WRITABLE":hasErrors?"RESTORE WARNINGS":"DATA DIRECTORY READY";
+  state.className="storage-health-state "+(storage.writable!==false&&!hasErrors?"ok":"warn");
   const errors=$("storageRestoreErrors");
   if(hasErrors){errors.textContent=storage.restoreErrors.join("\\n");errors.classList.remove("hidden")}
   else{errors.textContent="";errors.classList.add("hidden")}
