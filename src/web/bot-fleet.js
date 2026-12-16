@@ -178,7 +178,9 @@ function createBotFleetManager(options = {}) {
         ...bot.config,
         agentFlags: bot.config.agentFlags.slice()
       })));
-    } catch (_) {}
+    } catch (error) {
+      process.emitWarning('Could not persist Bot Fleet session definitions: ' + String(error && error.message || 'unknown error'));
+    }
   }
   const childStopTimeouts = {
     gracefulMs: options.childStopTimeouts && options.childStopTimeouts.gracefulMs !== undefined ? options.childStopTimeouts.gracefulMs : 5000,
