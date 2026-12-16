@@ -153,9 +153,12 @@ Reconnect decisions are based on the kick or connection failure cause rather tha
 | --- | --- |
 | GameUp temporary login rate limit with a countdown | Wait for the parsed server countdown plus a 1-second safety margin |
 | GameUp temporary login rate limit without a countdown | Use the conservative 10 minute 1 second fallback |
+| Ban, blacklist, permanent block, whitelist/network denial or rejected credentials | Pause automatic retries and require operator intervention |
+| Outdated client/server or protocol mismatch | Pause automatic retries until the configured version is corrected |
+| Anti-bot or human-verification challenge | Pause automatic retries pending the verification step |
+| Duplicate/excessive session | Retry after 30 seconds |
 | Server full | Retry after 15 seconds |
 | Server restart / maintenance / temporarily unavailable | Retry after 30 seconds |
-| Ban, blacklist, permanent block or rejected credentials | Pause automatic retries and require operator intervention |
 | Unclassified transient kick or setup failure | Capped exponential backoff: 1, 2, 4, 8, 16, 32, then 60 seconds |
 
 Serialized JSON Minecraft chat components are decoded before kick classification. Persian and Arabic-Indic countdown digits are normalized. The dashboard status includes the current reconnect mode, next-attempt timestamp, remaining delay and most recent disconnect reason. A successful login resets the transient retry streak. Manual `.reconnect` and `.restart` clear an automatic retry block after the operator has addressed its cause.
