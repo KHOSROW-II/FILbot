@@ -283,7 +283,7 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
    <div class="section" style="margin-top:12px"><div class="section-head"><h3 class="section-title">Assigned groups</h3><span class="count" id="proxyPoolGroupCount">0</span></div><div id="proxyPoolGroups" class="proxy-groups"><div class="small">No assignments yet.</div></div></div>
   </div>
  </div>
- <div class="proxy-pool-card section"><div class="section-head"><div><h3 class="section-title">Proxy inventory</h3><div class="section-note">Latency and failure counters update during Auto Setup.</div></div><span class="count" id="proxyPoolProxyCount">0</span></div><div class="proxy-table-wrap"><table class="proxy-table"><thead><tr><th>Endpoint</th><th>Protocol</th><th>State</th><th>Ping</th><th>Connect</th><th>Failures</th><th>Last checked</th><th>Login probe</th></tr></thead><tbody id="proxyPoolTable"><tr><td colspan="8" class="small">Pull a repository to load proxy endpoints.</td></tr></tbody></table></div></div>
+ <div class="proxy-pool-card section"><div class="section-head"><div><h3 class="section-title">Proxy inventory</h3><div class="section-note">Browse the pool in pages; only the visible page is refreshed live.</div></div><span class="count" id="proxyPoolProxyCount">0</span></div><div class="proxy-pool-actions"><span class="small" id="proxyPoolPageInfo">No proxies loaded</span><button type="button" id="proxyPoolPrev" disabled>Previous</button><button type="button" id="proxyPoolNext" disabled>Next</button></div><div class="proxy-table-wrap"><table class="proxy-table"><thead><tr><th>Endpoint</th><th>Protocol</th><th>State</th><th>Ping</th><th>Connect</th><th>Failures</th><th>Last checked</th><th>Login probe</th></tr></thead><tbody id="proxyPoolTable"><tr><td colspan="8" class="small">Pull a repository to load proxy endpoints.</td></tr></tbody></table></div></div>
  <div class="proxy-pool-layout section"><div class="proxy-pool-card"><div class="section-head"><h3 class="section-title">Active queue</h3><span class="count" id="proxyPoolActiveListCount">0</span></div><div id="proxyPoolActiveList" class="proxy-queue-list"><div class="small">No active proxies.</div></div></div><div class="proxy-pool-card"><div class="section-head"><h3 class="section-title">Reserve queue</h3><span class="count" id="proxyPoolReserveListCount">0</span></div><div id="proxyPoolReserveList" class="proxy-queue-list"><div class="small">No reserve proxies.</div></div></div></div>
 </section>
 
@@ -294,7 +294,7 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
 <div id="toast" class="toast hidden"></div>
 <script>
 const $=id=>document.getElementById(id);let dashboardAccess={account:'primary',visitor:false,disabledSections:[],sectionMessages:{},defaultSectionMessage:''};let dashboardAccessObserver=null;let poll=null;let packetFlowPoll=null;let currentView="overview";let eventFilter="all";let latestConsoleChat=[];let latestConsoleEvents=[];let activeBotId="primary";let botSessions=[];let editingBotId=null;let editingBotProxyUrl="";let proxyPoolState=null;let proxyPoolSaving=false;let packetCatalogEntries=[];let packetLoadedPayload=null;let packetLoadedFileName="";let packetLogFlows=[];let packetClientLogFlows=[];let packetClientLogSequence=0;let packetClientLastError=null;let packetLogExportText="";let packetPoolLastError="";let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;let toolCatalog=[];let currentToolName="";let toolsLoaded=false;let toolsLoadPromise=null;let toolSubmitting=false;
-let developerToolCatalog=[];let developerToolContext={};let currentDeveloperToolId="";let developerToolsLoaded=false;let developerToolsLoadPromise=null;let developerToolSubmitting=false;let lastDeveloperToolResult=null;
+let developerToolCatalog=[];let developerToolContext={};let currentDeveloperToolId="";let developerToolsLoaded=false;let developerToolsLoadPromise=null;let developerToolSubmitting=false;let lastDeveloperToolResult=null;let proxyPoolPage=1;const proxyPoolPageSize=50;let proxyPoolPageLoading=false;let proxyPoolProgressLoading=false;let proxyPoolPageLastRefresh=0;
 function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>$("toast").classList.add("hidden"),3200)}
 async function api(url,options={}){const method=String(options.method||"GET").toUpperCase();const pathname=new URL(url,location.origin).pathname;if(dashboardAccess.visitor&&!["GET","HEAD","OPTIONS"].includes(method)&&pathname!=="/api/logout")throw new Error("Visitor mode is read-only");const headers=new Headers(options.headers||{});headers.set("x-filbot-active-bot",activeBotId);const r=await fetch(url,{credentials:"same-origin",...options,headers});if(r.status===401){showLogin();throw new Error("Session expired")}if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"Request failed")}return r}
 function showLogin(){if(dashboardAccessObserver){dashboardAccessObserver.disconnect();dashboardAccessObserver=null}dashboardAccess={account:"primary",visitor:false,disabledSections:[],sectionMessages:{},defaultSectionMessage:""};document.body.classList.remove("visitor-mode");$("app").classList.add("hidden");$("login").classList.remove("hidden");if(poll)clearInterval(poll);if(packetFlowPoll){clearInterval(packetFlowPoll);packetFlowPoll=null}}
@@ -302,7 +302,7 @@ function isSectionDisabled(name){return dashboardAccess.account==="secondary"&&d
 function sectionAccessMessage(name){return dashboardAccess.sectionMessages[name]||dashboardAccess.defaultSectionMessage||"This section is disabled for this account."}
 function lockVisitorControls(root){if(!root||typeof root.querySelectorAll!=="function")return;const selector="button,input,select,textarea";const lock=control=>{if(!(control instanceof HTMLElement)||control.matches("#logout,[data-view],[data-jump],.bot-session-select,#toolBack"))return;if(control.disabled!==true){control.disabled=true;control.setAttribute("aria-disabled","true")}control.classList.add("visitor-controls-locked")};if(root.matches&&root.matches(selector))lock(root);root.querySelectorAll(selector).forEach(lock)}
 function applyDashboardAccess(data){dashboardAccess={account:data.account==="secondary"?"secondary":"primary",visitor:data.account==="secondary"&&data.visitor===true,disabledSections:Array.isArray(data.disabledSections)?data.disabledSections.filter(x=>typeof x==="string"):[],sectionMessages:data.sectionMessages&&typeof data.sectionMessages==="object"?data.sectionMessages:{},defaultSectionMessage:typeof data.defaultSectionMessage==="string"?data.defaultSectionMessage:""};document.body.classList.toggle("visitor-mode",dashboardAccess.visitor);$("visitorBanner").classList.toggle("hidden",!dashboardAccess.visitor);$("dashboardSettingsNav").classList.toggle("hidden",data.dashboardBase!==true);document.querySelectorAll("[data-view]").forEach(button=>{const locked=isSectionDisabled(button.dataset.view);button.classList.toggle("section-nav-locked",locked);let icon=button.querySelector(".nav-lock");if(locked&&!icon){icon=document.createElement("span");icon.className="nav-lock";icon.setAttribute("aria-label","Locked");icon.title="Restricted for this account";icon.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>';button.append(icon)}else if(!locked&&icon)icon.remove()});if(isSectionDisabled("bot-sessions")){$("botSessionList").replaceChildren();const notice=document.createElement("div");notice.className="section-access-notice";notice.textContent=sectionAccessMessage("bot-sessions");$("botSessionList").append(notice);$("addBotButton").classList.add("hidden")}else{$("addBotButton").classList.remove("hidden")}if(dashboardAccess.visitor){lockVisitorControls($("app"));if(!dashboardAccessObserver&&typeof MutationObserver==="function"){dashboardAccessObserver=new MutationObserver(records=>{for(const record of records){if(record.type==="attributes"){lockVisitorControls(record.target.parentElement||$("app"));continue}for(const node of record.addedNodes)if(node.nodeType===1)lockVisitorControls(node)}});dashboardAccessObserver.observe($("app"),{childList:true,subtree:true,attributes:true,attributeFilter:["disabled"]})}}}
-function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden");fetch("/api/session",{credentials:"same-origin",cache:"no-store"}).then(r=>r.ok?r.json():Promise.reject(new Error("Session expired"))).then(d=>{applyDashboardAccess(d);syncRoute();if(!isSectionDisabled("bot-sessions"))loadBots();if(!isSectionDisabled("overview"))refreshCurrent();if(poll)clearInterval(poll);poll=setInterval(()=>{if(!isSectionDisabled("overview"))refresh();if(!isSectionDisabled("bot-sessions"))loadBots();if(currentView==="console"&&!isSectionDisabled("console"))loadConsole();else if(currentView==="proxy-pool"&&!isSectionDisabled("proxy-pool"))loadProxyPool();else if(currentView==="logs"&&!isSectionDisabled("logs")&&Date.now()-logsLastLoaded>5000)loadLogs();if(dashboardAccess.visitor)lockVisitorControls($("app"))},2500)}).catch(()=>showLogin())}
+function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden");fetch("/api/session",{credentials:"same-origin",cache:"no-store"}).then(r=>r.ok?r.json():Promise.reject(new Error("Session expired"))).then(d=>{applyDashboardAccess(d);syncRoute();if(!isSectionDisabled("bot-sessions"))loadBots();if(!isSectionDisabled("overview"))refreshCurrent();if(poll)clearInterval(poll);poll=setInterval(()=>{if(!isSectionDisabled("overview"))refresh();if(!isSectionDisabled("bot-sessions"))loadBots();if(currentView==="console"&&!isSectionDisabled("console"))loadConsole();else if(currentView==="proxy-pool"&&!isSectionDisabled("proxy-pool"))refreshProxyPoolProgress();else if(currentView==="logs"&&!isSectionDisabled("logs")&&Date.now()-logsLastLoaded>5000)loadLogs();if(dashboardAccess.visitor)lockVisitorControls($("app"))},2500)}).catch(()=>showLogin())}
 fetch("/api/login/mode",{credentials:"same-origin"}).then(r=>r.ok?r.json():null).then(data=>{if(data)$("credential").placeholder=data.mode==="dashboard_password"?"Dashboard password":"Temporary Owner code"}).catch(()=>{});
 $("loginForm").onsubmit=async e=>{e.preventDefault();const button=$("loginSubmit"),original=button.innerHTML;button.disabled=true;button.classList.add("is-loading");button.innerHTML="Authenticating…";$("loginError").textContent="";const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),15000);try{await api("/api/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({credential:$("credential").value}),signal:controller.signal});const sessionResponse=await fetch("/api/session",{credentials:"same-origin",cache:"no-store",signal:controller.signal});if(!sessionResponse.ok){const stage=sessionResponse.headers.get("x-filbot-auth-result");if(stage==="missing_cookie")throw new Error("The password was accepted, but the browser did not send the session cookie back. Check Firefox cookie protections for this Railway site.");if(stage==="invalid_cookie")throw new Error("The password was accepted, but this Railway instance rejected the session cookie. Confirm every running replica has the same FILBOT_WEB_DASHBOARD_PASSWORD and the latest deployment.");throw new Error("The password was accepted, but the dashboard session could not be verified (HTTP "+sessionResponse.status+"). Check the Railway logs.");}const session=await sessionResponse.json();if(session.ok!==true)throw new Error("The dashboard session could not be verified. Reload the page and try again.");$("credential").value="";location.reload()}catch(err){$("loginError").textContent=err.name==="AbortError"?"Dashboard login timed out. Check the dashboard service logs.":err.message;$("credential").select()}finally{clearTimeout(timeout);button.disabled=false;button.classList.remove("is-loading");button.innerHTML=original}};
 $("logout").onclick=async()=>{try{await api("/api/logout",{method:"POST"})}catch(_){}showLogin()};
@@ -540,39 +540,150 @@ $("botForm").onsubmit=async event=>{
   activeBotId=result.bot.id;await loadBots();await refreshCurrent();toast(updateId?"Bot settings saved; process restarted":"Bot process started");
  }catch(error){toast(error.message)}finally{button.disabled=false;button.classList.remove("is-loading");button.textContent=original}
 };
-async function loadProxyPool(){try{const r=await api("/api/proxy-pool/status");const d=await r.json();proxyPoolState=d.status||null;if(proxyPoolState)renderProxyPool(proxyPoolState)}catch(e){if(!String(e.message).includes("Session expired"))$("proxyPoolError").textContent=e.message}}
-function renderProxyQueue(target,items){target.replaceChildren();if(!items.length){const empty=document.createElement("div");empty.className="small";empty.textContent="Queue is empty.";target.append(empty);return}for(const p of items){const row=document.createElement("div");row.className="proxy-queue-item";const a=document.createElement("span");a.textContent=p.endpoint;const b=document.createElement("span");b.className="proxy-state "+p.state;b.textContent=p.state+" · "+(Number.isFinite(p.pingMs)?p.pingMs+" ms":"—");row.append(a,b);target.append(row)}}
-function renderProxyPool(d){const s=d.settings||{},t=s.target||{};if(document.activeElement!==$("proxyPoolSources"))$("proxyPoolSources").value=(d.sources||[]).join("\n");if(document.activeElement!==$("proxyPoolHost"))$("proxyPoolHost").value=t.host||"";if(document.activeElement!==$("proxyPoolPort"))$("proxyPoolPort").value=String(t.port||25565);if(document.activeElement!==$("proxyPoolVersion"))$("proxyPoolVersion").value=t.version||"1.20.4";if(document.activeElement!==$("proxyPoolMaxPing"))$("proxyPoolMaxPing").value=String(s.maxPingMs??100);if(document.activeElement!==$("proxyPoolWorkers"))$("proxyPoolWorkers").value=String(s.workers??50);if(document.activeElement!==$("proxyPoolInterval"))$("proxyPoolInterval").value=String(s.intervalMs??5000);if(document.activeElement!==$("proxyPoolFailures"))$("proxyPoolFailures").value=String(s.failureLimit??3);if(document.activeElement!==$("proxyPoolTimeout"))$("proxyPoolTimeout").value=String(s.timeoutMs??7000);const c=d.counts||{};$("proxyPoolTotal").textContent=String(c.total||0);$("proxyPoolActive").textContent=String(c.active||0);$("proxyPoolReserve").textContent=String(c.reserve||0);$("proxyPoolQuarantine").textContent=String(c.quarantined||0);$("proxyPoolGroupCount").textContent=String(c.assignedGroups||0);$("proxyPoolProxyCount").textContent=String(c.total||0);$("proxyPoolActiveListCount").textContent=String(c.active||0);$("proxyPoolReserveListCount").textContent=String(c.reserve||0);$("proxyPoolRunning").textContent=d.running?"RUNNING":"STOPPED";$("proxyPoolRunning").className="count "+(d.running?"proxy-state healthy":"");$("proxyPoolAuto").textContent="Auto Setup: "+(d.autoSetup&&d.autoSetup.enabled?"ON":"OFF");$("proxyPoolAuto").classList.toggle("primary",Boolean(d.autoSetup&&d.autoSetup.enabled));$("proxyPoolUpdatedAt").textContent=d.updatedAt?new Date(d.updatedAt).toLocaleString():"Not updated";$("proxyPoolError").textContent=d.lastError||"";const sourceFiles=Array.isArray(d.sourceFiles)?d.sourceFiles:[];$("proxyPoolSaveStatus").textContent=sourceFiles.length+" source file snapshots cached";const b=d.buttons||{};$("proxyPoolPull").disabled=b.pull==="running";$("proxyPoolPull").textContent=b.pull==="running"?"Pulling…":b.pull==="complete"?"Pull complete":b.pull==="failed"?"Pull failed":"Pull repositories";$("proxyPoolTest").disabled=b.test==="running"||!(c.total>0);const progress=d.testProgress||{};$("proxyPoolTest").textContent=b.test==="running"?"Testing "+(progress.completed||0)+"/"+(progress.total||c.total||0):b.test==="complete"?"Test complete":b.test==="failed"?"Test failed":"Test all proxies";$("proxyPoolTestProgress").textContent=progress.stage==="running"?"Batch "+(progress.batch||0)+"/"+(progress.batches||0)+" · "+(progress.completed||0)+"/"+(progress.total||0)+" tested":progress.stage==="complete"?"Completed "+(progress.completed||0)+" unique username probes in "+(progress.batches||0)+" batches":progress.stage==="interrupted"?"Previous test interrupted at "+(progress.completed||0)+"/"+(progress.total||0):"50-proxy batches · unique usernames";$("proxyPoolStart").disabled=Boolean(d.running)||!(c.active>0);$("proxyPoolStart").textContent=b.start==="running"?"Assigning…":d.running?"Assignments running":b.start==="failed"?"Start failed":"Start assignments";$("proxyPoolStop").disabled=!d.running&&!(d.autoSetup&&d.autoSetup.enabled);renderProxyQueue($("proxyPoolActiveList"),d.activeQueue||[]);renderProxyQueue($("proxyPoolReserveList"),d.reserveQueue||[]);const groups=$("proxyPoolGroups");groups.replaceChildren();if(!(d.groups||[]).length){const x=document.createElement("div");x.className="small";x.textContent="No assignments yet. Start after successful tests.";groups.append(x)}for(const g of d.groups||[]){const row=document.createElement("div");row.className="proxy-group";const title=document.createElement("strong");title.textContent=g.id+" · "+(g.proxyId||"No proxy");const names=document.createElement("div");names.className="muted";names.textContent=(g.usernames||[]).join(", ");row.append(title,names);groups.append(row)}const table=$("proxyPoolTable");table.replaceChildren();const proxies=Array.isArray(d.proxies)?d.proxies:[];if(!proxies.length){const row=document.createElement("tr");const cell=document.createElement("td");cell.colSpan=8;cell.className="small";cell.textContent="No proxy endpoints found. Add sources and Pull.";row.append(cell);table.append(row)}for(const p of proxies){const row=document.createElement("tr");const vals=[p.endpoint,p.protocol,p.state,Number.isFinite(p.pingMs)?p.pingMs+" ms":"—",Number.isFinite(p.connectMs)?p.connectMs+" ms":"—",String(p.consecutiveFailures||0),p.lastCheckedAt?new Date(p.lastCheckedAt).toLocaleTimeString():"—",p.loginProbe&&p.loginProbe.state||"—"];vals.forEach((v,i)=>{const cell=document.createElement("td");cell.textContent=String(v);if(i===2){const state=document.createElement("span");state.className="proxy-state "+p.state;state.textContent=p.state;cell.replaceChildren(state)}row.append(cell)});if(p.lastError)row.title=p.lastError;table.append(row)}}
-async function runProxyPoolRequest(action,body,id){
- const button=id?$(id):null;
- if(button){button.disabled=true;button.classList.add("is-loading")}
- let progressTimer=null,refreshPending=false;
- if(action==="test"){
-  progressTimer=setInterval(async()=>{
-   if(refreshPending)return;
-   refreshPending=true;
-   try{
-    const response=await api("/api/proxy-pool/progress");
-    const payload=await response.json();
-    const progress=payload.progress||{},testProgress=progress.testProgress||{},buttons=progress.buttons||{};
-    $("proxyPoolTest").textContent=buttons.test==="running"?"Testing "+(testProgress.completed||0)+"/"+(testProgress.total||0):"Test all proxies";
-    $("proxyPoolTestProgress").textContent=testProgress.stage==="running"?"Batch "+(testProgress.batch||0)+"/"+(testProgress.batches||0)+" · "+(testProgress.completed||0)+"/"+(testProgress.total||0)+" tested":"";
-   }catch(_){}
-   finally{refreshPending=false}
-  },1500);
+async function loadProxyPool(resetPage=false){
+  try{
+   const r=await api("/api/proxy-pool/status");
+   const d=await r.json();
+   proxyPoolState=d.status||null;
+   if(proxyPoolState)renderProxyPool(proxyPoolState);
+   if(resetPage)proxyPoolPage=1;
+   await loadProxyPoolPage(proxyPoolPage);
+  }catch(e){if(!String(e.message).includes("Session expired"))$("proxyPoolError").textContent=e.message}
  }
- try{
-  const r=await api("/api/proxy-pool/"+action,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body||{})});
-  const d=await r.json();
-  if(d.status){proxyPoolState=d.status;renderProxyPool(d.status)}
-  if(d.result&&d.result.tested!==undefined)toast("Proxy test complete · "+d.result.accepted+" accepted · "+d.result.rejected+" rejected · "+d.result.batches+" batches");
-  else if(action==="pull")toast("Pulled "+(d.result&&d.result.found||0)+" unique proxies");
-  else if(action==="start")toast("Proxy assignments started");
-  else if(action==="stop")toast("Proxy assignments released");
-  return d;
- }catch(e){$("proxyPoolError").textContent=e.message;toast(e.message);throw e}
- finally{if(progressTimer)clearInterval(progressTimer);if(button){button.classList.remove("is-loading");await loadProxyPool()}}
-}
+ async function loadProxyPoolPage(page=proxyPoolPage){
+  if(proxyPoolPageLoading)return;
+  proxyPoolPageLoading=true;
+  try{
+   const requested=Math.max(1,Number(page)||1);
+   const r=await api("/api/proxy-pool/proxies?page="+requested+"&limit="+proxyPoolPageSize);
+   const data=await r.json();
+   proxyPoolPage=data.pagination&&data.pagination.page||requested;
+   renderProxyInventory(data);
+   proxyPoolPageLastRefresh=Date.now();
+  }catch(e){if(!String(e.message).includes("Session expired"))$("proxyPoolError").textContent=e.message}
+  finally{proxyPoolPageLoading=false}
+ }
+ async function refreshProxyPoolProgress(){
+  if(proxyPoolProgressLoading)return;
+  proxyPoolProgressLoading=true;
+  try{
+   const r=await api("/api/proxy-pool/progress");
+   const payload=await r.json();
+   const progress=payload.progress||{};
+   if(proxyPoolState){
+    proxyPoolState={...proxyPoolState,...progress};
+    renderProxyPool(proxyPoolState);
+   }
+   if(Date.now()-proxyPoolPageLastRefresh>=12000)await loadProxyPoolPage(proxyPoolPage);
+  }catch(e){if(!String(e.message).includes("Session expired"))$("proxyPoolError").textContent=e.message}
+  finally{proxyPoolProgressLoading=false}
+ }
+ function renderProxyQueue(target,items){
+  target.replaceChildren();
+  if(!items.length){const empty=document.createElement("div");empty.className="small";empty.textContent="Queue is empty.";target.append(empty);return}
+  for(const p of items){
+   const row=document.createElement("div");row.className="proxy-queue-item";
+   const a=document.createElement("span");a.textContent=p.endpoint;
+   const b=document.createElement("span");b.className="proxy-state "+p.state;
+   b.textContent=p.state+" · "+(Number.isFinite(p.pingMs)?p.pingMs+" ms":"—");
+   row.append(a,b);target.append(row);
+  }
+ }
+ function renderProxyPool(d){
+  const s=d.settings||{},t=s.target||{};
+  if(document.activeElement!==$("proxyPoolSources"))$("proxyPoolSources").value=(d.sources||[]).join("\n");
+  if(document.activeElement!==$("proxyPoolHost"))$("proxyPoolHost").value=t.host||"";
+  if(document.activeElement!==$("proxyPoolPort"))$("proxyPoolPort").value=String(t.port||25565);
+  if(document.activeElement!==$("proxyPoolVersion"))$("proxyPoolVersion").value=t.version||"1.20.4";
+  if(document.activeElement!==$("proxyPoolMaxPing"))$("proxyPoolMaxPing").value=String(s.maxPingMs??100);
+  if(document.activeElement!==$("proxyPoolWorkers"))$("proxyPoolWorkers").value=String(s.workers??50);
+  if(document.activeElement!==$("proxyPoolInterval"))$("proxyPoolInterval").value=String(s.intervalMs??5000);
+  if(document.activeElement!==$("proxyPoolFailures"))$("proxyPoolFailures").value=String(s.failureLimit??3);
+  if(document.activeElement!==$("proxyPoolTimeout"))$("proxyPoolTimeout").value=String(s.timeoutMs??7000);
+  const c=d.counts||{};
+  $("proxyPoolTotal").textContent=String(c.total||0);
+  $("proxyPoolActive").textContent=String(c.active||0);
+  $("proxyPoolReserve").textContent=String(c.reserve||0);
+  $("proxyPoolQuarantine").textContent=String(c.quarantined||0);
+  $("proxyPoolGroupCount").textContent=String(c.assignedGroups||0);
+  $("proxyPoolProxyCount").textContent=String(c.total||0);
+  $("proxyPoolActiveListCount").textContent=String(c.active||0);
+  $("proxyPoolReserveListCount").textContent=String(c.reserve||0);
+  $("proxyPoolRunning").textContent=d.running?"RUNNING":"STOPPED";
+  $("proxyPoolRunning").className="count "+(d.running?"proxy-state healthy":"");
+  $("proxyPoolAuto").textContent="Auto Setup: "+(d.autoSetup&&d.autoSetup.enabled?"ON":"OFF");
+  $("proxyPoolAuto").classList.toggle("primary",Boolean(d.autoSetup&&d.autoSetup.enabled));
+  $("proxyPoolUpdatedAt").textContent=d.updatedAt?new Date(d.updatedAt).toLocaleString():"Not loaded";
+  $("proxyPoolError").textContent=d.lastError||"";
+  const sourceFiles=Array.isArray(d.sourceFiles)?d.sourceFiles:[];
+  $("proxyPoolSaveStatus").textContent=sourceFiles.length+" source file snapshots cached";
+  const b=d.buttons||{};
+  $("proxyPoolPull").disabled=b.pull==="running";
+  $("proxyPoolPull").textContent=b.pull==="running"?"Pulling…":b.pull==="complete"?"Pull complete":b.pull==="failed"?"Pull failed":"Pull repositories";
+  $("proxyPoolTest").disabled=b.test==="running"||!(c.total>0);
+  const progress=d.testProgress||{};
+  $("proxyPoolTest").textContent=b.test==="running"?"Testing "+(progress.completed||0)+"/"+(progress.total||c.total||0):b.test==="complete"?"Test complete":b.test==="failed"?"Test failed":"Test all proxies";
+  $("proxyPoolTestProgress").textContent=progress.stage==="running"?"Batch "+(progress.batch||0)+"/"+(progress.batches||0)+" · "+(progress.completed||0)+"/"+(progress.total||0)+" tested":progress.stage==="complete"?"Completed "+(progress.completed||0)+" unique username probes in "+(progress.batches||0)+" batches":progress.stage==="interrupted"?"Previous test interrupted at "+(progress.completed||0)+"/"+(progress.total||0):"50-proxy batches · unique usernames";
+  $("proxyPoolStart").disabled=Boolean(d.running)||!(c.active>0);
+  $("proxyPoolStart").textContent=b.start==="running"?"Assigning…":d.running?"Assignments running":b.start==="failed"?"Start failed":"Start assignments";
+  $("proxyPoolStop").disabled=!d.running&&!(d.autoSetup&&d.autoSetup.enabled);
+  renderProxyQueue($("proxyPoolActiveList"),d.activeQueue||[]);
+  renderProxyQueue($("proxyPoolReserveList"),d.reserveQueue||[]);
+  const groups=$("proxyPoolGroups");groups.replaceChildren();
+  if(!(d.groups||[]).length){const x=document.createElement("div");x.className="small";x.textContent="No assignments yet. Start after successful tests.";groups.append(x)}
+  for(const g of d.groups||[]){
+   const row=document.createElement("div");row.className="proxy-group";
+   const title=document.createElement("strong");title.textContent=g.id+" · "+(g.proxyId||"No proxy");
+   const names=document.createElement("div");names.className="muted";names.textContent=(g.usernames||[]).join(", ");
+   row.append(title,names);groups.append(row);
+  }
+ }
+ function renderProxyInventory(data){
+  const table=$("proxyPoolTable");table.replaceChildren();
+  const proxies=Array.isArray(data.items)?data.items:[];
+  if(!proxies.length){
+   const row=document.createElement("tr");const cell=document.createElement("td");
+   cell.colSpan=8;cell.className="small";cell.textContent="No proxy endpoints found. Add sources and Pull.";
+   row.append(cell);table.append(row);
+  }
+  for(const p of proxies){
+   const row=document.createElement("tr");
+   const vals=[p.endpoint,p.protocol,p.state,Number.isFinite(p.pingMs)?p.pingMs+" ms":"—",Number.isFinite(p.connectMs)?p.connectMs+" ms":"—",String(p.consecutiveFailures||0),p.lastCheckedAt?new Date(p.lastCheckedAt).toLocaleTimeString():"—",p.loginProbe&&p.loginProbe.state||"—"];
+   vals.forEach((v,i)=>{
+    const cell=document.createElement("td");cell.textContent=String(v);
+    if(i===2){const state=document.createElement("span");state.className="proxy-state "+p.state;state.textContent=p.state;cell.replaceChildren(state)}
+    row.append(cell);
+   });
+   if(p.lastError)row.title=p.lastError;
+   table.append(row);
+  }
+  const page=data.pagination||{};
+  $("proxyPoolPageInfo").textContent=page.total
+   ? "Showing "+((page.page-1)*page.limit+1)+"–"+Math.min(page.page*page.limit,page.total)+" of "+page.total+" proxies · page "+page.page+"/"+page.totalPages
+   : "No proxies loaded";
+  $("proxyPoolPrev").disabled=!page.hasPrevious;
+  $("proxyPoolNext").disabled=!page.hasNext;
+ }
+ $("proxyPoolPrev").onclick=()=>loadProxyPoolPage(proxyPoolPage-1);
+ $("proxyPoolNext").onclick=()=>loadProxyPoolPage(proxyPoolPage+1);
+async function runProxyPoolRequest(action,body,id){
+  const button=id?$(id):null;
+  if(button){button.disabled=true;button.classList.add("is-loading")}
+  try{
+   const r=await api("/api/proxy-pool/"+action,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body||{})});
+   const d=await r.json();
+   if(d.status){proxyPoolState=d.status;renderProxyPool(d.status)}
+   if(d.result&&d.result.tested!==undefined)toast("Proxy test complete · "+d.result.accepted+" accepted · "+d.result.rejected+" rejected · "+d.result.batches+" batches");
+   else if(action==="pull")toast("Pulled "+(d.result&&d.result.found||0)+" unique proxies");
+   else if(action==="start")toast("Proxy assignments started");
+   else if(action==="stop")toast("Proxy assignments released");
+   return d;
+  }catch(e){$("proxyPoolError").textContent=e.message;toast(e.message);throw e}
+  finally{
+   if(button)button.classList.remove("is-loading");
+   await loadProxyPool(action==="pull");
+  }
+ }
 function parseProxySourceTextarea(value){const start=/(?=https:\/\/(?:raw\.githubusercontent\.com|github\.com|gist\.githubusercontent\.com|gitlab\.com)(?:\/|$))/iu;const entries=String(value||"").split(/\r?\n/u).flatMap(line=>line.split(start)).map(line=>line.trim()).filter(Boolean);return [...new Set(entries)]}
 $("proxyPoolForm").onsubmit=async e=>{e.preventDefault();if(proxyPoolSaving)return;proxyPoolSaving=true;const button=$("proxyPoolSave"),original=button.textContent;button.disabled=true;button.classList.add("is-loading");button.textContent="Saving…";const body={sources:parseProxySourceTextarea($("proxyPoolSources").value),target:{host:$("proxyPoolHost").value.trim(),port:Number($("proxyPoolPort").value),version:$("proxyPoolVersion").value.trim()},maxPingMs:Number($("proxyPoolMaxPing").value),workers:Number($("proxyPoolWorkers").value),intervalMs:Number($("proxyPoolInterval").value),failureLimit:Number($("proxyPoolFailures").value),timeoutMs:Number($("proxyPoolTimeout").value)};try{const r=await api("/api/proxy-pool/config",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});const d=await r.json();proxyPoolState=d.status;renderProxyPool(d.status);$("proxyPoolSaveStatus").textContent="Saved to data/proxy-pool/state.json";toast("Proxy Pool configuration saved")}catch(e){$("proxyPoolSaveStatus").textContent=e.message;toast(e.message)}finally{proxyPoolSaving=false;button.disabled=false;button.classList.remove("is-loading");button.textContent=original}};
 $("proxyPoolPull").onclick=()=>runProxyPoolRequest("pull",{},"proxyPoolPull").catch(()=>{});$("proxyPoolTest").onclick=()=>runProxyPoolRequest("test",{},"proxyPoolTest").catch(()=>{});$("proxyPoolStart").onclick=()=>runProxyPoolRequest("start",{},"proxyPoolStart").catch(()=>{});$("proxyPoolStop").onclick=()=>runProxyPoolRequest("stop",{},"proxyPoolStop").catch(()=>{});$("proxyPoolAuto").onclick=async()=>{const enabled=!(proxyPoolState&&proxyPoolState.autoSetup&&proxyPoolState.autoSetup.enabled);await runProxyPoolRequest("auto-setup",{enabled},"proxyPoolAuto").catch(()=>{})};
@@ -2542,36 +2653,74 @@ function createWebDashboard(options = {}) {
     }
     if (url.pathname.startsWith('/api/proxy-pool')) {
       if (!proxyPool) return send(res, 503, { error: 'Proxy Pool service is unavailable' });
-      if (req.method === 'GET' && url.pathname === '/api/proxy-pool/status') return send(res, 200, { status: proxyPool.status() });
-      if (req.method === 'GET' && url.pathname === '/api/proxy-pool/progress') return send(res, 200, { progress: proxyPool.progress() });
+      if (req.method === 'GET' && url.pathname === '/api/proxy-pool/status') {
+        return send(res, 200, { status: proxyPool.dashboardStatus() });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/proxy-pool/progress') {
+        return send(res, 200, { progress: proxyPool.progress() });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/proxy-pool/proxies') {
+        try {
+          const page = Number(url.searchParams.get('page') || 1);
+          const limit = Number(url.searchParams.get('limit') || 50);
+          return send(res, 200, proxyPool.listProxies({ page, limit }));
+        } catch (error) {
+          return send(res, 400, { error: String(error && error.message || 'Invalid proxy inventory page').slice(0, 200) });
+        }
+      }
       if (req.method === 'POST' && url.pathname === '/api/proxy-pool/config') {
         let body;
         try { body = await bodyJson(req, 32 * 1024); } catch (error) { return send(res, 400, { error: error.message }); }
-        try { return send(res, 200, { ok: true, status: proxyPool.updateSettings(body) }); }
-        catch (error) { return send(res, 400, { error: String(error && error.message || 'Proxy Pool configuration failed').slice(0, 400) }); }
+        try {
+          proxyPool.updateSettings(body);
+          return send(res, 200, { ok: true, status: proxyPool.dashboardStatus() });
+        } catch (error) {
+          return send(res, 400, { error: String(error && error.message || 'Proxy Pool configuration failed').slice(0, 400) });
+        }
       }
       if (req.method === 'POST' && url.pathname === '/api/proxy-pool/pull') {
-        try { const result = await proxyPool.pull(); return send(res, 200, { ok: true, result, status: proxyPool.status() }); }
-        catch (error) { return send(res, 400, { error: String(error && error.message || 'Proxy repository pull failed').slice(0, 500), status: proxyPool.status() }); }
+        try {
+          const result = await proxyPool.pull();
+          return send(res, 200, { ok: true, result, status: proxyPool.dashboardStatus() });
+        } catch (error) {
+          return send(res, 400, { error: String(error && error.message || 'Proxy repository pull failed').slice(0, 500), status: proxyPool.dashboardStatus() });
+        }
       }
       if (req.method === 'POST' && url.pathname === '/api/proxy-pool/test') {
-        try { const result = await proxyPool.test(); return send(res, 200, { ok: true, result, status: proxyPool.status() }); }
-        catch (error) { return send(res, 400, { error: String(error && error.message || 'Proxy testing failed').slice(0, 500), status: proxyPool.status() }); }
+        try {
+          const result = await proxyPool.test();
+          const { results: _details, ...summary } = result;
+          return send(res, 200, { ok: true, result: summary, status: proxyPool.dashboardStatus() });
+        } catch (error) {
+          return send(res, 400, { error: String(error && error.message || 'Proxy testing failed').slice(0, 500), status: proxyPool.dashboardStatus() });
+        }
       }
       if (req.method === 'POST' && url.pathname === '/api/proxy-pool/auto-setup') {
         let body = {};
         try { body = await bodyJson(req, 4096); } catch (error) { return send(res, 400, { error: error.message }); }
         if (typeof body.enabled !== 'boolean') return send(res, 400, { error: 'Auto Setup enabled must be a boolean' });
-        try { return send(res, 200, { ok: true, status: proxyPool.setAutoSetup(body.enabled) }); }
-        catch (error) { return send(res, 400, { error: String(error && error.message || 'Could not change Auto Setup').slice(0, 400) }); }
+        try {
+          proxyPool.setAutoSetup(body.enabled);
+          return send(res, 200, { ok: true, status: proxyPool.dashboardStatus() });
+        } catch (error) {
+          return send(res, 400, { error: String(error && error.message || 'Could not change Auto Setup').slice(0, 400) });
+        }
       }
       if (req.method === 'POST' && url.pathname === '/api/proxy-pool/start') {
-        try { const result = await proxyPool.start(); return send(res, 200, { ok: true, result, status: proxyPool.status() }); }
-        catch (error) { return send(res, 400, { error: String(error && error.message || 'Could not start Proxy Pool').slice(0, 500), status: proxyPool.status() }); }
+        try {
+          const result = await proxyPool.start();
+          return send(res, 200, { ok: true, result, status: proxyPool.dashboardStatus() });
+        } catch (error) {
+          return send(res, 400, { error: String(error && error.message || 'Could not start Proxy Pool').slice(0, 500), status: proxyPool.dashboardStatus() });
+        }
       }
       if (req.method === 'POST' && url.pathname === '/api/proxy-pool/stop') {
-        try { const result = await proxyPool.stop(); return send(res, 200, { ok: true, result, status: proxyPool.status() }); }
-        catch (error) { return send(res, 400, { error: String(error && error.message || 'Could not stop Proxy Pool').slice(0, 500), status: proxyPool.status() }); }
+        try {
+          const result = await proxyPool.stop();
+          return send(res, 200, { ok: true, result, status: proxyPool.dashboardStatus() });
+        } catch (error) {
+          return send(res, 400, { error: String(error && error.message || 'Could not stop Proxy Pool').slice(0, 500), status: proxyPool.dashboardStatus() });
+        }
       }
       return send(res, 404, { error: 'Unknown Proxy Pool endpoint' });
     }

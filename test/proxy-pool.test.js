@@ -134,6 +134,37 @@ test('Proxy Pool splits concatenated source URLs on save and removes duplicate e
   pool.close();
 });
 
+test('dashboard status is compact and proxy inventory is paginated', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-pages-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pool = createProxyPool({
+    root,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '' })
+  });
+  const proxies = Array.from({ length: 125 }, (_, index) =>
+    '8.0.' + (index + 1) + '.1:8080'
+  ).join('\n');
+  pool.updateSettings({
+    target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/list.txt']
+  });
+  await pool.pull();
+  const compact = pool.dashboardStatus();
+  assert.equal(compact.proxies.length, 0, 'dashboard summary must not ship the full inventory');
+  assert.equal(compact.counts.total, 125);
+  const first = pool.listProxies({ page: 1, limit: 50 });
+  const second = pool.listProxies({ page: 2, limit: 50 });
+  const last = pool.listProxies({ page: 3, limit: 50 });
+  assert.equal(first.items.length, 50);
+  assert.equal(second.items.length, 50);
+  assert.equal(last.items.length, 25);
+  assert.equal(first.pagination.hasNext, true);
+  assert.equal(last.pagination.hasNext, false);
+  assert.equal(new Set([...first.items, ...second.items, ...last.items].map(item => item.id)).size, 125);
+  assert.throws(() => pool.listProxies({ page: 1, limit: 101 }), /between 1 and 100/);
+  pool.close();
+});
+
 test('maximum proxy status ping is capped at 150 ms and legacy saved values are clamped', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-ping-limit-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

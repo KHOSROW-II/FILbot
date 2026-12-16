@@ -336,6 +336,30 @@ function safeJsonFileWrite(filename, value) {
   }
 }
 
+async function safeJsonFileWriteAsync(filename, serialized) {
+  const directory = path.dirname(filename);
+  await fs.promises.mkdir(directory, { recursive: true, mode: 0o700 });
+  const stat = await fs.promises.lstat(directory);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Proxy Pool data directory is not a safe directory');
+  try { await fs.promises.chmod(directory, 0o700); } catch (_) {}
+  const temporary = filename + '.tmp-' + process.pid + '-' + crypto.randomBytes(6).toString('hex');
+  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0);
+  let handle;
+  try {
+    handle = await fs.promises.open(temporary, flags, 0o600);
+    await handle.writeFile(serialized, 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await fs.promises.rename(temporary, filename);
+    try { await fs.promises.chmod(filename, 0o600); } catch (_) {}
+  } catch (error) {
+    if (handle) { try { await handle.close(); } catch (_) {} }
+    try { await fs.promises.unlink(temporary); } catch (_) {}
+    throw error;
+  }
+}
+
 async function fetchText(url, fetchImpl, timeoutMs = 10000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -470,10 +494,21 @@ function createProxyPool(options = {}) {
   let reserveCyclePromise = null;
   let operationPromise = null;
   let closed = false;
+  const proxyIndex = new Map();
+  function rebuildProxyIndex() {
+    proxyIndex.clear();
+    for (const proxy of state.proxies) proxyIndex.set(proxy.id, proxy);
+  }
+  rebuildProxyIndex();
 
   function persist() {
     state.updatedAt = new Date().toISOString();
     safeJsonFileWrite(statePath, state);
+  }
+
+  async function persistAsync() {
+    state.updatedAt = new Date().toISOString();
+    await safeJsonFileWriteAsync(statePath, JSON.stringify(state, null, 2) + '\n');
   }
 
   function cacheSourceFile(source, file) {
@@ -506,7 +541,7 @@ function createProxyPool(options = {}) {
   }
 
   function getProxy(id) {
-    return state.proxies.find(proxy => proxy.id === id) || null;
+    return proxyIndex.get(id) || null;
   }
 
   function proxySnapshot(proxy) {
@@ -526,29 +561,19 @@ function createProxyPool(options = {}) {
     };
   }
 
-  function progress() {
-    return {
-      testProgress: clone(state.testProgress),
-      buttons: clone(state.buttons),
-      counts: {
-        total: state.proxies.length,
-        active: state.activeQueue.length,
-        reserve: state.reserveQueue.length,
-        quarantined: state.quarantinedQueue.length,
-        assignedGroups: state.groups.length
-      }
-    };
-  }
-
-  function status() {
+  function status(options = {}) {
+    const includeProxies = options.includeProxies !== false;
+    const queueLimit = Number.isInteger(options.queueLimit)
+      ? Math.max(0, Math.min(options.queueLimit, MAX_PROXY_COUNT))
+      : Number.POSITIVE_INFINITY;
     return {
       settings: clone(state.settings),
       sources: clone(state.sources),
       sourceFiles: clone(state.sourceFiles),
-      proxies: state.proxies.map(proxySnapshot),
-      activeQueue: state.activeQueue.map(getProxy).filter(Boolean).map(proxySnapshot),
-      reserveQueue: state.reserveQueue.map(getProxy).filter(Boolean).map(proxySnapshot),
-      quarantinedQueue: state.quarantinedQueue.map(getProxy).filter(Boolean).map(proxySnapshot),
+      proxies: includeProxies ? state.proxies.map(proxySnapshot) : [],
+      activeQueue: state.activeQueue.slice(0, queueLimit).map(getProxy).filter(Boolean).map(proxySnapshot),
+      reserveQueue: state.reserveQueue.slice(0, queueLimit).map(getProxy).filter(Boolean).map(proxySnapshot),
+      quarantinedQueue: state.quarantinedQueue.slice(0, queueLimit).map(getProxy).filter(Boolean).map(proxySnapshot),
       groups: clone(state.groups),
       testProgress: clone(state.testProgress),
       running: state.running,
@@ -564,6 +589,46 @@ function createProxyPool(options = {}) {
       },
       lastError: state.lastError,
       updatedAt: state.updatedAt
+    };
+  }
+
+  function dashboardStatus() {
+    return status({ includeProxies: false, queueLimit: 30 });
+  }
+
+  function listProxies(options = {}) {
+    const requestedPage = Number(options.page === undefined ? 1 : options.page);
+    const requestedLimit = Number(options.limit === undefined ? 50 : options.limit);
+    if (!Number.isInteger(requestedPage) || requestedPage < 1) throw new RangeError('Proxy inventory page must be a positive integer');
+    if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 100) {
+      throw new RangeError('Proxy inventory page size must be between 1 and 100');
+    }
+    const total = state.proxies.length;
+    const totalPages = Math.ceil(total / requestedLimit);
+    const page = Math.min(requestedPage, Math.max(1, totalPages));
+    const offset = (page - 1) * requestedLimit;
+    return {
+      items: state.proxies.slice(offset, offset + requestedLimit).map(proxySnapshot),
+      pagination: {
+        page, limit: requestedLimit, total, totalPages,
+        hasPrevious: page > 1, hasNext: page < totalPages
+      }
+    };
+  }
+
+  function progress() {
+    const summary = dashboardStatus();
+    return {
+      testProgress: summary.testProgress,
+      buttons: summary.buttons,
+      counts: summary.counts,
+      running: summary.running,
+      autoSetup: summary.autoSetup,
+      activeQueue: summary.activeQueue,
+      reserveQueue: summary.reserveQueue,
+      groups: summary.groups,
+      lastError: summary.lastError,
+      updatedAt: summary.updatedAt
     };
   }
 
@@ -609,8 +674,8 @@ function createProxyPool(options = {}) {
     if (!state.sources.length) throw new Error('Add at least one GitHub repository or raw proxy-list URL first');
     state.buttons.pull = 'running';
     state.lastError = null;
-    persist();
     operationPromise = (async () => {
+      await persistAsync();
       const collected = [];
       const failures = [];
       state.sourceFiles = [];
@@ -650,6 +715,7 @@ function createProxyPool(options = {}) {
           loginProbe: null
         };
       });
+      rebuildProxyIndex();
       state.activeQueue = [];
       state.reserveQueue = [];
       state.quarantinedQueue = [];
@@ -657,14 +723,14 @@ function createProxyPool(options = {}) {
       state.running = false;
       state.lastError = failures.length ? failures.join('\n').slice(0, 1200) : null;
       state.buttons.pull = 'complete';
-      persist();
+      await persistAsync();
       return { found: state.proxies.length, sources: state.sources.length, failures };
     })();
     try { return await operationPromise; }
     catch (error) {
       state.buttons.pull = 'failed';
       state.lastError = String(error && error.message || error);
-      persist();
+      await persistAsync();
       throw error;
     } finally { operationPromise = null; }
   }
@@ -720,14 +786,13 @@ function createProxyPool(options = {}) {
       batchSize: PROXY_TEST_BATCH_SIZE, startedAt: new Date().toISOString(), finishedAt: null
     };
     state.lastError = null;
-    persist();
     operationPromise = (async () => {
+      await persistAsync();
       const results = [];
       for (let offset = 0; offset < total; offset += PROXY_TEST_BATCH_SIZE) {
         const batch = state.proxies.slice(offset, offset + PROXY_TEST_BATCH_SIZE);
         state.testProgress.batch = Math.floor(offset / PROXY_TEST_BATCH_SIZE) + 1;
         for (const proxy of batch) proxy.state = 'testing';
-        persist();
         const batchResults = await mapLimit(batch, Math.min(PROXY_TEST_BATCH_SIZE, state.settings.workers), async proxy => {
           const username = usernameAllocator.next();
           const result = await performTest(proxy, target, true, username);
@@ -744,7 +809,9 @@ function createProxyPool(options = {}) {
         });
         results.push(...batchResults);
         state.testProgress.completed = results.length;
-        persist();
+        if (results.length % (PROXY_TEST_BATCH_SIZE * 5) === 0 || results.length === total) {
+          await persistAsync();
+        }
       }
       const healthy = state.proxies.filter(proxy => proxy.state === 'healthy')
         .sort((a, b) => a.pingMs - b.pingMs || a.connectMs - b.connectMs);
@@ -759,7 +826,7 @@ function createProxyPool(options = {}) {
         ...state.testProgress, stage: 'complete', completed: results.length, finishedAt: new Date().toISOString()
       };
       state.lastError = null;
-      persist();
+      await persistAsync();
       return {
         tested: results.length, accepted: healthy.length, rejected: results.length - healthy.length,
         active: state.activeQueue.length, reserve: state.reserveQueue.length,
@@ -775,7 +842,7 @@ function createProxyPool(options = {}) {
         error: String(error && error.message || error), finishedAt: new Date().toISOString()
       };
       state.lastError = String(error && error.message || error);
-      persist();
+      await persistAsync();
       throw error;
     } finally { operationPromise = null; }
   }
@@ -950,15 +1017,15 @@ function createProxyPool(options = {}) {
         }
       }
     }
-    persist();
+    await persistAsync();
     return true;
   }
 
   async function healthCycle() {
     if (closed || cyclePromise || operationPromise || !state.autoSetup.enabled) return false;
-    cyclePromise = runQueueHealthCheck('active').catch(error => {
+    cyclePromise = runQueueHealthCheck('active').catch(async error => {
       state.lastError = String(error && error.message || error).slice(0, 500);
-      persist();
+      await persistAsync();
       return false;
     }).finally(() => { cyclePromise = null; });
     return cyclePromise;
@@ -966,9 +1033,9 @@ function createProxyPool(options = {}) {
 
   async function reserveHealthCycle() {
     if (closed || reserveCyclePromise || operationPromise || !state.autoSetup.enabled) return false;
-    reserveCyclePromise = runQueueHealthCheck('reserve').catch(error => {
+    reserveCyclePromise = runQueueHealthCheck('reserve').catch(async error => {
       state.lastError = String(error && error.message || error).slice(0, 500);
-      persist();
+      await persistAsync();
       return false;
     }).finally(() => { reserveCyclePromise = null; });
     return reserveCyclePromise;
@@ -1009,6 +1076,8 @@ function createProxyPool(options = {}) {
 
   return Object.freeze({
     status,
+    dashboardStatus,
+    listProxies,
     progress,
     updateSettings,
     pull,
