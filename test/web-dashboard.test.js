@@ -474,6 +474,9 @@ test('dashboard defaults to Overview and retains the chat and events console', a
   assert.match(html, /data-view="proxy-pool"/);
   assert.match(html, /id="proxy-pool" class="view hidden"/);
   assert.match(html, /id="proxyPoolForm"/);
+  assert.match(html, /id="proxyPoolMaxPing" type="number" min="1" max="150" value="150"/);
+  assert.match(html, /id="proxyPoolTimeout" type="number" min="500"/);
+  assert.match(html, /Connection timeout only; this is not the ping limit/);
   assert.match(html, /id="proxyPoolPull"/);
   assert.match(html, /id="proxyPoolTest"/);
   assert.match(html, /id="proxyPoolAuto"/);

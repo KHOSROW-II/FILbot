@@ -14,7 +14,7 @@ const PROXY_TEST_BATCH_SIZE = 50;
 const PROBE_USERNAME_SPACE = 10000;
 const DEFAULT_SETTINGS = Object.freeze({
   target: { host: '', port: 25565, version: '1.20.4' },
-  maxPingMs: 100,
+  maxPingMs: 150,
   workers: PROXY_TEST_BATCH_SIZE,
   intervalMs: 5000,
   failureLimit: 3,
@@ -392,6 +392,10 @@ function loadProxyPoolSettings(saved) {
     target: { ...DEFAULT_SETTINGS.target, ...(previous.target || {}) }
   };
   if (!saved || Number(saved.schemaVersion || 1) < 2) settings.workers = PROXY_TEST_BATCH_SIZE;
+  const configuredMaxPingMs = Number(settings.maxPingMs);
+  settings.maxPingMs = Number.isInteger(configuredMaxPingMs) && configuredMaxPingMs >= 1
+    ? Math.min(configuredMaxPingMs, 150)
+    : DEFAULT_SETTINGS.maxPingMs;
   return settings;
 }
 
@@ -539,7 +543,7 @@ function createProxyPool(options = {}) {
     const intervalMs = input.intervalMs === undefined ? state.settings.intervalMs : Number(input.intervalMs);
     const failureLimit = input.failureLimit === undefined ? state.settings.failureLimit : Number(input.failureLimit);
     const timeoutMs = input.timeoutMs === undefined ? state.settings.timeoutMs : Number(input.timeoutMs);
-    if (!Number.isInteger(maxPingMs) || maxPingMs < 1 || maxPingMs > 5000) throw new RangeError('Maximum ping must be between 1 and 5000 ms');
+    if (!Number.isInteger(maxPingMs) || maxPingMs < 1 || maxPingMs > 150) throw new RangeError('Maximum ping must be between 1 and 150 ms');
     if (!Number.isInteger(workers) || workers < 1 || workers > PROXY_TEST_BATCH_SIZE) throw new RangeError('Proxy test workers must be between 1 and 50');
     if (!Number.isInteger(intervalMs) || intervalMs < 5000 || intervalMs > 60000) throw new RangeError('Auto Setup interval must be between 5 and 60 seconds');
     if (!Number.isInteger(failureLimit) || failureLimit < 1 || failureLimit > 10) throw new RangeError('Failure threshold must be between 1 and 10');

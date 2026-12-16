@@ -105,6 +105,41 @@ test('Proxy Pool pulls sources, runs randomized Minecraft login probes, splits q
   assert.equal(stored.buttons.test, 'complete');
 });
 
+test('maximum proxy status ping is capped at 150 ms and legacy saved values are clamped', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-ping-limit-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pool = createProxyPool({
+    root,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '' })
+  });
+  assert.equal(pool.status().settings.maxPingMs, 150);
+  pool.updateSettings({
+    target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
+    maxPingMs: 150
+  });
+  assert.equal(pool.status().settings.maxPingMs, 150);
+  assert.throws(() => pool.updateSettings({ maxPingMs: 151 }), /between 1 and 150 ms/);
+  assert.throws(() => pool.updateSettings({ maxPingMs: 500 }), /between 1 and 150 ms/);
+  pool.close();
+
+  const legacyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-ping-legacy-'));
+  t.after(() => fs.rmSync(legacyRoot, { recursive: true, force: true }));
+  const legacyDirectory = path.join(legacyRoot, 'data', 'proxy-pool');
+  fs.mkdirSync(legacyDirectory, { recursive: true });
+  fs.writeFileSync(path.join(legacyDirectory, 'state.json'), JSON.stringify({
+    schemaVersion: 2,
+    settings: { maxPingMs: 500 },
+    proxies: [],
+    sources: []
+  }));
+  const legacyPool = createProxyPool({
+    root: legacyRoot,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '' })
+  });
+  assert.equal(legacyPool.status().settings.maxPingMs, 150);
+  legacyPool.close();
+});
+
 test('Proxy Pool rejects a test target outside the configured server allowlist', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-pool-target-'));
   try {
