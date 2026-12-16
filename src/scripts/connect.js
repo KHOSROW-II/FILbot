@@ -1201,7 +1201,7 @@ if (webDashboardEnabled) {
         connected,
         state: shuttingDown ? 'stopping' : connected ? 'connected'
           : (autoReconnectBlocked || operatorDisconnected || scheduleOffline) ? 'offline'
-            : reconnectScheduledAt !== null ? 'reconnecting' : 'starting',
+            : reconnectScheduledAt !== null ? 'waiting' : 'starting',
         server: host + ':' + port, username, players,
         health: bot && Number.isFinite(bot.health) ? bot.health : null,
         food: bot && Number.isFinite(bot.food) ? bot.food : null,
@@ -3348,7 +3348,7 @@ function startFleetChildReporting() {
     const retryInMs = reconnectScheduledAt === null ? null : Math.max(0, reconnectScheduledAt - Date.now());
     const state = shuttingDown ? 'stopping' : connected ? 'connected'
       : (autoReconnectBlocked || operatorDisconnected || scheduleOffline) ? 'offline'
-        : reconnectScheduledAt !== null ? 'reconnecting' : 'starting';
+        : reconnectScheduledAt !== null ? 'waiting' : 'starting';
     sendFleetIpc({
       type: 'fleet:status',
       status: {
