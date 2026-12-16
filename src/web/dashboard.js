@@ -27,9 +27,11 @@ input[type=number]{appearance:textfield;-moz-appearance:textfield}input[type=num
 .bot-session-select .bot-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bot-session-select .bot-dot,.overview-bot-card .bot-dot{width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:var(--red)}
 .bot-session-select .bot-dot.connected,.overview-bot-card .bot-dot.connected{background:var(--green);box-shadow:0 0 8px #86efac66}
-.bot-session-select .bot-dot.connecting,.overview-bot-card .bot-dot.connecting{background:var(--amber);box-shadow:0 0 8px #fbbf2466;animation:botStatusPulse 1s ease-in-out infinite alternate}
+.bot-session-select .bot-dot.connecting,.overview-bot-card .bot-dot.connecting{background:var(--amber);box-shadow:0 0 8px #fbbf2466}
+.bot-session-select .bot-dot.waiting,.overview-bot-card .bot-dot.waiting{background:var(--amber);box-shadow:0 0 9px #fbbf2480;animation:botStatusBlink .9s steps(2,end) infinite}
 .bot-session-select .bot-dot.offline,.overview-bot-card .bot-dot.offline{background:var(--red);box-shadow:0 0 8px #fb718566}
-@keyframes botStatusPulse{to{opacity:.5;box-shadow:0 0 2px #fbbf2433}}
+@keyframes botStatusBlink{0%,49%{opacity:1;box-shadow:0 0 9px #fbbf2480}50%,100%{opacity:.22;box-shadow:0 0 1px #fbbf2422}}
+@media(prefers-reduced-motion:reduce){.bot-session-select .bot-dot.waiting,.overview-bot-card .bot-dot.waiting,.overview-state-pill.waiting .dot{animation:none;outline:1px solid #fbbf24;outline-offset:2px}}
 .bot-session-row.active .bot-session-select{background:#1b2735;border-color:#2a3a4e;color:#f5f8fc}
 .bot-remove{flex:0 0 25px;width:25px;padding:3px;color:#8a98ab;background:transparent}
 .add-bot-button{width:100%;margin-top:5px;border-style:dashed;background:transparent;color:#a6b3c5;font-size:11px}
@@ -44,6 +46,7 @@ input[type=number]{appearance:textfield;-moz-appearance:textfield}input[type=num
 .overview-state-pill .dot{width:7px;height:7px;border-radius:50%;background:var(--red)}
 .overview-state-pill.connected .dot{background:var(--green);box-shadow:0 0 8px #86efac66}
 .overview-state-pill.connecting .dot{background:var(--amber);box-shadow:0 0 8px #fbbf2466}
+.overview-state-pill.waiting .dot{background:var(--amber);box-shadow:0 0 9px #fbbf2480;animation:botStatusBlink .9s steps(2,end) infinite}
 .overview-state-pill.offline .dot{background:var(--red);box-shadow:0 0 8px #fb718566}
 .overview-metric-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
 .overview-metric{min-width:0;padding:10px;border:1px solid #25303d;border-radius:8px;background:#0d141d}
@@ -58,7 +61,7 @@ input[type=number]{appearance:textfield;-moz-appearance:textfield}input[type=num
 .overview-bot-card .overview-bot-server{font-size:9px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .overview-bot-card .overview-bot-state{flex:0 0 auto;font-size:9px;font-weight:750;letter-spacing:.04em}
 .overview-bot-card.connected .overview-bot-state{color:var(--green)}
-.overview-bot-card.connecting .overview-bot-state{color:var(--amber)}
+.overview-bot-card.connecting .overview-bot-state,.overview-bot-card.waiting .overview-bot-state{color:var(--amber)}
 .overview-bot-card.offline .overview-bot-state{color:#fda4af}
 .overview-diagnostics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .overview-diagnostic{min-width:0;padding:10px;border:1px solid #25303d;border-radius:8px;background:#0d141d}
@@ -407,16 +410,19 @@ function getBotVisualState(bot){
  const status=bot&&bot.status&&typeof bot.status==="object"?bot.status:{};
  if((bot&&bot.connected===true)||status.connected===true)return "connected";
  const state=String((bot&&bot.state)||status.state||"").toLowerCase();
- if(["starting","connecting","reconnecting","stopping","waiting","retrying"].includes(state))return "connecting";
+ const reconnect=status.reconnect&&typeof status.reconnect==="object"?status.reconnect:{};
+ const remainingMs=reconnect.remainingMs;
+ if(state==="waiting"||(state==="reconnecting"&&typeof remainingMs==="number"&&Number.isFinite(remainingMs)&&remainingMs>=0))return "waiting";
+ if(["starting","connecting","reconnecting","stopping","retrying"].includes(state))return "connecting";
  return "offline";
 }
 function getBotStateLabel(state){
- return state==="connected"?"CONNECTED":state==="connecting"?"CONNECTING":"OFFLINE";
+ return state==="connected"?"CONNECTED":state==="waiting"?"WAITING TO RETRY":state==="connecting"?"CONNECTING":"OFFLINE";
 }
 function renderOverviewFleet(){
  const list=$("overviewBotList");if(!list)return;
  const counts={connected:0,connecting:0,offline:0};
- for(const bot of botSessions)counts[getBotVisualState(bot)]+=1;
+ for(const bot of botSessions){const state=getBotVisualState(bot);counts[state==="waiting"?"connecting":state]+=1;}
  $("fleetTotal").textContent=String(botSessions.length);
  $("fleetConnected").textContent=String(counts.connected);
  $("fleetConnecting").textContent=String(counts.connecting);
