@@ -213,7 +213,7 @@ function createBotFleetManager(options = {}) {
       bot.status = message.status && typeof message.status === 'object' ? message.status : {};
       const reportedState = String(bot.status.state || '').trim().toLowerCase();
       const supportedStates = new Set([
-        'starting', 'connecting', 'reconnecting', 'offline',
+        'starting', 'connecting', 'reconnecting', 'waiting', 'offline',
         'disconnected', 'stopping', 'stopped', 'failed'
       ]);
       bot.state = bot.status.connected === true
