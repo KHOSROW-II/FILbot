@@ -45,7 +45,15 @@ async function shutdown(signal, exitCode = 0) {
 async function main() {
   process.stdout.write('[FILbot] creating dashboard services\n');
   dashboard = createDashboardBase({ root });
-  process.stdout.write('[FILbot] dashboard services created; opening HTTP listener\n');
+  const storage = dashboard.getStorageStatus();
+  process.stdout.write('[FILbot] persistent data directory: ' + path.resolve(root, storage.dataDirectory || 'data') + '\\n');
+  process.stdout.write('[FILbot] Bot definitions: ' + (storage.botDefinitions.exists ? 'saved' : 'not found') +
+    ' · restored ' + storage.restoredBots + '/' + storage.configuredBots + '\\n');
+  if (storage.writable === false) process.stderr.write('[FILbot] WARNING: data directory is not writable; changes cannot be persisted.\\n');
+  if (storage.restoreErrors.length) {
+    for (const restoreError of storage.restoreErrors) process.stderr.write('[FILbot] Bot restore failed: ' + restoreError + '\\n');
+  }
+  process.stdout.write('[FILbot] dashboard services created; opening HTTP listener\\n');
   const address = await dashboard.start();
   const shownHost = address.address === '::' ? '[::]' : address.address;
   const passwordConfigured = Boolean(process.env.FILBOT_WEB_DASHBOARD_PASSWORD);
