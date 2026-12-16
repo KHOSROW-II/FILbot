@@ -611,6 +611,7 @@ async function focusBotFromOverview(id){
  renderBotSessions();renderOverviewFleet();
  await refreshCurrent();
  if(currentView==="packets")await loadPacketStatus();
+ await openBotEditor(id);
 }
 async function selectBot(id){
  if(!botSessions.some(bot=>bot.id===id))return;
