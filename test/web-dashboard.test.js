@@ -399,6 +399,20 @@ test('dashboard defaults to Overview and retains the chat and events console', a
   assert.match(html, /id="copyEventFeed"/);
   assert.match(html, /function copyConsoleFeed/);
   assert.match(html, /data-view="logs"/);
+  const sectionViews = [
+    "overview", "console", "logs", "tools", "ai-context",
+    "developer-tools", "packets", "dashboard-settings", "files", "backups"
+  ];
+  for (const section of sectionViews) {
+    const button = html.match(new RegExp(`<button[^>]*data-view="${section}"[^>]*>([\\s\\S]*?)<\\/button>`));
+    assert.ok(button, `navigation entry ${section} must exist`);
+    assert.match(button[1], /<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">/);
+  }
+  assert.equal((html.match(/<svg class="nav-icon"/g) || []).length, 11,
+    "every workspace section and the lock action must use a dedicated SVG icon");
+  assert.match(html, /<button id="logout"[^>]*><span class="ico"><svg class="nav-icon"/);
+  assert.doesNotMatch(html, /<span class="ico">[◫⌘≋⚒◉⌁⚙▤⤓▣]/u,
+    "sidebar navigation must not use text glyphs or emoji as icons");
   assert.match(html, /data-view="tools"/);
   assert.match(html, /data-view="ai-context"/);
   assert.match(html, /id="ai-context" class="view hidden"/);
