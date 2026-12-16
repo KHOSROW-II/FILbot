@@ -55,7 +55,7 @@ function createReconnectController(options = {}) {
     pendingEndHandler = null;
   }
 
-  function finish(ticket, reason) {
+  function finish(ticket, reason, requestedDelayMs = delayMs) {
     if (!pending || ticket !== generation) return false;
 
     pending = false;
@@ -70,8 +70,8 @@ function createReconnectController(options = {}) {
       return false;
     }
 
-    diagnostic('RECONNECT_SCHEDULED', { delayMs });
-    report('Old connection closed. Reconnecting in ' + delayMs + ' ms.');
+    diagnostic('RECONNECT_SCHEDULED', { delayMs: requestedDelayMs });
+    report('Old connection closed. Reconnecting in ' + requestedDelayMs + ' ms.');
     reconnectTimer = setTimeoutFn(() => {
       reconnectTimer = null;
       if (ticket !== generation || !isActive()) return;
@@ -82,12 +82,19 @@ function createReconnectController(options = {}) {
         diagnostic('RECONNECT_START_FAILED');
         report('Could not start the new connection: ' + (error && error.message ? error.message : String(error)), 'WARN');
       }
-    }, delayMs);
+    }, requestedDelayMs);
     if (reconnectTimer && typeof reconnectTimer.unref === 'function') reconnectTimer.unref();
     return true;
   }
 
-  function request() {
+  function request(requestOptions = {}) {
+    if (!requestOptions || typeof requestOptions !== 'object' || Array.isArray(requestOptions)) {
+      throw new TypeError('Reconnect request options must be an object');
+    }
+    const requestedDelayMs = requestOptions.delayMs === undefined ? delayMs : Number(requestOptions.delayMs);
+    if (!Number.isSafeInteger(requestedDelayMs) || requestedDelayMs < 0 || requestedDelayMs > 2147483647) {
+      throw new RangeError('Reconnect delay must be an integer between 0 and 2147483647 milliseconds');
+    }
     if (pending || reconnectTimer !== null) {
       diagnostic('RECONNECT_REJECTED');
       report('A reconnect request is already in progress.', 'WARN');
@@ -109,7 +116,7 @@ function createReconnectController(options = {}) {
     const client = bot && bot._client;
     const socketAlreadyClosed = !bot || !client || client.ended === true;
     if (socketAlreadyClosed) {
-      return finish(ticket, 'manual_reconnect_disconnected');
+      return finish(ticket, 'manual_reconnect_disconnected', requestedDelayMs);
     }
 
     if (typeof bot.once !== 'function') {
@@ -119,7 +126,7 @@ function createReconnectController(options = {}) {
     }
 
     pendingBot = bot;
-    pendingEndHandler = reason => finish(ticket, 'manual_reconnect: ' + String(reason || 'connection ended'));
+    pendingEndHandler = reason => finish(ticket, 'manual_reconnect: ' + String(reason || 'connection ended'), requestedDelayMs);
     bot.once('end', pendingEndHandler);
 
     disconnectTimer = setTimeoutFn(() => {
