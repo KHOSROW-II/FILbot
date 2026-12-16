@@ -180,7 +180,14 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   assert.equal(bot.username, 'DashboardBot');
   assert.equal(bot.config.proxyUrl, 'http://1.2.3.4:8080');
   assert.equal(children[0].options.env.FILBOT_PROXY_URL, 'http://1.2.3.4:8080');
+  const botStateDirectory = children[0].options.env.FILBOT_BOT_STATE_DIR;
+  assert.ok(botStateDirectory.startsWith(path.join(root, 'data', 'fleet') + path.sep));
+  assert.equal(children[0].options.env.FILBOT_AI_CONTEXT_SETTINGS_FILE, path.join(botStateDirectory, 'ai-context-settings.json'));
+  assert.equal(children[0].options.env.FILBOT_TOOL_CONTROLS_FILE, path.join(botStateDirectory, 'tool-controls.json'));
   assert.equal(children.length, 1);
+  const liveStorageStatus = dashboard.getStorageStatus();
+  assert.equal(liveStorageStatus.configuredBots, 1);
+  assert.equal(liveStorageStatus.restoredBots, 1);
 
   const bots = await (await fetch(base + '/api/bots', { headers: { cookie } })).json();
   assert.equal(bots.bots.length, 1);
