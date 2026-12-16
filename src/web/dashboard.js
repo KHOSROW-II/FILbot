@@ -2118,6 +2118,7 @@ function createWebDashboard(options = {}) {
     } catch (_) { return { ...DEFAULT_CHAT_CONTEXT_SETTINGS, playerProfile: false }; }
   };
   const getAmbientMotion = typeof options.getAmbientMotion === 'function' ? options.getAmbientMotion : () => null;
+  const getStorageStatus = typeof options.getStorageStatus === 'function' ? options.getStorageStatus : () => ({});
   const getConsole = typeof options.getConsole === 'function' ? options.getConsole : () => ({ chat: [], logs: [] });
   const getCommands = typeof options.getCommands === 'function' ? options.getCommands : () => [];
   const getTools = typeof options.getTools === 'function' ? options.getTools : () => [];
@@ -2155,7 +2156,7 @@ function createWebDashboard(options = {}) {
 
   const sessions = new Map();
   const failures = new Map();
-  const allowedRoots = ['logs/structured', 'data/offline-logs', 'data/ai-usage', 'data/agent-memory', 'data/player-profiles', 'data/social-memory', 'social-memory'];
+  const allowedRoots = ['logs/structured', 'data/offline-logs', 'data/ai-usage', 'data/agent-memory', 'data/player-profiles', 'data/social-memory', 'social-memory', 'data/dashboard-base', 'data/fleet', 'data/proxy-pool', 'data/ai'];
   const logDirectory = path.resolve(options.logDirectory || path.join(root, 'logs', 'structured'));
   const sessionTtlMs = 8 * 60 * 60 * 1000;
   const MAX_SESSIONS = options.maxSessions === undefined ? 4096 : options.maxSessions;
@@ -2266,6 +2267,18 @@ function createWebDashboard(options = {}) {
     }
     while (failures.size > MAX_FAILURE_RECORDS) failures.delete(failures.keys().next().value);
   }
+  function isSensitiveRuntimePath(relative) {
+    const normalized = String(relative || '').replace(/\\/gu, '/').toLowerCase();
+    const parts = normalized.split('/');
+    const name = parts.at(-1) || '';
+    if (parts.some(part => part === '.env' || part === 'secrets' || part === 'credentials')) return true;
+    if (name === 'auth-data.json' || name.startsWith('auth-data.json.') ||
+        name === 'owner-auth.json' || name === 'token-store.json' ||
+        name === 'credentials.json' || name === 'secrets.json') return true;
+    if (/\\.(?:pem|key|p12|pfx|crt|cer)$/u.test(name) ||
+        /(?:^|[-_.])(secret|credential|private-key|api-key|access-token|refresh-token)(?:[-_.]|$)/u.test(name)) return true;
+    return false;
+  }
   async function walkFiles(relativeRoot, output, maxFiles = 1000) {
     const absolute = path.join(root, relativeRoot);
     let entries;
@@ -2277,6 +2290,7 @@ function createWebDashboard(options = {}) {
       if (output.length >= maxFiles) return;
       if (entry.isSymbolicLink()) continue;
       const relative = path.posix.join(relativeRoot, entry.name);
+      if (isSensitiveRuntimePath(relative)) continue;
       const full = path.join(root, relative);
       if (entry.isDirectory()) await walkFiles(relative, output, maxFiles);
       else if (entry.isFile()) {
@@ -2288,7 +2302,7 @@ function createWebDashboard(options = {}) {
   async function resolveAllowedFile(relative) {
     if (typeof relative !== 'string' || relative.length > 512 || relative.includes('\\') || relative.includes('\0')) return null;
     const normalized = path.posix.normalize(relative).replace(/^\.\//, '');
-    if (normalized !== relative || normalized.startsWith('../') || path.posix.isAbsolute(normalized)) return null;
+    if (normalized !== relative || normalized.startsWith('../') || path.posix.isAbsolute(normalized) || isSensitiveRuntimePath(normalized)) return null;
     const permittedRoots = dataRoots();
     const allowed = permittedRoots.some(base => normalized.startsWith(base + '/'));
     if (!allowed) return null;
@@ -2395,6 +2409,7 @@ function createWebDashboard(options = {}) {
       if (entry.isSymbolicLink()) continue;
       const full = path.join(directory, entry.name);
       const relative = path.posix.join(relativeDirectory, entry.name);
+      if (isSensitiveRuntimePath(relative)) continue;
       const stat = await fs.lstat(full);
       if (stat.isSymbolicLink()) continue;
       if (stat.isDirectory()) {
@@ -2410,7 +2425,27 @@ function createWebDashboard(options = {}) {
     }
   }
 
-  async function createBackup(res) {
+  async function createBackup(res, searchParams = new URLSearchParams()) {
+    const backupScopeRoots = {
+      dashboard: ['data/dashboard-base', 'data/ai'],
+      bots: ['data/fleet'],
+      proxy: ['data/proxy-pool'],
+      logs: dataRoots().filter(value => value === 'logs/structured' || value === path.relative(root, logDirectory).split(path.sep).join('/')),
+      offline: ['data/offline-logs'],
+      ai: ['data/ai-usage', 'data/agent-memory'],
+      profiles: ['data/player-profiles', 'data/social-memory', 'social-memory']
+    };
+    const rawScopes = searchParams.get('include');
+    let selectedRoots;
+    if (rawScopes === null || rawScopes.trim() === '') {
+      selectedRoots = dataRoots();
+    } else {
+      const scopes = [...new Set(rawScopes.split(',').map(value => value.trim()).filter(Boolean))];
+      if (!scopes.length || scopes.some(scope => !Object.hasOwn(backupScopeRoots, scope))) {
+        return send(res, 400, { error: 'Choose one or more valid backup categories' });
+      }
+      selectedRoots = [...new Set(scopes.flatMap(scope => backupScopeRoots[scope]))];
+    }
     if (backupInFlight) return send(res, 429, { error: 'Another backup is already running' }, { 'retry-after': '5' });
     backupInFlight = true;
     let tempDir = null;
@@ -2440,7 +2475,7 @@ function createWebDashboard(options = {}) {
     };
     try {
       const totals = { bytes: 0, entries: 0, paths: [] };
-      for (const relative of dataRoots()) {
+      for (const relative of selectedRoots) {
         const stat = await fs.lstat(path.join(root, relative)).catch(() => null);
         if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) continue;
         totals.paths.push(relative);
@@ -2655,8 +2690,7 @@ function createWebDashboard(options = {}) {
     }
     const primaryOnlyRoutes = [
       '/api/log-files', '/api/log-file',
-      '/api/player-analyzer-focus', '/api/ambient', '/api/ambient/stop',
-      '/api/files', '/api/download', '/api/backup'
+      '/api/player-analyzer-focus', '/api/ambient', '/api/ambient/stop'
     ];
     if (botId !== 'primary' && primaryOnlyRoutes.some(route =>
       url.pathname === route || url.pathname.startsWith(route + '/')
@@ -3113,6 +3147,11 @@ function createWebDashboard(options = {}) {
       try { onAmbientStop(); } catch (_) {}
       return send(res, 200, { ok: true });
     }
+    if (req.method === 'GET' && url.pathname === '/api/storage/status') {
+      let status = {};
+      try { status = getStorageStatus() || {}; } catch (_) {}
+      return send(res, 200, { storage: status });
+    }
     if (req.method === 'GET' && url.pathname === '/api/files') {
       const files = [];
       for (const relative of dataRoots()) await walkFiles(relative, files);
@@ -3127,7 +3166,7 @@ function createWebDashboard(options = {}) {
         'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
       return require('node:fs').createReadStream(file.absolute).pipe(res);
     }
-    if (req.method === 'GET' && url.pathname === '/api/backup') return createBackup(res);
+    if (req.method === 'GET' && url.pathname === '/api/backup') return createBackup(res, url.searchParams);
     return send(res, 404, { error: 'Not found' });
   }
 
