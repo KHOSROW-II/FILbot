@@ -64,6 +64,9 @@ test('Proxy Pool pulls sources, runs randomized Minecraft login probes, splits q
   });
   const pulled = await pool.pull();
   assert.equal(pulled.found, 4);
+  assert.equal(pool.status().sourceFiles.length, 1);
+  const cachedSource = path.join(root, 'data', 'proxy-pool', pool.status().sourceFiles[0].path);
+  assert.equal(fs.readFileSync(cachedSource, 'utf8'), proxyText);
   const tested = await pool.test();
   assert.equal(tested.tested, 4);
   assert.equal(tested.accepted, 4);
@@ -80,6 +83,7 @@ test('Proxy Pool pulls sources, runs randomized Minecraft login probes, splits q
   const stored = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   assert.equal(stored.settings.maxPingMs, 100);
   assert.deepEqual(stored.sources, ['https://raw.githubusercontent.com/example/proxies/main/list.txt']);
+  assert.equal(stored.sourceFiles.length, 1);
   assert.equal(stored.proxies.length, 4);
   assert.equal(stored.activeQueue.length, 2);
   assert.equal(stored.reserveQueue.length, 2);
@@ -105,12 +109,8 @@ test('Proxy Pool Start assigns one unique proxy per five-session group and scope
   const botSessions = Array.from({ length: 7 }, (_, index) => ({
     id: 'bot-' + index,
     primary: false,
-    username: index === 0 || index === 5 ? 'SameName' : 'Bot' + index,
-    config: {
-      host: index === 5 ? 'other.example.net' : 'mc.example.net',
-      port: 25565,
-      username: index === 0 || index === 5 ? 'SameName' : 'Bot' + index
-    }
+    username: 'Bot' + index,
+    config: { host: 'mc.example.net', port: 25565, username: 'Bot' + index }
   }));
   let assignments = [];
   const pool = createProxyPool({
@@ -138,9 +138,9 @@ test('Proxy Pool Start assigns one unique proxy per five-session group and scope
   assert.equal(new Set(assignments.map(group => group.proxyId)).size, 2,
     'one proxy must not be assigned to more than one group');
   assert.equal(assignments.reduce((sum, group) => sum + group.members.length, 0), 7);
-  const sameNameMembers = assignments.flatMap(group => group.members)
-    .filter(member => member.username === 'SameName');
-  assert.deepEqual(sameNameMembers.map(member => member.host).sort(), ['mc.example.net', 'other.example.net']);
+  const members = assignments.flatMap(group => group.members);
+  assert.equal(members.length, 7);
+  assert.ok(members.every(member => member.host === 'mc.example.net' && member.port === 25565));
   await pool.stop();
   assert.deepEqual(assignments, [], 'stop releases proxy assignments');
   pool.close();

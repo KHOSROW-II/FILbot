@@ -28,6 +28,7 @@ function defaultState() {
     activeQueue: [],
     reserveQueue: [],
     quarantinedQueue: [],
+    sourceFiles: [],
     groups: [],
     running: false,
     autoSetup: { enabled: false },
@@ -304,9 +305,12 @@ async function fetchRepositoryProxyFiles(sourceUrl, fetchImpl) {
     const rawUrl = 'https://raw.githubusercontent.com/' + pieces[0] + '/' + pieces[1] + '/' + pieces[3] + '/' + pieces.slice(4).join('/');
     return [{ url: rawUrl, text: await fetchText(rawUrl, fetchImpl) }];
   }
-  if (url.hostname === 'gitlab.com' && pieces.length >= 2 && pieces[pieces.length - 2] === '-') {
-    const rawUrl = 'https://gitlab.com/' + pieces.slice(0, -1).join('/') + '/-/raw/' + pieces[pieces.length - 1];
-    return [{ url: rawUrl, text: await fetchText(rawUrl, fetchImpl) }];
+  if (url.hostname === 'gitlab.com') {
+    const marker = pieces.indexOf('-');
+    if (marker >= 2 && pieces[marker + 1] === 'raw' && pieces.length >= marker + 4) {
+      return [{ url: sourceUrl, text: await fetchText(sourceUrl, fetchImpl) }];
+    }
+    throw new Error('GitLab sources must be direct raw-file URLs containing /-/raw/.');
   }
   if (url.hostname !== 'github.com' || pieces.length < 2) {
     return [{ url: sourceUrl, text: await fetchText(sourceUrl, fetchImpl) }];
@@ -374,6 +378,7 @@ function createProxyPool(options = {}) {
     activeQueue: Array.isArray(saved.activeQueue) ? saved.activeQueue : [],
     reserveQueue: Array.isArray(saved.reserveQueue) ? saved.reserveQueue : [],
     quarantinedQueue: Array.isArray(saved.quarantinedQueue) ? saved.quarantinedQueue : [],
+    sourceFiles: Array.isArray(saved.sourceFiles) ? saved.sourceFiles : [],
     groups: Array.isArray(saved.groups) ? saved.groups : [],
     running: Boolean(saved.running)
   };
@@ -390,6 +395,25 @@ function createProxyPool(options = {}) {
   function persist() {
     state.updatedAt = new Date().toISOString();
     safeJsonFileWrite(statePath, state);
+  }
+
+  function cacheSourceFile(source, file) {
+    const sourceDirectory = path.join(directory, 'sources');
+    fs.mkdirSync(sourceDirectory, { recursive: true, mode: 0o700 });
+    const directoryStat = fs.lstatSync(sourceDirectory);
+    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) throw new Error('Proxy Pool source cache directory is not a safe directory');
+    try { fs.chmodSync(sourceDirectory, 0o700); } catch (_) {}
+    const filename = crypto.createHash('sha256').update(file.url).digest('hex') + '.txt';
+    const targetPath = path.join(sourceDirectory, filename);
+    const temporary = targetPath + '.tmp-' + process.pid + '-' + crypto.randomBytes(6).toString('hex');
+    const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0);
+    const descriptor = fs.openSync(temporary, flags, 0o600);
+    try { fs.writeFileSync(descriptor, file.text, 'utf8'); fs.fsyncSync(descriptor); }
+    catch (error) { try { fs.closeSync(descriptor); } catch (_) {} try { fs.unlinkSync(temporary); } catch (_) {} throw error; }
+    fs.closeSync(descriptor);
+    try { fs.renameSync(temporary, targetPath); try { fs.chmodSync(targetPath, 0o600); } catch (_) {} }
+    catch (error) { try { fs.unlinkSync(temporary); } catch (_) {} throw error; }
+    return { source, url: file.url, path: 'sources/' + filename, bytes: Buffer.byteLength(file.text, 'utf8'), cachedAt: new Date().toISOString() };
   }
 
   function getTarget() {
@@ -427,6 +451,7 @@ function createProxyPool(options = {}) {
     return {
       settings: clone(state.settings),
       sources: clone(state.sources),
+      sourceFiles: clone(state.sourceFiles),
       proxies: state.proxies.map(proxySnapshot),
       activeQueue: state.activeQueue.map(getProxy).filter(Boolean).map(proxySnapshot),
       reserveQueue: state.reserveQueue.map(getProxy).filter(Boolean).map(proxySnapshot),
@@ -495,10 +520,14 @@ function createProxyPool(options = {}) {
     operationPromise = (async () => {
       const collected = [];
       const failures = [];
+      state.sourceFiles = [];
       for (const source of state.sources) {
         try {
           const files = await fetchRepositoryProxyFiles(source, fetchImpl);
-          for (const file of files) collected.push(...parseProxyCandidates(file.text, source));
+          for (const file of files) {
+            state.sourceFiles.push(cacheSourceFile(source, file));
+            collected.push(...parseProxyCandidates(file.text, source));
+          }
         } catch (error) {
           failures.push(source + ': ' + String(error && error.message || error).slice(0, 180));
         }
