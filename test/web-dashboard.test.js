@@ -404,7 +404,10 @@ test('dashboard defaults to Overview and retains the chat and events console', a
   assert.match(html, /id="sLastReason"/);
   assert.match(html, /id="sNextRetry"/);
   assert.match(html, /overview-bot-card/);
-  assert.match(html, /botStatusPulse/);
+  assert.match(html, /botStatusBlink/);
+  assert.match(html, /WAITING TO RETRY/);
+  assert.match(html, /state==="waiting"/);
+  assert.match(html, /overview-state-pill\.waiting \.dot/);
   assert.doesNotMatch(html, /Ambient movement/);
   const scriptStart = html.indexOf('<script>');
   const scriptEnd = html.indexOf('</script>', scriptStart);
