@@ -56,9 +56,23 @@ function normalizeServerString(value) {
   const raw = String(value === undefined || value === null ? '' : value).trim().toLowerCase();
   if (!raw) return '';
   const match = /^(?:\[([^\]]+)\]|([^:]+)):(\d{1,5})$/u.exec(raw);
-  if (!match) return raw;
+  if (match) {
+    try {
+      return formatTarget(normalizeHost(match[1] || match[2]), Number(match[3]));
+    } catch {
+      return raw;
+    }
+  }
+
+  // The primary Mineflayer identity reports an unbracketed IPv6 host
+  // followed by :port, while the pool formats IPv6 endpoints with brackets.
+  const separator = raw.lastIndexOf(':');
+  if (separator <= 0) return raw;
+  const host = raw.slice(0, separator);
+  const portText = raw.slice(separator + 1);
+  if (!host.includes(':') || !/^\d{1,5}$/u.test(portText)) return raw;
   try {
-    return formatTarget(normalizeHost(match[1] || match[2]), Number(match[3]));
+    return formatTarget(normalizeHost(host), Number(portText));
   } catch {
     return raw;
   }
