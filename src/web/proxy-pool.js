@@ -382,9 +382,10 @@ function createProxyPool(options = {}) {
     groups: Array.isArray(saved.groups) ? saved.groups : [],
     running: Boolean(saved.running)
   };
-  state.buttons.pull = 'idle';
-  state.buttons.test = 'idle';
-  state.buttons.start = state.running ? 'ready' : 'idle';
+  for (const key of ['pull', 'test', 'start']) {
+    if (state.buttons[key] === 'running') state.buttons[key] = 'interrupted';
+  }
+  if (state.running) state.buttons.start = 'ready';
   let activeTimer = null;
   let reserveTimer = null;
   let cyclePromise = null;
@@ -699,7 +700,10 @@ function createProxyPool(options = {}) {
     const used = new Set();
     const assignments = groups.map((group, index) => {
       const proxyId = state.activeQueue[index];
-      if (!proxyId || used.has(proxyId)) throw new Error('Proxy Pool cannot assign one proxy to multiple username groups');
+      const proxy = getProxy(proxyId);
+      if (!proxyId || !proxy || proxy.state !== 'healthy' || used.has(proxyId)) {
+        throw new Error('Proxy Pool cannot assign a missing, unhealthy or duplicate active proxy');
+      }
       used.add(proxyId);
       return {
         id: 'group-' + (index + 1),

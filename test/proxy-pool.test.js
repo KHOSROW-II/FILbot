@@ -88,6 +88,8 @@ test('Proxy Pool pulls sources, runs randomized Minecraft login probes, splits q
   assert.equal(stored.activeQueue.length, 2);
   assert.equal(stored.reserveQueue.length, 2);
   assert.equal(stored.autoSetup.enabled, false);
+  assert.equal(stored.buttons.pull, 'complete');
+  assert.equal(stored.buttons.test, 'complete');
 });
 
 test('Proxy Pool rejects a test target outside the configured server allowlist', () => {

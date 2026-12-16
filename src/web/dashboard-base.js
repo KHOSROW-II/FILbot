@@ -245,14 +245,20 @@ function createDashboardBase(options = {}) {
       const byServerUsername = new Map();
       for (const group of assignments) {
         const proxyUrl = String(group.proxyUrl || '');
+        // Do not silently release a bot to its direct public IP if no reserve
+        // proxy exists. Preserve the last proxy until a replacement is ready.
+        if (!group.proxyId || !proxyUrl) continue;
         for (const member of group.members || []) {
           byServerUsername.set(assignmentKey(member.username, member.host, member.port), proxyUrl);
         }
       }
       const current = botFleet.list().filter(bot => !bot.primary);
       for (const bot of current) {
+        const assignmentKeyValue = assignmentKey(bot.username, bot.config && bot.config.host, bot.config && bot.config.port);
         const desiredProxyUrl = context.clear === true ? '' :
-          (byServerUsername.get(assignmentKey(bot.username, bot.config && bot.config.host, bot.config && bot.config.port)) || '');
+          (byServerUsername.has(assignmentKeyValue)
+            ? byServerUsername.get(assignmentKeyValue)
+            : String((bot.config && bot.config.proxyUrl) || ''));
         const existingProxyUrl = String((bot.config && bot.config.proxyUrl) || '');
         if (desiredProxyUrl === existingProxyUrl) continue;
         await botFleet.updateBot(bot.id, { ...bot.config, proxyUrl: desiredProxyUrl });

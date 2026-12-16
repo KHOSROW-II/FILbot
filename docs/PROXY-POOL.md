@@ -31,3 +31,5 @@ These files are runtime data and should be included in the operator’s persiste
 
 
 Proxy Pool has one configured Minecraft test destination. Start therefore verifies that every managed Bot Fleet session targets that same host and port before assigning proxies; a proxy is not assigned based on a test against some other destination.
+
+If the reserve queue is empty, the current proxy association is retained for affected groups. The pool does not silently switch those bots to a direct connection; use Stop / release only when an intentional direct connection is acceptable.
