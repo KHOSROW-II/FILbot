@@ -55,6 +55,12 @@ auth-data.json.tmp-*
 /data/auth-data.json.tmp*
 /data/auth-data.legacy-*.json
 
+# Dashboard-managed persistent runtime state (keep out of source control)
+data/dashboard-base/
+data/fleet/
+data/proxy-pool/
+data/ai/tool-controls.json
+
 # Local player memories and exported private conversation data
 /data/social-memory/
 social-memory/
