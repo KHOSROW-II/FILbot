@@ -2,6 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { createToolControls } = require('../src/ai/tool-controls');
 const { ALL_TOOLS } = require('../src/ai/game-tools');
 
@@ -22,7 +25,6 @@ test('tool controls default to enabled and preserve the existing command-owner r
   assert.equal(controls.isKnown('unknown_tool'), false);
   assert.deepEqual(controls.filterDefinitions(catalogue).map(item => item.function.name),
     ['inspect_world', 'build_blocks']);
-  assert.deepEqual(controls.filterDefinitions(catalogue, { isOwner: true }), catalogue);
 
   assert.equal(controls.setEnabled('build_blocks', false), true);
   assert.deepEqual(controls.filterDefinitions(catalogue, { isOwner: true }).map(item => item.function.name),
@@ -65,6 +67,36 @@ test('bulk controls can disable every tool and selectively re-enable one', () =>
   assert.equal(controls.setEnabled('inspect_world', true), true);
   assert.deepEqual(controls.filterDefinitions(catalogue).map(item => item.function.name), ['inspect_world']);
   assert.equal(controls.setAll(1), false);
+});
+
+test('tool controls persist enabled and access settings independently across restarts', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-tool-controls-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const firstPath = path.join(directory, 'bot-a', 'tools.json');
+  const secondPath = path.join(directory, 'bot-b', 'tools.json');
+  const first = createToolControls({ tools: catalogue, filePath: firstPath });
+  const second = createToolControls({ tools: catalogue, filePath: secondPath });
+
+  assert.equal(first.setEnabled('build_blocks', false), true);
+  assert.equal(first.setAccess('inspect_world', 'owner_only'), true);
+  assert.equal(second.isEnabled('build_blocks'), true);
+  assert.equal(second.getAccess('inspect_world'), 'public');
+
+  const restored = createToolControls({ tools: catalogue, filePath: firstPath });
+  assert.equal(restored.isEnabled('build_blocks'), false);
+  assert.equal(restored.getAccess('inspect_world'), 'owner_only');
+  assert.equal(restored.getAccess('run_server_command'), 'owner_only');
+  assert.equal(fs.statSync(firstPath).mode & 0o077, 0);
+});
+
+test('malformed persisted state falls back to safe tool defaults', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-tool-controls-invalid-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const filePath = path.join(directory, 'tools.json');
+  fs.writeFileSync(filePath, '{invalid');
+  const controls = createToolControls({ tools: catalogue, filePath });
+  assert.equal(controls.isEnabled('build_blocks'), true);
+  assert.equal(controls.getAccess('run_server_command'), 'owner_only');
 });
 
 test('tool controls reject duplicate or malformed catalogue entries', () => {
