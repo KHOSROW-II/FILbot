@@ -237,3 +237,32 @@ test('Proxy Pool tests in waves of 50 with unique player usernames across all wa
   assert.equal(progress.batches, 2);
   pool.close();
 });
+
+
+test('Proxy Pool migrates old saved worker limits to the new 50-proxy batch default', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-migration-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const directory = path.join(root, 'data', 'proxy-pool');
+  fs.mkdirSync(directory, { recursive: true });
+  const statePath = path.join(directory, 'state.json');
+  fs.writeFileSync(statePath, JSON.stringify({
+    schemaVersion: 1,
+    settings: {
+      target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
+      workers: 8
+    },
+    proxies: [],
+    sources: [],
+    buttons: { pull: 'idle', test: 'idle', start: 'idle' }
+  }));
+  const pool = createProxyPool({
+    root,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '' })
+  });
+  assert.equal(pool.status().settings.workers, 50);
+  pool.setAutoSetup(false);
+  pool.close();
+  const migrated = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  assert.equal(migrated.schemaVersion, 2);
+  assert.equal(migrated.settings.workers, 50);
+});
