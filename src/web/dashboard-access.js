@@ -2,7 +2,7 @@
 
 const DASHBOARD_SECTION_IDS = Object.freeze([
   'overview', 'bot-sessions', 'console', 'logs', 'tools', 'ai-context',
-  'developer-tools', 'packets', 'dashboard-settings', 'files', 'backups'
+  'developer-tools', 'packets', 'proxy-pool', 'dashboard-settings', 'files', 'backups'
 ]);
 const SECTION_SET = new Set(DASHBOARD_SECTION_IDS);
 const DEFAULT_SECONDARY_SECTION_MESSAGE = 'Access to this section is disabled for this account.';
@@ -97,6 +97,7 @@ function sectionForApiPath(pathname) {
   if (pathname === '/api/ai-context') return 'ai-context';
   if (pathname === '/api/developer-tools' || pathname.startsWith('/api/developer-tools/')) return 'developer-tools';
   if (/^\/api\/packet(?:\/|$)/u.test(pathname)) return 'packets';
+  if (/^\/api\/proxy-pool(?:\/|$)/u.test(pathname)) return 'proxy-pool';
   if (pathname === '/api/dashboard-settings') return 'dashboard-settings';
   if (pathname === '/api/files' || pathname === '/api/download') return 'files';
   if (pathname === '/api/backup') return 'backups';

@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const { parseProxyUrl } = require('../behavior/proxy-connector');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { fork } = require('node:child_process');
@@ -144,7 +145,9 @@ function normalizeBotConfig(input, options = {}) {
     throw new TypeError('Force-auth requires auto-auth attempts');
   }
   const agentFlags = parseAgentFlags(input.agentFlags || '', { root: options.root, env });
-  return { host, port, username, version, autoAuthAttempts, forceAuthMode, agentFlags };
+  const proxyUrl = String(input.proxyUrl || '').trim();
+  if (proxyUrl) parseProxyUrl(proxyUrl);
+  return { host, port, username, version, autoAuthAttempts, forceAuthMode, agentFlags, proxyUrl };
 }
 
 function safeLine(value) {
@@ -168,6 +171,15 @@ function createBotFleetManager(options = {}) {
   const sendPrimaryPacket = typeof options.sendPrimaryPacket === 'function'
     ? options.sendPrimaryPacket : null;
   const bots = new Map();
+  const onChange = typeof options.onChange === 'function' ? options.onChange : () => {};
+  function notifyChange() {
+    try {
+      onChange([...bots.values()].map(bot => ({
+        ...bot.config,
+        agentFlags: bot.config.agentFlags.slice()
+      })));
+    } catch (_) {}
+  }
   const childStopTimeouts = {
     gracefulMs: options.childStopTimeouts && options.childStopTimeouts.gracefulMs !== undefined ? options.childStopTimeouts.gracefulMs : 5000,
     terminateMs: options.childStopTimeouts && options.childStopTimeouts.terminateMs !== undefined ? options.childStopTimeouts.terminateMs : 5000,
@@ -195,7 +207,8 @@ function createBotFleetManager(options = {}) {
         version: bot.config.version,
         autoAuthAttempts: bot.config.autoAuthAttempts,
         forceAuthMode: bot.config.forceAuthMode,
-        agentFlags: bot.config.agentFlags.slice()
+        agentFlags: bot.config.agentFlags.slice(),
+        proxyUrl: bot.config.proxyUrl || ''
       },
       agentFlags: bot.config.agentFlags.slice()
     };
@@ -271,6 +284,8 @@ function createBotFleetManager(options = {}) {
       FILBOT_AUTH_FILE: path.join(authDirectory, 'auth-data.json'),
       FILBOT_LOG_ROOT: path.join(authDirectory, 'logs', 'structured')
     };
+    if (config.proxyUrl) childEnv.FILBOT_PROXY_URL = config.proxyUrl;
+    else delete childEnv.FILBOT_PROXY_URL;
     if (!config.autoAuthAttempts || !config.forceAuthMode) delete childEnv.FILBOT_AUTH_PASSWORD;
     const args = [
       config.host, String(config.port), config.username, config.version,
@@ -290,6 +305,7 @@ function createBotFleetManager(options = {}) {
       chat: [], logs: [], pending: new Map(), createdAt: new Date().toISOString()
     };
     bots.set(id, bot);
+    notifyChange();
 
     child.on('message', message => handleMessage(bot, message));
     // Drain stdout even though application logs are forwarded over IPC. A full
@@ -426,6 +442,7 @@ function createBotFleetManager(options = {}) {
       throw new Error('Bot process did not exit; the old session is retained and no replacement was started');
     }
     bots.delete(bot.id);
+    notifyChange();
     return { ok: true, id: bot.id };
   }
 

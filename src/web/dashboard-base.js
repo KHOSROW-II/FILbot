@@ -10,6 +10,8 @@ const {
 const { createBotFleetManager, parseAgentFlags } = require('../web/bot-fleet');
 const { createWebDashboard } = require('../web/dashboard');
 const { parseDashboardAccessConfig } = require('./dashboard-access');
+const { createProxyPool } = require('./proxy-pool');
+const { authorizeServer } = require('../behavior/server-authorization');
 
 const DEFAULT_SETTINGS = Object.freeze({
   schemaVersion: 1,
@@ -146,6 +148,7 @@ function createDashboardBase(options = {}) {
   const dataRoot = path.resolve(root, 'data');
   const dataDirectory = path.join(dataRoot, 'dashboard-base');
   const settingsPath = path.join(dataDirectory, 'settings.json');
+  const botSessionsPath = path.join(dataDirectory, 'bots.json');
   fs.mkdirSync(dataRoot, { recursive: true });
   const dataStat = fs.lstatSync(dataRoot);
   if (!dataStat.isDirectory() || dataStat.isSymbolicLink()) throw new Error('Dashboard data root must be a real directory');
@@ -161,13 +164,47 @@ function createDashboardBase(options = {}) {
   const fleetEnv = { ...env };
   delete fleetEnv.FILBOT_WEB_DASHBOARD_PASSWORD;
   delete fleetEnv.FILBOT_WEB_DASHBOARD_SECONDARY_PASSWORD;
-  const botFleet = createBotFleetManager({
+  let botFleet = null;
+  let restoringBots = true;
+  function persistBotSessions(configs) {
+    if (restoringBots) return;
+    const safeConfigs = Array.isArray(configs) ? configs.slice(0, 8).map(config => ({
+      host: config.host, port: config.port, username: config.username, version: config.version,
+      autoAuthAttempts: config.autoAuthAttempts, forceAuthMode: config.forceAuthMode || '',
+      agentFlags: Array.isArray(config.agentFlags) ? config.agentFlags.slice() : [],
+      proxyUrl: config.proxyUrl || ''
+    })) : [];
+    writeSettings(botSessionsPath, { schemaVersion: 1, bots: safeConfigs });
+  }
+  let savedBotState = { bots: [] };
+  try {
+    const stat = fs.lstatSync(botSessionsPath);
+    if (stat.isFile() && !stat.isSymbolicLink() && stat.size <= 128 * 1024) {
+      const descriptor = fs.openSync(botSessionsPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+      try {
+        const parsed = JSON.parse(fs.readFileSync(descriptor, 'utf8'));
+        if (parsed && parsed.schemaVersion === 1 && Array.isArray(parsed.bots)) savedBotState = parsed;
+      } finally { fs.closeSync(descriptor); }
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') process.emitWarning('Could not restore saved bot session definitions: ' + error.message);
+  }
+  botFleet = createBotFleetManager({
     root,
     env: fleetEnv,
     maxBots: 8,
     includePrimary: false,
-    fork: options.fork
+    fork: options.fork,
+    onChange: persistBotSessions
   });
+  const restoreErrors = [];
+  for (const config of savedBotState.bots.slice(0, 8)) {
+    try { botFleet.addBot(config); }
+    catch (error) { restoreErrors.push(String(config.username || 'Bot') + ': ' + error.message); }
+  }
+  restoringBots = false;
+  persistBotSessions(botFleet.list().filter(bot => !bot.primary).map(bot => bot.config));
+
   const { host, port } = resolveDashboardBinding(options, env);
   const password = options.password === undefined
     ? String(env.FILBOT_WEB_DASHBOARD_PASSWORD || '') : String(options.password || '');
@@ -196,6 +233,28 @@ function createDashboardBase(options = {}) {
     return getSettings();
   }
 
+  const proxyPool = createProxyPool({
+    root,
+    fetch: options.fetch,
+    probe: options.proxyProbe,
+    getBotSessions: () => botFleet.list().filter(bot => !bot.primary),
+    authorizeTarget: (hostName, targetPort) => authorizeServer(hostName, targetPort, env.FILBOT_ALLOWED_SERVERS).allowed,
+    onAssignments: async (assignments, context = {}) => {
+      const byUsername = new Map();
+      for (const group of assignments) {
+        const proxyUrl = String(group.proxyUrl || '');
+        for (const username of group.usernames || []) byUsername.set(String(username).toLowerCase(), proxyUrl);
+      }
+      const current = botFleet.list().filter(bot => !bot.primary);
+      for (const bot of current) {
+        const desiredProxyUrl = context.clear === true ? '' : (byUsername.get(String(bot.username).toLowerCase()) || '');
+        const existingProxyUrl = String((bot.config && bot.config.proxyUrl) || '');
+        if (desiredProxyUrl === existingProxyUrl) continue;
+        await botFleet.updateBot(bot.id, { ...bot.config, proxyUrl: desiredProxyUrl });
+      }
+      persistBotSessions(botFleet.list().filter(bot => !bot.primary).map(bot => bot.config));
+    }
+  });
   const dashboard = createWebDashboard({
     root,
     host,
@@ -206,6 +265,7 @@ function createDashboardBase(options = {}) {
     ownerAuth,
     dashboardBase: true,
     botFleet,
+    proxyPool,
     getStatus: botId => botId === 'primary'
       ? { connected: false, username: 'Dashboard host', server: 'No bot selected' }
       : botFleet.getStatus(botId),
@@ -290,11 +350,12 @@ function createDashboardBase(options = {}) {
   async function close() {
     if (!started) return false;
     started = false;
+    proxyPool.close();
     await dashboard.close();
     await botFleet.close();
     return true;
   }
-  return Object.freeze({ start, close, ownerAuth, botFleet, getSettings, updateSettings, address: dashboard.address });
+  return Object.freeze({ start, close, ownerAuth, botFleet, proxyPool, getSettings, updateSettings, address: dashboard.address, restoreErrors });
 }
 
 module.exports = {
