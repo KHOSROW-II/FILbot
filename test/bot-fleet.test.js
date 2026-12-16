@@ -123,6 +123,22 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   });
   children[0].emit('message', { type: 'fleet:line', channel: 'chat', line: '[12:00:00] hello' });
   assert.equal(manager.list(primary)[1].connected, true);
+  assert.equal(manager.list(primary)[1].state, 'connected');
+  children[0].emit('message', {
+    type: 'fleet:status',
+    status: { connected: false, state: 'reconnecting', reconnect: { remainingMs: 600000 } }
+  });
+  assert.equal(manager.list(primary)[1].state, 'reconnecting');
+  assert.equal(manager.list(primary)[1].status.reconnect.remainingMs, 600000);
+  children[0].emit('message', {
+    type: 'fleet:status',
+    status: { connected: false, state: 'offline' }
+  });
+  assert.equal(manager.list(primary)[1].state, 'offline');
+  children[0].emit('message', {
+    type: 'fleet:status',
+    status: { connected: true, state: 'connected' }
+  });
   assert.deepEqual(manager.getConsole(bot.id).chat, ['[12:00:00] hello']);
   for (let index = 0; index < 740; index++) {
     children[0].emit('message', { type: 'fleet:line', channel: 'chat', line: 'chat-' + index });
