@@ -810,7 +810,9 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   const { base } = await fixture(t);
   const response = await fetch(base + '/');
   const html = await response.text();
-  assert.match(html, /id="botSessionList"/);
+  assert.match(html, /id="botWorkspaceList"/);
+  assert.match(html, /data-view="bots"/);
+  assert.match(html, /class="filbot-eye"/);
   assert.match(html, /id="addBotButton"/);
   assert.match(html, /id="botForm"/);
   assert.match(html, /id="botAgentFlags"/);
@@ -1515,7 +1517,7 @@ test('secondary account section restrictions are enforced for reads and return c
     headers: { cookie, 'x-filbot-active-bot': 'bot-aaaaaaaaaaaa' }
   });
   assert.equal(hiddenBotStatus.status, 403);
-  assert.equal((await hiddenBotStatus.json()).section, 'bot-sessions');
+  assert.equal((await hiddenBotStatus.json()).section, 'bots');
 
   const overview = await fetch(base + '/api/status', { headers: { cookie } });
   assert.equal(overview.status, 200);
