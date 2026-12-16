@@ -2190,6 +2190,7 @@ function createWebDashboard(options = {}) {
   };
   const getAmbientMotion = typeof options.getAmbientMotion === 'function' ? options.getAmbientMotion : () => null;
   const getStorageStatus = typeof options.getStorageStatus === 'function' ? options.getStorageStatus : () => ({});
+  const getLogDirectory = typeof options.getLogDirectory === 'function' ? options.getLogDirectory : () => logDirectory;
   const getConsole = typeof options.getConsole === 'function' ? options.getConsole : () => ({ chat: [], logs: [] });
   const getCommands = typeof options.getCommands === 'function' ? options.getCommands : () => [];
   const getTools = typeof options.getTools === 'function' ? options.getTools : () => [];
@@ -2402,7 +2403,7 @@ function createWebDashboard(options = {}) {
     return [...new Set([...allowedRoots, ...(insideRoot ? [configured.split(path.sep).join('/')] : [])])];
   }
   async function walkStructuredLogs(directory = logDirectory, relative = '', output = [], depth = 0) {
-    if (output.length >= 500 || depth > 10 || logDirectory === path.parse(logDirectory).root) return output;
+    if (output.length >= 500 || depth > 10 || directory === path.parse(directory).root) return output;
     let entries;
     try {
       const directoryStat = await fs.lstat(directory);
@@ -2422,14 +2423,14 @@ function createWebDashboard(options = {}) {
     }
     return output;
   }
-  async function resolveStructuredLog(relative) {
+  async function resolveStructuredLog(relative, directory = logDirectory) {
     if (typeof relative !== 'string' || relative.length > 512 || relative.includes('\\') || relative.includes('\0')) return null;
     const normalized = path.posix.normalize(relative);
     if (!normalized || normalized !== relative || normalized.startsWith('../') || path.posix.isAbsolute(normalized) ||
-        !/\.jsonl(?:\.gz)?$/u.test(normalized) || logDirectory === path.parse(logDirectory).root) return null;
-    const rootStat = await fs.lstat(logDirectory).catch(() => null);
+        !/\.jsonl(?:\.gz)?$/u.test(normalized) || directory === path.parse(directory).root) return null;
+    const rootStat = await fs.lstat(directory).catch(() => null);
     if (!rootStat || !rootStat.isDirectory() || rootStat.isSymbolicLink()) return null;
-    let cursor = logDirectory;
+    let cursor = directory;
     const segments = normalized.split('/');
     for (let index = 0; index < segments.length; index += 1) {
       cursor = path.join(cursor, segments[index]);
@@ -2443,8 +2444,8 @@ function createWebDashboard(options = {}) {
     if (!realFile.startsWith(realRoot + path.sep)) return null;
     return { absolute: realFile, stat: await fs.stat(realFile) };
   }
-  async function readStructuredLog(relative) {
-    const file = await resolveStructuredLog(relative);
+  async function readStructuredLog(relative, directory = logDirectory) {
+    const file = await resolveStructuredLog(relative, directory);
     if (!file) return null;
     const maxReadBytes = 2 * 1024 * 1024;
     let contents = '';
@@ -2760,7 +2761,6 @@ function createWebDashboard(options = {}) {
       });
     }
     const primaryOnlyRoutes = [
-      '/api/log-files', '/api/log-file',
       '/api/player-analyzer-focus', '/api/ambient', '/api/ambient/stop'
     ];
     if (botId !== 'primary' && primaryOnlyRoutes.some(route =>
@@ -2968,12 +2968,18 @@ function createWebDashboard(options = {}) {
       return send(res, 200, { chat: safeLines(snapshot.chat), logs: safeLines(snapshot.logs) });
     }
     if (req.method === 'GET' && url.pathname === '/api/log-files') {
-      const files = await walkStructuredLogs();
+      let directory = logDirectory;
+      try { directory = path.resolve(getLogDirectory(botId) || logDirectory); } catch (_) {}
+      if (!directory.startsWith(root + path.sep)) directory = logDirectory;
+      const files = await walkStructuredLogs(directory);
       files.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
       return send(res, 200, { files });
     }
     if (req.method === 'GET' && url.pathname === '/api/log-file') {
-      const file = await readStructuredLog(url.searchParams.get('file'));
+      let directory = logDirectory;
+      try { directory = path.resolve(getLogDirectory(botId) || logDirectory); } catch (_) {}
+      if (!directory.startsWith(root + path.sep)) directory = logDirectory;
+      const file = await readStructuredLog(url.searchParams.get('file'), directory);
       if (!file) return send(res, 404, { error: 'Structured log not found or not permitted' });
       if (file.error) return send(res, 413, { error: file.error });
       return send(res, 200, file);
