@@ -429,7 +429,8 @@ function createBotFleetManager(options = {}) {
       connected: Boolean(primaryStatus.connected),
       state: primaryStatus.connected ? 'connected' : 'disconnected',
       status: primaryStatus,
-      config: primaryConfig ? { host: primaryConfig.host, port: primaryConfig.port } : null
+      config: primaryConfig && getPrimaryPacketStatus && sendPrimaryPacket
+        ? { host: primaryConfig.host, port: primaryConfig.port } : null
     };
     return includePrimary ? [primary, ...[...bots.values()].map(snapshot)] : [...bots.values()].map(snapshot);
   }
