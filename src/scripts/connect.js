@@ -2919,7 +2919,7 @@ async function executeCommand(raw) {
     stopMovement('operator_disconnect');
     const current = bot;
     if (!current || !current._client || current._client.ended === true) {
-      log('INFO', 'Already disconnected from Minecraft. FILbot and the web panel remain running; use .reconnect to connect again.');
+      log('INFO', 'Already disconnected from Minecraft. FILbot and the web panel remain running; use .reconnect or .restart to connect again.');
       return;
     }
     try {
@@ -3847,7 +3847,7 @@ function connect() {
   log('INFO', `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
   log('INFO', 'Creative follow flight sends the vanilla toggle only with server-granted mayFly; server ability updates and position corrections remain authoritative. Target-flight inference is heuristic, not vanilla equivalence.');
-  log('INFO', 'Follow intent is retained across manual reconnects; ordinary kicks do not auto-reconnect, while confirmed public Sonar success is handled once.');
+  log('INFO', 'Follow intent is retained across manual reconnects. Unintentional connection ends retry indefinitely with a 1-second linear backoff; server login cooldown messages override that delay.');
   if (forceAuthMode) log('WARN', `Forced authentication mode: ${forceAuthMode.toUpperCase()} after 5 seconds from spawn.`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
   try {
@@ -3968,6 +3968,18 @@ function connect() {
     });
   } catch (error) {
     log('FATAL', error.stack || error.message);
+    if (!shuttingDown && !scheduleOffline && !operatorDisconnected && !autoReconnectBlocked && reconnectController) {
+      const attempt = ++kickReconnectAttempts;
+      const retryDelay = getLinearReconnectDelayMs(attempt);
+      diagnostic('connection', 'warn', 'CONNECTION_SETUP_RETRY_SCHEDULED', {
+        attempt, retryMode: 'linear_backoff', delayMs: retryDelay
+      }, { sessionId: connectionSessionId });
+      log('RECONNECT', 'Connection setup failed before Mineflayer could emit a disconnect event. Retry #' +
+        attempt + ' will start in ' + retryDelay + ' ms.');
+      if (!reconnectController.request({ delayMs: retryDelay })) {
+        log('WARN', 'Automatic retry after connection setup failure could not be scheduled.');
+      }
+    }
     return;
   }
 
@@ -4085,6 +4097,11 @@ function connect() {
   movementTickEndCleanup = tickEndCompatibility.cleanup || null;
 
   bot.on('login', () => {
+    // A successful login resets the sequence of failed connection attempts.
+    kickReconnectAttempts = 0;
+    kickReconnectDelayOverrideMs = null;
+    kickReconnectEligible = false;
+    autoReconnectBlocked = false;
     if (chatTransportMonitor) chatTransportMonitor.close();
     chatTransportMonitor = createChatTransportMonitor(connectionBot, {
       botName: connectionBot.username,
@@ -4567,6 +4584,7 @@ function connect() {
     const reconnectAlreadyScheduled = Boolean(reconnectController && reconnectController.pending);
     if (!autoReconnectBlocked && !shuttingDown && !scheduleOffline && !operatorDisconnected &&
         !reconnectAlreadyScheduled) {
+      const reconnectCause = kickReconnectEligible ? 'server_kick' : 'connection_end';
       kickReconnectEligible = false;
       const attempt = ++kickReconnectAttempts;
       const serverDelay = kickReconnectDelayOverrideMs;
@@ -4576,9 +4594,9 @@ function connect() {
         : serverDelay;
       const retryMode = serverDelay === null ? 'linear_backoff' : 'server_retry_after';
       diagnostic('connection', 'warn', 'KICK_RECONNECT_SCHEDULED', {
-        attempt, retryMode, delayMs: retryDelay
+        attempt, retryMode, reconnectCause, delayMs: retryDelay
       }, { sessionId: connectionSessionId });
-      log('RECONNECT', 'Connection ended. Automatic retry #' + attempt + ' in ' + retryDelay +
+      log('RECONNECT', (reconnectCause === 'server_kick' ? 'Server kick' : 'Connection end') + ': automatic retry #' + attempt + ' in ' + retryDelay +
         ' ms (' + (serverDelay === null ? 'linear backoff' : 'server-provided login cooldown') + ').');
       if (reconnectController) {
         reconnectController.request({ delayMs: retryDelay });
