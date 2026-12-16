@@ -231,9 +231,20 @@ function createProbeUsernameAllocator(count, randomInt = crypto.randomInt) {
   });
 }
 
+function inferProxyProtocolFromSource(source) {
+  let pathname = '';
+  try { pathname = new URL(String(source || '')).pathname.toLowerCase(); } catch (_) {}
+  const name = pathname.split('/').pop() || pathname;
+  if (/socks5/u.test(name) || /socks5/u.test(pathname)) return 'socks5';
+  if (/socks4/u.test(name) || /socks4/u.test(pathname)) return 'socks4';
+  if (/https?/u.test(name) || /\/https?\//u.test(pathname)) return 'http';
+  return 'http';
+}
+
 function parseProxyCandidates(text, source) {
   const input = String(text || '').slice(0, MAX_SOURCE_BYTES);
   const values = new Set();
+  const defaultProtocol = inferProxyProtocolFromSource(source);
   const patterns = [
     /(?:https?|socks4a?|socks5h?):\/\/[^\s"'<>),;]+/giu,
     /(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}/gu,
@@ -243,14 +254,15 @@ function parseProxyCandidates(text, source) {
     let match;
     while ((match = pattern.exec(input)) !== null) {
       const candidate = match[0].replace(/[)\]}.,]+$/u, '');
-      try { values.add(parseProxyUrl(candidate).url); } catch (_) {}
+      const explicitProtocol = /^[a-z][a-z0-9+.-]*:\/\//iu.test(candidate);
+      const normalizedCandidate = explicitProtocol ? candidate : defaultProtocol + '://' + candidate;
+      try { values.add(parseProxyUrl(normalizedCandidate).url); } catch (_) {}
       if (values.size >= MAX_PROXY_COUNT) break;
     }
     if (values.size >= MAX_PROXY_COUNT) break;
   }
   return [...values].map(url => ({ url, source }));
 }
-
 function validateSourceUrl(value) {
   const raw = String(value || '').trim();
   if (!raw || raw.length > 2048) throw new TypeError('Repository source URL is invalid');
@@ -514,6 +526,20 @@ function createProxyPool(options = {}) {
     };
   }
 
+  function progress() {
+    return {
+      testProgress: clone(state.testProgress),
+      buttons: clone(state.buttons),
+      counts: {
+        total: state.proxies.length,
+        active: state.activeQueue.length,
+        reserve: state.reserveQueue.length,
+        quarantined: state.quarantinedQueue.length,
+        assignedGroups: state.groups.length
+      }
+    };
+  }
+
   function status() {
     return {
       settings: clone(state.settings),
@@ -593,7 +619,7 @@ function createProxyPool(options = {}) {
           const files = await fetchRepositoryProxyFiles(source, fetchImpl);
           for (const file of files) {
             state.sourceFiles.push(cacheSourceFile(source, file));
-            collected.push(...parseProxyCandidates(file.text, source));
+            collected.push(...parseProxyCandidates(file.text, file.url || source));
           }
         } catch (error) {
           failures.push(source + ': ' + String(error && error.message || error).slice(0, 180));
@@ -983,6 +1009,7 @@ function createProxyPool(options = {}) {
 
   return Object.freeze({
     status,
+    progress,
     updateSettings,
     pull,
     test,

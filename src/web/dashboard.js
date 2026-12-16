@@ -551,9 +551,15 @@ async function runProxyPoolRequest(action,body,id){
   progressTimer=setInterval(async()=>{
    if(refreshPending)return;
    refreshPending=true;
-   try{await loadProxyPool()}catch(_){}
+   try{
+    const response=await api("/api/proxy-pool/progress");
+    const payload=await response.json();
+    const progress=payload.progress||{},testProgress=progress.testProgress||{},buttons=progress.buttons||{};
+    $("proxyPoolTest").textContent=buttons.test==="running"?"Testing "+(testProgress.completed||0)+"/"+(testProgress.total||0):"Test all proxies";
+    $("proxyPoolTestProgress").textContent=testProgress.stage==="running"?"Batch "+(testProgress.batch||0)+"/"+(testProgress.batches||0)+" · "+(testProgress.completed||0)+"/"+(testProgress.total||0)+" tested":"";
+   }catch(_){}
    finally{refreshPending=false}
-  },700);
+  },1500);
  }
  try{
   const r=await api("/api/proxy-pool/"+action,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body||{})});
@@ -2537,6 +2543,7 @@ function createWebDashboard(options = {}) {
     if (url.pathname.startsWith('/api/proxy-pool')) {
       if (!proxyPool) return send(res, 503, { error: 'Proxy Pool service is unavailable' });
       if (req.method === 'GET' && url.pathname === '/api/proxy-pool/status') return send(res, 200, { status: proxyPool.status() });
+      if (req.method === 'GET' && url.pathname === '/api/proxy-pool/progress') return send(res, 200, { progress: proxyPool.progress() });
       if (req.method === 'POST' && url.pathname === '/api/proxy-pool/config') {
         let body;
         try { body = await bodyJson(req, 32 * 1024); } catch (error) { return send(res, 400, { error: error.message }); }
