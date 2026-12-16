@@ -27,10 +27,11 @@ test('secondary dashboard access validates password, visitor mode and section co
     FILBOT_WEB_DASHBOARD_SECONDARY_SECTION_MESSAGES: '{"packets":"Packet Lab is restricted.","tools":"Tools are disabled."}'
   });
   assert.equal(config.secondaryVisitor, true);
-  assert.deepEqual(config.secondaryDisabledSections, ['bot-sessions', 'packets', 'tools']);
+  assert.deepEqual(config.secondaryDisabledSections, ['bots', 'packets', 'tools']);
   assert.equal(sectionMessageFor(config, 'packets'), 'Packet Lab is restricted.');
   assert.equal(sectionMessageFor(config, 'logs'), 'Not available to this account.');
-  assert.equal(DASHBOARD_SECTION_IDS.includes('backups'), true);
+  assert.equal(DASHBOARD_SECTION_IDS.includes('bots'), true);
+  assert.equal(DASHBOARD_SECTION_IDS.includes('backups'), false);
 });
 
 test('secondary dashboard account rejects unsafe and ambiguous environment configuration', () => {
@@ -58,7 +59,7 @@ test('secondary dashboard account rejects unsafe and ambiguous environment confi
 
 test('API paths are assigned to their UI sections for server-side enforcement', () => {
   assert.equal(sectionForApiPath('/api/status'), 'overview');
-  assert.equal(sectionForApiPath('/api/bots'), 'bot-sessions');
+  assert.equal(sectionForApiPath('/api/bots'), 'bots');
   assert.equal(sectionForApiPath('/api/tools/execute'), 'tools');
   assert.equal(sectionForApiPath('/api/packet'), 'packets');
   assert.equal(sectionForApiPath('/api/packet/catalog'), 'packets');
@@ -67,6 +68,17 @@ test('API paths are assigned to their UI sections for server-side enforcement', 
   assert.equal(sectionForApiPath('/api/packet/pool/stop'), 'packets');
   assert.equal(sectionForApiPath('/api/packetize'), null);
   assert.equal(sectionForApiPath('/api/download'), 'files');
-  assert.equal(sectionForApiPath('/api/backup'), 'backups');
+  assert.equal(sectionForApiPath('/api/backup'), 'files');
+  assert.equal(sectionForApiPath('/api/storage/status'), 'files');
   assert.equal(sectionForApiPath('/api/session'), null);
+});
+
+
+test('legacy bot-sessions and backups section names migrate to the consolidated sections', () => {
+  const config = parseDashboardAccessConfig({
+    FILBOT_WEB_DASHBOARD_SECONDARY_DISABLED_SECTIONS: 'bot-sessions,backups'
+  });
+  assert.deepEqual(config.secondaryDisabledSections, ['bots', 'files']);
+  assert.equal(sectionForApiPath('/api/bots/bot-0123456789ab'), 'bots');
+  assert.equal(sectionForApiPath('/api/backup'), 'files');
 });
