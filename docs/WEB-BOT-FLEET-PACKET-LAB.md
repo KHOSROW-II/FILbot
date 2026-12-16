@@ -135,6 +135,33 @@ A server cannot receive a packet before a TCP connection exists. For a normal Mi
 This makes login-stage testing possible without pretending packets can be sent before the network connection. It does not provide raw TCP crafting, identity spoofing, handshake bypass, or unbounded packet throughput.
 
 
+## Bot Fleet Overview and connection status
+
+The dashboard Overview is a Fleet-level workspace. It summarizes every configured session and lets the operator select a bot without leaving Overview. The sidebar and Overview session list use the same status colors:
+
+- **Green:** connected to Minecraft and in the play state.
+- **Yellow:** starting, connecting, reconnecting or stopping.
+- **Red:** offline, stopped or blocked pending operator action.
+
+The selected session card shows its server, username, uptime, ping, visible player count, health/food, dimension, position and protocol state. Connection diagnostics show the last disconnect reason, retry mode and remaining delay. Fleet totals show connected, connecting and offline session counts. Detailed movement controls and movement telemetry do not belong on Overview; use the relevant specialist workspace instead.
+
+## Reconnect classification and retry policy
+
+Reconnect decisions are based on the kick or connection failure cause rather than one universal linear timer:
+
+| Cause | Automatic behavior |
+| --- | --- |
+| GameUp temporary login rate limit with a countdown | Wait for the parsed server countdown plus a 1-second safety margin |
+| GameUp temporary login rate limit without a countdown | Use the conservative 10 minute 1 second fallback |
+| Server full | Retry after 15 seconds |
+| Server restart / maintenance / temporarily unavailable | Retry after 30 seconds |
+| Ban, blacklist, permanent block or rejected credentials | Pause automatic retries and require operator intervention |
+| Unclassified transient kick or setup failure | Capped exponential backoff: 1, 2, 4, 8, 16, 32, then 60 seconds |
+
+Serialized JSON Minecraft chat components are decoded before kick classification. Persian and Arabic-Indic countdown digits are normalized. The dashboard status includes the current reconnect mode, next-attempt timestamp, remaining delay and most recent disconnect reason. A successful login resets the transient retry streak. Manual `.reconnect` and `.restart` clear an automatic retry block after the operator has addressed its cause.
+
+A server-provided retry countdown is treated as authoritative. FILbot does not intentionally retry before that interval expires. A client cannot guarantee the server will accept the next login after the countdown; network latency, DNS, authentication and subsequent server-side policy can still prevent reconnection.
+
 ## Secondary dashboard account and section permissions
 
 FILbot supports one optional secondary account. It has no username: enter its password in the same login field used by the primary account. The primary account continues to use `FILBOT_WEB_DASHBOARD_PASSWORD` (or the temporary Owner code on loopback when no primary password is configured). The secondary password is read only by the server from its environment and is never returned by an API or displayed in the browser.
