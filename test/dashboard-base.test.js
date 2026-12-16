@@ -171,12 +171,15 @@ test('Dashboard-First starts without a primary bot, persists settings and create
     headers: { cookie, 'content-type': 'application/json' },
     body: JSON.stringify({
       host: 'mc.example.net', port: 25565, username: 'DashboardBot',
-      version: '1.20.4', agentFlags: '--profile man --social-mode off'
+      version: '1.20.4', agentFlags: '--profile man --social-mode off',
+      proxyUrl: 'http://1.2.3.4:8080'
     })
   });
   assert.equal(add.status, 201);
   const bot = (await add.json()).bot;
   assert.equal(bot.username, 'DashboardBot');
+  assert.equal(bot.config.proxyUrl, 'http://1.2.3.4:8080');
+  assert.equal(children[0].options.env.FILBOT_PROXY_URL, 'http://1.2.3.4:8080');
   assert.equal(children.length, 1);
 
   const bots = await (await fetch(base + '/api/bots', { headers: { cookie } })).json();
@@ -210,12 +213,14 @@ test('Dashboard-First starts without a primary bot, persists settings and create
     headers: { cookie, 'content-type': 'application/json' },
     body: JSON.stringify({
       host: 'mc.example.net', port: 25565, username: 'RenamedBot',
-      version: '1.20.4', agentFlags: '--profile cool-boy --social-mode off'
+      version: '1.20.4', agentFlags: '--profile cool-boy --social-mode off',
+      proxyUrl: 'http://1.2.3.4:8080'
     })
   });
   assert.equal(edit.status, 200);
   const updated = (await edit.json()).bot;
   assert.equal(updated.username, 'RenamedBot');
+  assert.equal(updated.config.proxyUrl, 'http://1.2.3.4:8080');
   assert.notEqual(updated.id, bot.id, 'a process restart creates a new dashboard session ID');
   assert.equal(children.length, 2, 'editing configuration replaces the old process');
 
@@ -226,6 +231,27 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   const settingsFile = path.join(root, 'data', 'dashboard-base', 'settings.json');
   const stat = await fs.stat(settingsFile);
   if (process.platform !== 'win32') assert.equal(stat.mode & 0o777, 0o600);
+  const botDefinitionsFile = path.join(root, 'data', 'dashboard-base', 'bots.json');
+  const botDefinitions = JSON.parse(await fs.readFile(botDefinitionsFile, 'utf8'));
+  assert.equal(botDefinitions.bots.length, 1);
+  assert.equal(botDefinitions.bots[0].username, 'RenamedBot');
+  assert.equal(botDefinitions.bots[0].proxyUrl, 'http://1.2.3.4:8080');
 
   await dashboard.close();
+
+  const restoredChildren = [];
+  const restoredDashboard = createDashboardBase({
+    root, env, host: '127.0.0.1', port: 0,
+    fork: () => { const child = new FakeChild(); restoredChildren.push(child); return child; }
+  });
+  const restoredAddress = await restoredDashboard.start();
+  t.after(() => restoredDashboard.close());
+  assert.ok(restoredAddress.port > 0);
+  assert.equal(restoredChildren.length, 1, 'saved bot definitions are relaunched after dashboard restart');
+  const restoredBot = restoredDashboard.botFleet.list()[0];
+  assert.equal(restoredBot.username, 'RenamedBot');
+  assert.equal(restoredBot.config.proxyUrl, 'http://1.2.3.4:8080');
+  assert.equal(restoredChildren[0].options.env.FILBOT_PROXY_URL, 'http://1.2.3.4:8080');
+  assert.equal(restoredBot.connected, false, 'restored bot is a fresh runtime connection');
+  await restoredDashboard.close();
 });
