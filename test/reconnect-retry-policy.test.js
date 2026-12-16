@@ -109,3 +109,10 @@ test('uses distinct bounded policies for full and maintenance servers', () => {
   assert.equal(getKickReconnectPolicy('The server is full').delayMs, 15000);
   assert.equal(getKickReconnectPolicy('Server is under maintenance').delayMs, 30000);
 });
+
+test('pauses for whitelist, version and verification issues but spaces duplicate-session retries', () => {
+  assert.equal(getKickReconnectPolicy('You are not whitelisted').kind, 'whitelist_or_network_access');
+  assert.equal(getKickReconnectPolicy('Outdated client').autoReconnect, false);
+  assert.equal(getKickReconnectPolicy('Please complete verification').kind, 'verification_required');
+  assert.equal(getKickReconnectPolicy('You are already logged in').delayMs, 30000);
+});
