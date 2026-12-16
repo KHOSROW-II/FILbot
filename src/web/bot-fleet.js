@@ -211,7 +211,16 @@ function createBotFleetManager(options = {}) {
     if (!message || typeof message !== 'object') return;
     if (message.type === 'fleet:status') {
       bot.status = message.status && typeof message.status === 'object' ? message.status : {};
-      bot.state = bot.status.connected ? 'connected' : (bot.state === 'starting' ? 'starting' : 'disconnected');
+      const reportedState = String(bot.status.state || '').trim().toLowerCase();
+      const supportedStates = new Set([
+        'starting', 'connecting', 'reconnecting', 'offline',
+        'disconnected', 'stopping', 'stopped', 'failed'
+      ]);
+      bot.state = bot.status.connected === true
+        ? 'connected'
+        : supportedStates.has(reportedState)
+          ? reportedState
+          : (bot.state === 'starting' ? 'starting' : 'disconnected');
       return;
     }
     if (message.type === 'fleet:line') {
@@ -427,7 +436,7 @@ function createBotFleetManager(options = {}) {
       username: String(primaryStatus.username || (primaryConfig && primaryConfig.username) || 'Main session'),
       server: String(primaryStatus.server || (primaryConfig && primaryConfig.host + ':' + primaryConfig.port) || '—'),
       connected: Boolean(primaryStatus.connected),
-      state: primaryStatus.connected ? 'connected' : 'disconnected',
+      state: String(primaryStatus.state || (primaryStatus.connected ? 'connected' : 'disconnected')).toLowerCase(),
       status: primaryStatus,
       config: primaryConfig && getPrimaryPacketStatus && sendPrimaryPacket
         ? { host: primaryConfig.host, port: primaryConfig.port } : null
