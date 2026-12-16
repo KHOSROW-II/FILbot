@@ -1374,6 +1374,18 @@ test('secondary account section restrictions are enforced for reads and return c
   assert.equal(packetError.section, 'packets');
   assert.equal(packetError.error, 'Packet Lab is disabled for this account.');
 
+  const packetPoolStatus = await fetch(base + '/api/packet/pool/status', { headers: { cookie } });
+  assert.equal(packetPoolStatus.status, 403);
+  assert.equal((await packetPoolStatus.json()).section, 'packets');
+
+  const packetPoolStart = await fetch(base + '/api/packet/pool/start', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: '{}'
+  });
+  assert.equal(packetPoolStart.status, 403);
+  assert.equal((await packetPoolStart.json()).code, 'SECTION_DISABLED');
+
   const tools = await fetch(base + '/api/tools', { headers: { cookie } });
   assert.equal(tools.status, 403);
   assert.equal((await tools.json()).error, 'This section is not enabled for this account.');
