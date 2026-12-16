@@ -2,6 +2,7 @@
 
 const {
   normalizePacketSpec,
+  normalizeTrustedHost,
   LOCAL_MAX_BYTES_PER_SECOND,
   LOCAL_MAX_STREAM_TOTAL_PACKETS,
   LOCAL_MAX_STREAM_TOTAL_BYTES,
@@ -120,7 +121,9 @@ function createPacketWorkerPool(options = {}) {
 
   const trustedEntries = () => String(env.FILBOT_PACKET_LAB_TRUSTED_IPS || '')
     .split(',')
-    .map(value => value.trim().toLowerCase())
+    .map(value => value.trim())
+    .filter(Boolean)
+    .map(normalizeTrustedHost)
     .filter(Boolean);
 
   const explicitlyTrustsHost = host => {
