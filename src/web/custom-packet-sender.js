@@ -27,6 +27,11 @@ const LOCAL_MAX_STREAM_TOTAL_BYTES = 128 * 1024 * 1024;
 const MAX_STREAM_TOTAL_BYTES = LOCAL_MAX_STREAM_TOTAL_BYTES;
 const ALLOWED_PROTOCOL_STAGES = new Set(['auto', 'login', 'configuration', 'play']);
 
+const TRUST_ALL_PACKET_LAB_TARGETS = '0.0.0.0';
+const WILDCARD_TRUST_TOKENS = new Set([TRUST_ALL_PACKET_LAB_TARGETS, '::', '*']);
+// Backwards-compatible export name; the value now means "trust every target".
+const TRUSTED_PACKET_LAB_IP = TRUST_ALL_PACKET_LAB_TARGETS;
+
 function inspectJson(value, depth = 0, counters = { nodes: 0 }) {
   counters.nodes += 1;
   if (counters.nodes > 512 || depth > 8) throw new TypeError('Packet payload is too complex');
@@ -93,15 +98,27 @@ function materializeBinaryFields(value) {
   return output;
 }
 
-const TRUSTED_PACKET_LAB_IP = '0.0.0.0';
-const TRUST_ALL_PACKET_LAB_TARGETS = '0.0.0.0';
+function stripIpv6Zone(address) {
+  const index = address.indexOf('%');
+  return index > 0 ? address.slice(0, index) : address;
+}
 
 function normalizeTrustedHost(input) {
-  const value = String(input || '').trim();
-  if (!value || value.length > 253) return null;
-  if (net.isIP(value)) return value.toLowerCase();
-  if (/[\\s/:?#@]/u.test(value)) return null;
-  const ascii = domainToASCII(value.replace(/\\.$/u, '')).toLowerCase();
+  let value = String(input === undefined || input === null ? '' : input).trim();
+  if (!value || value.length > 300) return null;
+  if (value.startsWith('[') && value.endsWith(']')) value = value.slice(1, -1).trim();
+  if (!value) return null;
+  const lower = value.toLowerCase();
+  if (WILDCARD_TRUST_TOKENS.has(lower)) return lower;
+  if (net.isIP(lower)) return lower;
+  const zoneIndex = lower.indexOf('%');
+  if (zoneIndex > 0) {
+    const address = lower.slice(0, zoneIndex);
+    if (net.isIP(address) === 6) return address + lower.slice(zoneIndex);
+    return null;
+  }
+  if (/[\s/:?#@]/u.test(lower)) return null;
+  const ascii = domainToASCII(lower.replace(/\.$/u, ''));
   if (!ascii || ascii.length > 253) return null;
   const labels = ascii.split('.');
   if (labels.some(label => !label || label.length > 63 ||
@@ -116,21 +133,19 @@ function parseTrustedPacketLabIps(env = process.env) {
   if (entries.some(value => !value)) {
     throw new TypeError('FILBOT_PACKET_LAB_TRUSTED_IPS contains an empty entry');
   }
-  if (entries.includes(TRUST_ALL_PACKET_LAB_TARGETS)) {
-    if (entries.length !== 1) {
-      throw new TypeError('Use 0.0.0.0 alone to trust all Packet Lab targets, or list exact IPs/domains');
-    }
+  if (entries.some(value => WILDCARD_TRUST_TOKENS.has(value.toLowerCase()))) {
     return [TRUST_ALL_PACKET_LAB_TARGETS];
   }
   const normalized = entries.map(normalizeTrustedHost);
   if (normalized.some(value => !value)) {
-    throw new TypeError('FILBOT_PACKET_LAB_TRUSTED_IPS accepts exact IPv4/IPv6 addresses and domain names only; no ports, URLs, CIDRs or wildcards');
+    throw new TypeError('FILBOT_PACKET_LAB_TRUSTED_IPS accepts exact IPv4/IPv6 addresses and domain names only; no ports, URLs, CIDRs or wildcards (except 0.0.0.0, :: or * to trust everything)');
   }
   return [...new Set(normalized)];
 }
 
 function isTrustedPacketLabServer(server, env = process.env) {
   const value = typeof server === 'string' ? server.trim() : '';
+  if (!value) return false;
   let host;
   let portText;
   if (value.startsWith('[')) {
@@ -138,16 +153,15 @@ function isTrustedPacketLabServer(server, env = process.env) {
     if (closing < 0 || value[closing + 1] !== ':') return false;
     host = value.slice(1, closing);
     portText = value.slice(closing + 2);
-    if (net.isIP(host) !== 6) return false;
+    if (net.isIP(stripIpv6Zone(host)) !== 6) return false;
   } else {
     const separator = value.lastIndexOf(':');
     if (separator <= 0) return false;
     host = value.slice(0, separator);
     portText = value.slice(separator + 1);
-    if (host.includes(':')) return false;
+    if (host.includes(':') && net.isIP(stripIpv6Zone(host)) !== 6) return false;
   }
-  if (portText.length < 1 || portText.length > 5 ||
-      [...portText].some(character => character < '0' || character > '9')) return false;
+  if (!/^\d{1,5}$/u.test(portText)) return false;
   const port = Number(portText);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
   const normalizedHost = normalizeTrustedHost(host);
@@ -206,7 +220,7 @@ function normalizePacketSpec(input = {}, options = {}) {
   }
   if (!Number.isInteger(maxTotalBytes) || maxTotalBytes < 1024 || maxTotalBytes > streamByteLimit) {
     throw new RangeError(localTarget
-      ? 'A localhost stress stream may send 1024–134217728 total bytes'
+      ? 'A trusted-target stress stream may send 1024–134217728 total bytes'
       : 'A remote stream may send 1024–262144 total bytes');
   }
   if (!Number.isInteger(bytesPerSecond) || bytesPerSecond < 128 || bytesPerSecond > byteRateLimit) {
@@ -217,7 +231,7 @@ function normalizePacketSpec(input = {}, options = {}) {
   if (!Number.isInteger(packetsPerSecond) || packetsPerSecond < 1 || packetsPerSecond > packetRateLimit) {
     throw new RangeError(localTarget
       ? 'Trusted-target packet rate must be 1–1000 packets per second'
-      : 'Remote packet rate is limited to 1–20 packets per second; higher rates require an explicit loopback target');
+      : 'Remote packet rate is limited to 1–20 packets per second; higher rates require an explicit trusted target');
   }
   const materializedPayload = {};
   for (const [key, value] of Object.entries(payload)) {
@@ -751,6 +765,7 @@ class CustomPacketSender {
     const identity = this.getIdentity() || {};
     const identityAvailable = typeof identity.username === 'string' && Boolean(identity.username.trim()) &&
       typeof identity.server === 'string' && Boolean(identity.server.trim());
+    const trustedTarget = isTrustedPacketLabServer(identity.server, this.env);
     const activeElapsedMs = this.spec && this.spec.resumeOnReconnect
       ? this.spec.durationMs - (this.streamState === 'waiting_for_reconnect'
         ? this.streamDurationRemainingMs
@@ -792,9 +807,9 @@ class CustomPacketSender {
       stage: this.spec ? this.spec.stage : null,
       username: identity.username || null,
       server: identity.server || null,
-      targetScope: isTrustedPacketLabServer(identity.server, this.env) ? 'trusted' : 'remote',
-      maxBytesPerSecond: isTrustedPacketLabServer(identity.server, this.env) ? LOCAL_MAX_BYTES_PER_SECOND : REMOTE_MAX_BYTES_PER_SECOND,
-      maxPacketsPerSecond: isTrustedPacketLabServer(identity.server, this.env) ? LOCAL_MAX_PACKETS_PER_SECOND : REMOTE_MAX_PACKETS_PER_SECOND,
+      targetScope: trustedTarget ? 'trusted' : 'remote',
+      maxBytesPerSecond: trustedTarget ? LOCAL_MAX_BYTES_PER_SECOND : REMOTE_MAX_BYTES_PER_SECOND,
+      maxPacketsPerSecond: trustedTarget ? LOCAL_MAX_PACKETS_PER_SECOND : REMOTE_MAX_PACKETS_PER_SECOND,
       bytesPerSecond: this.spec ? this.spec.bytesPerSecond : null,
       packetsPerSecond: this.spec ? this.spec.packetsPerSecond : null,
       stream,
@@ -840,6 +855,8 @@ module.exports = {
   LOCAL_MAX_STREAM_TOTAL_BYTES,
   MAX_STREAM_TOTAL_BYTES,
   TRUSTED_PACKET_LAB_IP,
+  TRUST_ALL_PACKET_LAB_TARGETS,
+  WILDCARD_TRUST_TOKENS,
   parseTrustedPacketLabIps,
   normalizeTrustedHost,
   isTrustedPacketLabServer,
