@@ -12,22 +12,29 @@ const {
 } = require('../src/web/packet-worker-pool');
 
 function setup(options = {}) {
-  const ids = ['bot-000000000001', 'bot-000000000002', 'bot-000000000003'];
-  const bots = ids.map((id, index) => ({
-    id, primary: false, username: 'Worker' + (index + 1),
-    config: { host: options.host || '127.0.0.1', port: options.port || 25565 },
-    connected: true
-  }));
-  const states = new Map(ids.map((id, index) => [id, {
+  const host = options.host || '127.0.0.1';
+  const port = options.port || 25565;
+  const extraIds = ['bot-000000000001', 'bot-000000000002', 'bot-000000000003'];
+  const ids = options.includePrimary ? ['primary', ...extraIds] : extraIds;
+  const bots = ids.map((id, index) => {
+    const primary = id === 'primary';
+    const username = primary ? 'MainWorker' : 'Worker' + (index + (options.includePrimary ? 0 : 1));
+    return {
+      id, primary, username,
+      config: { host, port },
+      connected: true
+    };
+  });
+  const states = new Map(bots.map(bot => [bot.id, {
     targetScope: options.targetScope || 'trusted',
-    identity: { username: 'Worker' + (index + 1), server: '127.0.0.1:' + (options.port || 25565) },
+    identity: { username: bot.username, server: host + ':' + port },
     connection: { tcpConnected: true, canSend: true, protocolState: 'play' },
     stream: null,
     lastStream: null
   }]));
   const calls = [];
   const pool = createPacketWorkerPool({
-    env: { FILBOT_PACKET_LAB_TRUSTED_IPS: options.trustedIps || '127.0.0.1' },
+    env: { FILBOT_PACKET_LAB_TRUSTED_IPS: options.trustedIps || host },
     listBots: () => bots,
     getPacketStatus: async id => {
       if (options.statusFailure === id) throw new Error('status unavailable');
@@ -99,24 +106,53 @@ test('worker pool input validates bounded worker count and aggregate ceilings', 
   assert.equal(MAX_WORKERS, 4);
 });
 
-test('pool starts only preconnected workers on the exact same 127.0.0.1 endpoint', async () => {
-  const remote = setup({ host: 'mc.example.net' });
-  await assert.rejects(remote.pool.start(validInput(remote.ids)), /exact IPv4 loopback/);
-  assert.equal(remote.calls.length, 0);
+test('pool accepts explicitly trusted non-loopback hosts but rejects untrusted or wildcard destinations', async () => {
+  const remote = setup({ host: 'mc.example.net', trustedIps: 'mc.example.net' });
+  const remoteResult = await remote.pool.start(validInput(remote.ids));
+  assert.equal(remoteResult.target, 'mc.example.net:25565');
+  assert.equal(remoteResult.running, true);
 
   const differentPort = setup({ port: 25566 });
   differentPort.bots[1].config.port = 25567;
-  await assert.rejects(differentPort.pool.start(validInput(differentPort.ids)), /same 127.0.0.1 port/);
+  await assert.rejects(differentPort.pool.start(validInput(differentPort.ids)), /same server port/);
 
-  const untrusted = setup({ targetScope: 'remote' });
-  await assert.rejects(untrusted.pool.start(validInput(untrusted.ids)), /FILBOT_PACKET_LAB_TRUSTED_IPS/);
+  const untrusted = setup({ host: 'mc.example.net', trustedIps: 'other.example.net', targetScope: 'remote' });
+  await assert.rejects(untrusted.pool.start(validInput(untrusted.ids)), /exact target host mc\.example\.net/);
 
   const globalOverride = setup({ trustedIps: '0.0.0.0' });
-  await assert.rejects(globalOverride.pool.start(validInput(globalOverride.ids)), /0.0.0.0 all-target override/);
+  await assert.rejects(globalOverride.pool.start(validInput(globalOverride.ids)), /wildcard trust-all entries/);
+
+  const wildcardTarget = setup({ host: '0.0.0.0', trustedIps: '0.0.0.0' });
+  await assert.rejects(wildcardTarget.pool.start(validInput(wildcardTarget.ids)), /concrete destination/);
 
   const notReady = setup();
   notReady.states.get(notReady.ids[1]).connection.canSend = false;
   await assert.rejects(notReady.pool.start(validInput(notReady.ids)), /connected, identity-ready/);
+});
+
+test('primary process can be one of the coordinated workers', async () => {
+  const { pool, ids, calls } = setup({ includePrimary: true });
+  assert.equal(ids[0], 'primary');
+  const result = await pool.start(validInput(ids));
+  assert.equal(result.workerCount, 2);
+  assert.deepEqual(calls.filter(call => call.action === 'packet:start').map(call => call.id),
+    ['primary', 'bot-000000000001']);
+});
+
+test('packet-size preflight reports the minimum per-worker bandwidth and byte budget', async () => {
+  const { pool, ids } = setup();
+  const oversizedForWorkerRate = validInput(ids, {
+    payload: { data: 'x'.repeat(600) },
+    bytesPerSecond: 1024
+  });
+  await assert.rejects(pool.start(oversizedForWorkerRate), /increase aggregate bytes\/sec to at least/);
+
+  const oversizedForWorkerBudget = validInput(ids, {
+    payload: { data: 'x'.repeat(2200) },
+    bytesPerSecond: 10000,
+    maxTotalBytes: 4096
+  });
+  await assert.rejects(pool.start(oversizedForWorkerBudget), /increase the aggregate total byte budget/);
 });
 
 test('pool apportions all rate and cumulative budgets across workers', async () => {
