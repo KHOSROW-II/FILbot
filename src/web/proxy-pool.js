@@ -266,6 +266,21 @@ function validateSourceUrl(value) {
   return url.toString();
 }
 
+const SOURCE_URL_START = /(?=https:\/\/(?:raw\.githubusercontent\.com|github\.com|gist\.githubusercontent\.com|gitlab\.com)(?:\/|$))/iu;
+
+function normalizeSourceList(input) {
+  if (!Array.isArray(input)) throw new TypeError('Proxy sources must be an array');
+  const entries = input.flatMap(value => {
+    if (typeof value !== 'string') throw new TypeError('Each proxy source must be a URL string');
+    return value.split(/\r?\n/u)
+      .flatMap(line => line.split(SOURCE_URL_START))
+      .map(line => line.trim())
+      .filter(Boolean);
+  });
+  if (entries.length > MAX_SOURCE_COUNT) throw new RangeError('Add at most 20 repository sources');
+  return [...new Set(entries.map(validateSourceUrl))];
+}
+
 function safeJsonFileRead(filename, fallback) {
   let descriptor;
   try {
@@ -549,8 +564,7 @@ function createProxyPool(options = {}) {
     if (!Number.isInteger(failureLimit) || failureLimit < 1 || failureLimit > 10) throw new RangeError('Failure threshold must be between 1 and 10');
     if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 30000) throw new RangeError('Proxy timeout must be between 500 and 30000 ms');
     const sourceInput = input.sources === undefined ? state.sources : input.sources;
-    if (!Array.isArray(sourceInput) || sourceInput.length > MAX_SOURCE_COUNT) throw new RangeError('Add at most 20 repository sources');
-    const sources = [...new Set(sourceInput.map(validateSourceUrl))];
+    const sources = normalizeSourceList(sourceInput);
     state.settings = {
       target: { host: target.host, port: target.port, version },
       maxPingMs, workers, intervalMs, failureLimit, timeoutMs
@@ -999,6 +1013,7 @@ module.exports = {
   createProbeUsernameAllocator,
   parseProxyCandidates,
   validateSourceUrl,
+  normalizeSourceList,
   mapLimit,
   minecraftStatusProbe,
   minecraftLoginProbe,

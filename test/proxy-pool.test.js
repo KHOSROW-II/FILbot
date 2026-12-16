@@ -105,6 +105,26 @@ test('Proxy Pool pulls sources, runs randomized Minecraft login probes, splits q
   assert.equal(stored.buttons.test, 'complete');
 });
 
+test('Proxy Pool splits concatenated source URLs on save and removes duplicate entries', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-sources-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const first = 'https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt';
+  const second = 'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt';
+  const third = 'https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt';
+  const pool = createProxyPool({
+    root,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '' })
+  });
+  pool.updateSettings({
+    target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
+    sources: [first + second, third, second]
+  });
+  assert.deepEqual(pool.status().sources, [first, second, third]);
+  const saved = JSON.parse(fs.readFileSync(pool.statePath, 'utf8'));
+  assert.deepEqual(saved.sources, [first, second, third]);
+  pool.close();
+});
+
 test('maximum proxy status ping is capped at 150 ms and legacy saved values are clamped', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-ping-limit-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
