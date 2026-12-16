@@ -56,7 +56,11 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-dashboard-base-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const password = 'dashboard-base-test-password';
-  const env = { FILBOT_WEB_DASHBOARD_PASSWORD: password };
+  const env = {
+    FILBOT_WEB_DASHBOARD_PASSWORD: password,
+    FILBOT_WEB_DASHBOARD_SECONDARY_PASSWORD: 'secondary-dashboard-test-password',
+    FILBOT_WEB_DASHBOARD_SECONDARY_VISITOR: 'true'
+  };
 
   class FakeChild extends EventEmitter {
     constructor() {
@@ -121,6 +125,30 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   const cookie = login.headers.get('set-cookie').split(';')[0];
   const session = await (await fetch(base + '/api/session', { headers: { cookie } })).json();
   assert.equal(session.dashboardBase, true);
+  assert.equal(session.account, 'primary');
+
+  const visitorLogin = await fetch(base + '/api/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: env.FILBOT_WEB_DASHBOARD_SECONDARY_PASSWORD })
+  });
+  assert.equal(visitorLogin.status, 200);
+  const visitorCookie = visitorLogin.headers.get('set-cookie').split(';')[0];
+  const visitorSession = await (await fetch(base + '/api/session', { headers: { cookie: visitorCookie } })).json();
+  assert.equal(visitorSession.account, 'secondary');
+  assert.equal(visitorSession.visitor, true);
+  const visitorSettingsWrite = await fetch(base + '/api/dashboard-settings', {
+    method: 'POST', headers: { cookie: visitorCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ allowedServers: ['blocked.example.net:25565'] })
+  });
+  assert.equal(visitorSettingsWrite.status, 403);
+  assert.equal((await visitorSettingsWrite.json()).code, 'VISITOR_READ_ONLY');
+  assert.deepEqual((await (await fetch(base + '/api/bots', { headers: { cookie: visitorCookie } })).json()).bots, []);
+  const visitorBotCreate = await fetch(base + '/api/bots', {
+    method: 'POST', headers: { cookie: visitorCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ host: 'mc.example.net', port: 25565, username: 'VisitorCannotCreate' })
+  });
+  assert.equal(visitorBotCreate.status, 403);
 
   const settingsSave = await fetch(base + '/api/dashboard-settings', {
     method: 'POST',

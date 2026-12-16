@@ -9,6 +9,7 @@ const {
 } = require('../behavior/server-authorization');
 const { createBotFleetManager, parseAgentFlags } = require('../web/bot-fleet');
 const { createWebDashboard } = require('../web/dashboard');
+const { parseDashboardAccessConfig } = require('./dashboard-access');
 
 const DEFAULT_SETTINGS = Object.freeze({
   schemaVersion: 1,
@@ -156,9 +157,13 @@ function createDashboardBase(options = {}) {
   env.FILBOT_ALLOWED_SERVERS = settings.allowedServers.join(',');
 
   const ownerAuth = options.ownerAuth || createOwnerAuth();
+  // Dashboard login secrets are not needed by child bot workers.
+  const fleetEnv = { ...env };
+  delete fleetEnv.FILBOT_WEB_DASHBOARD_PASSWORD;
+  delete fleetEnv.FILBOT_WEB_DASHBOARD_SECONDARY_PASSWORD;
   const botFleet = createBotFleetManager({
     root,
-    env,
+    env: fleetEnv,
     maxBots: 8,
     includePrimary: false,
     fork: options.fork
@@ -166,6 +171,7 @@ function createDashboardBase(options = {}) {
   const { host, port } = resolveDashboardBinding(options, env);
   const password = options.password === undefined
     ? String(env.FILBOT_WEB_DASHBOARD_PASSWORD || '') : String(options.password || '');
+  const accessConfig = parseDashboardAccessConfig(env);
 
   function getSettings() {
     return JSON.parse(JSON.stringify(settings));
@@ -194,6 +200,8 @@ function createDashboardBase(options = {}) {
     host,
     port,
     password,
+    accessConfig,
+    env,
     ownerAuth,
     dashboardBase: true,
     botFleet,

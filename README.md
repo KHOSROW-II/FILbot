@@ -80,6 +80,10 @@ The Unix installer (run with `bash ./install.sh`):
 
 The installer does not configure or bypass server-side access controls.
 
+## Dashboard secondary account
+
+The web dashboard supports an optional second password-only account (no username field). Configure `FILBOT_WEB_DASHBOARD_SECONDARY_PASSWORD` with a unique password of at least 16 bytes. Set `FILBOT_WEB_DASHBOARD_SECONDARY_VISITOR=true` to make it strictly read-only; the server rejects action requests even when called outside the browser. The interface disables controls and marks them with the circled-slash symbol. You can also disable selected sections for only this account using `FILBOT_WEB_DASHBOARD_SECONDARY_DISABLED_SECTIONS`, with a global fallback notice and optional per-section notices. See [Dashboard secondary account and section permissions](docs/WEB-BOT-FLEET-PACKET-LAB.md#secondary-dashboard-account-and-section-permissions) for all section IDs and JSON examples.
+
 ## Launcher flags
 
 ```text

@@ -8,13 +8,14 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const zlib = require('node:zlib');
 const { DEFAULT_CHAT_CONTEXT_SETTINGS, CHAT_CONTEXT_SETTING_KEYS, normalizeChatContextSettings } = require('../ai/chat-context-settings');
+const { parseDashboardAccessConfig, sectionForApiPath, sectionMessageFor } = require('./dashboard-access');
 
 const PAGE = String.raw`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>FILbot Control</title><style>
 :root{color-scheme:dark;--bg:#0b0e13;--panel:#121821;--panel2:#0e141d;--line:#25303d;--muted:#8793a4;--text:#e7edf5;--accent:#a3e635;--blue:#8ba8ff;--red:#fb7185;--amber:#fbbf24;--green:#86efac}
 *{box-sizing:border-box}html,body{height:100%;margin:0}body{background:var(--bg);color:var(--text);font:13px/1.42 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}
-button,input,select{font:inherit}button{cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:#192230;color:var(--text);transition:border-color .15s,background .15s}button:hover{border-color:#64748b;background:#202c3b}button:disabled{opacity:.5;cursor:not-allowed}button.primary{background:var(--accent);border-color:var(--accent);color:#15200a;font-weight:700}button.icon{width:32px;height:32px;padding:0;display:grid;place-items:center;font-size:16px}
+button,input,select{font:inherit}button{cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:#192230;color:var(--text);transition:border-color .15s,background .15s}button:hover{border-color:#64748b;background:#202c3b}button:disabled{opacity:.5;cursor:not-allowed}body.visitor-mode button:disabled:not([data-view]):not([data-jump]):not(.bot-session-select):not(#logout):not(#toolBack)::after{content:'⊘';display:inline-block;margin-left:7px;color:#a1a1aa;font-size:13px;font-weight:700;vertical-align:middle}body.visitor-mode input:disabled,body.visitor-mode select:disabled,body.visitor-mode textarea:disabled{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9' fill='none' stroke='%23a1a1aa' stroke-width='2'/%3E%3Cpath d='M6 18 18 6' stroke='%23a1a1aa' stroke-width='2'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 8px center;background-size:13px 13px;padding-right:29px}body.visitor-mode .visitor-banner{margin:0 0 12px;padding:8px 11px;border:1px solid #52525b;border-radius:7px;background:#27272a;color:#e4e4e7;font:10px/1.5 ui-monospace,monospace;letter-spacing:.04em}body.visitor-mode .section-access-notice{margin:8px 0;padding:16px;border:1px solid #52525b;border-radius:8px;background:#18181b;color:#e4e4e7;font-size:12px;line-height:1.6;white-space:pre-wrap}button.primary{background:var(--accent);border-color:var(--accent);color:#15200a;font-weight:700}button.icon{width:32px;height:32px;padding:0;display:grid;place-items:center;font-size:16px}
 input,select{min-width:0;color:var(--text);background:#0b1119;border:1px solid #303b4b;border-radius:8px;padding:8px 10px;outline:none}
 input[type=number]{appearance:textfield;-moz-appearance:textfield}input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .packet-unit-field{display:flex;align-items:stretch;gap:5px;min-width:0}.packet-unit-field input{flex:1;width:0;min-width:0}.packet-unit-field select{flex:0 0 62px;width:62px;padding:7px 5px;text-align:center;font-size:10px;font-weight:700;color:#c5d2e3;background:#172230;border-color:#35465b;border-radius:7px}input:focus{border-color:#7da9ff;box-shadow:0 0 0 2px #7da9ff20}
@@ -119,6 +120,9 @@ th{color:#a1a1aa;text-transform:uppercase;letter-spacing:.07em;font-size:10px}td
 @media(max-width:850px){.login-screen{grid-template-columns:1fr}.login-aside{display:none}.login-main{min-height:100dvh}.login-card{max-width:400px}}@media(max-width:520px){.login-main{padding:24px}.login-card-mark{margin-bottom:24px}.login-card h2{font-size:25px}}
 /* KOXXH login, compact shell and bot detail drawer */
 .login-screen{display:flex!important;align-items:center;justify-content:center;grid-template-columns:1fr!important;padding:24px;background:radial-gradient(ellipse at 50% 40%,#202024 0%,#09090b 58%)}.login-aside{display:none!important}.login-main{width:min(440px,100%);min-height:0!important;padding:0!important;display:block!important}.login-card{width:100%;max-width:440px;padding:34px 32px!important;background:#141417;border:1px solid #333339;border-radius:10px;box-shadow:0 24px 80px #0008}.login-brand-line{display:grid;justify-items:center;gap:9px;text-align:center;margin:0 auto 8px}.login-logo{display:block;width:112px;height:112px;object-fit:contain;border-radius:50%;border:1px solid #37373d;box-shadow:0 8px 26px #0007}.login-powered{font-size:20px;font-weight:760;letter-spacing:-.04em;color:#fafafa}.login-minor{font-size:11px;color:#a1a1aa;letter-spacing:.04em}.login-disclaimer{max-width:340px;margin:12px auto 26px;text-align:center;color:#a1a1aa;font-size:12px;line-height:1.6}.login-card form{display:grid;gap:10px}.login-card form>input{width:100%;padding:13px 12px}.login-submit{margin:0!important;padding:13px 15px}.login-error{min-height:18px;margin:7px 0 0;text-align:center}.login-copyright,.login-security,.login-fallback,.login-kicker,.login-description,.login-label,.login-card-mark{display:none!important}.top{min-height:42px}.top-actions{display:none!important}.side{overflow-y:auto}.side .nav:not(.bot-session-list){min-height:0;overflow:auto}.side-lock{margin-top:8px;width:100%;font-size:10px;background:transparent;color:#a1a1aa;border-color:#39393f}.side-lock:hover{color:#fafafa}.bot-session-row{min-width:0;max-width:100%;overflow:hidden}.bot-session-select{min-width:0;max-width:100%;overflow:hidden}.bot-session-select .bot-label{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bot-session-select .bot-dot{flex:0 0 7px}#botDialog.modal{display:flex;align-items:stretch;justify-content:flex-end;padding:0;background:#000a}#botDialog .bot-drawer{width:min(520px,96vw);height:100dvh;max-height:100dvh;margin:0 0 0 auto;padding:20px;border-radius:12px 0 0 12px;border-right:0;animation:drawerIn .18s ease-out;box-shadow:-20px 0 70px #0008}@keyframes drawerIn{from{transform:translateX(24px);opacity:.7}to{transform:translateX(0);opacity:1}}.bot-drawer-nav{padding:10px 0 14px;border-bottom:1px solid #303036;margin-bottom:14px}.bot-drawer-nav-buttons{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.bot-drawer-nav-buttons button{font-size:10px;padding:6px 8px}.bot-drawer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:14px}.bot-drawer-head h2{margin:0 0 5px;font-size:18px}.bot-drawer-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:14px}.bot-summary-item{padding:10px;border:1px solid #303036;background:#1a1a1f;border-radius:6px;min-width:0}.bot-summary-label{font-size:9px;color:#a1a1aa;text-transform:uppercase;letter-spacing:.09em}.bot-summary-value{margin-top:4px;font-size:12px;font-weight:650;overflow-wrap:anywhere}.bot-primary-notice{padding:12px;border:1px solid #45454c;background:#1c1c21;color:#d4d4d8;border-radius:7px;font-size:11px;line-height:1.55}.bot-primary-notice .actions{margin-top:12px}.bot-drawer #botForm{max-height:calc(100dvh - 260px);overflow:auto;padding-right:3px}.bot-drawer #botForm.hidden{display:none!important}.settings-workspace{max-width:980px}.settings-group-title{margin:0 0 9px;font-size:12px;font-weight:700;color:#e4e4e7}.settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.settings-field{display:grid;gap:5px;min-width:0;font-size:11px;color:#d4d4d8}.settings-field textarea{width:100%;min-height:86px;padding:9px;font:11px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}.settings-checks{display:flex;gap:12px;flex-wrap:wrap}.settings-checks label{display:flex;align-items:center;gap:7px;font-size:11px;color:#d4d4d8}.settings-checks input{width:auto}.packet-compact-note{font-size:10px;color:#a1a1aa;border-top:1px solid #303036;padding-top:9px}.packet-help{font-size:10px;color:#a1a1aa}.packet-help summary{cursor:pointer}.packet-help code{display:inline-block;margin-top:6px;padding:5px;background:#0b0b0d;border:1px solid #333;border-radius:4px}.packet-flow{min-height:185px;display:grid;align-content:start;gap:0;padding:10px;border:1px solid #303036;background:#101014;border-radius:7px}.packet-flow-head{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:8px}.packet-flow-title{font-size:12px;font-weight:700}.packet-flow-state{font-size:10px;color:#a1a1aa}.packet-flow-step{position:relative;display:grid;grid-template-columns:17px minmax(0,1fr);gap:8px;min-height:37px;color:#a1a1aa;font-size:10px}.packet-flow-step:not(:last-child):before{content:"";position:absolute;left:6px;top:13px;bottom:-2px;width:1px;background:#3f3f46}.packet-flow-icon{z-index:1;width:13px;height:13px;border-radius:50%;border:1px solid #52525b;background:#18181b}.packet-flow-step.done .packet-flow-icon{background:#d4d4d8;border-color:#d4d4d8;box-shadow:0 0 0 3px #d4d4d811}.packet-flow-step.failed .packet-flow-icon{background:#f87171;border-color:#f87171}.packet-flow-step.active .packet-flow-icon{border-color:#fafafa;box-shadow:0 0 0 3px #fafafa22;animation:flowPulse 1s ease-in-out infinite alternate}@keyframes flowPulse{to{box-shadow:0 0 0 6px #fafafa08}}.packet-flow-label{font-size:10px;color:#e4e4e7}.packet-flow-detail{font-size:9px;color:#71717a;margin-top:2px;overflow-wrap:anywhere}.packet-flow-empty{display:grid;place-items:center;min-height:150px;color:#71717a;font-size:11px}.packet-ack-note{margin-top:8px}.packet-state-pill{display:inline-flex;align-items:center;gap:6px;border:1px solid #3f3f46;border-radius:99px;background:#27272a;color:#d4d4d8;padding:4px 9px;font-size:9px;font-weight:800;letter-spacing:.08em;white-space:nowrap}.packet-state-pill.running{border-color:#31543d;background:#14291c;color:#86efac}.packet-state-pill.paused,.packet-state-pill.pending{border-color:#66501f;background:#30250f;color:#fbbf24}.packet-state-pill.failed{border-color:#6b3039;background:#33171d;color:#fda4af}.packet-state-pill.stopped{border-color:#465064;background:#1e293b;color:#cbd5e1}.packet-state-pill.idle{color:#a1a1aa}.packet-activity-card{margin-top:12px}.packet-log-toolbar{display:flex;align-items:center;gap:7px;margin-bottom:8px}.packet-log-toolbar select{max-width:145px;font-size:10px;padding:6px 7px}.packet-log-toolbar input{flex:1;min-width:120px;font-size:10px;padding:6px 8px}.packet-log-toolbar button{font-size:10px;padding:6px 9px;white-space:nowrap}.packet-log-content{display:grid;gap:8px;max-height:360px;overflow:auto;padding:2px;scrollbar-width:thin;scrollbar-color:#374354 transparent}.packet-log-flow{min-width:0;border:1px solid #303036;background:#101014;border-radius:7px;padding:8px}.packet-log-flow-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}.packet-log-flow-title{min-width:0;overflow-wrap:anywhere;font-size:10px;font-weight:700;color:#e4e4e7}.packet-log-flow-state{flex:0 0 auto;font-size:9px;color:#a1a1aa;padding:2px 6px;border-radius:5px;background:#27272a}.packet-log-flow.failed .packet-log-flow-state{background:#3a2028;color:#fda4af}.packet-log-event{display:grid;grid-template-columns:66px 72px minmax(0,1fr);gap:7px;min-width:0;padding:5px 2px;border-top:1px solid #27272a;font-size:10px}.packet-log-time{color:#71717a;font:9px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}.packet-log-level{color:#a1a1aa;font-size:9px;text-transform:uppercase}.packet-log-event.failed .packet-log-level{color:#fda4af}.packet-log-event.active .packet-log-level{color:#fbbf24}.packet-log-detail{min-width:0;overflow-wrap:anywhere;color:#c4c4ca;line-height:1.45}.packet-log-empty{padding:18px;text-align:center;color:#71717a;font-size:10px}@media(max-width:520px){.packet-log-toolbar{flex-wrap:wrap}.packet-log-toolbar select{max-width:none;flex:1}.packet-log-toolbar input{flex:1 1 100%;order:3}.packet-log-event{grid-template-columns:54px 60px minmax(0,1fr);gap:5px}}.is-loading{pointer-events:none;opacity:.8}.is-loading:before{content:"";display:inline-block;width:11px;height:11px;margin-right:8px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:-2px;animation:spin .7s linear infinite}@media(max-width:720px){.settings-grid{grid-template-columns:1fr}.bot-drawer .modal-form{grid-template-columns:1fr}.bot-drawer #botForm{max-height:calc(100dvh - 300px)}#botDialog .bot-drawer{width:100vw;border-radius:0;padding:15px}.login-card{padding:26px 22px!important}.login-logo{width:100px;height:100px}}.login-screen.hidden{display:none!important}
+body.visitor-mode button:disabled:not([data-view]):not([data-jump]):not(.bot-session-select):not(#logout):not(#toolBack)::after{content:'⊘';display:inline-block;margin-left:7px;color:#a1a1aa;font-size:13px;font-weight:700;vertical-align:middle}
+body.visitor-mode input:disabled:not([type=checkbox]):not([type=radio]),body.visitor-mode select:disabled,body.visitor-mode textarea:disabled{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9' fill='none' stroke='%23a1a1aa' stroke-width='2'/%3E%3Cpath d='M6 18 18 6' stroke='%23a1a1aa' stroke-width='2'/%3E%3C/svg%3E")!important;background-repeat:no-repeat!important;background-position:right 8px center!important;background-size:13px 13px!important;padding-right:29px!important}
+body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=radio]:disabled{appearance:none!important;-webkit-appearance:none!important;width:15px;height:15px;border:1px solid #a1a1aa;border-radius:50%;background:linear-gradient(135deg,transparent 46%,#a1a1aa 47%,#a1a1aa 53%,transparent 54%) center/100% 100% no-repeat!important;opacity:.7}
 </style></head><body>
 <div id="login" class="login-screen"><div class="login-main"><div class="login-card"><div class="login-brand-line"><img class="login-logo" src="/assets/koxxh-logo.webp" alt="KOXXH logo"><div class="login-powered">Powered By KOXXH</div><div class="login-minor">(temporary minor project)</div></div><p class="login-disclaimer">This is a small, temporary project and will be removed from the team&#39;s official repositories in the future.</p><form id="loginForm" autocomplete="on"><input id="credential" type="password" aria-label="Dashboard password" autocomplete="current-password" maxlength="256" placeholder="Password" required><button id="loginSubmit" class="primary login-submit" type="submit"><span>Unlock dashboard</span><span aria-hidden="true">→</span></button></form><p id="loginError" class="small danger login-error" role="alert" aria-live="polite"></p></div></div></div>
 <div id="app" class="shell hidden"><aside class="side"><div class="brand"><div class="mark">F</div><div>FILbot<span class="brand-sub">CONTROL CENTER</span></div></div><div class="sub bot-sub">Bot sessions</div><div id="botSessionList" class="nav bot-session-list"></div><button id="addBotButton" class="add-bot-button">＋ Add bot</button><div class="sub">Workspace</div><nav class="nav">
@@ -134,7 +138,7 @@ th{color:#a1a1aa;text-transform:uppercase;letter-spacing:.07em;font-size:10px}td
 <button data-view="backups"><span class="ico"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><ellipse cx="10.5" cy="6.5" rx="6.5" ry="3"/><path d="M4 6.5v5c0 1.3 1.8 2.4 4.2 2.8M17 6.5v2.2M18 18a5.5 5.5 0 1 1-1.5-3.8M18 13v5h-5"/></svg></span> Backups</button>
 <button id="logout" type="button" class="side-lock"><span class="ico"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5m-4 4v2"/></svg></span> Lock dashboard</button>
 </nav><div class="sidefoot">REMOTE OPERATOR PANEL<br>AUTHENTICATED SESSION</div></aside>
-<main class="main"><header class="top"><div class="top-left"><h1 id="pageTitle" class="page-title">Overview</h1><div id="pageSubtitle" class="page-subtitle">Live bot status and controls</div></div></header>
+<main class="main"><div id="visitorBanner" class="visitor-banner hidden" role="status">READ-ONLY VISITOR MODE · controls are disabled</div><header class="top"><div class="top-left"><h1 id="pageTitle" class="page-title">Overview</h1><div id="pageSubtitle" class="page-subtitle">Live bot status and controls</div></div></header>
 <section id="console" class="view console-view hidden"><div class="console-grid"><section class="console-card"><div class="console-head"><div class="console-heading"><span>Server chat</span><span id="chatCount" class="count">0</span></div><div class="head-actions"><button type="button" class="copy-feed" id="copyChatFeed" title="Copy latest 700 chat messages" aria-label="Copy latest 700 chat messages">⧉</button><span class="small">Live messages</span></div></div><div id="consoleChat" class="feed" aria-live="polite"><div class="feed-empty">Waiting for chat…</div></div></section><section class="console-card"><div class="console-head"><div class="console-heading"><span>Events</span><span id="eventCount" class="count">0</span></div><div class="head-actions"><button class="filter active" data-event-filter="all">All</button><button class="filter" data-event-filter="warn">Warn</button><button class="filter" data-event-filter="error">Errors</button><button type="button" class="copy-feed" id="copyEventFeed" title="Copy latest 700 events" aria-label="Copy latest 700 events">⧉</button></div></div><div id="consoleLogs" class="feed" aria-live="polite"><div class="feed-empty">Waiting for events…</div></div></section></div><div class="command-dock"><form id="consoleForm" class="console-form"><input id="consoleCommand" type="text" autocomplete="off" maxlength="1024" placeholder="Command: help · agent status · force-lock status" required><button class="primary" type="submit">Run ↵</button></form><div class="command-hints"><span class="small">Quick:</span><button class="hint" data-command="help">help</button><button class="hint" data-command="agent status">agent status</button><button class="hint" data-command="force-lock status">force-lock status</button><button class="hint" id="toggleCommandDirectory" type="button">All commands ▾</button></div><div id="commandDirectory" class="command-directory hidden"></div></div></section>
 <section id="logs" class="view hidden"><div class="section-head"><div><h2 class="section-title">Structured logs</h2><div class="section-note">Inspect diagnostics by subsystem: application, Minecraft, gameplay, AI, storage and security.</div></div><div class="logs-toolbar"><select id="logFileSelect" aria-label="Select log file"><option value="">Loading log files…</option></select><input id="logSearch" type="search" placeholder="Search in selected log…"><span id="logCount" class="count">0</span></div></div><div class="card log-card"><div class="log-card-head"><strong id="logActiveName">Select a log file</strong><span id="logMeta" class="small">Latest records</span></div><div id="logContent" class="log-content" aria-live="polite"><div class="log-empty">Loading structured logs…</div></div></div></section>
 <section id="tools" class="view hidden">
@@ -200,14 +204,18 @@ th{color:#a1a1aa;text-transform:uppercase;letter-spacing:.07em;font-size:10px}td
 <div id="botDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="botDialogTitle"><div class="modal-card bot-drawer"><div class="bot-drawer-head"><div><h2 id="botDialogTitle">Bot session</h2><p id="botDialogDescription" class="small">Inspect this bot and manage its settings.</p></div><button id="closeBotDialog" type="button" class="icon" aria-label="Close bot details">×</button></div><div id="botDrawerSummary" class="bot-drawer-summary"></div><div id="botDrawerNav" class="bot-drawer-nav"><span class="bot-summary-label">Open selected bot workspace</span><div class="bot-drawer-nav-buttons"><button type="button" data-view="overview">Overview</button><button type="button" data-view="console">Console</button><button type="button" data-view="tools">Tools</button><button type="button" data-view="ai-context">AI context</button><button type="button" data-view="developer-tools">Code tools</button><button type="button" data-view="packets">Packet Lab</button><button type="button" data-view="logs">Logs</button></div></div><div id="botPrimaryNotice" class="bot-primary-notice hidden">The primary bot inherits its connection and agent settings from the process environment. Its connection settings are read-only here.</div><form id="botForm"><div class="modal-form"><label>Server host<input id="botHost" maxlength="253" required placeholder="mc.example.net"></label><label>Port<input id="botPort" type="number" min="1" max="65535" value="25565" required></label><label>Minecraft username<input id="botUsername" maxlength="16" required placeholder="BotTwo"></label><label>Minecraft version<input id="botVersion" value="1.20.4" required placeholder="1.20.4"></label><label>Auto-auth attempts (0–10)<input id="botAutoAuth" type="number" min="0" max="10" value="0"></label><label>Force auth mode<select id="botForceAuth"><option value="">Disabled</option><option value="login">Login</option><option value="register">Register</option></select></label><label class="wide">Additional agent flags<textarea id="botAgentFlags" spellcheck="false" placeholder="--profile man --chat-mode ai --ai-model qwen2.5:7b --ai-base-url http://127.0.0.1:11434 --social-mode off"></textarea><span class="small">AI chat also needs an AI model and base URL, either inherited from the environment or set here. Flags are validated before the bot process starts.</span></label></div><div class="modal-actions"><button type="button" id="cancelBotDialog">Cancel</button><button type="submit" class="primary" id="createBotSubmit">Add and connect</button></div></form></div></div>
 <div id="toast" class="toast hidden"></div>
 <script>
-const $=id=>document.getElementById(id);let poll=null;let packetFlowPoll=null;let currentView="overview";let eventFilter="all";let latestConsoleChat=[];let latestConsoleEvents=[];let activeBotId="primary";let botSessions=[];let editingBotId=null;let packetCatalogEntries=[];let packetLoadedPayload=null;let packetLoadedFileName="";let packetLogFlows=[];let packetClientLogFlows=[];let packetClientLogSequence=0;let packetClientLastError=null;let packetLogExportText="";let packetPoolLastError="";let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;let toolCatalog=[];let currentToolName="";let toolsLoaded=false;let toolsLoadPromise=null;let toolSubmitting=false;
+const $=id=>document.getElementById(id);let dashboardAccess={account:'primary',visitor:false,disabledSections:[],sectionMessages:{},defaultSectionMessage:''};let dashboardAccessObserver=null;let poll=null;let packetFlowPoll=null;let currentView="overview";let eventFilter="all";let latestConsoleChat=[];let latestConsoleEvents=[];let activeBotId="primary";let botSessions=[];let editingBotId=null;let packetCatalogEntries=[];let packetLoadedPayload=null;let packetLoadedFileName="";let packetLogFlows=[];let packetClientLogFlows=[];let packetClientLogSequence=0;let packetClientLastError=null;let packetLogExportText="";let packetPoolLastError="";let fileCache=[];let logFiles=[];let selectedLog="";let selectedLogLines=[];let logsLastLoaded=0;let logsLoading=false;let toolCatalog=[];let currentToolName="";let toolsLoaded=false;let toolsLoadPromise=null;let toolSubmitting=false;
 let developerToolCatalog=[];let developerToolContext={};let currentDeveloperToolId="";let developerToolsLoaded=false;let developerToolsLoadPromise=null;let developerToolSubmitting=false;let lastDeveloperToolResult=null;
 function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>$("toast").classList.add("hidden"),3200)}
-async function api(url,options={}){const headers=new Headers(options.headers||{});headers.set("x-filbot-active-bot",activeBotId);const r=await fetch(url,{credentials:"same-origin",...options,headers});if(r.status===401){showLogin();throw new Error("Session expired")}if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"Request failed")}return r}
-function showLogin(){$("app").classList.add("hidden");$("login").classList.remove("hidden");if(poll)clearInterval(poll);if(packetFlowPoll){clearInterval(packetFlowPoll);packetFlowPoll=null}}
-function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden");fetch("/api/session",{credentials:"same-origin"}).then(r=>r.ok?r.json():{}).then(d=>{$("dashboardSettingsNav").classList.toggle("hidden",d.dashboardBase!==true);}).catch(()=>{});syncRoute();loadBots();refreshCurrent();if(poll)clearInterval(poll);poll=setInterval(()=>{refresh();loadBots();if(currentView==="console")loadConsole();else if(currentView==="logs"&&Date.now()-logsLastLoaded>5000)loadLogs();},2500)}
+async function api(url,options={}){const method=String(options.method||"GET").toUpperCase();const pathname=new URL(url,location.origin).pathname;if(dashboardAccess.visitor&&!["GET","HEAD","OPTIONS"].includes(method)&&pathname!=="/api/logout")throw new Error("Visitor mode is read-only");const headers=new Headers(options.headers||{});headers.set("x-filbot-active-bot",activeBotId);const r=await fetch(url,{credentials:"same-origin",...options,headers});if(r.status===401){showLogin();throw new Error("Session expired")}if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"Request failed")}return r}
+function showLogin(){if(dashboardAccessObserver){dashboardAccessObserver.disconnect();dashboardAccessObserver=null}dashboardAccess={account:"primary",visitor:false,disabledSections:[],sectionMessages:{},defaultSectionMessage:""};document.body.classList.remove("visitor-mode");$("app").classList.add("hidden");$("login").classList.remove("hidden");if(poll)clearInterval(poll);if(packetFlowPoll){clearInterval(packetFlowPoll);packetFlowPoll=null}}
+function isSectionDisabled(name){return dashboardAccess.account==="secondary"&&dashboardAccess.disabledSections.includes(name)}
+function sectionAccessMessage(name){return dashboardAccess.sectionMessages[name]||dashboardAccess.defaultSectionMessage||"This section is disabled for this account."}
+function lockVisitorControls(root){if(!root||typeof root.querySelectorAll!=="function")return;const selector="button,input,select,textarea";const lock=control=>{if(!(control instanceof HTMLElement)||control.matches("#logout,[data-view],[data-jump],.bot-session-select,#toolBack"))return;if(control.disabled!==true){control.disabled=true;control.setAttribute("aria-disabled","true")}control.classList.add("visitor-controls-locked")};if(root.matches&&root.matches(selector))lock(root);root.querySelectorAll(selector).forEach(lock)}
+function applyDashboardAccess(data){dashboardAccess={account:data.account==="secondary"?"secondary":"primary",visitor:data.account==="secondary"&&data.visitor===true,disabledSections:Array.isArray(data.disabledSections)?data.disabledSections.filter(x=>typeof x==="string"):[],sectionMessages:data.sectionMessages&&typeof data.sectionMessages==="object"?data.sectionMessages:{},defaultSectionMessage:typeof data.defaultSectionMessage==="string"?data.defaultSectionMessage:""};document.body.classList.toggle("visitor-mode",dashboardAccess.visitor);$("visitorBanner").classList.toggle("hidden",!dashboardAccess.visitor);$("dashboardSettingsNav").classList.toggle("hidden",data.dashboardBase!==true);if(isSectionDisabled("bot-sessions")){$("botSessionList").replaceChildren();const notice=document.createElement("div");notice.className="section-access-notice";notice.textContent=sectionAccessMessage("bot-sessions");$("botSessionList").append(notice);$("addBotButton").classList.add("hidden")}else{$("addBotButton").classList.remove("hidden")}if(dashboardAccess.visitor){lockVisitorControls($("app"));if(!dashboardAccessObserver&&typeof MutationObserver==="function"){dashboardAccessObserver=new MutationObserver(records=>{for(const record of records){if(record.type==="attributes"){lockVisitorControls(record.target.parentElement||$("app"));continue}for(const node of record.addedNodes)if(node.nodeType===1)lockVisitorControls(node)}});dashboardAccessObserver.observe($("app"),{childList:true,subtree:true,attributes:true,attributeFilter:["disabled"]})}}}
+function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden");fetch("/api/session",{credentials:"same-origin",cache:"no-store"}).then(r=>r.ok?r.json():Promise.reject(new Error("Session expired"))).then(d=>{applyDashboardAccess(d);syncRoute();if(!isSectionDisabled("bot-sessions"))loadBots();if(!isSectionDisabled("overview"))refreshCurrent();if(poll)clearInterval(poll);poll=setInterval(()=>{if(!isSectionDisabled("overview"))refresh();if(!isSectionDisabled("bot-sessions"))loadBots();if(currentView==="console"&&!isSectionDisabled("console"))loadConsole();else if(currentView==="logs"&&!isSectionDisabled("logs")&&Date.now()-logsLastLoaded>5000)loadLogs();if(dashboardAccess.visitor)lockVisitorControls($("app"))},2500)}).catch(()=>showLogin())}
 fetch("/api/login/mode",{credentials:"same-origin"}).then(r=>r.ok?r.json():null).then(data=>{if(data)$("credential").placeholder=data.mode==="dashboard_password"?"Dashboard password":"Temporary Owner code"}).catch(()=>{});
-$("loginForm").onsubmit=async e=>{e.preventDefault();const button=$("loginSubmit"),original=button.innerHTML;button.disabled=true;button.classList.add("is-loading");button.innerHTML="Authenticating…";$("loginError").textContent="";const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),15000);try{await api("/api/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({credential:$("credential").value}),signal:controller.signal});const sessionResponse=await fetch("/api/session",{credentials:"same-origin",cache:"no-store",signal:controller.signal});if(!sessionResponse.ok){const stage=sessionResponse.headers.get("x-filbot-auth-result");if(stage==="missing_cookie")throw new Error("The password was accepted, but the browser did not send the session cookie back. Check Firefox cookie protections for this Railway site.");if(stage==="invalid_cookie")throw new Error("The password was accepted, but this Railway instance rejected the session cookie. Confirm every running replica has the same FILBOT_WEB_DASHBOARD_PASSWORD and the latest deployment.");throw new Error("The password was accepted, but the dashboard session could not be verified (HTTP "+sessionResponse.status+"). Check the Railway logs.");}const session=await sessionResponse.json();if(session.ok!==true)throw new Error("The dashboard session could not be verified. Reload the page and try again.");$("credential").value="";showApp()}catch(err){$("loginError").textContent=err.name==="AbortError"?"Dashboard login timed out. Check the dashboard service logs.":err.message;$("credential").select()}finally{clearTimeout(timeout);button.disabled=false;button.classList.remove("is-loading");button.innerHTML=original}};
+$("loginForm").onsubmit=async e=>{e.preventDefault();const button=$("loginSubmit"),original=button.innerHTML;button.disabled=true;button.classList.add("is-loading");button.innerHTML="Authenticating…";$("loginError").textContent="";const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),15000);try{await api("/api/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({credential:$("credential").value}),signal:controller.signal});const sessionResponse=await fetch("/api/session",{credentials:"same-origin",cache:"no-store",signal:controller.signal});if(!sessionResponse.ok){const stage=sessionResponse.headers.get("x-filbot-auth-result");if(stage==="missing_cookie")throw new Error("The password was accepted, but the browser did not send the session cookie back. Check Firefox cookie protections for this Railway site.");if(stage==="invalid_cookie")throw new Error("The password was accepted, but this Railway instance rejected the session cookie. Confirm every running replica has the same FILBOT_WEB_DASHBOARD_PASSWORD and the latest deployment.");throw new Error("The password was accepted, but the dashboard session could not be verified (HTTP "+sessionResponse.status+"). Check the Railway logs.");}const session=await sessionResponse.json();if(session.ok!==true)throw new Error("The dashboard session could not be verified. Reload the page and try again.");$("credential").value="";location.reload()}catch(err){$("loginError").textContent=err.name==="AbortError"?"Dashboard login timed out. Check the dashboard service logs.":err.message;$("credential").select()}finally{clearTimeout(timeout);button.disabled=false;button.classList.remove("is-loading");button.innerHTML=original}};
 $("logout").onclick=async()=>{try{await api("/api/logout",{method:"POST"})}catch(_){}showLogin()};
 document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>{if($("botDialog").contains(b))$("botDialog").classList.add("hidden");view(b.dataset.view)});document.querySelectorAll("[data-jump]").forEach(b=>b.onclick=()=>view(b.dataset.jump));
 
@@ -1063,11 +1071,13 @@ function view(name,push=true){
  currentView=name;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("hidden",x.id!==name));document.querySelectorAll("[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===name));
  const meta={overview:["Overview","Live bot status and controls"],console:["Console","Live server chat and runtime events"],logs:["Logs","Structured diagnostics from every subsystem"],tools:["Tools","Dedicated pages for each Mineflayer tool"],"ai-context":["AI context","Control optional context sections"],"developer-tools":["Code tools","Approved utilities from the tools directory"],packets:["Packet Lab","Live packet trace and recent activity log"],"dashboard-settings":["Dashboard settings","Authorized servers and bot defaults"],files:["Data & files","Browse approved runtime files"],backups:["Backups","Create a compressed runtime archive"]};
  const page=meta[name]||meta.overview;$("pageTitle").textContent=page[0];$("pageSubtitle").textContent=page[1];
+ if(isSectionDisabled(name)){const section=$(name);if(section){const notice=document.createElement("div");notice.className="section-access-notice";notice.setAttribute("role","status");notice.textContent=sectionAccessMessage(name);section.replaceChildren(notice)}if(packetFlowPoll){clearInterval(packetFlowPoll);packetFlowPoll=null}if(push){const hash="#"+name;if(location.hash!==hash)history.pushState({view:name},"",hash)}return}
  if(name==="overview")refresh();if(name==="files")loadFiles();if(name==="console")loadConsole();if(name==="logs")loadLogs();
  if(name==="packets"){loadPacketStatus();loadPacketCatalog();if(packetFlowPoll)clearInterval(packetFlowPoll);packetFlowPoll=setInterval(loadPacketStatus,500)}else if(packetFlowPoll){clearInterval(packetFlowPoll);packetFlowPoll=null}
  if(name==="dashboard-settings")loadDashboardSettings();if(name==="ai-context")loadAiContextSettings();
  if(name==="tools"){currentToolName="";$("toolCatalogView").classList.remove("hidden");$("toolDetailView").classList.add("hidden");loadTools()}
  if(name==="developer-tools"){currentDeveloperToolId="";$("developerToolCatalogView").classList.remove("hidden");$("developerToolDetailView").classList.add("hidden");loadDeveloperTools()}
+ if(dashboardAccess.visitor)lockVisitorControls($("app"));
  if(push){const hash="#"+name;if(location.hash!==hash)history.pushState({view:name},"",hash)}
 }
 let playerAnalyzerFullFocus=false;
@@ -1465,6 +1475,7 @@ $("developerToolDownload").onclick=()=>{if(lastDeveloperToolResult===null)return
 function syncRoute(){
  const raw=location.hash.replace(/^#/,"");
  if(raw.startsWith("developer-tools/")){
+  if(isSectionDisabled("developer-tools")){view("developer-tools",false);return}
   const name=decodeURIComponent(raw.slice("developer-tools/".length));
   view("developer-tools",false);
   if(developerToolCatalog.length)openDeveloperToolPage(name,false);
@@ -1472,6 +1483,7 @@ function syncRoute(){
   return;
  }
  if(raw.startsWith("tools/")){
+  if(isSectionDisabled("tools")){view("tools",false);return}
   const name=decodeURIComponent(raw.slice(6));
   view("tools",false);
   if(toolCatalog.length)openToolPage(name,false);
@@ -1627,9 +1639,21 @@ function createWebDashboard(options = {}) {
   const onAmbientStop = typeof options.onAmbientStop === 'function' ? options.onAmbientStop : () => {};
   const host = String(options.host || '127.0.0.1');
   const port = Number(options.port === undefined ? 8765 : options.port);
-  const password = options.password === undefined ? String(process.env.FILBOT_WEB_DASHBOARD_PASSWORD || '') : String(options.password || '');
+  const password = options.password === undefined ? String((options.env || process.env).FILBOT_WEB_DASHBOARD_PASSWORD || '') : String(options.password || '');
+  const accessConfig = options.accessConfig || parseDashboardAccessConfig(options.env || process.env);
+  const secondaryPassword = accessConfig.secondaryPassword;
+  const secondaryVisitor = accessConfig.secondaryVisitor === true;
+  const secondaryDisabledSections = [...accessConfig.secondaryDisabledSections];
   const isLoopbackHost = host === 'localhost' || host === '::1' || host === '::ffff:127.0.0.1' || host.startsWith('127.');
   if (password && (Buffer.byteLength(password, 'utf8') < 16 || Buffer.byteLength(password, 'utf8') > 1024)) throw new TypeError('FILBOT_WEB_DASHBOARD_PASSWORD must contain 16–1024 bytes');
+  if (secondaryPassword) {
+    const primaryCredential = password || String(ownerAuth && ownerAuth.snapshot && ownerAuth.snapshot().code || '');
+    const primaryDigest = crypto.createHash('sha256').update(primaryCredential, 'utf8').digest();
+    const secondaryDigest = crypto.createHash('sha256').update(secondaryPassword, 'utf8').digest();
+    if (crypto.timingSafeEqual(primaryDigest, secondaryDigest)) {
+      throw new TypeError('The secondary dashboard password must be different from the primary credential');
+    }
+  }
   if (!isLoopbackHost && !password) throw new TypeError('Set FILBOT_WEB_DASHBOARD_PASSWORD (at least 16 bytes) before exposing the dashboard beyond loopback');
   if (!ownerAuth || typeof ownerAuth.snapshot !== 'function') throw new TypeError('Web dashboard requires Owner authentication state');
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new TypeError('Invalid web dashboard port');
@@ -1679,30 +1703,46 @@ function createWebDashboard(options = {}) {
     return crypto.randomBytes(32).toString('base64url');
   }
   function pruneExpiredSessions(now = Date.now()) {
-    for (const [token, expiry] of sessions) if (!Number.isSafeInteger(expiry) || expiry <= now) sessions.delete(token);
+    for (const [token, session] of sessions) {
+      if (!session || !Number.isSafeInteger(session.expiresAt) || session.expiresAt <= now) sessions.delete(token);
+    }
+  }
+  function currentSession(req) {
+    const token = cookieToken(req);
+    if (!token) return null;
+    const now = Date.now();
+    const session = sessions.get(token);
+    if (!session || !Number.isSafeInteger(session.expiresAt) || session.expiresAt <= now) {
+      sessions.delete(token);
+      return null;
+    }
+    const refreshed = { ...session, expiresAt: now + sessionTtlMs };
+    sessions.delete(token);
+    sessions.set(token, refreshed);
+    return refreshed;
   }
   function authenticated(req) {
-    const token = cookieToken(req);
-    if (!token) return false;
-    const now = Date.now();
-    const expiry = sessions.get(token);
-    if (!expiry || expiry <= now) { sessions.delete(token); return false; }
-    sessions.delete(token);
-    sessions.set(token, now + sessionTtlMs);
-    return true;
+    return Boolean(currentSession(req));
   }
   function clearSession(req, res) {
     sessions.delete(cookieToken(req));
     const secure = (req.socket && req.socket.encrypted === true) || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https';
     res.setHeader('set-cookie', 'filbot_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' + (secure ? '; Secure' : ''));
   }
-  function safeEqualCredential(value) {
-    if (typeof value !== 'string' || value.length === 0 || Buffer.byteLength(value, 'utf8') > 1024) return false;
-    const expected = password || String(ownerAuth.snapshot().code || '');
-    if (!password && !/^\d{6}$/.test(expected)) return false;
+  function safeEqualCredential(value, expected) {
     const candidateDigest = crypto.createHash('sha256').update(value, 'utf8').digest();
-    const expectedDigest = crypto.createHash('sha256').update(expected, 'utf8').digest();
+    const expectedDigest = crypto.createHash('sha256').update(expected || '', 'utf8').digest();
     return crypto.timingSafeEqual(candidateDigest, expectedDigest);
+  }
+  function resolveCredentialAccount(value) {
+    if (typeof value !== 'string' || value.length === 0 || Buffer.byteLength(value, 'utf8') > 1024) return null;
+    const primaryCredential = password || String(ownerAuth.snapshot().code || '');
+    const validPrimary = Boolean(password) || /^\d{6}$/u.test(primaryCredential);
+    const primaryMatches = validPrimary && safeEqualCredential(value, primaryCredential);
+    const secondaryMatches = Boolean(secondaryPassword) && safeEqualCredential(value, secondaryPassword);
+    if (secondaryMatches) return { account: 'secondary', visitor: secondaryVisitor };
+    if (primaryMatches) return { account: 'primary', visitor: false };
+    return null;
   }
   async function bodyJson(req, maxLength = 4096) {
     let raw = '';
@@ -2050,7 +2090,8 @@ function createWebDashboard(options = {}) {
         return send(res, 400, { error: error.message }, { 'x-filbot-auth-result': 'malformed_request' });
       }
       const credential = typeof body.credential === 'string' ? body.credential : String(body.code || '');
-      if (!safeEqualCredential(credential)) {
+      const account = resolveCredentialAccount(credential);
+      if (!account) {
         record.attempts += 1;
         record.lastAttemptAt = now;
         if (record.attempts >= maxAttempts) { record.attempts = 0; record.blockedUntil = now + lockoutMs; }
@@ -2062,9 +2103,9 @@ function createWebDashboard(options = {}) {
       }
       failures.delete(key);
       const token = createSessionToken();
-      sessions.set(token, now + sessionTtlMs);
+      sessions.set(token, { expiresAt: now + sessionTtlMs, account: account.account, visitor: account.visitor });
       const secure = (req.socket && req.socket.encrypted === true) || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https';
-      console.info('[FILbot dashboard auth] POST /api/login result=accepted cookie_secure=' + String(secure));
+      console.info('[FILbot dashboard auth] POST /api/login result=accepted account=' + account.account + ' visitor=' + String(account.visitor) + ' cookie_secure=' + String(secure));
       return send(res, 200, { ok: true }, {
         'set-cookie': 'filbot_session=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' + Math.floor(sessionTtlMs / 1000) + (secure ? '; Secure' : ''),
         'x-filbot-auth-result': 'accepted'
@@ -2072,9 +2113,18 @@ function createWebDashboard(options = {}) {
     }
     if (req.method === 'GET' && url.pathname === '/api/session') {
       const token = cookieToken(req);
-      if (authenticated(req)) {
-        console.info('[FILbot dashboard auth] GET /api/session result=valid');
-        return send(res, 200, { ok: true, dashboardBase }, { 'x-filbot-auth-result': 'valid' });
+      const session = currentSession(req);
+      if (session) {
+        console.info('[FILbot dashboard auth] GET /api/session result=valid account=' + session.account);
+        return send(res, 200, {
+          ok: true,
+          dashboardBase,
+          account: session.account,
+          visitor: session.visitor === true,
+          disabledSections: session.account === 'secondary' ? secondaryDisabledSections : [],
+          sectionMessages: session.account === 'secondary' ? accessConfig.secondarySectionMessages : {},
+          defaultSectionMessage: accessConfig.secondarySectionMessage
+        }, { 'x-filbot-auth-result': 'valid' });
       }
       const reason = token ? 'invalid_cookie' : 'missing_cookie';
       console.warn('[FILbot dashboard auth] GET /api/session result=' + reason);
@@ -2083,7 +2133,22 @@ function createWebDashboard(options = {}) {
     if (req.method === 'POST' && url.pathname === '/api/logout') {
       clearSession(req, res); return send(res, 200, { ok: true });
     }
-    if (!authenticated(req)) return send(res, 401, { error: 'Authentication required' });
+    const session = currentSession(req);
+    if (!session) return send(res, 401, { error: 'Authentication required' });
+    const section = sectionForApiPath(url.pathname);
+    if (session.account === 'secondary' && section && secondaryDisabledSections.includes(section)) {
+      return send(res, 403, {
+        error: sectionMessageFor(accessConfig, section),
+        code: 'SECTION_DISABLED',
+        section
+      });
+    }
+    if (session.visitor === true && (isUnsafeMethod || url.pathname === '/api/backup')) {
+      return send(res, 403, {
+        error: 'Visitor mode is read-only. This account can view data but cannot perform actions.',
+        code: 'VISITOR_READ_ONLY'
+      });
+    }
     const botId = String(req.headers['x-filbot-active-bot'] || url.searchParams.get('bot') || 'primary');
     if (!/^(?:primary|bot-[a-f0-9]{12})$/u.test(botId)) return send(res, 400, { error: 'Invalid bot session identifier' });
     const primaryOnlyRoutes = [

@@ -133,3 +133,53 @@ The pool always disables per-worker reconnect-resume mode and will not replace a
 A server cannot receive a packet before a TCP connection exists. For a normal Minecraft login, Mineflayer performs the handshake and submits the bot's configured username through the protocol's login-start flow. Packet Lab then permits selected protocol-serializer writes in the active `login`, `configuration` or `play` state. The client must be in the requested stage; `handshake`, `login_start` and encryption identity/control packets are not user-overridable. The UI displays the selected bot identity so a probe is attributable to that session.
 
 This makes login-stage testing possible without pretending packets can be sent before the network connection. It does not provide raw TCP crafting, identity spoofing, handshake bypass, or unbounded packet throughput.
+
+
+## Secondary dashboard account and section permissions
+
+FILbot supports one optional secondary account. It has no username: enter its password in the same login field used by the primary account. The primary account continues to use `FILBOT_WEB_DASHBOARD_PASSWORD` (or the temporary Owner code on loopback when no primary password is configured). The secondary password is read only by the server from its environment and is never returned by an API or displayed in the browser.
+
+```dotenv
+FILBOT_WEB_DASHBOARD_SECONDARY_PASSWORD=replace-with-a-unique-password-of-at-least-16-bytes
+FILBOT_WEB_DASHBOARD_SECONDARY_VISITOR=true
+```
+
+With `FILBOT_WEB_DASHBOARD_SECONDARY_VISITOR=true`, the secondary account is read-only. It can view data and capability descriptions, but every state-changing HTTP request is rejected by the backend, not merely disabled in JavaScript. The `GET /api/backup` archive-generation endpoint is also blocked for Visitor sessions. Logout remains available. The UI disables action buttons and form controls and marks them with the circled-slash (`⊘`) symbol. Navigation and bot-session selection remain enabled so the account can inspect permitted areas.
+
+Set Visitor to `false` (the default) to give the secondary account normal control access, subject to the section restrictions below.
+
+Disable selected sections for the secondary account:
+
+```dotenv
+FILBOT_WEB_DASHBOARD_SECONDARY_DISABLED_SECTIONS=packets,tools,files
+FILBOT_WEB_DASHBOARD_SECONDARY_SECTION_MESSAGE=This section is not enabled for this account.
+FILBOT_WEB_DASHBOARD_SECONDARY_SECTION_MESSAGES='{"packets":"Packet Lab access is disabled.","tools":"Tool controls are restricted for this account."}'
+```
+
+Supported section IDs:
+
+| Section ID | Dashboard area |
+| --- | --- |
+| `bot-sessions` | Bot sessions in the sidebar |
+| `overview` | Overview |
+| `console` | Console |
+| `logs` | Logs |
+| `tools` | Tools |
+| `ai-context` | AI context |
+| `developer-tools` | Code tools |
+| `packets` | Packet Lab |
+| `dashboard-settings` | Dashboard settings |
+| `files` | Data & files |
+| `backups` | Backups |
+
+`FILBOT_WEB_DASHBOARD_SECONDARY_SECTION_MESSAGE` is the fallback notice (1–500 characters). The optional `FILBOT_WEB_DASHBOARD_SECONDARY_SECTION_MESSAGES` is a JSON object keyed by section ID; each value must be a string of 1–500 characters. A section's specific message takes priority over the fallback. When a disabled section is opened, its content is replaced with the configured notice. Its API routes return HTTP 403 with code `SECTION_DISABLED` and the same message. Thus UI hiding does not grant access to restricted backend routes.
+
+Security behavior:
+
+- The secondary password must be 16–1024 UTF-8 bytes and must differ from the primary dashboard password or temporary Owner code.
+- Login uses the existing per-client failure tracking and lockout.
+- Sessions use the existing random, HttpOnly, SameSite=Strict cookie and eight-hour sliding expiration.
+- Visitor mode denies every non-read HTTP method except logout, plus the backup-generation GET route.
+- The browser reloads after successful login so cached UI or data from a previous account cannot remain visible after switching accounts.
+- The primary account is unaffected by secondary-account section restrictions.
+- Section notices are inserted as plain text, not HTML.

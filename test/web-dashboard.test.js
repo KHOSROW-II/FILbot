@@ -36,6 +36,8 @@ async function fixture(t, options = {}) {
   const dashboard = createWebDashboard({
     root, logDirectory: directory, host: options.host || '127.0.0.1', port: 0,
     password: options.password,
+    accessConfig: options.accessConfig,
+    env: options.env,
     maxLoginFailureRecords: options.maxLoginFailureRecords,
     loginClientKey: options.loginClientKey,
     backupTimeoutMs: options.backupTimeoutMs,
@@ -1306,4 +1308,96 @@ test('Packet Worker Pool API is authenticated and dispatches start and emergency
   assert.equal(stopped.status, 200);
   assert.equal((await stopped.json()).status.state, 'stopped');
   assert.deepEqual(calls.map(call => call.action), ['start', 'stop']);
+});
+
+
+test('secondary Visitor account can read dashboard data but cannot perform actions or create a backup', async t => {
+  const accessConfig = require('../src/web/dashboard-access').parseDashboardAccessConfig({
+    FILBOT_WEB_DASHBOARD_SECONDARY_PASSWORD: 'secondary-viewer-account-password',
+    FILBOT_WEB_DASHBOARD_SECONDARY_VISITOR: 'true'
+  });
+  const { base, commands } = await fixture(t, { accessConfig });
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: 'secondary-viewer-account-password' })
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const session = await (await fetch(base + '/api/session', { headers: { cookie } })).json();
+  assert.equal(session.account, 'secondary');
+  assert.equal(session.visitor, true);
+
+  const status = await fetch(base + '/api/status', { headers: { cookie } });
+  assert.equal(status.status, 200);
+
+  const command = await fetch(base + '/api/command', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ command: 'help' })
+  });
+  assert.equal(command.status, 403);
+  assert.equal((await command.json()).code, 'VISITOR_READ_ONLY');
+  assert.deepEqual(commands, []);
+
+  const backup = await fetch(base + '/api/backup', { headers: { cookie } });
+  assert.equal(backup.status, 403);
+  assert.equal((await backup.json()).code, 'VISITOR_READ_ONLY');
+
+  const page = await fetch(base + '/');
+  const html = await page.text();
+  assert.match(html, /visitor-mode/);
+  assert.match(html, /⊘/);
+
+  const logout = await fetch(base + '/api/logout', { method: 'POST', headers: { cookie } });
+  assert.equal(logout.status, 200);
+  assert.equal((await fetch(base + '/api/session', { headers: { cookie } })).status, 401);
+});
+
+test('secondary account section restrictions are enforced for reads and return configured messages', async t => {
+  const accessConfig = require('../src/web/dashboard-access').parseDashboardAccessConfig({
+    FILBOT_WEB_DASHBOARD_SECONDARY_PASSWORD: 'secondary-operator-account-password',
+    FILBOT_WEB_DASHBOARD_SECONDARY_DISABLED_SECTIONS: 'packets,tools',
+    FILBOT_WEB_DASHBOARD_SECONDARY_SECTION_MESSAGE: 'This section is not enabled for this account.',
+    FILBOT_WEB_DASHBOARD_SECONDARY_SECTION_MESSAGES: '{"packets":"Packet Lab is disabled for this account."}'
+  });
+  const { base, commands } = await fixture(t, { accessConfig });
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: 'secondary-operator-account-password' })
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+
+  const packets = await fetch(base + '/api/packet/status', { headers: { cookie } });
+  assert.equal(packets.status, 403);
+  const packetError = await packets.json();
+  assert.equal(packetError.code, 'SECTION_DISABLED');
+  assert.equal(packetError.section, 'packets');
+  assert.equal(packetError.error, 'Packet Lab is disabled for this account.');
+
+  const tools = await fetch(base + '/api/tools', { headers: { cookie } });
+  assert.equal(tools.status, 403);
+  assert.equal((await tools.json()).error, 'This section is not enabled for this account.');
+
+  const overview = await fetch(base + '/api/status', { headers: { cookie } });
+  assert.equal(overview.status, 200);
+
+  const command = await fetch(base + '/api/command', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ command: 'help' })
+  });
+  assert.equal(command.status, 202);
+  assert.deepEqual(commands, ['help']);
+});
+
+test('secondary dashboard password must not duplicate the primary credential', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-web-auth-duplicate-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  assert.throws(() => createWebDashboard({
+    root, host: '127.0.0.1', port: 0,
+    password: 'shared-dashboard-account-password',
+    accessConfig: require('../src/web/dashboard-access').parseDashboardAccessConfig({
+      FILBOT_WEB_DASHBOARD_SECONDARY_PASSWORD: 'shared-dashboard-account-password'
+    }),
+    ownerAuth: { snapshot: () => ({ code: '123456' }) }
+  }), /different from the primary credential/);
 });
