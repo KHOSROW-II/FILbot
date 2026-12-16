@@ -96,7 +96,7 @@ function sectionForApiPath(pathname) {
   if (pathname === '/api/tools' || pathname.startsWith('/api/tools/')) return 'tools';
   if (pathname === '/api/ai-context') return 'ai-context';
   if (pathname === '/api/developer-tools' || pathname.startsWith('/api/developer-tools/')) return 'developer-tools';
-  if (pathname === '/api/packet' || pathname.startsWith('/api/packet/')) return 'packets';
+  if (/^\/api\/packet(?:\/|$)/u.test(pathname)) return 'packets';
   if (pathname === '/api/dashboard-settings') return 'dashboard-settings';
   if (pathname === '/api/files' || pathname === '/api/download') return 'files';
   if (pathname === '/api/backup') return 'backups';
