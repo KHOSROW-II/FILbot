@@ -1581,3 +1581,48 @@ test('structured logs and safe file browsing follow the selected Bot workspace',
   const deniedSecret = await fetch(base + '/api/download?file=' + encodeURIComponent('data/fleet/bot-data/auth-data.json'), { headers });
   assert.equal(deniedSecret.status, 404);
 });
+
+
+test('dashboard backup categories are selectable and never include Bot auth credentials', async t => {
+  let manifest = null;
+  let spawnCount = 0;
+  const { base, root } = await fixture(t, {
+    spawnBackup: (_command, args) => {
+      spawnCount += 1;
+      const listPath = args[args.indexOf('--files-from') + 1];
+      manifest = require('node:fs').readFileSync(listPath);
+      const child = new (require('node:events').EventEmitter)();
+      child.stderr = new (require('node:stream').PassThrough)();
+      child.exitCode = null;
+      child.kill = () => false;
+      setImmediate(async () => {
+        await fs.writeFile(args[1], Buffer.from('fake-gzip-archive'));
+        child.exitCode = 0;
+        child.emit('close', 0, null);
+      });
+      return child;
+    }
+  });
+  const botDirectory = path.join(root, 'data', 'fleet', 'bot-data');
+  await fs.mkdir(botDirectory, { recursive: true });
+  await fs.writeFile(path.join(botDirectory, 'tool-controls.json'), '{"schemaVersion":1}');
+  await fs.writeFile(path.join(botDirectory, 'auth-data.json'), '{"password":"private"}');
+
+  const login = await fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: '123456' })
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const invalid = await fetch(base + '/api/backup?include=not-a-category', { headers: { cookie } });
+  assert.equal(invalid.status, 400);
+  assert.equal(spawnCount, 0);
+
+  const response = await fetch(base + '/api/backup?include=bots', { headers: { cookie } });
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'fake-gzip-archive');
+  assert.equal(spawnCount, 1);
+  const names = manifest.toString('utf8').split('\\0').filter(Boolean);
+  assert.ok(names.includes('data/fleet/bot-data/tool-controls.json'));
+  assert.ok(!names.includes('data/fleet/bot-data/auth-data.json'));
+  assert.ok(!names.includes('logs/structured/session.jsonl'));
+});
