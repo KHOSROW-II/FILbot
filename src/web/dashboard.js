@@ -680,7 +680,7 @@ async function runProxyPoolRequest(action,body,id){
    return d;
   }catch(e){$("proxyPoolError").textContent=e.message;toast(e.message);throw e}
   finally{
-   if(button)button.classList.remove("is-loading");
+   if(button){button.disabled=false;button.classList.remove("is-loading")}
    await loadProxyPool(action==="pull");
   }
  }
