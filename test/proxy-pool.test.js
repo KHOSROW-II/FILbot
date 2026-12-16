@@ -39,40 +39,61 @@ test('Minecraft handshake frame encodes the configured endpoint and status state
   assert.ok(packet.length > 10);
 });
 
-test('Proxy Pool persists sources, settings, tested queues and auto-setup preference', async t => {
+test('Proxy Pool pulls sources, runs randomized Minecraft login probes, splits queues and persists state', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-pool-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const probeUsernames = [];
   const probe = async (url, target, settings, options) => {
-    if (options.login) return { ok: true, loginProbe: { state: 'accepted', detail: 'Login Success' } };
+    if (options.login) {
+      probeUsernames.push(options.username);
+      return { ok: true, loginProbe: { state: 'accepted', detail: 'Login Success' } };
+    }
     return { ok: true, connectMs: 12, pingMs: 42, status: { version: { name: '1.20.4' } } };
   };
+  const proxyText = '1.2.3.4:8080\n8.8.8.8:8080\n9.9.9.9:8080\n4.2.2.2:8080\n';
   const pool = createProxyPool({
     root,
-    fetch: async () => { throw new Error('not used'); },
+    fetch: async url => ({ ok: true, status: 200, text: async () => proxyText }),
     probe,
     authorizeTarget: (host, port) => host === 'mc.example.net' && port === 25565
   });
   pool.updateSettings({
     target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
-    sources: ['https://github.com/example/proxies'],
-    maxPingMs: 100,
-    workers: 2,
-    intervalMs: 5000,
-    failureLimit: 3
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/list.txt'],
+    maxPingMs: 100, workers: 2, intervalMs: 5000, failureLimit: 3
   });
+  const pulled = await pool.pull();
+  assert.equal(pulled.found, 4);
+  const tested = await pool.test();
+  assert.equal(tested.tested, 4);
+  assert.equal(tested.accepted, 4);
+  assert.equal(tested.active, 2);
+  assert.equal(tested.reserve, 2);
+  const snapshot = pool.status();
+  assert.equal(new Set([...snapshot.activeQueue, ...snapshot.reserveQueue].map(item => item.id)).size, 4);
+  assert.equal(probeUsernames.length, 4);
+  assert.ok(probeUsernames.every(name => /^player_\d{1,4}$/u.test(name)));
   const stateFile = pool.statePath;
   assert.ok(fs.existsSync(path.dirname(stateFile)));
-  fs.writeFileSync(path.join(root, 'source.txt'), 'http://1.2.3.4:8080\nsocks5://8.8.8.8:1080\n');
-  const poolModule = require('../src/web/proxy-pool');
-  const candidates = poolModule.parseProxyCandidates(fs.readFileSync(path.join(root, 'source.txt'), 'utf8'), 'source');
-  pool.statePath;
-  assert.equal(candidates.length, 2);
-  const state = pool.status();
-  assert.equal(state.settings.maxPingMs, 100);
-  assert.deepEqual(state.sources, ['https://github.com/example/proxies']);
   pool.setAutoSetup(false);
   pool.close();
   const stored = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   assert.equal(stored.settings.maxPingMs, 100);
+  assert.deepEqual(stored.sources, ['https://raw.githubusercontent.com/example/proxies/main/list.txt']);
+  assert.equal(stored.proxies.length, 4);
+  assert.equal(stored.activeQueue.length, 2);
+  assert.equal(stored.reserveQueue.length, 2);
   assert.equal(stored.autoSetup.enabled, false);
+});
+
+test('Proxy Pool rejects a test target outside the configured server allowlist', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-pool-target-'));
+  try {
+    const pool = createProxyPool({ root, fetch: async () => ({ ok: true, text: async () => '' }), authorizeTarget: () => false });
+    assert.throws(() => pool.updateSettings({
+      target: { host: 'untrusted.example', port: 25565, version: '1.20.4' },
+      sources: []
+    }), /authorized-server list/);
+    pool.close();
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

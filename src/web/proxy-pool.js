@@ -380,8 +380,10 @@ function createProxyPool(options = {}) {
   state.buttons.pull = 'idle';
   state.buttons.test = 'idle';
   state.buttons.start = state.running ? 'ready' : 'idle';
-  let autoTimer = null;
+  let activeTimer = null;
+  let reserveTimer = null;
   let cyclePromise = null;
+  let reserveCyclePromise = null;
   let operationPromise = null;
   let closed = false;
 
@@ -391,7 +393,9 @@ function createProxyPool(options = {}) {
   }
 
   function getTarget() {
-    const parsed = parseServerEndpoint(state.settings.target.host + ':' + state.settings.target.port);
+    const targetHost = String(state.settings.target.host || '').trim();
+    const endpointHost = net.isIP(targetHost) === 6 ? '[' + targetHost + ']' : targetHost;
+    const parsed = parseServerEndpoint(endpointHost + ':' + state.settings.target.port);
     const target = { host: parsed.host, port: parsed.port, version: String(state.settings.target.version || '1.20.4') };
     if (!/^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?$/u.test(target.version)) throw new TypeError('Minecraft test version must look like 1.20.4');
     if (!authorizeTarget(target.host, target.port)) throw new Error('The Proxy Pool test target must be included in the dashboard authorized-server list');
@@ -472,6 +476,10 @@ function createProxyPool(options = {}) {
     };
     state.sources = sources;
     persist();
+    if (state.autoSetup.enabled) {
+      stopAutoTimer();
+      startAutoTimer();
+    }
     return status();
   }
 
@@ -721,38 +729,40 @@ function createProxyPool(options = {}) {
     return true;
   }
 
-  async function healthCycle() {
-    if (closed || cyclePromise || operationPromise || !state.autoSetup.enabled || !state.proxies.length) return false;
-    cyclePromise = (async () => {
-      const target = getTarget();
-      const monitoredIds = [...new Set([...state.activeQueue, ...state.reserveQueue])];
-      const monitored = monitoredIds.map(getProxy).filter(Boolean);
-      await mapLimit(monitored, state.settings.workers, async proxy => {
-        const result = probe
-          ? await probe(proxy.url, target, state.settings, { login: false, health: true })
-          : await minecraftStatusProbe(proxy.url, target, state.settings);
-        proxy.checks = Number(proxy.checks || 0) + 1;
-        proxy.lastCheckedAt = new Date().toISOString();
-        const ok = Boolean(result && result.ok === true &&
-          Number.isFinite(result.pingMs) && result.pingMs <= state.settings.maxPingMs);
-        if (ok) {
-          proxy.state = 'healthy';
-          proxy.pingMs = result.pingMs;
-          proxy.connectMs = Number.isFinite(result.connectMs) ? result.connectMs : proxy.connectMs;
-          proxy.consecutiveFailures = 0;
-          proxy.lastError = null;
-        } else {
-          proxy.consecutiveFailures = Number(proxy.consecutiveFailures || 0) + 1;
-          proxy.state = 'degraded';
-          proxy.lastError = String(result && result.error ||
-            (!result || !result.ok ? 'Proxy status check failed' : 'Ping exceeded configured threshold')).slice(0, 220);
-        }
-      });
+  async function runQueueHealthCheck(queueName) {
+    const queue = queueName === 'active' ? state.activeQueue : state.reserveQueue;
+    if (closed || operationPromise || !state.autoSetup.enabled || !state.proxies.length || !queue.length) return false;
+    const target = getTarget();
+    const monitored = [...new Set(queue)].map(getProxy).filter(Boolean);
+    await mapLimit(monitored, state.settings.workers, async proxy => {
+      proxy.state = 'testing';
+      const result = probe
+        ? await probe(proxy.url, target, state.settings, { login: false, health: true, queue: queueName })
+        : await minecraftStatusProbe(proxy.url, target, state.settings);
+      proxy.checks = Number(proxy.checks || 0) + 1;
+      proxy.lastCheckedAt = new Date().toISOString();
+      const ok = Boolean(result && result.ok === true &&
+        Number.isFinite(result.pingMs) && result.pingMs <= state.settings.maxPingMs);
+      if (ok) {
+        proxy.state = 'healthy';
+        proxy.pingMs = result.pingMs;
+        proxy.connectMs = Number.isFinite(result.connectMs) ? result.connectMs : proxy.connectMs;
+        proxy.consecutiveFailures = 0;
+        proxy.lastError = null;
+      } else {
+        proxy.consecutiveFailures = Number(proxy.consecutiveFailures || 0) + 1;
+        proxy.state = 'degraded';
+        proxy.lastError = String(result && result.error ||
+          (!result || !result.ok ? 'Proxy status check failed' : 'Ping exceeded configured threshold')).slice(0, 220);
+      }
+    });
+    if (queueName === 'active') {
       const failedActive = state.activeQueue.filter(id => {
         const proxy = getProxy(id);
         return !proxy || proxy.consecutiveFailures >= state.settings.failureLimit;
       });
       for (const id of failedActive) await replaceFailedProxy(id);
+    } else {
       const failedReserve = state.reserveQueue.filter(id => {
         const proxy = getProxy(id);
         return !proxy || proxy.consecutiveFailures >= state.settings.failureLimit;
@@ -762,30 +772,50 @@ function createProxyPool(options = {}) {
         const proxy = getProxy(id);
         if (proxy) {
           proxy.state = 'quarantined';
+          proxy.lastError = proxy.lastError || 'Reserve health check exceeded the failure threshold';
           if (!state.quarantinedQueue.includes(id)) state.quarantinedQueue.push(id);
         }
       }
-      persist();
-      return true;
-    })();
-    try { return await cyclePromise; }
-    catch (error) {
+    }
+    persist();
+    return true;
+  }
+
+  async function healthCycle() {
+    if (closed || cyclePromise || operationPromise || !state.autoSetup.enabled) return false;
+    cyclePromise = runQueueHealthCheck('active').catch(error => {
       state.lastError = String(error && error.message || error).slice(0, 500);
       persist();
       return false;
-    } finally { cyclePromise = null; }
+    }).finally(() => { cyclePromise = null; });
+    return cyclePromise;
+  }
+
+  async function reserveHealthCycle() {
+    if (closed || reserveCyclePromise || operationPromise || !state.autoSetup.enabled) return false;
+    reserveCyclePromise = runQueueHealthCheck('reserve').catch(error => {
+      state.lastError = String(error && error.message || error).slice(0, 500);
+      persist();
+      return false;
+    }).finally(() => { reserveCyclePromise = null; });
+    return reserveCyclePromise;
   }
 
   function stopAutoTimer() {
-    if (autoTimer) clearInterval(autoTimer);
-    autoTimer = null;
+    if (activeTimer) clearInterval(activeTimer);
+    if (reserveTimer) clearInterval(reserveTimer);
+    activeTimer = null;
+    reserveTimer = null;
   }
 
   function startAutoTimer() {
-    if (closed || autoTimer) return;
-    autoTimer = setInterval(() => { healthCycle().catch(() => {}); }, state.settings.intervalMs);
-    if (typeof autoTimer.unref === 'function') autoTimer.unref();
+    if (closed || activeTimer || reserveTimer) return;
+    activeTimer = setInterval(() => { healthCycle().catch(() => {}); }, state.settings.intervalMs);
+    reserveTimer = setInterval(() => { reserveHealthCycle().catch(() => {}); }, state.settings.intervalMs);
+    if (typeof activeTimer.unref === 'function') activeTimer.unref();
+    if (typeof reserveTimer.unref === 'function') reserveTimer.unref();
     healthCycle().catch(() => {});
+    reserveHealthCycle().catch(() => {});
   }
 
   function setAutoSetup(enabled) {
@@ -813,6 +843,7 @@ function createProxyPool(options = {}) {
     stop,
     setAutoSetup,
     healthCycle,
+    reserveHealthCycle,
     close,
     statePath
   });
