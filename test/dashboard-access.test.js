@@ -60,7 +60,12 @@ test('API paths are assigned to their UI sections for server-side enforcement', 
   assert.equal(sectionForApiPath('/api/status'), 'overview');
   assert.equal(sectionForApiPath('/api/bots'), 'bot-sessions');
   assert.equal(sectionForApiPath('/api/tools/execute'), 'tools');
+  assert.equal(sectionForApiPath('/api/packet'), 'packets');
   assert.equal(sectionForApiPath('/api/packet/catalog'), 'packets');
+  assert.equal(sectionForApiPath('/api/packet/pool/status'), 'packets');
+  assert.equal(sectionForApiPath('/api/packet/pool/start'), 'packets');
+  assert.equal(sectionForApiPath('/api/packet/pool/stop'), 'packets');
+  assert.equal(sectionForApiPath('/api/packetize'), null);
   assert.equal(sectionForApiPath('/api/download'), 'files');
   assert.equal(sectionForApiPath('/api/backup'), 'backups');
   assert.equal(sectionForApiPath('/api/session'), null);
