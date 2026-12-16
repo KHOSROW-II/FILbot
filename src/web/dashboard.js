@@ -293,6 +293,21 @@ async function loadBots(){
   renderPacketPoolWorkers();
  }catch(error){if(!String(error.message).includes("Session expired"))toast(error.message)}
 }
+function syncPacketPoolSelection(){
+ const count=$("packetPoolWorkers").selectedOptions.length;
+ const floors=[
+  ["packetPoolPps",Math.max(2,count)],
+  ["packetPoolBps",Math.max(256,count*128)],
+  ["packetPoolPackets",Math.max(2,count)],
+  ["packetPoolBytes",Math.max(2048,count*1024)]
+ ];
+ for(const [id,floor] of floors){
+  const input=$(id);input.min=String(floor);
+  if(count>0&&Number(input.value)<floor)input.value=String(floor);
+ }
+ $("packetPoolSelectionNote").textContent=count+" selected · choose 2–4 sessions on the same explicitly trusted host and port";
+ $("packetPoolStart").disabled=count<2||count>4;
+}
 function renderPacketPoolWorkers(){
  const select=$("packetPoolWorkers");if(!select)return;
  const previous=new Set(Array.from(select.selectedOptions||[]).map(option=>option.value));
@@ -313,15 +328,9 @@ function renderPacketPoolWorkers(){
   Array.from(select.options).filter(option=>!option.disabled).slice(0,2)
    .forEach(option=>{option.selected=true});
  }
- const count=select.selectedOptions.length;
- $("packetPoolSelectionNote").textContent=count+" selected · choose 2–4 sessions on the same explicitly trusted host and port";
- $("packetPoolStart").disabled=count<2||count>4;
+ syncPacketPoolSelection();
 }
-$("packetPoolWorkers").addEventListener("change",()=>{
- const count=$("packetPoolWorkers").selectedOptions.length;
- $("packetPoolSelectionNote").textContent=count+" selected · choose 2–4 sessions on the same explicitly trusted host and port";
- $("packetPoolStart").disabled=count<2||count>4;
-});
+$("packetPoolWorkers").addEventListener("change",syncPacketPoolSelection);
 function renderBotSessions(){
  const box=$("botSessionList");if(!box)return;box.replaceChildren();
  for(const bot of botSessions){
