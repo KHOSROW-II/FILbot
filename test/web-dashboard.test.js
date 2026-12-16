@@ -47,6 +47,8 @@ async function fixture(t, options = {}) {
     ownerAuth: { snapshot: () => ({ code: '123456' }) },
     botFleet: options.botFleet,
     proxyPool: options.proxyPool,
+    getLogDirectory: options.getLogDirectory,
+    getStorageStatus: options.getStorageStatus,
     getStatus: botId => options.getStatus ? options.getStatus(botId) : ({ connected: true, username: 'testbot' }),
     getAiContextSettings: botId => options.getAiContextSettings ? options.getAiContextSettings(botId) : ({ ...aiContextSettings, playerProfile: false }),
     onAiContextSettingChange: async ({ key, enabled }, botId) => {
@@ -513,21 +515,26 @@ test('dashboard defaults to Overview and retains the chat and events console', a
   assert.match(html, /id="copyEventFeed"/);
   assert.match(html, /function copyConsoleFeed/);
   assert.match(html, /data-view="logs"/);
-  const sectionViews = [
-    "overview", "console", "logs", "tools", "ai-context",
-    "developer-tools", "packets", "proxy-pool", "dashboard-settings", "files", "backups"
-  ];
+  const sectionViews = ["overview", "bots", "logs", "packets", "proxy-pool", "files"];
   for (const section of sectionViews) {
     const button = html.match(new RegExp(`<button[^>]*data-view="${section}"[^>]*>([\\s\\S]*?)<\\/button>`));
     assert.ok(button, `navigation entry ${section} must exist`);
     assert.match(button[1], /<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">/);
   }
-  assert.equal((html.match(/<svg class="nav-icon"/g) || []).length, 12,
-    "every workspace section and the lock action must use a dedicated SVG icon");
+  const sidebarStart = html.indexOf('<aside class="side">');
+  const sidebarEnd = html.indexOf("</aside>", sidebarStart);
+  const sidebar = html.slice(sidebarStart, sidebarEnd);
+  assert.equal((sidebar.match(/<svg class="nav-icon"/g) || []).length, 7,
+    "each sidebar destination and lock action must use an SVG icon");
   assert.match(html, /<button id="logout"[^>]*><span class="ico"><svg class="nav-icon"/);
   assert.doesNotMatch(html, /<span class="ico">[◫⌘≋⚒◉⌁⚙▤⤓▣]/u,
     "sidebar navigation must not use text glyphs or emoji as icons");
+  assert.match(html, /data-view="console"/);
   assert.match(html, /data-view="tools"/);
+  assert.match(html, /data-view="dashboard-settings"/);
+  assert.doesNotMatch(html, /data-view="backups"/);
+  assert.match(html, /data-backup-scope value="bots"/);
+  assert.match(html, /id="storageHealthState"/);
   assert.match(html, /data-view="ai-context"/);
   assert.match(html, /id="ai-context" class="view hidden"/);
   assert.match(html, /Player-profile contents are never attached to ordinary chat requests/);
@@ -729,8 +736,10 @@ test('dashboard routes authenticated bot-session and packet actions to the selec
   assert.equal((await created.json()).bot.id, child.id);
   assert.deepEqual(calls.shift(), ['add', 'BotTwo']);
 
-  const primaryOnly = await fetch(base + '/api/files', { headers: { cookie, 'x-filbot-active-bot': child.id } });
-  assert.equal(primaryOnly.status, 409);
+  const workspaceFiles = await fetch(base + '/api/files', { headers: { cookie, 'x-filbot-active-bot': child.id } });
+  assert.equal(workspaceFiles.status, 200, 'workspace files are shared data, not restricted to the primary bot');
+  const storageStatus = await fetch(base + '/api/storage/status', { headers: { cookie, 'x-filbot-active-bot': child.id } });
+  assert.equal(storageStatus.status, 200);
 
   const childStatus = await fetch(base + '/api/status', { headers: { cookie, 'x-filbot-active-bot': child.id } });
   assert.equal(childStatus.status, 200);
