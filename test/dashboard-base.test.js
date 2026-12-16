@@ -253,5 +253,10 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   assert.equal(restoredBot.config.proxyUrl, 'http://1.2.3.4:8080');
   assert.equal(restoredChildren[0].options.env.FILBOT_PROXY_URL, 'http://1.2.3.4:8080');
   assert.equal(restoredBot.connected, false, 'restored bot is a fresh runtime connection');
+  const storageStatus = restoredDashboard.getStorageStatus();
+  assert.equal(storageStatus.configuredBots, 1);
+  assert.equal(storageStatus.restoredBots, 1);
+  assert.equal(storageStatus.botDefinitions.exists, true);
+  assert.equal(storageStatus.writable, true);
   await restoredDashboard.close();
 });
