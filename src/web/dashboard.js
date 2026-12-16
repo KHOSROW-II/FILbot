@@ -2440,7 +2440,7 @@ function createWebDashboard(options = {}) {
       if (index < segments.length - 1 && !segmentStat.isDirectory()) return null;
       if (index === segments.length - 1 && (!segmentStat.isFile() || segmentStat.nlink !== 1)) return null;
     }
-    const realRoot = await fs.realpath(logDirectory);
+    const realRoot = await fs.realpath(directory);
     const realFile = await fs.realpath(cursor);
     if (!realFile.startsWith(realRoot + path.sep)) return null;
     return { absolute: realFile, stat: await fs.stat(realFile) };
