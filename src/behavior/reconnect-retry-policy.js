@@ -99,7 +99,7 @@ function getKickReconnectPolicy(reason) {
   }
 
   if (/\b(?:ban|banned|blacklisted|blacklist|permanent(?:ly)? blocked)\b/u.test(text) ||
-      /notwhitelisted|notonwhitelist|ipblocked|permanentban/u.test(compact)) {
+      /ipblocked|permanentban/u.test(compact)) {
     return {
       kind: 'permanent_access_block',
       autoReconnect: false,
@@ -119,7 +119,8 @@ function getKickReconnectPolicy(reason) {
     };
   }
 
-  if (/not\s+whitelisted|whitelist(?:ed)?\s+(?:required|only)|you\s+are\s+not\s+on\s+the\s+whitelist/u.test(text)) {
+  if (/not\s+whitelisted|whitelist(?:ed)?\s+(?:required|only)|you\s+are\s+not\s+on\s+the\s+whitelist/u.test(text) ||
+      /notwhitelisted|notonwhitelist/u.test(compact)) {
     return {
       kind: 'whitelist_or_network_access',
       autoReconnect: false,
