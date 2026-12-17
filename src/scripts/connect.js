@@ -2782,7 +2782,7 @@ const COMMAND_HELP_NOTES = [
   '--owner-only         Ignore player chat/actions unless the sender authenticated as Owner',
   'Incoming TPA         Clear incoming requests that ask the bot to use /tpaccept are handled automatically',
   'Auto-auth            --auto-auth [1..10], default: 2 password arguments',
-  'Reconnect            Automatic retries use random centisecond delays: 0.50–2.50s first, then +1s windows.',
+  'Reconnect            Random centisecond delays: 0.50–2.50s, 2.50–3.50s, 7–10s third, then +1s windows.',
   'GameUp cooldown      Respects the server countdown; fallback is 10 minutes 1 second',
   'restart / .restart   Forces a fresh connection, even from a disconnected state',
   'Tab                  Complete local commands or server commands after cmd (terminal only)',
@@ -3909,7 +3909,7 @@ function connect() {
     : `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
   log('INFO', 'Creative follow flight sends the vanilla toggle only with server-granted mayFly; server ability updates and position corrections remain authoritative. Target-flight inference is heuristic, not vanilla equivalence.');
-  log('INFO', 'Follow intent is retained across manual reconnects. Unexpected disconnects use randomized centisecond retry windows: 0.50–2.50s first, then each window advances by 1s. Server-provided cooldowns remain authoritative.');
+  log('INFO', 'Follow intent is retained across manual reconnects. Unexpected disconnects use randomized centisecond windows: 0.50–2.50s first, 2.50–3.50s second, 7–10s third, then both bounds advance by 1s per retry. Server-provided cooldowns remain authoritative.');
   if (forceAuthMode) log('WARN', `Forced authentication mode: ${forceAuthMode.toUpperCase()} after 5 seconds from spawn.`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
   try {
