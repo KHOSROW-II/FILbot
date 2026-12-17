@@ -835,7 +835,7 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   assert.ok(html.lastIndexOf('backdrop-filter:none!important') > html.indexOf('backdrop-filter:blur(8px)'),
     'the lock overlay must use a flat surface rather than an expensive backdrop blur');
   assert.match(html, /mix-blend-mode:normal/);
-  assert.doesNotMatch(html, /(?:linear|radial)-gradient\\(/, 'the panel should use flat, unified surfaces');
+  assert.doesNotMatch(html, /(?:linear|radial)-gradient\(/, 'the panel should use flat, unified surfaces');
   assert.doesNotMatch(html, /await applyBotDefaults/);
   assert.match(html, /Date\.now\(\)-botListLastRefresh>=5000/);
   assert.doesNotMatch(html, /PRIVATE OPERATOR ACCESS/);
