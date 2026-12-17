@@ -183,9 +183,10 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   assert.equal(add.status, 201);
   let bot = (await add.json()).bot;
   assert.equal(bot.username, 'DashboardBot');
-  assert.equal(bot.state, 'waiting', 'Bot Fleet waits for Proxy Pool and never starts a direct connection');
+  assert.equal(bot.state, 'starting', 'inactive Proxy Pool assignments must not block a direct connection');
   assert.deepEqual(bot.config.proxyUrls, [], 'client-supplied proxy URLs are ignored');
-  assert.equal(children.length, 0);
+  assert.equal(children.length, 1);
+  assert.equal(children[0].options.env.FILBOT_PROXY_WORKER_1_URL, undefined);
   dashboard.proxyPool.updateSettings({
     target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
     sources: ['https://raw.githubusercontent.com/example/proxies/main/http.txt'],
@@ -198,16 +199,17 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   const assignedBot = dashboard.botFleet.list()[0];
   assert.equal(assignedBot.state, 'starting');
   assert.equal(assignedBot.config.proxyUrls.length, 2);
-  assert.equal(children.length, 1);
-  assert.equal(children[0].options.env.FILBOT_PROXY_URL, undefined);
-  assert.ok(children[0].options.env.FILBOT_PROXY_WORKER_1_URL);
-  assert.ok(children[0].options.env.FILBOT_PROXY_WORKER_2_URL);
+  assert.equal(children.length, 2, 'starting assignments replaces the initial direct child with a proxied child');
+  const assignedChild = children[1];
+  assert.equal(assignedChild.options.env.FILBOT_PROXY_URL, undefined);
+  assert.ok(assignedChild.options.env.FILBOT_PROXY_WORKER_1_URL);
+  assert.ok(assignedChild.options.env.FILBOT_PROXY_WORKER_2_URL);
   bot = assignedBot;
-  const botStateDirectory = children[0].options.env.FILBOT_BOT_STATE_DIR;
+  const botStateDirectory = assignedChild.options.env.FILBOT_BOT_STATE_DIR;
   assert.ok(botStateDirectory.startsWith(path.join(root, 'data', 'fleet') + path.sep));
-  assert.equal(children[0].options.env.FILBOT_AI_CONTEXT_SETTINGS_FILE, path.join(botStateDirectory, 'ai-context-settings.json'));
-  assert.equal(children[0].options.env.FILBOT_TOOL_CONTROLS_FILE, path.join(botStateDirectory, 'tool-controls.json'));
-  assert.equal(children.length, 1);
+  assert.equal(assignedChild.options.env.FILBOT_AI_CONTEXT_SETTINGS_FILE, path.join(botStateDirectory, 'ai-context-settings.json'));
+  assert.equal(assignedChild.options.env.FILBOT_TOOL_CONTROLS_FILE, path.join(botStateDirectory, 'tool-controls.json'));
+  assert.equal(children.length, 2);
   const liveStorageStatus = dashboard.getStorageStatus();
   assert.equal(liveStorageStatus.configuredBots, 1);
   assert.equal(liveStorageStatus.restoredBots, 1);
@@ -252,13 +254,17 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   assert.equal(updated.state, 'waiting', 'changing server identity releases the old Proxy Pool assignment');
   assert.deepEqual(updated.config.proxyUrls, []);
   assert.notEqual(updated.id, bot.id, 'a process restart creates a new dashboard session ID');
-  assert.equal(children.length, 1, 'a changed identity waits for a new Proxy Pool assignment');
+  assert.equal(children.length, 2, 'a changed identity waits for a new Proxy Pool assignment while assignments are active');
   await dashboard.proxyPool.stop();
+  const directRenamedBot = dashboard.botFleet.list()[0];
+  assert.equal(directRenamedBot.state, 'starting', 'turning assignments off must release a waiting bot into a direct connection');
+  assert.deepEqual(directRenamedBot.config.proxyUrls, []);
+  assert.equal(children.length, 3);
   await dashboard.proxyPool.start();
   const assignedRenamedBot = dashboard.botFleet.list()[0];
   assert.equal(assignedRenamedBot.username, 'RenamedBot');
   assert.equal(assignedRenamedBot.config.proxyUrls.length, 2);
-  assert.equal(children.length, 2, 'Proxy Pool assigns a fresh pair after the bot identity changes');
+  assert.equal(children.length, 4, 'Proxy Pool assigns a fresh pair after the bot identity changes');
 
   const afterEdit = await (await fetch(base + '/api/bots', { headers: { cookie } })).json();
   assert.equal(afterEdit.bots.length, 1);
