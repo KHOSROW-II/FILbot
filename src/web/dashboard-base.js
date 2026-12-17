@@ -167,18 +167,28 @@ function createDashboardBase(options = {}) {
   delete fleetEnv.FILBOT_WEB_DASHBOARD_SECONDARY_PASSWORD;
   let botFleet = null;
   let restoringBots = true;
+  let savedBotState = { bots: [] };
+  const preservedBotDefinitions = [];
   function persistBotSessions(configs) {
     if (restoringBots) return;
-    const safeConfigs = Array.isArray(configs) ? configs.slice(0, 8).map(config => ({
+    const toSafeConfig = config => ({
       host: config.host, port: config.port, username: config.username, version: config.version,
       autoAuthAttempts: config.autoAuthAttempts, forceAuthMode: config.forceAuthMode || '',
       agentFlags: Array.isArray(config.agentFlags) ? config.agentFlags.slice() : [],
       proxyUrl: config.proxyUrl || ''
-    })) : [];
+    });
+    const safeConfigs = Array.isArray(configs) ? configs.slice(0, 8).map(toSafeConfig) : [];
+    const identity = config => String(config.host || '').toLowerCase() + ':' + Number(config.port || 25565) + '|' + String(config.username || '').toLowerCase();
+    const seen = new Set(safeConfigs.map(identity));
+    for (const config of preservedBotDefinitions) {
+      if (safeConfigs.length >= 8) break;
+      if (!config || typeof config !== 'object' || Array.isArray(config) || seen.has(identity(config))) continue;
+      safeConfigs.push(toSafeConfig(config));
+      seen.add(identity(config));
+    }
     writeSettings(botSessionsPath, { schemaVersion: 1, bots: safeConfigs });
     savedBotState = { schemaVersion: 1, bots: safeConfigs };
   }
-  let savedBotState = { bots: [] };
   try {
     const stat = fs.lstatSync(botSessionsPath);
     if (stat.isFile() && !stat.isSymbolicLink() && stat.size <= 128 * 1024) {
@@ -201,8 +211,11 @@ function createDashboardBase(options = {}) {
   });
   const restoreErrors = [];
   for (const config of savedBotState.bots.slice(0, 8)) {
-    try { botFleet.addBot(config); }
-    catch (error) { restoreErrors.push(String(config.username || 'Bot') + ': ' + error.message); }
+    try { botFleet.restoreBot(config); }
+    catch (error) {
+      restoreErrors.push(String(config.username || 'Bot') + ': ' + error.message);
+      preservedBotDefinitions.push(config);
+    }
   }
   restoringBots = false;
   persistBotSessions(botFleet.list().filter(bot => !bot.primary).map(bot => bot.config));
@@ -252,7 +265,8 @@ function createDashboardBase(options = {}) {
       return endpoint.host + '\u0000' + endpoint.port;
     }));
     const revokedSessions = botFleet.list().filter(bot => !bot.primary && bot.config &&
-      !allowed.has(bot.config.host + '\u0000' + bot.config.port));
+      !(bot.status && bot.status.authorized === false) &&
+      !allowed.has(bot.config.host + '|' + bot.config.port));
     if (revokedSessions.length) {
       const labels = revokedSessions.map(bot => bot.username + ' @ ' + bot.server).join(', ');
       throw new Error('Stop these bot sessions before removing their server from the allowlist: ' + labels);
