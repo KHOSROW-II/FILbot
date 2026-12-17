@@ -259,7 +259,7 @@ function inferProxyProtocolFromSource(source) {
   if (/socks5/u.test(name) || /socks5/u.test(pathname)) return 'socks5';
   if (/socks4/u.test(name) || /socks4/u.test(pathname)) return 'socks4';
   // These feeds contain HTTP CONNECT endpoints (including feeds named https.txt).
-  if (/^(?:http|https)(?:[-_][a-z0-9._-]+)?\.txt$/u.test(name)) return 'http';
+  if (/^(?:http|https)(?:[-_][a-z0-9._-]+)?\.(?:txt|csv|json)$/u.test(name)) return 'http';
   return null;
 }
 
@@ -869,7 +869,7 @@ function createProxyPool(options = {}) {
     }
 
     const successfulSamples = samples.length;
-    const requiredSamples = Math.max(1, Math.ceil(sampleCount * 0.67));
+    const requiredSamples = Math.max(1, Math.ceil(sampleCount * 2 / 3));
     const pings = samples.map(sample => sample.pingMs).sort((a, b) => a - b);
     const mean = values => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
     const median = values => {
