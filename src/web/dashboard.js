@@ -220,6 +220,79 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
 .bot-drawer-head{flex:0 0 auto;align-items:flex-start;margin-bottom:18px}.bot-drawer-kicker{font-size:9px;font-weight:800;letter-spacing:.18em;color:#a3e635;margin-bottom:6px}.bot-drawer-head h2{font-size:21px;letter-spacing:-.04em;margin:0 0 4px}.bot-drawer-head .small{font-size:11px}.bot-drawer-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:0 0 20px;padding:17px 18px 15px;border:1px solid #344252;border-radius:15px;background:#111923;box-shadow:0 12px 35px #0002;position:relative;overflow:hidden}.bot-drawer-summary:before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:var(--bot-status-color,var(--amber))}.bot-drawer-summary .bot-summary-status{grid-column:1/-1;display:flex;align-items:center;gap:7px;margin-bottom:14px;color:var(--bot-status-color,var(--amber));font-size:10px;font-weight:800;letter-spacing:.11em;text-transform:uppercase}.bot-summary-status:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 12px currentColor}.bot-summary-item{padding:10px 12px;border:0;border-radius:0;background:transparent;min-width:0;border-left:1px solid #2b3948}.bot-summary-item:nth-child(3n+2){border-left:0}.bot-summary-item:nth-child(n+3){border-top:1px solid #283545}.bot-summary-label{font-size:9px;color:#8292a6;letter-spacing:.12em}.bot-summary-value{margin-top:5px;font-size:13px;font-weight:680;color:#edf3fa}.bot-drawer-nav{flex:0 0 auto;padding:0 0 17px;border-bottom:1px solid #2b3948;margin-bottom:16px}.bot-drawer-nav-buttons{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}.bot-drawer-nav-buttons button{display:flex;align-items:center;justify-content:center;gap:7px;min-height:42px;padding:8px 10px;border:1px solid #2e3c4d;border-radius:10px;background:#141e2a;color:#b9c7d8;font-size:11px;font-weight:650;transition:transform .16s,border-color .16s,background .16s,color .16s,box-shadow .16s}.bot-drawer-nav-buttons button span{font-size:14px;color:#91a5bd}.bot-drawer-nav-buttons button:hover{transform:translateY(-1px);border-color:#71859d;background:#223246;color:#fff;box-shadow:0 6px 16px #0003}.bot-drawer-nav-buttons button.active{border-color:#a3e63588;background:#1a2b27;color:#d9f99d;box-shadow:inset 0 0 0 1px #a3e63522}.bot-drawer-nav-buttons button.active span{color:#bef264}.bot-drawer-actions{display:flex;justify-content:flex-end;align-items:center;gap:9px;margin-top:auto;padding-top:16px;border-top:1px solid #2b3948}.bot-drawer-actions button,.bot-form-actions button{min-width:104px;min-height:40px;border-radius:10px;font-weight:720}.bot-drawer-actions .secondary{background:#1b2837;border-color:#35475c;color:#cbd5e1}.bot-drawer-actions .secondary:hover{background:#26384d;border-color:#647b97}.bot-drawer #botForm{display:flex;flex:1;min-height:0;max-height:none;overflow:hidden;flex-direction:column;padding:0}.bot-drawer #botForm.hidden{display:none!important}.bot-form-scroll{flex:1;min-height:0;overflow:auto;padding:0 4px 8px 0;scrollbar-width:thin;scrollbar-color:#3a4b60 transparent}.bot-form-section{padding:16px 17px;margin-bottom:12px;border:1px solid #2d3b4b;border-radius:14px;background:#111923}.bot-form-section-head{display:flex;align-items:center;gap:11px;margin-bottom:14px}.bot-form-step{width:31px;height:31px;display:grid;place-items:center;border:1px solid #a3e63555;border-radius:9px;background:#a3e63512;color:#bef264;font-size:10px;font-weight:850}.bot-form-section-head h3{margin:0;color:#e8eef6;font-size:13px}.bot-form-section-head p{margin:2px 0 0;color:#8190a4;font-size:10px}.bot-drawer .modal-form{gap:12px}.bot-drawer .modal-form label,.bot-agent-grid label{gap:6px;color:#aebdd0;font-size:10px;font-weight:620}.bot-drawer .modal-form input,.bot-drawer .modal-form select,.bot-agent-grid input,.bot-agent-grid select{min-height:40px;border-radius:9px;background:#0c141e;border-color:#334356;padding:9px 11px;font-size:12px;transition:border-color .15s,box-shadow .15s,background .15s}.bot-drawer .modal-form input:focus,.bot-agent-grid input:focus,.bot-agent-grid select:focus{border-color:#a3e63599;box-shadow:0 0 0 3px #a3e63513;background:#101b27}.bot-agent-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.bot-agent-grid label{display:grid;min-width:0}.bot-toggle-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:13px}.bot-toggle{position:relative;display:flex;align-items:center;gap:10px;min-width:0;padding:12px;border:1px solid #304052;border-radius:11px;background:#0e1721;cursor:pointer;transition:border-color .16s,background .16s}.bot-toggle:hover{border-color:#71859d;background:#152230}.bot-toggle input{position:absolute;opacity:0;pointer-events:none}.bot-toggle-mark{width:17px;height:17px;flex:0 0 17px;border:1px solid #52647a;border-radius:5px;background:#111b26;position:relative}.bot-toggle input:checked+.bot-toggle-mark{border-color:#a3e635;background:#a3e635}.bot-toggle input:checked+.bot-toggle-mark:after{content:"";position:absolute;left:4px;top:1px;width:5px;height:9px;border:solid #14200c;border-width:0 2px 2px 0;transform:rotate(45deg)}.bot-toggle strong,.bot-toggle small{display:block}.bot-toggle strong{font-size:10px;color:#e5edf6}.bot-toggle small{margin-top:3px;color:#8291a4;font-size:9px;line-height:1.4}.bot-advanced{margin-top:12px;padding:11px 12px;border:1px solid #2c3a4a;border-radius:10px;background:#0d151f}.bot-advanced summary{display:flex;align-items:center;gap:9px;cursor:pointer;color:#dce6f2;font-size:11px;font-weight:700;list-style:none}.bot-advanced summary::-webkit-details-marker{display:none}.bot-advanced summary:before{content:"＋";color:#a3e635;font-size:15px}.bot-advanced[open] summary:before{content:"−"}.bot-advanced summary span{margin-left:auto;color:#77879b;font-size:9px;font-weight:500}.bot-advanced textarea{width:100%;min-height:76px;margin-top:11px;resize:vertical;border:1px solid #344457;border-radius:8px;background:#09111a;color:#cbd5e1;padding:10px;font:10px/1.5 ui-monospace,monospace}.bot-form-actions{flex:0 0 auto;justify-content:flex-end;align-items:center;margin-top:12px;padding-top:14px;border-top:1px solid #2b3948}.bot-form-actions #botFormStatus{margin-right:auto}.bot-primary-notice{margin:0;padding:15px;border:1px solid #35475b;border-radius:12px;background:#14202c;color:#c8d5e5}.bot-drawer.is-creating .bot-drawer-summary,.bot-drawer.is-creating .bot-drawer-nav,.bot-drawer.is-creating #botDrawerActions{display:none}.bot-drawer.is-creating .bot-drawer-head{margin-bottom:20px}.bot-drawer.is-creating #botForm{display:flex!important}.bot-drawer.is-editing #botDrawerActions{display:none}.bot-drawer.is-editing #botForm{display:flex!important}.bot-drawer.is-editing .bot-drawer-summary,.bot-drawer.is-editing .bot-drawer-nav{display:none}.bot-status-connected{--bot-status-color:#86efac}.bot-status-connecting{--bot-status-color:#fbbf24}.bot-status-offline{--bot-status-color:#fb7185}
 @media(max-width:680px){#botDialog .bot-drawer{width:100vw;padding:19px 16px 14px;border-radius:0}.bot-drawer-summary{grid-template-columns:repeat(2,minmax(0,1fr));padding:14px}.bot-drawer-nav-buttons{grid-template-columns:repeat(2,minmax(0,1fr))}.bot-toggle-grid{grid-template-columns:1fr}}
 
+/* Bot workspace: match the compact charcoal dashboard instead of a separate blue-toned app. */
+#botDialog{background:rgba(0,0,0,.72)!important}
+#botDialog .bot-drawer{
+ width:min(660px,94vw)!important;padding:20px 22px 16px!important;
+ background:#0b0e13!important;border:1px solid #25303d!important;border-radius:8px 0 0 8px!important;
+ box-shadow:none!important;animation:none!important;
+}
+.bot-drawer-head{margin-bottom:14px!important}
+.bot-drawer-head h2{font-size:19px!important;letter-spacing:-.025em!important}
+.bot-drawer-kicker{color:var(--accent)!important;letter-spacing:.14em!important}
+.bot-drawer-summary{margin-bottom:14px!important;padding:12px!important;border:1px solid var(--line)!important;border-radius:7px!important;background:var(--panel2)!important;box-shadow:none!important}
+.bot-drawer-summary:before{display:none!important}
+.bot-drawer-summary .bot-summary-status{margin-bottom:8px!important;letter-spacing:.08em!important}
+.bot-summary-item{padding:8px 10px!important;border-color:var(--line)!important}
+.bot-summary-label{color:var(--muted)!important;letter-spacing:.08em!important}
+.bot-summary-value{font-size:12px!important;color:var(--text)!important}
+.bot-drawer-nav{padding-bottom:12px!important;margin-bottom:12px!important;border-color:var(--line)!important}
+.bot-drawer-nav-buttons{gap:6px!important}
+.bot-drawer-nav-buttons button{
+ min-height:34px!important;padding:6px 9px!important;border:1px solid var(--line)!important;
+ border-radius:6px!important;background:#0e141d!important;color:#aab4c2!important;
+ box-shadow:none!important;transition:border-color .12s,background .12s,color .12s!important;
+}
+.bot-drawer-nav-buttons button:hover{transform:none!important;background:#171e28!important;border-color:#465466!important;color:var(--text)!important;box-shadow:none!important}
+.bot-drawer-nav-buttons button.active{background:#1b242c!important;border-color:#657344!important;color:#d4e6a3!important;box-shadow:inset 2px 0 0 var(--accent)!important}
+.bot-drawer #botForm{gap:0!important}
+.bot-form-scroll{padding:0 2px 8px 0!important;scrollbar-color:#303b49 transparent!important}
+.bot-form-section{
+ padding:13px 14px!important;margin-bottom:9px!important;
+ border:1px solid var(--line)!important;border-radius:7px!important;background:var(--panel)!important;box-shadow:none!important;
+}
+.bot-form-section-head{gap:9px!important;margin-bottom:11px!important}
+.bot-form-step{width:26px!important;height:26px!important;border-radius:6px!important;border-color:#46543a!important;background:#192017!important;color:#c5df8b!important}
+.bot-form-section-head h3{font-size:12px!important;color:var(--text)!important}
+.bot-form-section-head p{font-size:10px!important;color:var(--muted)!important}
+.bot-form-hint{margin:0 0 10px!important;color:var(--muted)!important;font-size:10px!important}
+.bot-drawer .modal-form{gap:9px!important}
+.bot-drawer .modal-form label,.bot-agent-grid label{gap:5px!important;color:#a7b0bd!important;font-size:10px!important}
+.bot-drawer .modal-form input,.bot-drawer .modal-form select,.bot-agent-grid input,.bot-agent-grid select{
+ min-height:36px!important;border-radius:5px!important;background:#080b10!important;border:1px solid #303946!important;
+ padding:8px 9px!important;color:var(--text)!important;font-size:11px!important;box-shadow:none!important;
+}
+.bot-drawer .modal-form input:focus,.bot-drawer .modal-form select:focus,.bot-agent-grid input:focus,.bot-agent-grid select:focus{
+ border-color:#84945d!important;box-shadow:0 0 0 2px #a3e63512!important;background:#0b1016!important;
+}
+.bot-agent-grid{gap:9px!important}
+.bot-toggle-grid{gap:7px!important;margin-top:10px!important}
+.bot-toggle{padding:9px 10px!important;border:1px solid var(--line)!important;border-radius:6px!important;background:#0e141d!important;transition:border-color .12s,background .12s!important}
+.bot-toggle:hover{border-color:#465466!important;background:#141b25!important}
+.bot-toggle-mark{border-radius:4px!important;border-color:#465466!important;background:#080b10!important}
+.bot-toggle strong{font-size:10px!important;color:var(--text)!important}
+.bot-toggle small{font-size:9px!important;color:var(--muted)!important}
+.bot-advanced{margin-top:9px!important;padding:9px 10px!important;border:1px solid var(--line)!important;border-radius:6px!important;background:#0e141d!important}
+.bot-advanced summary{font-size:10px!important;color:#c8d0dc!important}
+.bot-advanced summary:before{color:var(--accent)!important}
+.bot-advanced textarea{border-radius:5px!important;background:#080b10!important;border-color:#303946!important}
+.bot-form-actions,.bot-drawer-actions{padding-top:11px!important;margin-top:10px!important;border-color:var(--line)!important}
+.bot-form-actions button,.bot-drawer-actions button{min-height:34px!important;min-width:92px!important;border-radius:6px!important;font-size:11px!important}
+#botDialog button.primary,#botDialog .primary{background:var(--accent)!important;border-color:var(--accent)!important;color:#141b0d!important}
+#botDialog button.primary:hover,#botDialog .primary:hover{background:#b4ed57!important;border-color:#b4ed57!important;color:#141b0d!important}
+#botDialog button.primary:disabled{background:#293126!important;border-color:#35402b!important;color:#85936f!important;opacity:1!important}
+#botDialog button.secondary{background:#141a23!important;border-color:var(--line)!important;color:#c3ccd8!important}
+#botDialog button.secondary:hover{background:#1a222d!important;border-color:#465466!important}
+.bot-form-actions #botFormStatus{max-width:65%;line-height:1.45}
+.bot-form-actions #botFormStatus.danger{color:#fda4af!important}
+#botForm [aria-invalid="true"]{border-color:#fb7185!important;box-shadow:0 0 0 2px #fb71851c!important}
+.bot-drawer.is-creating .bot-drawer-head{margin-bottom:13px!important}
+.bot-primary-notice{border-radius:7px!important;background:var(--panel2)!important;border-color:var(--line)!important;color:#cbd5e1!important}
+@media(max-width:680px){
+ #botDialog .bot-drawer{width:100vw!important;padding:15px 13px 12px!important;border-radius:0!important}
+ .bot-form-section{padding:11px!important}
+ .bot-form-actions #botFormStatus{max-width:100%}
+}
 /* Flat dark surfaces: avoid expensive backdrop filters and mismatched gradients. */
 .section-lock-overlay{background:rgba(4,7,12,.76)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 .section-lock-card{background:#121821!important;background-image:none!important;border-color:#354252!important;box-shadow:none!important;border-radius:10px!important}
@@ -391,7 +464,7 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
  <div class="card" style="padding:0"><div id="fileList" class="table-wrap"><div class="muted" style="padding:14px">Loading…</div></div></div>
 </section>
 </main></div>
-<div id="botDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="botDialogTitle"><div class="modal-card bot-drawer"><div class="bot-drawer-head"><div class="bot-drawer-heading"><div class="bot-drawer-kicker" id="botDrawerKicker">BOT WORKSPACE</div><h2 id="botDialogTitle">Bot session</h2><p id="botDialogDescription" class="small">Inspect this bot and manage its settings.</p></div><button id="closeBotDialog" type="button" class="icon" aria-label="Close bot details">×</button></div><div id="botDrawerSummary" class="bot-drawer-summary"></div><div id="botDrawerNav" class="bot-drawer-nav"><span class="bot-summary-label">WORKSPACE</span><div class="bot-drawer-nav-buttons"><button type="button" data-view="console"><span>⌘</span> Console</button><button type="button" data-view="tools"><span>⚒</span> Tools</button><button type="button" data-view="ai-context"><span>◉</span> AI context</button><button type="button" data-view="developer-tools"><span>⌁</span> Code tools</button><button type="button" data-view="packets"><span>◇</span> Packet Lab</button><button type="button" data-view="logs"><span>≋</span> Logs</button><button type="button" id="botDashboardSettingsTab" data-view="dashboard-settings"><span>⚙</span> Settings</button></div></div><div id="botPrimaryNotice" class="bot-primary-notice hidden">The primary bot inherits its connection and agent settings from the process environment. Its connection settings are read-only here.</div><form id="botForm" class="hidden"><div class="bot-form-scroll"><section class="bot-form-section"><div class="bot-form-section-head"><span class="bot-form-step">01</span><div><h3>Connection</h3><p>Where this Bot should connect.</p></div></div><div class="modal-form"><label>Server host<input id="botHost" maxlength="253" required placeholder="mc.example.net"></label><label>Port<input id="botPort" type="number" min="1" max="65535" value="25565" required></label><label>Minecraft username<input id="botUsername" maxlength="16" required placeholder="BotTwo"></label><label>Minecraft version<input id="botVersion" value="1.20.4" required placeholder="1.20.4"></label><label>Auto-auth attempts<input id="botAutoAuth" type="number" min="0" max="10" value="0"></label><label>Force auth mode<select id="botForceAuth"><option value="">Disabled</option><option value="login">Login</option><option value="register">Register</option></select></label></div></section><section class="bot-form-section"><div class="bot-form-section-head"><span class="bot-form-step">02</span><div><h3>Agent behaviour</h3><p>Choose the runtime personality and chat modes.</p></div></div><div class="bot-agent-grid"><label>Profile<select id="botProfile"><option value="">Use default</option><option value="default">Default</option><option value="boy">Boy</option><option value="cool-girl">Cool girl</option><option value="man">Man</option><option value="cool-boy">Cool boy</option></select></label><label>Agent mode<select id="botAgent"><option value="">Use default</option><option value="default">Default</option><option value="off">Off</option><option value="llm">LLM</option><option value="hybrid">Hybrid</option><option value="assisted">Assisted</option></select></label><label>Chat mode<select id="botChatMode"><option value="">Use default</option><option value="off">Off</option><option value="ai">AI</option><option value="manual">Manual</option></select></label><label>Social mode<select id="botSocialMode"><option value="">Use default</option><option value="off">Off</option><option value="on">On</option><option value="auto">Auto</option></select></label><label>AI model<input id="botAiModel" placeholder="e.g. qwen2.5:7b"></label><label>AI base URL<input id="botAiBaseUrl" placeholder="http://127.0.0.1:11434"></label><label>AI timeout (ms)<input id="botAiTimeout" type="number" min="1" placeholder="Use default"></label></div><div class="bot-toggle-grid"><label class="bot-toggle"><input id="botOwnerOnly" type="checkbox"><span class="bot-toggle-mark"></span><span><strong>Owner only</strong><small>Restrict agent commands to the owner.</small></span></label><label class="bot-toggle"><input id="botAllowWorldChanges" type="checkbox"><span class="bot-toggle-mark"></span><span><strong>Allow world changes</strong><small>Permit configured world-changing actions.</small></span></label></div><details class="bot-advanced"><summary>Advanced flags <span>Preserve other supported CLI flags</span></summary><textarea id="botAgentFlags" spellcheck="false" placeholder="--chat-cooldown 60000 --ai-api-key-env GROK_API_KEY"></textarea></details></section></div><div class="modal-actions bot-form-actions"><span id="botFormStatus" class="small" aria-live="polite"></span><button type="button" id="cancelBotDialog">Cancel</button><button type="submit" class="primary" id="createBotSubmit">Add and connect</button></div></form><div id="botDrawerActions" class="bot-drawer-actions"><button type="button" id="botDrawerEdit" class="secondary">✎ &nbsp; Edit settings</button><button type="button" id="botDrawerOkay" class="primary">OK</button></div></div></div>
+<div id="botDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="botDialogTitle"><div class="modal-card bot-drawer"><div class="bot-drawer-head"><div class="bot-drawer-heading"><div class="bot-drawer-kicker" id="botDrawerKicker">BOT WORKSPACE</div><h2 id="botDialogTitle">Bot session</h2><p id="botDialogDescription" class="small">Inspect this bot and manage its settings.</p></div><button id="closeBotDialog" type="button" class="icon" aria-label="Close bot details">×</button></div><div id="botDrawerSummary" class="bot-drawer-summary"></div><div id="botDrawerNav" class="bot-drawer-nav"><span class="bot-summary-label">WORKSPACE</span><div class="bot-drawer-nav-buttons"><button type="button" data-view="console"><span>⌘</span> Console</button><button type="button" data-view="tools"><span>⚒</span> Tools</button><button type="button" data-view="ai-context"><span>◉</span> AI context</button><button type="button" data-view="developer-tools"><span>⌁</span> Code tools</button><button type="button" data-view="packets"><span>◇</span> Packet Lab</button><button type="button" data-view="logs"><span>≋</span> Logs</button><button type="button" id="botDashboardSettingsTab" data-view="dashboard-settings"><span>⚙</span> Settings</button></div></div><div id="botPrimaryNotice" class="bot-primary-notice hidden">The primary bot inherits its connection and agent settings from the process environment. Its connection settings are read-only here.</div><form id="botForm" class="hidden" novalidate><div class="bot-form-scroll"><section class="bot-form-section"><div class="bot-form-section-head"><span class="bot-form-step">01</span><div><h3>Connection</h3><p>Where this Bot should connect.</p></div></div><p class="bot-form-hint">Server host and Minecraft username are required. Grey text is an example, not a saved value.</p><div class="modal-form"><label>Server host<input id="botHost" maxlength="253" required placeholder="mc.example.net"></label><label>Port<input id="botPort" type="number" min="1" max="65535" value="25565" required></label><label>Minecraft username<input id="botUsername" maxlength="16" required placeholder="BotTwo"></label><label>Minecraft version<input id="botVersion" value="1.20.4" required placeholder="1.20.4"></label><label>Auto-auth attempts<input id="botAutoAuth" type="number" min="0" max="10" value="0"></label><label>Force auth mode<select id="botForceAuth"><option value="">Disabled</option><option value="login">Login</option><option value="register">Register</option></select></label></div></section><section class="bot-form-section"><div class="bot-form-section-head"><span class="bot-form-step">02</span><div><h3>Agent behaviour</h3><p>Choose the runtime personality and chat modes.</p></div></div><div class="bot-agent-grid"><label>Profile<select id="botProfile"><option value="">Use default</option><option value="default">Default</option><option value="boy">Boy</option><option value="cool-girl">Cool girl</option><option value="man">Man</option><option value="cool-boy">Cool boy</option></select></label><label>Agent mode<select id="botAgent"><option value="">Use default</option><option value="default">Default</option><option value="off">Off</option><option value="llm">LLM</option><option value="hybrid">Hybrid</option><option value="assisted">Assisted</option></select></label><label>Chat mode<select id="botChatMode"><option value="">Use default</option><option value="off">Off</option><option value="ai">AI</option><option value="manual">Manual</option></select></label><label>Social mode<select id="botSocialMode"><option value="">Use default</option><option value="off">Off</option><option value="on">On</option><option value="auto">Auto</option></select></label><label>AI model<input id="botAiModel" placeholder="e.g. qwen2.5:7b"></label><label>AI base URL<input id="botAiBaseUrl" placeholder="http://127.0.0.1:11434"></label><label>AI timeout (ms)<input id="botAiTimeout" type="number" min="1" placeholder="Use default"></label></div><div class="bot-toggle-grid"><label class="bot-toggle"><input id="botOwnerOnly" type="checkbox"><span class="bot-toggle-mark"></span><span><strong>Owner only</strong><small>Restrict agent commands to the owner.</small></span></label><label class="bot-toggle"><input id="botAllowWorldChanges" type="checkbox"><span class="bot-toggle-mark"></span><span><strong>Allow world changes</strong><small>Permit configured world-changing actions.</small></span></label></div><details class="bot-advanced"><summary>Advanced flags <span>Preserve other supported CLI flags</span></summary><textarea id="botAgentFlags" spellcheck="false" placeholder="--chat-cooldown 60000 --ai-api-key-env GROK_API_KEY"></textarea></details></section></div><div class="modal-actions bot-form-actions"><span id="botFormStatus" class="small" aria-live="polite"></span><button type="button" id="cancelBotDialog">Cancel</button><button type="submit" class="primary" id="createBotSubmit">Add and connect</button></div></form><div id="botDrawerActions" class="bot-drawer-actions"><button type="button" id="botDrawerEdit" class="secondary">✎ &nbsp; Edit settings</button><button type="button" id="botDrawerOkay" class="primary">OK</button></div></div></div>
 <div id="toast" class="toast hidden"></div>
 <script id="dashboard-bootstrap" type="application/json">__DASHBOARD_BOOTSTRAP__</script>
 <script>
@@ -761,18 +834,65 @@ $("addBotButton").onclick=()=>{
 $("cancelBotDialog").onclick=()=>{if(botFormMode==="edit"){restoreBotFormData(botFormInitialData);setBotFormMode("view");botFormInitialSnapshot=botFormSnapshot()}else closeBotDrawer()};
 $("closeBotDialog").onclick=closeBotDrawer;
 $("botDialog").addEventListener("click",event=>{if(event.target===$("botDialog"))closeBotDrawer()});
-$("botForm").addEventListener("input",()=>{if(botFormMode==="edit")updateBotFormDirty()});
-$("botForm").addEventListener("change",()=>{if(botFormMode==="edit")updateBotFormDirty()});
+$("botForm").addEventListener("input",event=>{if(event.target&&event.target.matches("input,select"))event.target.removeAttribute("aria-invalid");$("botFormStatus").textContent="";$("botFormStatus").classList.remove("danger");if(botFormMode==="edit")updateBotFormDirty()});
+$("botForm").addEventListener("change",event=>{if(event.target&&event.target.matches("input,select"))event.target.removeAttribute("aria-invalid");$("botFormStatus").textContent="";$("botFormStatus").classList.remove("danger");if(botFormMode==="edit")updateBotFormDirty()});
+let botSubmitInFlight=false;
+function validateBotFormData(data){
+ if(!data.host)return {field:"botHost",message:"Enter the server host."};
+ if(!/^[A-Za-z0-9_]{1,16}$/u.test(data.username))return {field:"botUsername",message:"Enter a Minecraft username (1–16 letters, numbers or underscores)."};
+ if(!Number.isInteger(data.port)||data.port<1||data.port>65535)return {field:"botPort",message:"Port must be a whole number between 1 and 65535."};
+ if(!/^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?$/u.test(data.version))return {field:"botVersion",message:"Enter a Minecraft version such as 1.20.4."};
+ if(!Number.isInteger(data.autoAuthAttempts)||data.autoAuthAttempts<0||data.autoAuthAttempts>10)return {field:"botAutoAuth",message:"Auto-auth attempts must be between 0 and 10."};
+ return null;
+}
 $("botForm").onsubmit=async event=>{
- event.preventDefault();const updateId=botFormMode==="edit"?editingBotId:null;const data=botFormData();
+ event.preventDefault();
+ if(botSubmitInFlight)return;
+ const updateId=botFormMode==="edit"?editingBotId:null;
+ const data=botFormData();
  if(updateId&&botFormSnapshot()===botFormInitialSnapshot){setBotFormMode("view");return}
- const button=$("createBotSubmit");button.disabled=true;button.classList.add("is-loading");button.textContent=updateId?"Saving & restarting…":"Creating…";
+ const validation=validateBotFormData(data);
+ if(validation){
+  $("botFormStatus").textContent=validation.message;
+  $("botFormStatus").classList.add("danger");
+  const field=$(validation.field);field.setAttribute("aria-invalid","true");field.focus();
+  return;
+ }
+ $("botFormStatus").textContent=updateId?"Applying configuration…":"Sending create request…";
+ $("botFormStatus").classList.remove("danger");
+ for(const id of ["botHost","botPort","botUsername","botVersion","botAutoAuth"])$(id).removeAttribute("aria-invalid");
+ const button=$("createBotSubmit");
+ const cancel=$("cancelBotDialog"),close=$("closeBotDialog");
+ botSubmitInFlight=true;
+ button.disabled=true;button.classList.add("is-loading");button.textContent=updateId?"Saving & restarting…":"Creating…";
+ cancel.disabled=true;close.disabled=true;
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),20000);
  try{
   const endpoint=updateId?"/api/bots/"+encodeURIComponent(updateId):"/api/bots";
-  const result=await(await api(endpoint,{method:updateId?"PATCH":"POST",headers:{"content-type":"application/json"},body:JSON.stringify(data)})).json();
-  closeBotDrawer();$("botForm").reset();$("botPort").value="25565";$("botVersion").value="1.20.4";$("botAutoAuth").value="0";
-  activeBotId=result.bot.id;botListLastRefresh=0;void loadBots();void refreshCurrent();toast(updateId?"Bot settings saved; process restarted":"Bot process started");
- }catch(error){toast(error.message);button.disabled=false;button.classList.remove("is-loading");updateBotFormDirty()}
+  const response=await api(endpoint,{method:updateId?"PATCH":"POST",headers:{"content-type":"application/json"},body:JSON.stringify(data),signal:controller.signal});
+  const result=await response.json();
+  if(!result||result.ok!==true||!result.bot||typeof result.bot.id!=="string")throw new Error("The server returned an incomplete bot creation response.");
+  activeBotId=result.bot.id;
+  closeBotDrawer();
+  $("botForm").reset();$("botPort").value="25565";$("botVersion").value="1.20.4";$("botAutoAuth").value="0";
+  botListLastRefresh=0;void loadBots();void refreshCurrent();
+  toast(updateId?"Bot settings saved; process restarted":"Bot process started");
+ }catch(error){
+  const message=error&&error.name==="AbortError"
+   ?"The server did not respond within 20 seconds. Check the Bot sessions list before retrying to avoid creating a duplicate."
+   :String(error&&error.message||"Could not create the bot.");
+  $("botFormStatus").textContent=message;$("botFormStatus").classList.add("danger");
+  toast(message);
+ }finally{
+  clearTimeout(timeout);botSubmitInFlight=false;
+  cancel.disabled=false;close.disabled=false;
+  if(!$("botDialog").classList.contains("hidden")){
+   button.disabled=false;button.classList.remove("is-loading");
+   button.textContent=botFormMode==="edit"?"Save changes & restart":"Create bot & connect";
+   if(botFormMode==="edit")updateBotFormDirty();
+  }
+ }
 };
 async function loadProxyPool(resetPage=false){
   try{
