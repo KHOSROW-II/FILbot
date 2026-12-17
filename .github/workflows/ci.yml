@@ -36,7 +36,7 @@ jobs:
         run: npm run check
 
       - name: Run focused bot, packet and dashboard tests
-        run: node --test test/auth-engine.test.js test/auth-store-file.test.js test/bot-fleet.test.js test/custom-packet-sender.test.js test/web-dashboard.test.js
+        run: node --test test/auth-engine.test.js test/auth-store-file.test.js test/bot-fleet.test.js test/proxy-connector.test.js test/dashboard-base.test.js test/custom-packet-sender.test.js test/web-dashboard.test.js
 
       - name: Run full regression suite
         run: npm test
