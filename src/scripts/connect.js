@@ -373,8 +373,9 @@ try {
   console.error('Invalid reconnect worker configuration: ' + error.message);
   process.exit(2);
 }
-if (isFleetChild && !reconnectWorkerPair.status().enabled) {
-  console.error('Bot Fleet sessions require two Proxy Pool-assigned worker proxies; refusing a direct connection.');
+const proxyPoolAssignmentsActive = isFleetChild && process.env.FILBOT_PROXY_POOL_ASSIGNMENTS_ACTIVE === '1';
+if (proxyPoolAssignmentsActive && !reconnectWorkerPair.status().enabled) {
+  console.error('Bot Fleet sessions require two Proxy Pool-assigned worker proxies while Start assignments is active; refusing a direct connection.');
   process.exit(2);
 }
 let connectionWorkerId = null;
