@@ -2,6 +2,10 @@
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const LINEAR_RETRY_STEP_MS = 1000;
+const RANDOM_RETRY_CENTISECOND_MS = 10;
+const RANDOM_RETRY_FIRST_MIN_MS = 500;
+const RANDOM_RETRY_FIRST_MAX_MS = 2500;
+const RANDOM_RETRY_SUBSEQUENT_WINDOW_MS = 1000;
 const GAMEUP_LOGIN_TIMEOUT_FALLBACK_MS = 10 * 60 * 1000 + 1000;
 const TRANSIENT_RETRY_BASE_MS = 1000;
 const TRANSIENT_RETRY_MAX_MS = 60 * 1000;
@@ -66,6 +70,30 @@ function getTransientReconnectDelayMs(attempt, options = {}) {
   }
   const exponent = Math.min(30, attempt - 1);
   return Math.min(maxDelayMs, baseDelayMs * (2 ** exponent));
+}
+
+function getRandomizedLinearReconnectDelayMs(attempt, random = Math.random) {
+  if (!Number.isSafeInteger(attempt) || attempt < 1) {
+    throw new RangeError('Reconnect attempt must be a positive safe integer');
+  }
+  if (typeof random !== 'function') throw new TypeError('Reconnect random source must be a function');
+
+  const maxTimerDelayMs = Math.floor(MAX_TIMEOUT_MS / RANDOM_RETRY_CENTISECOND_MS) * RANDOM_RETRY_CENTISECOND_MS;
+  const rawMinMs = attempt === 1
+    ? RANDOM_RETRY_FIRST_MIN_MS
+    : attempt * LINEAR_RETRY_STEP_MS + RANDOM_RETRY_FIRST_MIN_MS;
+  const rawMaxMs = attempt === 1
+    ? RANDOM_RETRY_FIRST_MAX_MS
+    : rawMinMs + RANDOM_RETRY_SUBSEQUENT_WINDOW_MS;
+  const minMs = Math.min(maxTimerDelayMs, rawMinMs);
+  const maxMs = Math.min(maxTimerDelayMs, rawMaxMs);
+  const sample = Number(random());
+  if (!Number.isFinite(sample) || sample < 0 || sample >= 1) {
+    throw new RangeError('Reconnect random source must return a number in [0, 1)');
+  }
+
+  const steps = Math.floor((maxMs - minMs) / RANDOM_RETRY_CENTISECOND_MS);
+  return minMs + Math.floor(sample * (steps + 1)) * RANDOM_RETRY_CENTISECOND_MS;
 }
 
 function getLinearReconnectDelayMs(attempt) {
@@ -201,6 +229,7 @@ module.exports = {
   parseGameupRetryCountdownMs,
   getGameupLoginRetryDelayMs,
   getLinearReconnectDelayMs,
+  getRandomizedLinearReconnectDelayMs,
   getTransientReconnectDelayMs,
   getKickReconnectPolicy
 };
