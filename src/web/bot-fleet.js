@@ -131,7 +131,7 @@ function normalizeBotConfig(input, options = {}) {
   }
   const env = options.env || process.env;
   const authorization = authorizeServer(host, port, env.FILBOT_ALLOWED_SERVERS);
-  if (!authorization.allowed) throw new Error(formatAuthorizationFailure(authorization));
+  if (!authorization.allowed && options.allowUnlisted !== true) throw new Error(formatAuthorizationFailure(authorization));
   const autoAuthAttempts = input.autoAuthAttempts === undefined || input.autoAuthAttempts === ''
     ? 0 : Number(input.autoAuthAttempts);
   if (!Number.isInteger(autoAuthAttempts) || autoAuthAttempts < 0 || autoAuthAttempts > 10) {
@@ -252,8 +252,9 @@ function createBotFleetManager(options = {}) {
     }
   }
 
-  function spawnBot(config) {
+  function spawnBot(config, options = {}) {
     if (closed) throw new Error('Bot fleet is shutting down');
+    const offlineReason = String(options.offlineReason || '').trim();
     const reservedPrimary = includePrimary ? 1 : 0;
     if (bots.size + reservedPrimary >= maxBots) throw new Error('The panel supports up to ' + maxBots + ' bot sessions');
     if (primaryConfig && primaryConfig.host === config.host &&
@@ -297,54 +298,66 @@ function createBotFleetManager(options = {}) {
       '0', String(config.autoAuthAttempts), config.forceAuthMode,
       ...config.agentFlags
     ];
-    const child = forkProcess(path.join(root, 'src', 'scripts', 'connect.js'), args, {
+    // Definitions restored from an old allowlist remain visible but offline.
+    // They never spawn a process until the operator explicitly authorizes and edits them.
+    const child = offlineReason ? null : forkProcess(path.join(root, 'src', 'scripts', 'connect.js'), args, {
       cwd: root,
       env: childEnv,
       silent: true
     });
     const bot = {
-      id, config, child, state: 'starting', status: {
-        connected: false, username: config.username,
-        server: config.host + ':' + config.port, state: 'starting'
+      id, config, child,
+      state: offlineReason ? 'failed' : 'starting',
+      status: {
+        connected: false,
+        username: config.username,
+        server: config.host + ':' + config.port,
+        state: offlineReason ? 'failed' : 'starting',
+        ...(offlineReason ? { authorized: false, error: offlineReason } : {})
       },
       chat: [], logs: [], pending: new Map(), createdAt: new Date().toISOString()
     };
     bots.set(id, bot);
+    if (offlineReason) {
+      publishLine(bot, 'logs', '[FLEET] Restored as offline: ' + offlineReason);
+    }
     notifyChange();
 
-    child.on('message', message => handleMessage(bot, message));
-    // Drain stdout even though application logs are forwarded over IPC. A full
-    // child stdout pipe would otherwise back-pressure the Mineflayer process.
-    if (child.stdout) child.stdout.on('data', () => {});
-    child.on('error', error => {
-      bot.state = 'failed';
-      publishLine(bot, 'logs', '[FLEET] Process error: ' + (error && error.message || 'unknown error'));
-    });
-    child.on('exit', (code, signal) => {
-      bot.state = 'stopped';
-      bot.status = { ...(bot.status || {}), connected: false, state: 'stopped', exitCode: code, signal };
-      publishLine(bot, 'logs', '[FLEET] Bot process exited (' + (signal || code || 0) + ')');
-      for (const pending of bot.pending.values()) {
-        clearTimeout(pending.timer);
-        pending.reject(new Error('Bot process exited'));
-      }
-      bot.pending.clear();
-    });
-    if (child.stderr) {
-      let pendingText = '';
-      child.stderr.on('data', chunk => {
-        pendingText += chunk.toString('utf8');
-        const lines = pendingText.split(/\r?\n/u);
-        pendingText = lines.pop() || '';
-        for (const line of lines) if (line.trim()) publishLine(bot, 'logs', '[STDERR] ' + line);
-        if (pendingText.length > 4000) {
-          publishLine(bot, 'logs', '[STDERR] ' + pendingText.slice(0, 4000));
-          pendingText = '';
+    if (child) {
+      child.on('message', message => handleMessage(bot, message));
+      // Drain stdout even though application logs are forwarded over IPC. A full
+      // child stdout pipe would otherwise back-pressure the Mineflayer process.
+      if (child.stdout) child.stdout.on('data', () => {});
+      child.on('error', error => {
+        bot.state = 'failed';
+        publishLine(bot, 'logs', '[FLEET] Process error: ' + (error && error.message || 'unknown error'));
+      });
+      child.on('exit', (code, signal) => {
+        bot.state = 'stopped';
+        bot.status = { ...(bot.status || {}), connected: false, state: 'stopped', exitCode: code, signal };
+        publishLine(bot, 'logs', '[FLEET] Bot process exited (' + (signal || code || 0) + ')');
+        for (const pending of bot.pending.values()) {
+          clearTimeout(pending.timer);
+          pending.reject(new Error('Bot process exited'));
         }
+        bot.pending.clear();
       });
-      child.stderr.on('end', () => {
-        if (pendingText.trim()) publishLine(bot, 'logs', '[STDERR] ' + pendingText);
-      });
+      if (child.stderr) {
+        let pendingText = '';
+        child.stderr.on('data', chunk => {
+          pendingText += chunk.toString('utf8');
+          const lines = pendingText.split(/\r?\n/u);
+          pendingText = lines.pop() || '';
+          for (const line of lines) if (line.trim()) publishLine(bot, 'logs', '[STDERR] ' + line);
+          if (pendingText.length > 4000) {
+            publishLine(bot, 'logs', '[STDERR] ' + pendingText.slice(0, 4000));
+            pendingText = '';
+          }
+        });
+        child.stderr.on('end', () => {
+          if (pendingText.trim()) publishLine(bot, 'logs', '[STDERR] ' + pendingText);
+        });
+      }
     }
     return snapshot(bot);
   }
@@ -409,6 +422,15 @@ function createBotFleetManager(options = {}) {
   function addBot(input) {
     const config = normalizeBotConfig(input, { root, env });
     return spawnBot(config);
+  }
+
+  function restoreBot(input) {
+    const host = normalizeHost(input && input.host);
+    const port = normalizePort(input && (input.port === undefined || input.port === '' ? 25565 : input.port));
+    const authorization = authorizeServer(host, port, env.FILBOT_ALLOWED_SERVERS);
+    if (authorization.allowed) return addBot(input);
+    const config = normalizeBotConfig(input, { root, env, allowUnlisted: true });
+    return spawnBot(config, { offlineReason: formatAuthorizationFailure(authorization) });
   }
 
   async function updateBot(id, input) {
@@ -540,7 +562,7 @@ function createBotFleetManager(options = {}) {
       : sendPacket(id, action, payload)
   });
 
-  return Object.freeze({ addBot, updateBot, removeBot, request, sendCommand: (id, command) => request(id, 'command', { command }), sendPacket, packetStatus, packetCatalog, startPacketPool: input => packetWorkerPool.start(input), stopPacketPool: () => packetWorkerPool.stop(), packetPoolStatus: () => packetWorkerPool.status(), list, getStatus, getConsole, close });
+  return Object.freeze({ addBot, restoreBot, updateBot, removeBot, request, sendCommand: (id, command) => request(id, 'command', { command }), sendPacket, packetStatus, packetCatalog, startPacketPool: input => packetWorkerPool.start(input), stopPacketPool: () => packetWorkerPool.stop(), packetPoolStatus: () => packetWorkerPool.status(), list, getStatus, getConsole, close });
 }
 
 module.exports = {
