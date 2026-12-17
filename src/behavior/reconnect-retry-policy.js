@@ -11,6 +11,7 @@ const RANDOM_RETRY_THIRD_MIN_MS = 7000;
 const RANDOM_RETRY_THIRD_MAX_MS = 10000;
 const RANDOM_RETRY_SUBSEQUENT_WINDOW_MS = 1000;
 const GAMEUP_LOGIN_TIMEOUT_FALLBACK_MS = 10 * 60 * 1000 + 1000;
+const GAMEUP_FAST_REJOIN_RETRY_MS = 6000;
 const TRANSIENT_RETRY_BASE_MS = 1000;
 const TRANSIENT_RETRY_MAX_MS = 60 * 1000;
 const SERVER_FULL_RETRY_MS = 15 * 1000;
@@ -37,6 +38,17 @@ function isGameupTemporaryLoginTimeout(reason) {
   // inserting a separator (for example "Dalile" + "Talash"). Match the
   // known provider phrase independent of those component boundaries.
   return compactText(reason).includes('emkaneloginbesooratemovaghatbedaliletalashhayetimeoutziadvojoodnadarad');
+}
+
+function isGameupAuthenticationTimeout(reason) {
+  const compact = compactText(reason);
+  return compact.includes('zamanhoviat') && compact.includes('tamamshod');
+}
+
+function isGameupRapidReconnectLimit(reason) {
+  const compact = compactText(reason);
+  return compact.includes('khilisari') && compact.includes('varedmishid') &&
+    compact.includes('chandsanei') && compact.includes('sabrkonid');
 }
 
 function parseGameupRetryCountdownMs(reason) {
@@ -117,6 +129,26 @@ function getLinearReconnectDelayMs(attempt) {
 function getKickReconnectPolicy(reason) {
   const text = normalizedText(reason);
   const compact = compactText(reason);
+
+  if (isGameupAuthenticationTimeout(reason)) {
+    return {
+      kind: 'gameup_authentication_timeout',
+      autoReconnect: false,
+      retryMode: 'manual_required',
+      delayMs: null,
+      summary: 'GameUP authentication window expired. The account must complete /login or /register before the server deadline; automatic reconnect is paused to prevent repeated login-limit penalties.'
+    };
+  }
+
+  if (isGameupRapidReconnectLimit(reason)) {
+    return {
+      kind: 'gameup_rapid_rejoin_limit',
+      autoReconnect: true,
+      retryMode: 'fixed_backoff',
+      delayMs: GAMEUP_FAST_REJOIN_RETRY_MS,
+      summary: 'GameUP rejected the join as too fast; waiting at least 6 seconds before retrying.'
+    };
+  }
 
   if (isGameupTemporaryLoginTimeout(reason)) {
     const parsedCountdownMs = parseGameupRetryCountdownMs(reason);
@@ -232,11 +264,14 @@ module.exports = {
   MAX_TIMEOUT_MS,
   LINEAR_RETRY_STEP_MS,
   GAMEUP_LOGIN_TIMEOUT_FALLBACK_MS,
+  GAMEUP_FAST_REJOIN_RETRY_MS,
   TRANSIENT_RETRY_BASE_MS,
   TRANSIENT_RETRY_MAX_MS,
   SERVER_FULL_RETRY_MS,
   SERVER_MAINTENANCE_RETRY_MS,
   isGameupTemporaryLoginTimeout,
+  isGameupAuthenticationTimeout,
+  isGameupRapidReconnectLimit,
   parseGameupRetryCountdownMs,
   getGameupLoginRetryDelayMs,
   getLinearReconnectDelayMs,
