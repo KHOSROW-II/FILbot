@@ -634,7 +634,7 @@ async function removeBot(id,button){
  catch(error){toast(error.message)}
  finally{if(button&&button.isConnected){button.disabled=false;button.classList.remove("is-loading");button.textContent=original}}
 }
-let botFormMode="view";let botFormInitialSnapshot="";
+let botFormMode="view";let botFormInitialSnapshot="";let botFormInitialData=null;
 function parseBotAgentFlags(raw){
  const parsed=parseSettingsAgentFlags(raw);
  const map={settingsDefaultProfile:"botProfile",settingsAgentMode:"botAgent",settingsChatMode:"botChatMode",settingsSocialMode:"botSocialMode",settingsAiModel:"botAiModel",settingsAiBaseUrl:"botAiBaseUrl",settingsAiTimeout:"botAiTimeout",settingsOwnerOnly:"botOwnerOnly",settingsAllowWorldChanges:"botAllowWorldChanges"};
@@ -653,6 +653,7 @@ function botFormData(){
  return {host:$("botHost").value.trim(),port:Number($("botPort").value),username:$("botUsername").value.trim(),version:$("botVersion").value.trim(),autoAuthAttempts:Number($("botAutoAuth").value),forceAuthMode:$("botForceAuth").value,agentFlags:composeBotAgentFlags(),proxyUrl:editingBotProxyUrl};
 }
 function botFormSnapshot(){return JSON.stringify(botFormData())}
+function restoreBotFormData(data){if(!data)return;for(const [id,value] of Object.entries({botHost:data.host,botPort:data.port,botUsername:data.username,botVersion:data.version,botAutoAuth:data.autoAuthAttempts,botForceAuth:data.forceAuthMode,botAgentFlags:data.agentFlags}))$(id).value=String(value??"");editingBotProxyUrl=String(data.proxyUrl||"");parseBotAgentFlags(data.agentFlags||"")}
 function updateBotFormDirty(){
  const button=$("createBotSubmit");if(!button)return;
  if(botFormMode==="create"){button.textContent="Create bot & connect";button.disabled=false;return}
@@ -693,12 +694,12 @@ async function openBotEditor(id){
  $("botForm").classList.add("hidden");$("botPrimaryNotice").classList.toggle("hidden",!primary);
  $("botDrawerEdit").classList.toggle("hidden",primary);
  $("botDialog").querySelector(".bot-drawer").classList.remove("is-creating","is-editing");
- setBotFormMode("view");botFormInitialSnapshot=botFormSnapshot();
+ setBotFormMode("view");botFormInitialData=botFormData();botFormInitialSnapshot=JSON.stringify(botFormInitialData);
  $("botDialog").classList.remove("hidden");
 }
 $("botDrawerEdit").onclick=()=>{
  if(!editingBotId)return;
- setBotFormMode("edit");botFormInitialSnapshot=botFormSnapshot();updateBotFormDirty();$("botHost").focus();
+ setBotFormMode("edit");botFormInitialData=botFormData();botFormInitialSnapshot=JSON.stringify(botFormInitialData);updateBotFormDirty();$("botHost").focus();
 };
 $("botDrawerOkay").onclick=closeBotDrawer;
 $("addBotButton").onclick=async()=>{
@@ -708,7 +709,7 @@ $("addBotButton").onclick=async()=>{
  await applyBotDefaults();setBotFormMode("create");$("createBotSubmit").textContent="Create bot & connect";$("createBotSubmit").disabled=false;
  $("botDialog").classList.remove("hidden");$("botHost").focus();
 };
-$("cancelBotDialog").onclick=()=>{if(botFormMode==="edit"){setBotFormMode("view");botFormInitialSnapshot=botFormSnapshot()}else closeBotDrawer()};
+$("cancelBotDialog").onclick=()=>{if(botFormMode==="edit"){restoreBotFormData(botFormInitialData);setBotFormMode("view");botFormInitialSnapshot=botFormSnapshot()}else closeBotDrawer()};
 $("closeBotDialog").onclick=closeBotDrawer;
 $("botDialog").addEventListener("click",event=>{if(event.target===$("botDialog"))closeBotDrawer()});
 $("botForm").addEventListener("input",()=>{if(botFormMode==="edit")updateBotFormDirty()});
