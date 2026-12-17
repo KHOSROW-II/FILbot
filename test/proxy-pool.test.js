@@ -137,7 +137,7 @@ test('Proxy Pool pulls sources, runs randomized Minecraft login probes, splits q
   assert.equal(tested.uniqueUsernames, 4);
   assert.equal(pool.status().testProgress.stage, 'complete');
   assert.equal(pool.status().testProgress.completed, 4);
-  assert.equal(pool.status().testProgress.batchSize, 1000);
+  assert.equal(pool.status().testProgress.batchSize, 100);
   const stateFile = pool.statePath;
   assert.ok(fs.existsSync(path.dirname(stateFile)));
   await pool.setAutoSetup(false);
