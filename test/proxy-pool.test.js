@@ -137,7 +137,7 @@ test('Proxy Pool pulls sources, runs randomized Minecraft login probes, splits q
   assert.equal(tested.uniqueUsernames, 4);
   assert.equal(pool.status().testProgress.stage, 'complete');
   assert.equal(pool.status().testProgress.completed, 4);
-  assert.equal(pool.status().testProgress.batchSize, 50);
+  assert.equal(pool.status().testProgress.batchSize, 1000);
   const stateFile = pool.statePath;
   assert.ok(fs.existsSync(path.dirname(stateFile)));
   await pool.setAutoSetup(false);
@@ -440,10 +440,63 @@ test('Proxy Pool Start refuses sessions that do not match the configured test de
 });
 
 
-test('Proxy Pool tests in waves of 50 with unique player usernames across all waves', async t => {
+test('Proxy Pool accepts 1,000 workers and rejects values above the cap', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-worker-cap-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pool = createProxyPool({
+    root,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '' })
+  });
+  const base = {
+    target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
+    maxPingMs: 1000, intervalMs: 5000, failureLimit: 3, timeoutMs: 7000, qualitySamples: 3
+  };
+  pool.updateSettings({ ...base, workers: 1000 });
+  assert.equal(pool.status().settings.workers, 1000);
+  assert.throws(() => pool.updateSettings({ ...base, workers: 1001 }), /between 1 and 1000/u);
+  pool.close();
+});
+
+test('Proxy Pool migration raises the old 50-worker ceiling but preserves lower custom values', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-worker-migration-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const directory = path.join(root, 'data', 'proxy-pool');
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({
+    schemaVersion: 3,
+    settings: { workers: 50 },
+    proxies: [],
+    sources: []
+  }));
+  const migrated = createProxyPool({
+    root,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '' })
+  });
+  assert.equal(migrated.status().settings.workers, 1000);
+  migrated.close();
+
+  const customRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-worker-custom-'));
+  t.after(() => fs.rmSync(customRoot, { recursive: true, force: true }));
+  const customDirectory = path.join(customRoot, 'data', 'proxy-pool');
+  fs.mkdirSync(customDirectory, { recursive: true });
+  fs.writeFileSync(path.join(customDirectory, 'state.json'), JSON.stringify({
+    schemaVersion: 3,
+    settings: { workers: 20 },
+    proxies: [],
+    sources: []
+  }));
+  const custom = createProxyPool({
+    root: customRoot,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '' })
+  });
+  assert.equal(custom.status().settings.workers, 20);
+  custom.close();
+});
+
+test('Proxy Pool tests 1,001 endpoints in batches of 1,000 with unique player usernames', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-batches-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const proxies = Array.from({ length: 65 }, (_, index) =>
+  const proxies = Array.from({ length: 1001 }, (_, index) =>
     '8.' + Math.floor(index / 256) + '.' + (index % 256) + '.1:8080'
   );
   const usernames = [];
@@ -467,26 +520,27 @@ test('Proxy Pool tests in waves of 50 with unique player usernames across all wa
   pool.updateSettings({
     target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
     sources: ['https://raw.githubusercontent.com/example/proxies/main/http.txt'],
-    maxPingMs: 100, workers: 50, intervalMs: 5000, failureLimit: 3
+    maxPingMs: 100, workers: 1000, intervalMs: 5000, failureLimit: 3
   });
   await pool.pull();
-  assert.equal(pool.status().proxies.length, 65);
+  assert.equal(pool.status().proxies.length, 1001);
   const result = await pool.test();
-  assert.equal(result.tested, 65);
+  assert.equal(result.tested, 1001);
   assert.equal(result.batches, 2);
-  assert.equal(result.batchSize, 50);
-  assert.equal(result.uniqueUsernames, 65);
-  assert.equal(maxInFlight, 50, 'the first wave should run 50 proxy tests concurrently');
-  assert.equal(usernames.length, 65);
-  assert.equal(new Set(usernames).size, 65, 'username collisions are forbidden across both batches');
-  assert.ok(usernames.every(name => /^player_\d{4}$/u.test(name)));
+  assert.equal(result.batchSize, 1000);
+  assert.equal(result.uniqueUsernames, 1001);
+  assert.equal(maxInFlight, 1000, 'the first wave should run 1,000 proxy tests concurrently');
+  assert.equal(usernames.length, 1001);
+  assert.equal(new Set(usernames).size, 1001, 'username collisions are forbidden across both batches');
+  assert.ok(usernames.every(name => /^player_\\d{4}$/u.test(name)));
   const progress = pool.status().testProgress;
   assert.equal(progress.stage, 'complete');
-  assert.equal(progress.completed, 65);
+  assert.equal(progress.completed, 1001);
   assert.equal(progress.batch, 2);
   assert.equal(progress.batches, 2);
   pool.close();
 });
+
 
 
 test('clear invalid removes failed proxies but preserves healthy inventory', async t => {
