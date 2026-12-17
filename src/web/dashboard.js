@@ -464,7 +464,7 @@ async function applyBotDefaults(){
  if(!dashboardSettingsCache){try{const d=await(await api("/api/dashboard-settings")).json();dashboardSettingsCache=d.settings||null}catch(_){}}
  const defaults=dashboardSettingsCache?.defaults;if(!defaults)return;
  $("botVersion").value=defaults.version||"1.20.4";$("botAutoAuth").value=String(defaults.autoAuthAttempts??0);
- $("botForceAuth").value=defaults.forceAuthMode||"";$("botAgentFlags").value=defaults.agentFlags||"";
+ $("botForceAuth").value=defaults.forceAuthMode||"";parseBotAgentFlags(defaults.agentFlags||"");
 }
 async function loadBots(){
  try{
@@ -634,41 +634,95 @@ async function removeBot(id,button){
  catch(error){toast(error.message)}
  finally{if(button&&button.isConnected){button.disabled=false;button.classList.remove("is-loading");button.textContent=original}}
 }
+let botFormMode="view";let botFormInitialSnapshot="";
+function parseBotAgentFlags(raw){
+ const parsed=parseSettingsAgentFlags(raw);
+ const map={settingsDefaultProfile:"botProfile",settingsAgentMode:"botAgent",settingsChatMode:"botChatMode",settingsSocialMode:"botSocialMode",settingsAiModel:"botAiModel",settingsAiBaseUrl:"botAiBaseUrl",settingsAiTimeout:"botAiTimeout",settingsOwnerOnly:"botOwnerOnly",settingsAllowWorldChanges:"botAllowWorldChanges"};
+ for(const [source,target] of Object.entries(map)){const field=$(target);if(!field)continue;const value=parsed.values[source];if(field.type==="checkbox")field.checked=value===true;else field.value=String(value??"");}
+ $("botAgentFlags").value=parsed.extras;
+}
+function composeBotAgentFlags(){
+ const parts=[];
+ const fields=[["botProfile","--profile"],["botAgent","--agent"],["botChatMode","--chat-mode"],["botSocialMode","--social-mode"],["botAiModel","--ai-model"],["botAiBaseUrl","--ai-base-url"],["botAiTimeout","--ai-timeout"]];
+ for(const [id,flag] of fields){const value=$(id).value.trim();if(value)parts.push(flag,quoteSettingsFlagValue(value));}
+ for(const [id,flag] of [["botOwnerOnly","--owner-only"],["botAllowWorldChanges","--allow-world-changes"]])if($(id).checked)parts.push(flag);
+ const extras=$("botAgentFlags").value.trim();if(extras)parts.push(extras);
+ return parts.join(" ");
+}
+function botFormData(){
+ return {host:$("botHost").value.trim(),port:Number($("botPort").value),username:$("botUsername").value.trim(),version:$("botVersion").value.trim(),autoAuthAttempts:Number($("botAutoAuth").value),forceAuthMode:$("botForceAuth").value,agentFlags:composeBotAgentFlags(),proxyUrl:editingBotProxyUrl};
+}
+function botFormSnapshot(){return JSON.stringify(botFormData())}
+function updateBotFormDirty(){
+ const button=$("createBotSubmit");if(!button)return;
+ if(botFormMode==="create"){button.textContent="Create bot & connect";button.disabled=false;return}
+ const dirty=botFormSnapshot()!==botFormInitialSnapshot;
+ button.textContent="Save changes & restart";button.disabled=!dirty;
+ $("botFormStatus").textContent=dirty?"Unsaved changes":"No changes";
+}
+function setBotFormMode(mode){
+ botFormMode=mode;const drawer=$("botDialog").querySelector(".bot-drawer");
+ drawer.classList.toggle("is-creating",mode==="create");drawer.classList.toggle("is-editing",mode==="edit");
+ $("botForm").classList.toggle("hidden",mode==="view");
+ $("botDrawerActions").classList.toggle("hidden",mode!=="view");
+ $("botPrimaryNotice").classList.toggle("hidden",mode!=="view"||activeBotId!=="primary");
+ if(mode==="view"){$("createBotSubmit").disabled=false;$("botFormStatus").textContent="";}
+}
+function closeBotDrawer(){
+ editingBotId=null;editingBotProxyUrl="";setBotFormMode("view");
+ $("botDialog").classList.add("hidden");$("botDialog").querySelector(".bot-drawer").classList.remove("is-creating","is-editing");
+}
 async function openBotEditor(id){
  const bot=botSessions.find(item=>item.id===id);if(!bot)return;
  const primary=bot.primary===true;const config=bot.config||{};editingBotId=primary?null:id;editingBotProxyUrl=String(config.proxyUrl||"");
- $("botDialogTitle").textContent=(bot.username||"Bot")+" · "+(primary?"Primary session":"Bot settings");
+ $("botDialogTitle").textContent=(bot.username||"Bot")+(primary?" · Primary":"");
  $("botDialogDescription").textContent=bot.server||"Server endpoint unavailable";
+ $("botDrawerKicker").textContent=primary?"PRIMARY SESSION":"BOT WORKSPACE";
  const summary=$("botDrawerSummary");summary.replaceChildren();
- const values=[["Connection",bot.connected?"Connected":"Disconnected"],["State",bot.state||"Unknown"],["Server",bot.server||"—"],["Username",bot.username||"—"],["Version",config.version||"—"],["Proxy",config.proxyUrl||"Direct connection"],["Uptime",bot.status?.uptime||"—"]];
+ const state=String(bot.state||"unknown").toLowerCase();const status=bot.connected?"connected":/connect|start|wait|queue|retry/u.test(state)?"connecting":"offline";
+ const statusText=bot.connected?"CONNECTED":/wait|queue/u.test(state)?"WAITING":status==="connecting"?"CONNECTING":"DISCONNECTED";
+ summary.className="bot-drawer-summary bot-status-"+status;
+ const statusLine=document.createElement("div");statusLine.className="bot-summary-status";statusLine.textContent=statusText;summary.append(statusLine);
+ const values=[["Server",bot.server||"—"],["Username",bot.username||"—"],["Version",config.version||"—"],["Proxy",config.proxyUrl||"Direct connection"],["Uptime",bot.status?.uptime||"—"],["Runtime state",bot.state||"Unknown"]];
  for(const [labelText,valueText] of values){const card=document.createElement("div");card.className="bot-summary-item";const label=document.createElement("div");label.className="bot-summary-label";label.textContent=labelText;const value=document.createElement("div");value.className="bot-summary-value";value.textContent=String(valueText);card.append(label,value);summary.append(card);}
- $("botForm").classList.toggle("hidden",primary);$("botPrimaryNotice").classList.toggle("hidden",!primary);
- if(primary){$("botDialog").classList.remove("hidden");return;}
- $("createBotSubmit").textContent="Save and restart";
- $("botHost").value=bot.server?String(bot.server).replace(/:\d+$/u,""):config.host||"";
+ $("botForm").reset();$("botHost").value=bot.server?String(bot.server).replace(/:\\d+$/u,""):config.host||"";
  $("botPort").value=String(config.port||25565);$("botUsername").value=bot.username||"";
  $("botVersion").value=config.version||"1.20.4";$("botAutoAuth").value=String(config.autoAuthAttempts??0);
- $("botForceAuth").value=config.forceAuthMode||"";$("botAgentFlags").value=Array.isArray(config.agentFlags)?config.agentFlags.join(" "):"";
- $("botDialog").classList.remove("hidden");$("botUsername").focus();
+ $("botForceAuth").value=config.forceAuthMode||"";
+ parseBotAgentFlags(Array.isArray(config.agentFlags)?config.agentFlags.join(" "):String(config.agentFlags||""));
+ $("botForm").classList.add("hidden");$("botPrimaryNotice").classList.toggle("hidden",!primary);
+ $("botDrawerEdit").classList.toggle("hidden",primary);
+ $("botDialog").querySelector(".bot-drawer").classList.remove("is-creating","is-editing");
+ setBotFormMode("view");botFormInitialSnapshot=botFormSnapshot();
+ $("botDialog").classList.remove("hidden");
 }
-$("addBotButton").onclick=async()=>{
- editingBotId=null;editingBotProxyUrl="";$("botDialogTitle").textContent="Add bot session";$("botDialogDescription").textContent="Create a new isolated bot session.";$("createBotSubmit").textContent="Add and connect";
- $("botForm").classList.remove("hidden");$("botPrimaryNotice").classList.add("hidden");$("botDrawerSummary").replaceChildren();
- $("botForm").reset();$("botPort").value="25565";await applyBotDefaults();
- $("botDialog").classList.remove("hidden");$("botHost").focus()
+$("botDrawerEdit").onclick=()=>{
+ if(!editingBotId)return;
+ setBotFormMode("edit");botFormInitialSnapshot=botFormSnapshot();updateBotFormDirty();$("botHost").focus();
 };
-$("cancelBotDialog").onclick=()=>{editingBotId=null;$("botDialog").classList.add("hidden")};$("closeBotDialog").onclick=$("cancelBotDialog").onclick;
-$("botDialog").addEventListener("click",event=>{if(event.target===$("botDialog")){editingBotId=null;$("botDialog").classList.add("hidden")}});
+$("botDrawerOkay").onclick=closeBotDrawer;
+$("addBotButton").onclick=async()=>{
+ editingBotId=null;editingBotProxyUrl="";$("botDialogTitle").textContent="Create a bot";$("botDialogDescription").textContent="Configure a new isolated Minecraft session.";
+ $("botDrawerKicker").textContent="NEW BOT WORKSPACE";$("botForm").reset();$("botPort").value="25565";$("botVersion").value="1.20.4";$("botAutoAuth").value="0";
+ parseBotAgentFlags("");$("botPrimaryNotice").classList.add("hidden");$("botDrawerSummary").replaceChildren();$("botDrawerEdit").classList.add("hidden");
+ await applyBotDefaults();setBotFormMode("create");$("createBotSubmit").textContent="Create bot & connect";$("createBotSubmit").disabled=false;
+ $("botDialog").classList.remove("hidden");$("botHost").focus();
+};
+$("cancelBotDialog").onclick=()=>{if(botFormMode==="edit"){setBotFormMode("view");botFormInitialSnapshot=botFormSnapshot()}else closeBotDrawer()};
+$("closeBotDialog").onclick=closeBotDrawer;
+$("botDialog").addEventListener("click",event=>{if(event.target===$("botDialog"))closeBotDrawer()});
+$("botForm").addEventListener("input",()=>{if(botFormMode==="edit")updateBotFormDirty()});
+$("botForm").addEventListener("change",()=>{if(botFormMode==="edit")updateBotFormDirty()});
 $("botForm").onsubmit=async event=>{
- event.preventDefault();const button=$("createBotSubmit"),original=button.textContent;button.disabled=true;button.classList.add("is-loading");button.textContent=editingBotId?"Saving…":"Connecting…";
+ event.preventDefault();const updateId=botFormMode==="edit"?editingBotId:null;const data=botFormData();
+ if(updateId&&botFormSnapshot()===botFormInitialSnapshot){setBotFormMode("view");return}
+ const button=$("createBotSubmit");button.disabled=true;button.classList.add("is-loading");button.textContent=updateId?"Saving & restarting…":"Creating…";
  try{
-  const data={host:$("botHost").value.trim(),port:Number($("botPort").value),username:$("botUsername").value.trim(),version:$("botVersion").value.trim(),autoAuthAttempts:Number($("botAutoAuth").value),forceAuthMode:$("botForceAuth").value,agentFlags:$("botAgentFlags").value,proxyUrl:editingBotProxyUrl};
-  const updateId=editingBotId;const endpoint=updateId?"/api/bots/"+encodeURIComponent(updateId):"/api/bots";
+  const endpoint=updateId?"/api/bots/"+encodeURIComponent(updateId):"/api/bots";
   const result=await(await api(endpoint,{method:updateId?"PATCH":"POST",headers:{"content-type":"application/json"},body:JSON.stringify(data)})).json();
-  $("botDialog").classList.add("hidden");$("botForm").reset();$("botPort").value="25565";$("botVersion").value="1.20.4";$("botAutoAuth").value="0";editingBotId=null;editingBotProxyUrl="";
-  $("botDialogTitle").textContent="Add bot session";$("createBotSubmit").textContent="Add and connect";
+  closeBotDrawer();$("botForm").reset();$("botPort").value="25565";$("botVersion").value="1.20.4";$("botAutoAuth").value="0";
   activeBotId=result.bot.id;await loadBots();await refreshCurrent();toast(updateId?"Bot settings saved; process restarted":"Bot process started");
- }catch(error){toast(error.message)}finally{button.disabled=false;button.classList.remove("is-loading");button.textContent=original}
+ }catch(error){toast(error.message);button.disabled=false;button.classList.remove("is-loading");updateBotFormDirty()}
 };
 async function loadProxyPool(resetPage=false){
   try{
