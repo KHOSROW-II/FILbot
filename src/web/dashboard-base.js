@@ -229,7 +229,8 @@ function createDashboardBase(options = {}) {
           : (bot.config && bot.config.proxyUrl ? [bot.config.proxyUrl] : []);
         const desiredProxyUrls = context.clear === true ? []
           : (byServerUsername.get(assignmentKeyValue) || existingProxyUrls);
-        if (JSON.stringify(desiredProxyUrls) === JSON.stringify(existingProxyUrls)) continue;
+        const resumeWaitingDirect = context.clear === true && existingProxyUrls.length === 0 && bot.state === 'waiting';
+        if (JSON.stringify(desiredProxyUrls) === JSON.stringify(existingProxyUrls) && !resumeWaitingDirect) continue;
         await botFleet.setProxyAssignment(bot.id, desiredProxyUrls);
       }
       persistBotSessions(botFleet.list().filter(bot => !bot.primary).map(bot => bot.config));
