@@ -489,12 +489,12 @@ test('Proxy Pool tests in waves of 50 with unique player usernames across all wa
 });
 
 
-test('clear invalid removes failed proxies but preserves healthy and untested inventory', async t => {
+test('clear invalid removes failed proxies but preserves healthy inventory', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-clear-invalid-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const pool = createProxyPool({
     root,
-    fetch: async () => ({ ok: true, status: 200, text: async () => '8.8.8.8:8080\\n9.9.9.9:8080\\n1.1.1.1:8080' }),
+    fetch: async () => ({ ok: true, status: 200, text: async () => '8.8.8.8:8080\n9.9.9.9:8080\n1.1.1.1:8080' }),
     probe: async (url, target, settings, options) => {
       if (options.login) return { ok: true, loginProbe: { state: 'accepted' } };
       return url.includes('9.9.9.9')
