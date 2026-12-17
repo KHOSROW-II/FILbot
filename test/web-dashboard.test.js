@@ -830,6 +830,13 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   assert.match(html, /Powered By KOXXH/);
   assert.match(html, /temporary minor project/);
   assert.match(html, /small, temporary project and will be removed from the team/);
+  assert.match(html, /id="dashboard-bootstrap"/);
+  assert.match(html, /background:#050607!important/);
+  assert.ok(html.lastIndexOf('backdrop-filter:none!important') > html.indexOf('backdrop-filter:blur(8px)'),
+    'the lock overlay must use a flat surface rather than an expensive backdrop blur');
+  assert.match(html, /mix-blend-mode:normal/);
+  assert.doesNotMatch(html, /await applyBotDefaults/);
+  assert.match(html, /Date\.now\(\)-botListLastRefresh>=5000/);
   assert.doesNotMatch(html, /PRIVATE OPERATOR ACCESS/);
   assert.doesNotMatch(html, /One console\.<br>/);
   assert.doesNotMatch(html, /class="login-aside"/);
