@@ -18,7 +18,7 @@ async function main(){
  const proxies=[...new Set(fs.readFileSync(f,'utf8').split('\n').map(x=>x.trim()).filter(x=>x&&!x.startsWith('#')).map(x=>parseProxyUrl(x).url))];
  if(!proxies.length||proxies.length>10000)throw Error('Supply 1-10,000 unique proxy URLs.');
  const raw=Number(process.env.FILBOT_PROXY_POOL_CHECK_IDLE_MS),idleMs=Number.isInteger(raw)&&raw>=0?Math.min(raw,3600000):60000;
- const c=Number(process.env.FILBOT_PROXY_POOL_CHECK_CONCURRENCY),concurrency=Number.isInteger(c)&&c>0?Math.min(c,20):5;
+ const c=Number(process.env.FILBOT_PROXY_POOL_CHECK_CONCURRENCY),concurrency=Number.isInteger(c)&&c>0?Math.min(c,10):5;
  console.log('Target '+key+'; '+proxies.length+' proxies; 100 per batch; '+idleMs+'ms idle; concurrency '+concurrency+'.');
  const results=await runBatched(proxies,{batchSize:100,idleMs,concurrency,onProgress:p=>console.log(p.completed+'/'+p.total+' checked (batch '+p.batch+')')},async url=>{
   try{const r=await minecraftStatusProbe(url,{...target,version:'1.20.4'},{timeoutMs:5000});return{ok:true,pingMs:r.pingMs};}
