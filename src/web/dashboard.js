@@ -2365,6 +2365,100 @@ function createWebDashboard(options = {}) {
     res.end(payload);
   }
 
+  function escapeHtml(value) {
+    return String(value === undefined || value === null ? '' : value).replace(/[&<>"']/gu, character => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[character]);
+  }
+
+  function getBotVisualState(bot) {
+    const status = bot && bot.status && typeof bot.status === 'object' ? bot.status : {};
+    if ((bot && bot.connected === true) || status.connected === true) return 'connected';
+    const state = String((bot && bot.state) || status.state || '').toLowerCase();
+    const reconnect = status.reconnect && typeof status.reconnect === 'object' ? status.reconnect : {};
+    const remainingMs = reconnect.remainingMs;
+    if (state === 'waiting' || (state === 'reconnecting' && typeof remainingMs === 'number' &&
+        Number.isFinite(remainingMs) && remainingMs >= 0)) return 'waiting';
+    if (['starting', 'connecting', 'reconnecting', 'stopping', 'retrying'].includes(state)) return 'connecting';
+    return 'offline';
+  }
+
+  function getBotStateLabel(state) {
+    return state === 'connected' ? 'CONNECTED' :
+      state === 'waiting' ? 'WAITING TO RETRY' :
+      state === 'connecting' ? 'CONNECTING' : 'OFFLINE';
+  }
+
+  function renderBotWorkspaceItems(bots, activeBotId) {
+    if (!bots.length) return '<div class="feed-empty">No bot sessions configured yet.</div>';
+    return bots.map(bot => {
+      const id = String(bot.id || '');
+      if (id !== 'primary' && !/^bot-[a-f0-9]{12}$/u.test(id)) return '';
+      const state = getBotVisualState(bot);
+      const username = escapeHtml(bot.username || 'Bot');
+      const serverName = escapeHtml(bot.server || 'Server unavailable');
+      const label = getBotStateLabel(state);
+      const title = escapeHtml((bot.username || 'Bot') + ' @ ' + (bot.server || '') + ' · ' + label);
+      return '<article class="bot-workspace-item' + (id === activeBotId ? ' active' : '') + '">' +
+        '<button type="button" class="bot-workspace-select" data-bot-select="' + id + '" title="' + title + '">' +
+          '<i class="bot-dot ' + state + '"></i><span class="bot-workspace-meta">' +
+            '<span class="bot-workspace-name">' + username + '</span>' +
+            '<span class="bot-workspace-server">' + serverName + '</span>' +
+            '<span class="bot-workspace-state">' + label + '</span>' +
+          '</span></button>' +
+        (bot.primary ? '' : '<button type="button" class="bot-remove" data-bot-remove="' + id + '" title="Stop and remove this bot" aria-label="Remove ' + username + '">×</button>') +
+      '</article>';
+    }).join('');
+  }
+
+  function renderOverviewBotItems(bots, activeBotId) {
+    if (!bots.length) return '<div class="feed-empty">No bot sessions configured yet.</div>';
+    return bots.map(bot => {
+      const id = String(bot.id || '');
+      if (id !== 'primary' && !/^bot-[a-f0-9]{12}$/u.test(id)) return '';
+      const state = getBotVisualState(bot);
+      const username = escapeHtml((bot.primary ? 'PRIMARY · ' : '') + (bot.username || id));
+      const serverName = escapeHtml(bot.server || 'Server unavailable');
+      const label = getBotStateLabel(state);
+      return '<button type="button" class="overview-bot-card ' + state + (id === activeBotId ? ' active' : '') +
+        '" data-overview-bot="' + id + '" title="Switch workspace to ' + escapeHtml(bot.username || id) + ' · ' + serverName + '">' +
+        '<i class="bot-dot ' + state + '"></i><span class="overview-bot-copy">' +
+          '<span class="overview-bot-name">' + username + '</span>' +
+          '<span class="overview-bot-server">' + serverName + '</span>' +
+        '</span><span class="overview-bot-state">' + label + '</span></button>';
+    }).join('');
+  }
+
+  function renderDashboardPage(req) {
+    const session = currentSession(req);
+    let bots = [];
+    let rendered = false;
+    let activeBotId = 'primary';
+    const botsAllowed = session && !(session.account === 'secondary' && secondaryDisabledSections.includes('bots'));
+    if (botsAllowed && botFleet) {
+      let primaryStatus = {};
+      try { primaryStatus = getStatus('primary') || {}; } catch (_) {}
+      try {
+        bots = botFleet.list(primaryStatus);
+        if (!Array.isArray(bots)) bots = [];
+        const first = bots.find(bot => !bot.primary) || bots[0];
+        if (first && first.id) activeBotId = String(first.id);
+        rendered = true;
+      } catch (_) {
+        bots = [];
+      }
+    }
+    const bootstrap = JSON.stringify({ rendered, bots, activeBotId })
+      .replace(/</gu, '\\u003c')
+      .replace(/&/gu, '\\u0026');
+    return PAGE
+      .replace('<!--BOT_WORKSPACE_ITEMS-->', renderBotWorkspaceItems(bots, activeBotId))
+      .replace('<!--OVERVIEW_BOT_ITEMS-->', renderOverviewBotItems(bots, activeBotId))
+      .replace(/(<span id="botsHeaderCount" class="count">)\\d+(<\\/span>)/u, '$1' + bots.length + '$2')
+      .replace(/(<span class="count" id="overviewBotCount">)\\d+(<\\/span>)/u, '$1' + bots.length + '$2')
+      .replace('__DASHBOARD_BOOTSTRAP__', bootstrap);
+  }
+
   function cookieToken(req) {
     const cookie = String(req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('filbot_session='));
     return cookie ? cookie.slice('filbot_session='.length) : '';
@@ -2790,7 +2884,7 @@ function createWebDashboard(options = {}) {
       res.end();
       return;
     }
-    if (req.method === 'GET' && url.pathname === '/') return send(res, 200, PAGE);
+    if (req.method === 'GET' && url.pathname === '/') return send(res, 200, renderDashboardPage(req));
     if (req.method === 'POST' && url.pathname === '/api/login') {
       const now = Date.now();
       pruneExpiredSessions(now);
