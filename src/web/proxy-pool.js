@@ -1143,6 +1143,7 @@ function createProxyPool(options = {}) {
       state.buttons.start = 'idle';
       state.lastError = 'Saved worker assignments were incomplete or unhealthy; run Start assignments to allocate a fresh pair from Proxy Pool.';
       await persistAsync();
+      await onAssignments([], { clear: true });
       return status();
     }
     await applyCurrentGroups();
