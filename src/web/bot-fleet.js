@@ -178,6 +178,13 @@ function createBotFleetManager(options = {}) {
   const maxBots = Number.isInteger(options.maxBots) ? Math.max(1, Math.min(8, options.maxBots)) : MAX_BOTS;
   const includePrimary = options.includePrimary !== false;
   const requireProxyPool = options.requireProxyPool === true;
+  const isProxyPoolActive = typeof options.isProxyPoolActive === 'function'
+    ? options.isProxyPoolActive
+    : () => requireProxyPool;
+  function proxyPoolIsActive() {
+    try { return Boolean(isProxyPoolActive()); }
+    catch (_) { return requireProxyPool; }
+  }
   const primaryConfig = options.primary && typeof options.primary === 'object'
     ? {
       host: normalizeHost(options.primary.host),
@@ -274,7 +281,7 @@ function createBotFleetManager(options = {}) {
   function spawnBot(config, options = {}) {
     if (closed) throw new Error('Bot fleet is shutting down');
     const offlineReason = String(options.offlineReason || '').trim();
-    const waitingForProxyPool = !offlineReason && requireProxyPool &&
+    const waitingForProxyPool = !offlineReason && requireProxyPool && proxyPoolIsActive() &&
       !(Array.isArray(config.proxyUrls) && config.proxyUrls.length === 2);
     const effectiveOfflineReason = offlineReason || (waitingForProxyPool
       ? 'Waiting for Proxy Pool to assign two distinct healthy worker proxies'
@@ -530,7 +537,8 @@ function createBotFleetManager(options = {}) {
     const existing = Array.isArray(current.config.proxyUrls)
       ? current.config.proxyUrls.slice(0, 2)
       : (current.config.proxyUrl ? [current.config.proxyUrl] : []);
-    if (JSON.stringify(existing) === JSON.stringify(config.proxyUrls)) return snapshot(current);
+    const resumeDirectConnection = config.proxyUrls.length === 0 && current.state === 'waiting' && !proxyPoolIsActive();
+    if (JSON.stringify(existing) === JSON.stringify(config.proxyUrls) && !resumeDirectConnection) return snapshot(current);
     await removeBot(current.id);
     return spawnBot(config);
   }
