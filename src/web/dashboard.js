@@ -858,9 +858,9 @@ function parseBotServerEndpoint(server,fallbackPort){
  const value=String(server||"").trim();
  if(value.startsWith("[")){
   const end=value.indexOf("]");
-  if(end>0){const host=value.slice(1,end);const match=value.slice(end+1).match(/^:(\\d{1,5})$/u);return {host,port:match?Number(match[1]):fallbackPort};}
+  if(end>0){const host=value.slice(1,end);const suffix=value.slice(end+1);const rawPort=suffix.startsWith(":")?suffix.slice(1):"";const port=/^[0-9]{1,5}$/u.test(rawPort)?Number(rawPort):fallbackPort;return {host,port};}
  }
- const match=value.match(/^([^:]+):(\\d{1,5})$/u);
+ const match=value.match(/^([^:]+):([0-9]{1,5})$/u);
  if(match)return {host:match[1],port:Number(match[2])};
  return {host:value,port:fallbackPort};
 }
@@ -882,7 +882,7 @@ async function openBotEditor(id){
  const values=[["Server",bot.server||"—"],["Username",bot.username||"—"],["Version",config.version||"—"],["Proxy",config.proxyUrl||"Direct connection"],["Uptime",bot.status?.uptime||"—"],["Runtime state",bot.state||"Unknown"]];
  for(const [labelText,valueText] of values){const card=document.createElement("div");card.className="bot-summary-item";const label=document.createElement("div");label.className="bot-summary-label";label.textContent=labelText;const value=document.createElement("div");value.className="bot-summary-value";value.textContent=String(valueText);card.append(label,value);summary.append(card);}
  $("botForm").reset();
- const endpoint=parseBotServerEndpoint(bot.server,Number(config.port)||25565);
+ const endpoint=parseBotServerEndpoint(bot.server,Number(config.port)||0);
  $("botHost").value=String(config.host||endpoint.host||"");
  $("botPort").value=String(Number(config.port)||endpoint.port||25565);$("botUsername").value=bot.username||"";
  $("botVersion").value=config.version||"1.20.4";$("botAutoAuth").value=String(config.autoAuthAttempts??0);
