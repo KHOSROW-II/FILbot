@@ -24,14 +24,15 @@ test('recognizes the GameUp temporary login timeout kick', () => {
   assert.equal(isGameupTemporaryLoginTimeout('Banned from this server'), false);
 });
 
-test('recognizes GameUP authentication-window expiry and keeps automatic reconnect enabled', () => {
+test('recognizes GameUP authentication-window expiry and reconnects after the six-second safe delay', () => {
   const reason = 'Zaman hoviat tamam shod!';
   assert.equal(isGameupAuthenticationTimeout(reason), true);
   const policy = getKickReconnectPolicy(reason);
   assert.equal(policy.kind, 'gameup_authentication_timeout');
   assert.equal(policy.autoReconnect, true);
-  assert.equal(policy.retryMode, 'randomized_linear_backoff');
-  assert.equal(policy.delayMs, null, 'the normal randomized reconnect window is selected by the connection manager');
+  assert.equal(policy.retryMode, 'fixed_backoff');
+  assert.equal(policy.delayMs, GAMEUP_FAST_REJOIN_RETRY_MS);
+  assert.ok(policy.delayMs > 5000);
   assert.equal(isGameupAuthenticationTimeout('Connection timed out'), false);
 });
 
