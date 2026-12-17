@@ -1016,7 +1016,7 @@ function createProxyPool(options = {}) {
       return {
         tested: results.length, accepted: healthy.length, rejected: results.length - healthy.length,
         active: state.activeQueue.length, reserve: state.reserveQueue.length,
-        batches: batchCount, batchSize: PROXY_TEST_BATCH_SIZE, uniqueUsernames: usernameAllocator.allocated,
+        batches: batchCount, batchSize: PROXY_CHECK_BATCH_SIZE, uniqueUsernames: usernameAllocator.allocated,
         results
       };
     })();
