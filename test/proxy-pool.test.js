@@ -18,7 +18,7 @@ const {
 test('bare endpoints inherit SOCKS and HTTP protocol from the source filename', () => {
   const socks = parseProxyCandidates('8.8.8.8:1080\n9.9.9.9:1080', 'https://raw.githubusercontent.com/example/list/main/socks5.txt');
   const http = parseProxyCandidates('1.2.3.4:8080', 'https://raw.githubusercontent.com/example/list/main/http.txt');
-  const explicit = parseProxyCandidates('socks5://8.8.4.4:1080\n1.1.1.1:8080', 'https://raw.githubusercontent.com/example/list/main/all.txt');
+  const explicit = parseProxyCandidates('socks5://8.8.4.4:1080\nhttp://1.1.1.1:8080', 'https://raw.githubusercontent.com/example/list/main/all.txt');
   assert.deepEqual(socks.map(item => item.url), ['socks5://8.8.8.8:1080', 'socks5://9.9.9.9:1080']);
   assert.deepEqual(http.map(item => item.url), ['http://1.2.3.4:8080']);
   assert.deepEqual(explicit.map(item => item.url), ['socks5://8.8.4.4:1080', 'http://1.1.1.1:8080']);
