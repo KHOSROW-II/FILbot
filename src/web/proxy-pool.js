@@ -6,12 +6,15 @@ const crypto = require('node:crypto');
 const net = require('node:net');
 const { openProxyTunnel, parseProxyUrl } = require('../behavior/proxy-connector');
 const { parseServerEndpoint } = require('../behavior/server-authorization');
+const { runBatched } = require('../behavior/proxy-check-throttle');
 
 const MAX_SOURCE_COUNT = 20;
 const MAX_PROXY_COUNT = 10000;
 const MAX_PROXY_PING_MS = 5000;
 const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 const PROXY_TEST_BATCH_SIZE = 1000;
+const PROXY_CHECK_BATCH_SIZE = 100;
+const DEFAULT_PROXY_CHECK_IDLE_MS = 60000;
 const PROBE_USERNAME_SPACE = 10000;
 const DEFAULT_SETTINGS = Object.freeze({
   target: { host: '', port: 25565, version: '1.20.4' },
@@ -39,7 +42,7 @@ function defaultState() {
     running: false,
     autoSetup: { enabled: false },
     buttons: { pull: 'idle', test: 'idle', start: 'idle' },
-    testProgress: { stage: 'idle', completed: 0, total: 0, batch: 0, batches: 0, batchSize: PROXY_TEST_BATCH_SIZE, startedAt: null, finishedAt: null },
+    testProgress: { stage: 'idle', completed: 0, total: 0, batch: 0, batches: 0, batchSize: PROXY_CHECK_BATCH_SIZE, startedAt: null, finishedAt: null },
     lastError: null,
     updatedAt: new Date().toISOString()
   };
@@ -495,6 +498,8 @@ function createProxyPool(options = {}) {
   const botSessions = typeof options.getBotSessions === 'function' ? options.getBotSessions : () => [];
   const onAssignments = typeof options.onAssignments === 'function' ? options.onAssignments : async () => {};
   const authorizeTarget = typeof options.authorizeTarget === 'function' ? options.authorizeTarget : () => true;
+  const idleValue = Number((options.env || process.env).FILBOT_PROXY_POOL_CHECK_IDLE_MS);
+  const proxyCheckIdleMs = Number.isInteger(idleValue) && idleValue >= 0 ? Math.min(idleValue, 3600000) : DEFAULT_PROXY_CHECK_IDLE_MS;
   if (typeof fetchImpl !== 'function') throw new TypeError('Proxy Pool requires a fetch implementation');
 
   const saved = safeJsonFileRead(statePath, {});
@@ -955,46 +960,44 @@ function createProxyPool(options = {}) {
     const target = getTarget();
     const total = state.proxies.length;
     const usernameAllocator = createProbeUsernameAllocator(total);
-    const batchCount = Math.ceil(total / PROXY_TEST_BATCH_SIZE);
+    const batchCount = Math.ceil(total / PROXY_CHECK_BATCH_SIZE);
     state.buttons.test = 'running';
     state.testProgress = {
       stage: 'running', completed: 0, total, batch: 0, batches: batchCount,
-      batchSize: PROXY_TEST_BATCH_SIZE, startedAt: new Date().toISOString(), finishedAt: null
+      batchSize: PROXY_CHECK_BATCH_SIZE, startedAt: new Date().toISOString(), finishedAt: null
     };
     state.lastError = null;
     operationPromise = (async () => {
       await persistAsync();
       const results = [];
-      for (let offset = 0; offset < total; offset += PROXY_TEST_BATCH_SIZE) {
-        const batch = state.proxies.slice(offset, offset + PROXY_TEST_BATCH_SIZE);
-        state.testProgress.batch = Math.floor(offset / PROXY_TEST_BATCH_SIZE) + 1;
-        for (const proxy of batch) proxy.state = 'testing';
-        const batchResults = await mapLimit(batch, Math.min(PROXY_TEST_BATCH_SIZE, state.settings.workers), async proxy => {
-          const username = usernameAllocator.next();
-          const result = await performTest(proxy, target, true, username);
-          proxy.checks = Number(proxy.checks || 0) + 1;
-          proxy.lastCheckedAt = new Date().toISOString();
-          proxy.connectMs = Number.isFinite(result.connectMs) ? result.connectMs : null;
-          proxy.pingMs = Number.isFinite(result.pingMs) ? result.pingMs : null;
-          proxy.avgPingMs = Number.isFinite(result.avgPingMs) ? result.avgPingMs : null;
-          proxy.jitterMs = Number.isFinite(result.jitterMs) ? result.jitterMs : null;
-          proxy.lossRate = Number.isFinite(result.lossRate) ? result.lossRate : null;
-          proxy.qualityScore = Number.isFinite(result.qualityScore) ? result.qualityScore : null;
-          proxy.successfulSamples = Number.isFinite(result.successfulSamples) ? result.successfulSamples : null;
-          proxy.qualitySamples = Number.isFinite(result.qualitySamples) ? result.qualitySamples : null;
-          proxy.lastError = result.ok ? null : result.error;
-          proxy.loginProbe = result.loginProbe || null;
-          proxy.probeUsername = username;
-          proxy.consecutiveFailures = result.ok ? 0 : Number(proxy.consecutiveFailures || 0) + 1;
-          proxy.state = result.ok ? 'healthy' : 'failed';
-          return { id: proxy.id, ...result };
-        });
-        results.push(...batchResults);
-        state.testProgress.completed = results.length;
-        if (results.length % (PROXY_TEST_BATCH_SIZE * 5) === 0 || results.length === total) {
-          await persistAsync();
-        }
-      }
+      const batchResults = await runBatched(state.proxies, {
+        batchSize: PROXY_CHECK_BATCH_SIZE, idleMs: proxyCheckIdleMs,
+        concurrency: Math.min(PROXY_CHECK_BATCH_SIZE, state.settings.workers),
+        onProgress: p => { state.testProgress.batch = p.batch; state.testProgress.completed = p.completed; }
+      }, async proxy => {
+        proxy.state = 'testing';
+        const username = usernameAllocator.next();
+        // Status-only probe: no synthetic Minecraft login attempts.
+        const result = await performTest(proxy, target, false, username);
+        proxy.checks = Number(proxy.checks || 0) + 1;
+        proxy.lastCheckedAt = new Date().toISOString();
+        proxy.connectMs = Number.isFinite(result.connectMs) ? result.connectMs : null;
+        proxy.pingMs = Number.isFinite(result.pingMs) ? result.pingMs : null;
+        proxy.avgPingMs = Number.isFinite(result.avgPingMs) ? result.avgPingMs : null;
+        proxy.jitterMs = Number.isFinite(result.jitterMs) ? result.jitterMs : null;
+        proxy.lossRate = Number.isFinite(result.lossRate) ? result.lossRate : null;
+        proxy.qualityScore = Number.isFinite(result.qualityScore) ? result.qualityScore : null;
+        proxy.successfulSamples = Number.isFinite(result.successfulSamples) ? result.successfulSamples : null;
+        proxy.qualitySamples = Number.isFinite(result.qualitySamples) ? result.qualitySamples : null;
+        proxy.lastError = result.ok ? null : result.error;
+        proxy.loginProbe = result.loginProbe || null;
+        proxy.probeUsername = username;
+        proxy.consecutiveFailures = result.ok ? 0 : Number(proxy.consecutiveFailures || 0) + 1;
+        proxy.state = result.ok ? 'healthy' : 'failed';
+        return { id: proxy.id, ...result };
+      });
+      results.push(...batchResults);
+      await persistAsync();
       const healthy = state.proxies.filter(proxy => proxy.state === 'healthy')
         .sort((a, b) => (b.qualityScore || 0) - (a.qualityScore || 0) ||
           a.pingMs - b.pingMs || a.connectMs - b.connectMs);
@@ -1217,7 +1220,7 @@ function createProxyPool(options = {}) {
     if (closed || operationPromise || !state.autoSetup.enabled || !state.proxies.length || !queue.length) return false;
     const target = getTarget();
     const monitored = [...new Set(queue)].map(getProxy).filter(Boolean);
-    await mapLimit(monitored, state.settings.workers, async proxy => {
+    await runBatched(monitored, { batchSize: PROXY_CHECK_BATCH_SIZE, idleMs: proxyCheckIdleMs, concurrency: Math.min(PROXY_CHECK_BATCH_SIZE, state.settings.workers) }, async proxy => {
       proxy.state = 'testing';
       const result = probe
         ? await probe(proxy.url, target, state.settings, { login: false, health: true, queue: queueName })
@@ -1400,6 +1403,8 @@ module.exports = {
   MAX_PROXY_COUNT,
   MAX_PROXY_PING_MS,
   PROXY_TEST_BATCH_SIZE,
+  PROXY_CHECK_BATCH_SIZE,
+  DEFAULT_PROXY_CHECK_IDLE_MS,
   PROBE_USERNAME_SPACE,
   DEFAULT_SETTINGS,
   defaultState,
