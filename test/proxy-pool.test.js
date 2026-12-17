@@ -178,7 +178,7 @@ test('Proxy Pool quality testing samples status repeatedly and ranks stable low-
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-quality-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const pools = {
-    'http://8.8.8.8:8080': [80, 84, 78],
+    'http://8.8.8.8:8080': [80, null, 78],
     'http://9.9.9.9:8080': [70, 650, 90]
   };
   const seen = new Map();
@@ -190,6 +190,7 @@ test('Proxy Pool quality testing samples status repeatedly and ranks stable low-
       const index = seen.get(url) || 0;
       seen.set(url, index + 1);
       const value = pools[url][index % pools[url].length];
+      if (value === null) return { ok: false, error: 'one transient sample timeout' };
       return { ok: true, connectMs: 15 + index, pingMs: value };
     },
     authorizeTarget: () => true
@@ -208,8 +209,9 @@ test('Proxy Pool quality testing samples status repeatedly and ranks stable low-
   const inventory = pool.listProxies({ page: 1, limit: 10 }).items;
   const stable = inventory.find(proxy => proxy.endpoint === '8.8.8.8:8080');
   const unstable = inventory.find(proxy => proxy.endpoint === '9.9.9.9:8080');
-  assert.equal(stable.successfulSamples, 3);
+  assert.equal(stable.successfulSamples, 2, 'two of three status samples should tolerate one transient timeout');
   assert.equal(stable.qualitySamples, 3);
+  assert.equal(stable.lossRate, 100 / 3);
   assert.ok(stable.jitterMs < unstable.jitterMs);
   assert.ok(stable.qualityScore > unstable.qualityScore);
   assert.equal(pool.status().activeQueue[0].endpoint, '8.8.8.8:8080');
