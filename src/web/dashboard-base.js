@@ -200,12 +200,49 @@ function createDashboardBase(options = {}) {
   } catch (error) {
     if (error.code !== 'ENOENT') process.emitWarning('Could not restore saved bot session definitions: ' + error.message);
   }
+  const proxyPool = createProxyPool({
+    root,
+    fetch: options.fetch,
+    probe: options.proxyProbe,
+    getBotSessions: () => botFleet.list().filter(bot => !bot.primary && !(bot.status && bot.status.authorized === false)),
+    authorizeTarget: (hostName, targetPort) => authorizeServer(hostName, targetPort, env.FILBOT_ALLOWED_SERVERS).allowed,
+    onAssignments: async (assignments, context = {}) => {
+      const assignmentKey = (username, hostName, targetPort) =>
+        String(hostName || '').toLowerCase() + ':' + Number(targetPort) + '\u0000' + String(username || '').toLowerCase();
+      const byServerUsername = new Map();
+      for (const assignment of assignments) {
+        const proxyUrls = Array.isArray(assignment.proxyUrls)
+          ? assignment.proxyUrls.map(value => String(value || '').trim())
+          : [];
+        // Apply only complete pairs. If no healthy reserve exists, preserve the
+        // previous pair rather than silently dropping a worker or using direct access.
+        if (proxyUrls.length !== 2 || !proxyUrls[0] || !proxyUrls[1]) continue;
+        for (const member of assignment.members || []) {
+          byServerUsername.set(assignmentKey(member.username, member.host, member.port), proxyUrls);
+        }
+      }
+      const current = botFleet.list().filter(bot => !bot.primary && !(bot.status && bot.status.authorized === false));
+      for (const bot of current) {
+        const assignmentKeyValue = assignmentKey(bot.username, bot.config && bot.config.host, bot.config && bot.config.port);
+        const existingProxyUrls = Array.isArray(bot.config && bot.config.proxyUrls)
+          ? bot.config.proxyUrls.slice(0, 2)
+          : (bot.config && bot.config.proxyUrl ? [bot.config.proxyUrl] : []);
+        const desiredProxyUrls = context.clear === true ? []
+          : (byServerUsername.get(assignmentKeyValue) || existingProxyUrls);
+        if (JSON.stringify(desiredProxyUrls) === JSON.stringify(existingProxyUrls)) continue;
+        await botFleet.setProxyAssignment(bot.id, desiredProxyUrls);
+      }
+      persistBotSessions(botFleet.list().filter(bot => !bot.primary).map(bot => bot.config));
+    }
+  });
+
   botFleet = createBotFleetManager({
     root,
     env: fleetEnv,
     maxBots: 8,
     includePrimary: false,
     requireProxyPool: true,
+    isProxyPoolActive: () => proxyPool.status().running,
     fork: options.fork,
     onChange: persistBotSessions
   });
@@ -278,41 +315,6 @@ function createDashboardBase(options = {}) {
     return getSettings();
   }
 
-  const proxyPool = createProxyPool({
-    root,
-    fetch: options.fetch,
-    probe: options.proxyProbe,
-    getBotSessions: () => botFleet.list().filter(bot => !bot.primary && !(bot.status && bot.status.authorized === false)),
-    authorizeTarget: (hostName, targetPort) => authorizeServer(hostName, targetPort, env.FILBOT_ALLOWED_SERVERS).allowed,
-    onAssignments: async (assignments, context = {}) => {
-      const assignmentKey = (username, hostName, targetPort) =>
-        String(hostName || '').toLowerCase() + ':' + Number(targetPort) + '\u0000' + String(username || '').toLowerCase();
-      const byServerUsername = new Map();
-      for (const assignment of assignments) {
-        const proxyUrls = Array.isArray(assignment.proxyUrls)
-          ? assignment.proxyUrls.map(value => String(value || '').trim())
-          : [];
-        // Apply only complete pairs. If no healthy reserve exists, preserve the
-        // previous pair rather than silently dropping a worker or using direct access.
-        if (proxyUrls.length !== 2 || !proxyUrls[0] || !proxyUrls[1]) continue;
-        for (const member of assignment.members || []) {
-          byServerUsername.set(assignmentKey(member.username, member.host, member.port), proxyUrls);
-        }
-      }
-      const current = botFleet.list().filter(bot => !bot.primary && !(bot.status && bot.status.authorized === false));
-      for (const bot of current) {
-        const assignmentKeyValue = assignmentKey(bot.username, bot.config && bot.config.host, bot.config && bot.config.port);
-        const existingProxyUrls = Array.isArray(bot.config && bot.config.proxyUrls)
-          ? bot.config.proxyUrls.slice(0, 2)
-          : (bot.config && bot.config.proxyUrl ? [bot.config.proxyUrl] : []);
-        const desiredProxyUrls = context.clear === true ? []
-          : (byServerUsername.get(assignmentKeyValue) || existingProxyUrls);
-        if (JSON.stringify(desiredProxyUrls) === JSON.stringify(existingProxyUrls)) continue;
-        await botFleet.setProxyAssignment(bot.id, desiredProxyUrls);
-      }
-      persistBotSessions(botFleet.list().filter(bot => !bot.primary).map(bot => bot.config));
-    }
-  });
   const dashboard = createWebDashboard({
     root,
     host,
