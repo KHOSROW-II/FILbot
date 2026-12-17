@@ -1069,7 +1069,7 @@ async function loadProxyPool(resetPage=false){
   const progress=d.testProgress||{};
   $("proxyPoolTest").textContent=b.test==="running"?"Testing "+(progress.completed||0)+"/"+(progress.total||c.total||0):b.test==="complete"?"Test complete":b.test==="failed"?"Test failed":"Test all proxies";
   $("proxyPoolTestProgress").textContent=progress.stage==="running"?"Batch "+(progress.batch||0)+"/"+(progress.batches||0)+" · "+(progress.completed||0)+"/"+(progress.total||0)+" tested":progress.stage==="complete"?"Completed "+(progress.completed||0)+" proxies · "+(s.qualitySamples??3)+" status samples each":progress.stage==="interrupted"?"Previous test interrupted at "+(progress.completed||0)+"/"+(progress.total||0):(String(s.qualitySamples??3)+" status samples · jitter-aware ranking");
-  $("proxyPoolStart").disabled=Boolean(d.running)||!(c.active>0);
+  const requiredWorkerProxyCount=botSessions.filter(bot=>!bot.primary).length*2;$("proxyPoolStart").disabled=Boolean(d.running)||!(requiredWorkerProxyCount>0&&c.active>=requiredWorkerProxyCount);
   $("proxyPoolStart").textContent=b.start==="running"?"Assigning…":d.running?"Assignments running":b.start==="failed"?"Start failed":"Start assignments";
   $("proxyPoolStop").disabled=!d.running&&!(d.autoSetup&&d.autoSetup.enabled);
   renderProxyQueue($("proxyPoolActiveList"),d.activeQueue||[]);

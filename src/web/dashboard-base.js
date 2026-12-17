@@ -175,7 +175,8 @@ function createDashboardBase(options = {}) {
       host: config.host, port: config.port, username: config.username, version: config.version,
       autoAuthAttempts: config.autoAuthAttempts, forceAuthMode: config.forceAuthMode || '',
       agentFlags: Array.isArray(config.agentFlags) ? config.agentFlags.slice() : [],
-      proxyUrl: config.proxyUrl || ''
+      proxyUrl: config.proxyUrl || '',
+      proxyUrls: Array.isArray(config.proxyUrls) ? config.proxyUrls.slice(0, 2) : (config.proxyUrl ? [config.proxyUrl] : [])
     });
     const safeConfigs = Array.isArray(configs) ? configs.slice(0, 8).map(toSafeConfig) : [];
     const identity = config => String(config.host || '').toLowerCase() + ':' + Number(config.port || 25565) + '|' + String(config.username || '').toLowerCase();

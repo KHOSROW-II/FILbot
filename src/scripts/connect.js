@@ -3798,7 +3798,24 @@ function networkTimeoutDiagnostics() {
 }
 
 
+function releaseReconnectWorker(reason = 'connection ended') {
+  const endedWorkerId = connectionWorkerId;
+  if (!endedWorkerId) return false;
+  const released = reconnectWorkerPair.markDisconnected(endedWorkerId, reason);
+  connectionWorkerId = null;
+  if (!released) return false;
+  const workerState = reconnectWorkerPair.status();
+  log('RECONNECT', `Worker ${endedWorkerId.slice(-1)} released the session; ${workerState.enabled ? 'Worker ' + workerState.nextWorker.slice(-1) + ' is next.' : 'single-worker mode remains active.'}`);
+  diagnostic('connection', 'info', 'RECONNECT_WORKER_ROTATED', {
+    previousWorker: endedWorkerId, nextWorker: workerState.nextWorker
+  }, { sessionId: connectionSessionId });
+  return true;
+}
+
 function cleanupConnectionForReconnect(reason = 'manual_reconnect') {
+  // A forced reconnect can reach cleanup after the controller's close timeout
+  // without a Mineflayer "end" event. Release the worker here as a fallback.
+  releaseReconnectWorker(reason);
   closeChatSendQueue(reason);
   if (chatTransportMonitor) chatTransportMonitor.close();
   chatTransportMonitor = null;
@@ -4683,15 +4700,7 @@ function connect() {
 
   bot.on('end', reason => {
     if (connectionBot !== bot) return;
-    const endedWorkerId = connectionWorkerId;
-    if (endedWorkerId && reconnectWorkerPair.markDisconnected(endedWorkerId, reason || 'connection ended')) {
-      const workerState = reconnectWorkerPair.status();
-      log('RECONNECT', `Worker ${endedWorkerId.slice(-1)} released the session; ${workerState.enabled ? 'Worker ' + workerState.nextWorker.slice(-1) + ' is next.' : 'single-worker mode remains active.'}`);
-      diagnostic('connection', 'info', 'RECONNECT_WORKER_ROTATED', {
-        previousWorker: endedWorkerId, nextWorker: workerState.nextWorker
-      }, { sessionId: connectionSessionId });
-    }
-    connectionWorkerId = null;
+    releaseReconnectWorker(reason || 'connection ended');
     if (!kickReconnectPolicy && !kickReconnectEligible && reason) {
       lastConnectionEventReason = String(reason).slice(0, 400);
     }
