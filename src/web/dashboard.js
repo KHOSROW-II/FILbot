@@ -2454,8 +2454,8 @@ function createWebDashboard(options = {}) {
     return PAGE
       .replace('<!--BOT_WORKSPACE_ITEMS-->', renderBotWorkspaceItems(bots, activeBotId))
       .replace('<!--OVERVIEW_BOT_ITEMS-->', renderOverviewBotItems(bots, activeBotId))
-      .replace(/(<span id="botsHeaderCount" class="count">)\\d+(<\\/span>)/u, '$1' + bots.length + '$2')
-      .replace(/(<span class="count" id="overviewBotCount">)\\d+(<\\/span>)/u, '$1' + bots.length + '$2')
+      .replace('<span id="botsHeaderCount" class="count">0</span>', '<span id="botsHeaderCount" class="count">' + bots.length + '</span>')
+      .replace('<span class="count" id="overviewBotCount">0</span>', '<span class="count" id="overviewBotCount">' + bots.length + '</span>')
       .replace('__DASHBOARD_BOOTSTRAP__', bootstrap);
   }
 
