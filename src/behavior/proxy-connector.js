@@ -42,7 +42,11 @@ function parseProxyUrl(value) {
     throw new TypeError('Proxy protocol must be HTTP, HTTPS, SOCKS4 or SOCKS5');
   }
   if (url.username || url.password) throw new TypeError('Proxy authentication credentials are not supported in saved proxy URLs');
-  if (url.pathname !== '/' || url.search || url.hash) throw new TypeError('Proxy URL must contain only scheme, host and port');
+  // Non-special schemes such as socks5:// may expose an empty pathname;
+  // HTTP(S) uses '/'. Both mean that no path component was supplied.
+  if ((url.pathname && url.pathname !== '/') || url.search || url.hash) {
+    throw new TypeError('Proxy URL must contain only scheme, host and port');
+  }
   const hostname = url.hostname.replace(/^\[|\]$/gu, '');
   if (!net.isIP(hostname) || !isPublicAddress(hostname)) {
     throw new TypeError('Proxy host must be a public IPv4 or IPv6 address');
