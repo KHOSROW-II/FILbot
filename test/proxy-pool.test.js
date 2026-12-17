@@ -23,6 +23,19 @@ test('bare endpoints inherit SOCKS and HTTP protocol from the source filename', 
   assert.deepEqual(explicit.map(item => item.url), ['socks5://8.8.4.4:1080', 'http://1.1.1.1:8080']);
 });
 
+test('ambiguous mixed feeds do not silently assume HTTP for bare endpoints', () => {
+  const mixed = parseProxyCandidates(
+    '8.8.8.8:8080\\nsocks5://8.8.4.4:1080\\nhttp://1.1.1.1:3128',
+    'https://raw.githubusercontent.com/example/proxies/main/all.txt'
+  );
+  assert.deepEqual(mixed.map(item => item.url), [
+    'socks5://8.8.4.4:1080',
+    'http://1.1.1.1:3128'
+  ]);
+  const socks = parseProxyCandidates('8.8.8.8:1080', 'https://raw.githubusercontent.com/example/proxies/main/socks5.txt');
+  assert.deepEqual(socks.map(item => item.url), ['socks5://8.8.8.8:1080']);
+});
+
 test('proxy candidates are normalized, deduplicated and invalid/private endpoints are ignored', () => {
   const result = parseProxyCandidates([
     '1.2.3.4:8080',
@@ -148,6 +161,47 @@ test('Proxy Pool splits concatenated source URLs on save and removes duplicate e
   const saved = JSON.parse(fs.readFileSync(pool.statePath, 'utf8'));
   assert.deepEqual(saved.sources, [first, second, third]);
   pool.close();
+});
+
+test('Proxy Pool quality testing samples status repeatedly and ranks stable low-jitter proxies higher', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-quality-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pools = {
+    'http://8.8.8.8:8080': [80, 84, 78],
+    'http://9.9.9.9:8080': [70, 650, 90]
+  };
+  const seen = new Map();
+  const pool = createProxyPool({
+    root,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '8.8.8.8:8080\\n9.9.9.9:8080' }),
+    probe: async (url, target, settings, options) => {
+      if (options.login) return { ok: true, loginProbe: { state: 'accepted', detail: 'Login Success' } };
+      const index = seen.get(url) || 0;
+      seen.set(url, index + 1);
+      const value = pools[url][index % pools[url].length];
+      return { ok: true, connectMs: 15 + index, pingMs: value };
+    },
+    authorizeTarget: () => true
+  });
+  t.after(() => pool.close());
+  pool.updateSettings({
+    target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/http.txt'],
+    maxPingMs: 1000, workers: 2, intervalMs: 60000, failureLimit: 3, qualitySamples: 3
+  });
+  await pool.pull();
+  const result = await pool.test();
+  assert.equal(result.accepted, 2);
+  assert.equal(seen.get('http://8.8.8.8:8080'), 3);
+  assert.equal(seen.get('http://9.9.9.9:8080'), 3);
+  const inventory = pool.listProxies({ page: 1, limit: 10 }).items;
+  const stable = inventory.find(proxy => proxy.endpoint === '8.8.8.8:8080');
+  const unstable = inventory.find(proxy => proxy.endpoint === '9.9.9.9:8080');
+  assert.equal(stable.successfulSamples, 3);
+  assert.equal(stable.qualitySamples, 3);
+  assert.ok(stable.jitterMs < unstable.jitterMs);
+  assert.ok(stable.qualityScore > unstable.qualityScore);
+  assert.equal(pool.status().activeQueue[0].endpoint, '8.8.8.8:8080');
 });
 
 test('dashboard status is compact and proxy inventory is paginated', async t => {
@@ -421,6 +475,63 @@ test('Proxy Pool tests in waves of 50 with unique player usernames across all wa
   pool.close();
 });
 
+
+test('clear invalid removes failed proxies but preserves healthy and untested inventory', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-clear-invalid-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pool = createProxyPool({
+    root,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '8.8.8.8:8080\\n9.9.9.9:8080\\n1.1.1.1:8080' }),
+    probe: async (url, target, settings, options) => {
+      if (options.login) return { ok: true, loginProbe: { state: 'accepted' } };
+      return url.includes('9.9.9.9')
+        ? { ok: false, error: 'simulated failed proxy' }
+        : { ok: true, connectMs: 20, pingMs: 50 };
+    },
+    authorizeTarget: () => true
+  });
+  t.after(() => pool.close());
+  pool.updateSettings({
+    target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/http.txt'],
+    maxPingMs: 1000, workers: 3, intervalMs: 60000, failureLimit: 3, qualitySamples: 1
+  });
+  await pool.pull();
+  await pool.test();
+  const before = pool.status();
+  assert.equal(before.counts.invalid, 1);
+  const cleared = await pool.clearInvalid();
+  assert.equal(cleared.removed, 1);
+  const after = pool.status();
+  assert.equal(after.counts.total, 2);
+  assert.ok(after.proxies.every(proxy => proxy.state === 'healthy'));
+});
+
+test('clear all stops active assignments and preserves configured source URLs', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-clear-all-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pool = createProxyPool({
+    root,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '8.8.8.8:8080' }),
+    probe: async (url, target, settings, options) => options.login
+      ? { ok: true, loginProbe: { state: 'accepted' } }
+      : { ok: true, connectMs: 20, pingMs: 40 },
+    authorizeTarget: () => true
+  });
+  t.after(() => pool.close());
+  pool.updateSettings({
+    target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/http.txt'],
+    maxPingMs: 1000, workers: 1, intervalMs: 60000, failureLimit: 3, qualitySamples: 1
+  });
+  await pool.pull();
+  await pool.test();
+  const cleared = await pool.clearAll();
+  assert.equal(cleared.removed, 1);
+  assert.equal(pool.status().counts.total, 0);
+  assert.deepEqual(pool.status().sources, ['https://raw.githubusercontent.com/example/proxies/main/http.txt']);
+  assert.equal(pool.status().running, false);
+});
 
 test('Proxy Pool migrates old saved worker limits to the new 50-proxy batch default', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-migration-'));
