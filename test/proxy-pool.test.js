@@ -10,6 +10,7 @@ const {
   randomProbeUsername,
   createProxyPool,
   createHandshake,
+  createPingPacket,
   createProbeUsernameAllocator,
   MAX_PROXY_COUNT
 } = require('../src/web/proxy-pool');
@@ -65,6 +66,16 @@ test('Proxy Pool accepts up to 5,000 unique endpoints', () => {
   );
   assert.equal(parsed.length, 5000);
   assert.equal(parsed.at(-1).url, `http://${candidates[4999]}`);
+});
+
+test('Minecraft ping packet uses the protocol Ping Request id and an eight-byte payload', () => {
+  const payload = Buffer.from('0102030405060708', 'hex');
+  const packet = createPingPacket(payload);
+  const frameLength = packet[0] & 0x7f;
+  assert.equal(frameLength, 9);
+  assert.equal(packet[1], 1);
+  assert.deepEqual(packet.subarray(2), payload);
+  assert.throws(() => createPingPacket(Buffer.alloc(7)), /exactly eight bytes/u);
 });
 
 test('probe usernames use the player_ prefix and at most four digits', () => {
