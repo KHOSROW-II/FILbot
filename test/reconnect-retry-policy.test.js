@@ -118,6 +118,13 @@ test('uses bounded exponential backoff for ordinary transient failures when expl
   assert.equal(getTransientReconnectDelayMs(1000), 60000);
 });
 
+test('classifies ordinary transient kicks with randomized linear cooldown windows', () => {
+  const policy = getKickReconnectPolicy('Connection reset by peer');
+  assert.equal(policy.autoReconnect, true);
+  assert.equal(policy.retryMode, 'randomized_linear_backoff');
+  assert.equal(policy.delayMs, null, 'the caller selects a fresh random delay for each attempt');
+});
+
 test('classifies permanent access blocks and rejected credentials as manual intervention', () => {
   assert.equal(getKickReconnectPolicy('You are banned from this server').autoReconnect, false);
   assert.equal(getKickReconnectPolicy('You are not whitelisted').retryMode, 'manual_required');
