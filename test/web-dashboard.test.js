@@ -1060,6 +1060,15 @@ test('dashboard serves the original KOXXH artwork as a same-origin WebP image', 
   assert.ok(bytes.length > 1000);
   assert.equal(bytes.subarray(0, 4).toString('ascii'), 'RIFF');
   assert.equal(bytes.subarray(8, 12).toString('ascii'), 'WEBP');
+
+  const mascotResponse = await fetch(base + '/assets/filbot-mascot.webp');
+  assert.equal(mascotResponse.status, 200);
+  assert.match(mascotResponse.headers.get('content-type'), /image\/webp/u);
+  const mascotBytes = Buffer.from(await mascotResponse.arrayBuffer());
+  assert.ok(mascotBytes.length > 1000);
+  assert.equal(mascotBytes.subarray(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(mascotBytes.subarray(8, 12).toString('ascii'), 'WEBP');
+  assert.notDeepEqual(mascotBytes, bytes, 'the FILbot mascot and KOXXH login artwork must remain separate assets');
   for (const legacyPath of ['/assets/koxxh-logo.png', '/assets/koxxh-logo.svg']) {
     const legacy = await fetch(base + legacyPath, { redirect: 'manual' });
     assert.equal(legacy.status, 302);
