@@ -3946,7 +3946,9 @@ function connect() {
     log('WARN', 'GameUP requires /register for a new account or /login for an existing account. Automatic authentication is disabled; the server may expire the unauthenticated session and then impose a login cooldown. Start with --auto-auth and ensure the saved account password is available.');
   }
   log('INFO', 'Creative follow flight sends the vanilla toggle only with server-granted mayFly; server ability updates and position corrections remain authoritative. Target-flight inference is heuristic, not vanilla equivalence.');
-  log('INFO', 'Follow intent is retained across manual reconnects. Unexpected disconnects use randomized centisecond windows: 0.50–2.50s first, 2.50–3.50s second, 7–10s third, then both bounds advance by 1s per retry. Server-provided cooldowns remain authoritative.');
+  log('INFO', workerPairEnabled
+    ? 'Reconnect workers alternate on each ordinary disconnect. The normal worker retry window stays at 0.50–2.50s (<5s); explicit server cooldowns are always honored.'
+    : 'Follow intent is retained across manual reconnects. Unexpected disconnects use randomized centisecond windows: 0.50–2.50s first, 2.50–3.50s second, 7–10s third, then both bounds advance by 1s per retry. Server-provided cooldowns remain authoritative.');
   if (forceAuthMode) log('WARN', `Forced authentication mode: ${forceAuthMode.toUpperCase()} after 5 seconds from spawn.`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
   let workerAttempt = null;
@@ -4087,18 +4089,21 @@ function connect() {
     log('FATAL', error.stack || error.message);
     if (!shuttingDown && !scheduleOffline && !operatorDisconnected && !autoReconnectBlocked && reconnectController) {
       const attempt = ++kickReconnectAttempts;
-      const retryDelay = getRandomizedLinearReconnectDelayMs(attempt);
+      const workerPairEnabled = reconnectWorkerPair.status().enabled;
+      const retryWindowAttempt = workerPairEnabled ? 1 : attempt;
+      const retryDelay = getRandomizedLinearReconnectDelayMs(retryWindowAttempt);
       lastConnectionEventReason = String(error && error.message || error || 'connection setup failed').slice(0, 400);
-      lastReconnectMode = 'randomized_linear_backoff';
+      lastReconnectMode = workerPairEnabled ? 'paired_worker_fast_retry' : 'randomized_linear_backoff';
       lastReconnectDelayMs = retryDelay;
       reconnectScheduledAt = Date.now() + retryDelay;
       diagnostic('connection', 'warn', 'CONNECTION_SETUP_RETRY_SCHEDULED', {
         attempt, retryMode: lastReconnectMode, delayMs: retryDelay,
-        minimumDelayMs: attempt === 1 ? 500 : Math.min(2147483640, attempt * 1000 + 500),
-        maximumDelayMs: attempt === 1 ? 2500 : Math.min(2147483640, attempt * 1000 + 1500)
+        minimumDelayMs: retryWindowAttempt === 1 ? 500 : Math.min(2147483640, retryWindowAttempt * 1000 + 500),
+        maximumDelayMs: retryWindowAttempt === 1 ? 2500 : Math.min(2147483640, retryWindowAttempt * 1000 + 1500)
       }, { sessionId: connectionSessionId });
       log('RECONNECT', 'Connection setup failed before Mineflayer could emit a disconnect event. Retry #' +
-        attempt + ' will start in ' + retryDelay + ' ms using a randomized centisecond cooldown window.');
+        attempt + ' will start in ' + retryDelay + ' ms (' +
+        (workerPairEnabled ? 'alternating worker fast-retry window' : 'randomized centisecond cooldown window') + ').');
       if (!reconnectController.request({ delayMs: retryDelay })) {
         reconnectScheduledAt = null;
         log('WARN', 'Automatic retry after connection setup failure could not be scheduled.');
@@ -4740,11 +4745,13 @@ function connect() {
       const attempt = ++kickReconnectAttempts;
       const serverDelay = kickReconnectDelayOverrideMs;
       kickReconnectDelayOverrideMs = null;
+      const workerPairEnabled = reconnectWorkerPair.status().enabled;
+      const retryWindowAttempt = workerPairEnabled ? 1 : attempt;
       const retryDelay = serverDelay === null
-        ? getRandomizedLinearReconnectDelayMs(attempt)
+        ? getRandomizedLinearReconnectDelayMs(retryWindowAttempt)
         : serverDelay;
       const retryMode = serverDelay === null
-        ? 'randomized_linear_backoff'
+        ? (workerPairEnabled ? 'paired_worker_fast_retry' : 'randomized_linear_backoff')
         : (policy && policy.retryMode || 'server_retry_after');
       lastReconnectMode = retryMode;
       lastReconnectDelayMs = retryDelay;
@@ -4755,7 +4762,8 @@ function connect() {
       log('RECONNECT', (reconnectCause === 'server_kick' ? 'Server kick' : 'Connection end') +
         ': automatic retry #' + attempt + ' in ' + retryDelay + ' ms (' +
         (retryMode === 'server_retry_after' ? 'server-provided retry-after' :
-          retryMode === 'fixed_backoff' ? 'server-state backoff' : 'randomized centisecond cooldown') + ').');
+          retryMode === 'fixed_backoff' ? 'server-state backoff' :
+            retryMode === 'paired_worker_fast_retry' ? 'alternating worker fast-retry window' : 'randomized centisecond cooldown') + ').');
       if (reconnectController) {
         if (!reconnectController.request({ delayMs: retryDelay })) {
           reconnectScheduledAt = null;
