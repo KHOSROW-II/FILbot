@@ -53,9 +53,9 @@ test('proxy candidates are normalized, deduplicated and invalid/private endpoint
   ]);
 });
 
-test('Proxy Pool accepts up to 5,000 unique endpoints', () => {
-  assert.equal(MAX_PROXY_COUNT, 5000);
-  const candidates = Array.from({ length: 5001 }, (_, index) => {
+test('Proxy Pool accepts up to 10,000 unique endpoints', () => {
+  assert.equal(MAX_PROXY_COUNT, 10000);
+  const candidates = Array.from({ length: 10001 }, (_, index) => {
     const thirdOctet = Math.floor(index / 254);
     const fourthOctet = (index % 254) + 1;
     return `8.8.${thirdOctet}.${fourthOctet}:8080`;
@@ -64,8 +64,8 @@ test('Proxy Pool accepts up to 5,000 unique endpoints', () => {
     candidates.join('\n'),
     'https://raw.githubusercontent.com/example/list/main/http.txt'
   );
-  assert.equal(parsed.length, 5000);
-  assert.equal(parsed.at(-1).url, `http://${candidates[4999]}`);
+  assert.equal(parsed.length, 10000);
+  assert.equal(parsed.at(-1).url, `http://${candidates[9999]}`);
 });
 
 test('Minecraft ping packet uses the protocol Ping Request id and an eight-byte payload', () => {
