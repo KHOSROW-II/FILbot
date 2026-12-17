@@ -823,11 +823,15 @@ $("botDrawerEdit").onclick=()=>{
 };
 $("botDrawerOkay").onclick=closeBotDrawer;
 $("addBotButton").onclick=()=>{
+ if(botSubmitInFlight)return;
  editingBotId=null;editingBotProxyUrl="";$("botDialogTitle").textContent="Create a bot";$("botDialogDescription").textContent="Configure a new isolated Minecraft session.";
  $("botDrawerKicker").textContent="NEW BOT WORKSPACE";$("botForm").reset();$("botPort").value="25565";$("botVersion").value="1.20.4";$("botAutoAuth").value="0";
+ $("botFormStatus").textContent="";$("botFormStatus").classList.remove("danger");
+ for(const id of ["botHost","botPort","botUsername","botVersion","botAutoAuth"])$(id).removeAttribute("aria-invalid");
+ $("cancelBotDialog").disabled=false;$("closeBotDialog").disabled=false;
  parseBotAgentFlags("");$("botPrimaryNotice").classList.add("hidden");$("botDrawerSummary").replaceChildren();$("botDrawerEdit").classList.add("hidden");
  if(dashboardSettingsCache)applyBotDefaults();
- setBotFormMode("create");$("createBotSubmit").textContent="Create bot & connect";$("createBotSubmit").disabled=false;
+ setBotFormMode("create");$("createBotSubmit").textContent="Create bot & connect";$("createBotSubmit").disabled=false;$("createBotSubmit").classList.remove("is-loading");
  $("botDialog").classList.remove("hidden");$("botHost").focus();
  if(!dashboardSettingsCache){const untouched=botFormSnapshot();loadDashboardSettingsDefaults().then(()=>{if(botFormMode==="create"&&botFormSnapshot()===untouched)applyBotDefaults()})}
 };
