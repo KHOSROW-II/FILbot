@@ -93,3 +93,16 @@ conversation with the dashboard command `offline logs on` (or rely on the
 configured automatic quota-triggered logging policy). This recovery tool cannot
 reconstruct messages that were never written to `data/offline-logs/`.
 
+
+
+## Local throttled proxy checks
+
+Run `node tools/proxy-pool-check.js --target host:port --input proxies.txt`.
+The target must exactly match `FILBOT_ALLOWED_SERVERS` in the project `.env`.
+The input file contains one explicit proxy URL per line. This tool performs
+status-only checks and sends no Minecraft login attempts.
+
+The default throttle is 100 checks followed by 60 seconds idle, matching the
+dashboard Proxy Pool. Configure the pause with
+`FILBOT_PROXY_POOL_CHECK_IDLE_MS`. Only test servers and proxies you own or
+are explicitly authorized to use; throttling does not make unauthorized scans permissible.
