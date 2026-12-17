@@ -820,6 +820,15 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   assert.match(html, /rel="icon" type="image\/webp" href="\/assets\/filbot-mascot\.webp"/);
   assert.match(html, /id="addBotButton"/);
   assert.match(html, /id="botForm" class="hidden"/);
+  assert.match(html, /id="botForm" class="hidden" novalidate/,
+    'the submit handler must receive clicks even when required fields are empty');
+  assert.match(html, /Server host and Minecraft username are required/);
+  assert.match(html, /function validateBotFormData/);
+  assert.match(html, /Sending create request/);
+  assert.match(html, /controller\.abort\(\),20000/);
+  assert.match(html, /Check the Bot sessions list before retrying/);
+  assert.match(html, /#botDialog button\.primary:hover[^}]*background:#b4ed57/);
+  assert.match(html, /border-radius:5px!important;background:#080b10!important/);
   assert.match(html, /id="botDrawerEdit"/);
   assert.match(html, /id="botDrawerOkay"/);
   assert.match(html, /id="botProfile"/);
