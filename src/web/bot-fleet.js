@@ -319,7 +319,8 @@ function createBotFleetManager(options = {}) {
       FILBOT_LOG_ROOT: path.join(authDirectory, 'logs', 'structured'),
       FILBOT_BOT_STATE_DIR: authDirectory,
       FILBOT_AI_CONTEXT_SETTINGS_FILE: path.join(authDirectory, 'ai-context-settings.json'),
-      FILBOT_TOOL_CONTROLS_FILE: path.join(authDirectory, 'tool-controls.json')
+      FILBOT_TOOL_CONTROLS_FILE: path.join(authDirectory, 'tool-controls.json'),
+      FILBOT_PROXY_POOL_ASSIGNMENTS_ACTIVE: requireProxyPool && proxyPoolIsActive() ? '1' : '0'
     };
     delete childEnv.FILBOT_PROXY_WORKER_1_URL;
     delete childEnv.FILBOT_PROXY_WORKER_2_URL;
