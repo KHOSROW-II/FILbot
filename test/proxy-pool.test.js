@@ -26,7 +26,7 @@ test('bare endpoints inherit SOCKS and HTTP protocol from the source filename', 
 
 test('ambiguous mixed feeds do not silently assume HTTP for bare endpoints', () => {
   const mixed = parseProxyCandidates(
-    '8.8.8.8:8080\\nsocks5://8.8.4.4:1080\\nhttp://1.1.1.1:3128',
+    '8.8.8.8:8080\nsocks5://8.8.4.4:1080\nhttp://1.1.1.1:3128',
     'https://raw.githubusercontent.com/example/proxies/main/all.txt'
   );
   assert.deepEqual(mixed.map(item => item.url), [
