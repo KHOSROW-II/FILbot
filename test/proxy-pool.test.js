@@ -211,7 +211,7 @@ test('Proxy Pool quality testing samples status repeatedly and ranks stable low-
   const unstable = inventory.find(proxy => proxy.endpoint === '9.9.9.9:8080');
   assert.equal(stable.successfulSamples, 2, 'two of three status samples should tolerate one transient timeout');
   assert.equal(stable.qualitySamples, 3);
-  assert.equal(stable.lossRate, 100 / 3);
+  assert.ok(Math.abs(stable.lossRate - (100 / 3)) < 1e-9);
   assert.ok(stable.jitterMs < unstable.jitterMs);
   assert.ok(stable.qualityScore > unstable.qualityScore);
   assert.equal(pool.status().activeQueue[0].endpoint, '8.8.8.8:8080');
