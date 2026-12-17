@@ -836,9 +836,9 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   assert.match(html, /small, temporary project and will be removed from the team/);
   assert.match(html, /id="dashboard-bootstrap"/);
   assert.match(html, /background:#050607!important/);
-  assert.match(html, /section-lock-overlay\\{[^}]*backdrop-filter:none/);
-  assert.match(html, /#botDialog\\{[^}]*backdrop-filter:none/);
-  assert.doesNotMatch(html, /backdrop-filter:blur\\(/,
+  assert.match(html, /section-lock-overlay\{[^}]*backdrop-filter:none/);
+  assert.match(html, /#botDialog\{[^}]*backdrop-filter:none/);
+  assert.doesNotMatch(html, /backdrop-filter:blur\(/,
     'lock and drawer surfaces must not use a backdrop blur');
   assert.match(html, /mix-blend-mode:normal/);
   assert.doesNotMatch(html, /(?:linear|radial)-gradient\(/, 'the panel should use flat, unified surfaces');
