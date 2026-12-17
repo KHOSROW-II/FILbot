@@ -517,7 +517,7 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
  <div class="card" style="padding:0"><div id="fileList" class="table-wrap"><div class="muted" style="padding:14px">Loading…</div></div></div>
 </section>
 </main></div>
-<div id="botDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="botDialogTitle"><div class="modal-card bot-drawer"><div class="bot-drawer-head"><div class="bot-drawer-heading"><div class="bot-drawer-kicker" id="botDrawerKicker">BOT WORKSPACE</div><h2 id="botDialogTitle">Bot session</h2><p id="botDialogDescription" class="small">Inspect this bot and manage its settings.</p></div><button id="closeBotDialog" type="button" class="icon" aria-label="Close bot details">×</button></div><div id="botDrawerSummary" class="bot-drawer-summary"></div><div id="botDrawerNav" class="bot-drawer-nav"><div class="bot-section-heading"><span>OPERATIONS</span><small>Manage this session</small></div><div class="bot-drawer-nav-buttons">
+<div id="botDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="botDialogTitle"><div class="modal-card bot-drawer"><div class="bot-drawer-head"><div class="bot-drawer-heading"><div class="bot-drawer-kicker" id="botDrawerKicker">BOT WORKSPACE</div><h2 id="botDialogTitle">Bot session</h2><p id="botDialogDescription" class="small">Inspect this bot and manage its settings.</p></div><button id="closeBotDialog" type="button" class="icon" aria-label="Close bot details"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div id="botDrawerSummary" class="bot-drawer-summary"></div><div id="botDrawerNav" class="bot-drawer-nav"><div class="bot-section-heading"><span>OPERATIONS</span><small>Manage this session</small></div><div class="bot-drawer-nav-buttons">
 <button type="button" data-view="console"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5h16v11H4z M8 20h8 M12 16v4 M7 9l3 2-3 2 M13 13h3"/></svg><span class="bot-nav-copy"><strong>Console</strong><small>Live chat & commands</small></span><b>↗</b></button>
 <button type="button" data-view="tools"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.7 6.3a5 5 0 0 0-6.4 6.4L3 18l3 3 5.3-5.3a5 5 0 0 0 6.4-6.4l-3 3-3-3z"/></svg><span class="bot-nav-copy"><strong>Tools</strong><small>Runtime actions</small></span><b>↗</b></button>
 <button type="button" data-view="ai-context"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3a7 7 0 0 0-4 12.7V19h8v-3.3A7 7 0 0 0 12 3z M9 22h6 M9 9h.01 M15 9h.01 M9 13h6"/></svg><span class="bot-nav-copy"><strong>AI context</strong><small>Memory & behaviour</small></span><b>↗</b></button>
@@ -882,8 +882,8 @@ async function openBotEditor(id){
  const values=[["Server",bot.server||"—"],["Username",bot.username||"—"],["Version",config.version||"—"],["Proxy",config.proxyUrl||"Direct connection"],["Uptime",bot.status?.uptime||"—"],["Runtime state",bot.state||"Unknown"]];
  for(const [labelText,valueText] of values){const card=document.createElement("div");card.className="bot-summary-item";const label=document.createElement("div");label.className="bot-summary-label";label.textContent=labelText;const value=document.createElement("div");value.className="bot-summary-value";value.textContent=String(valueText);card.append(label,value);summary.append(card);}
  $("botForm").reset();
- const endpoint=parseBotServerEndpoint(bot.server,Number(config.port)||0);
- $("botHost").value=String(config.host||endpoint.host||"");
+ const endpoint=parseBotServerEndpoint(config.host||bot.server,Number(config.port)||0);
+ $("botHost").value=String(endpoint.host||"");
  $("botPort").value=String(Number(config.port)||endpoint.port||25565);$("botUsername").value=bot.username||"";
  $("botVersion").value=config.version||"1.20.4";$("botAutoAuth").value=String(config.autoAuthAttempts??0);
  $("botForceAuth").value=config.forceAuthMode||"";
