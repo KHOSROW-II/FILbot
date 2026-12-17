@@ -1119,6 +1119,36 @@ function createProxyPool(options = {}) {
     } finally { operationPromise = null; }
   }
 
+  async function reapplyAssignments() {
+    if (!state.running) return status();
+    const validProxyPairs = state.groups.length > 0 && state.groups.every(group => {
+      const ids = Array.isArray(group.proxyIds) ? group.proxyIds : [];
+      return ids.length === 2 && ids.every(id => {
+        const proxy = getProxy(id);
+        return proxy && proxy.state === 'healthy';
+      });
+    });
+    const memberKey = member => String(member.host || '').toLowerCase() + ':' + Number(member.port) + '\u0000' + String(member.username || '').toLowerCase();
+    const assignedMembers = state.groups.flatMap(group => Array.isArray(group.members) ? group.members : []);
+    const currentMembers = botSessions().filter(bot => bot && !bot.primary && bot.config && bot.username);
+    const assignedMemberKeys = new Set(assignedMembers.map(memberKey));
+    const currentMemberKeys = new Set(currentMembers.map(bot => memberKey({
+      username: bot.username, host: bot.config.host, port: bot.config.port
+    })));
+    const validAssignments = validProxyPairs && currentMemberKeys.size === assignedMemberKeys.size &&
+      [...currentMemberKeys].every(key => assignedMemberKeys.has(key));
+    if (!validAssignments) {
+      state.running = false;
+      state.groups = [];
+      state.buttons.start = 'idle';
+      state.lastError = 'Saved worker assignments were incomplete or unhealthy; run Start assignments to allocate a fresh pair from Proxy Pool.';
+      await persistAsync();
+      return status();
+    }
+    await applyCurrentGroups();
+    return status();
+  }
+
   async function stop() {
     if (operationPromise) throw new Error('Another Proxy Pool operation is already running');
     state.autoSetup.enabled = false;
@@ -1353,6 +1383,7 @@ function createProxyPool(options = {}) {
     test,
     start,
     stop,
+    reapplyAssignments,
     clearInvalid,
     clearAll,
     setAutoSetup,

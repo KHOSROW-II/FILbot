@@ -97,6 +97,7 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   const manager = createBotFleetManager({
     root,
     maxBots: 2,
+    requireProxyPool: true,
     primary: { host: 'mc.example.net', port: 25565, username: 'Primary' },
     env: { FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565' },
     fork: (script, args, options) => {
@@ -112,11 +113,16 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   assert.throws(() => manager.addBot({
     host: 'mc.example.net', port: 25565, username: 'Primary', version: '1.20.4'
   }), /primary bot/);
-  const bot = manager.addBot({
+  const created = manager.addBot({
     host: 'mc.example.net', port: 25565, username: 'Secondary',
     version: '1.20.4', agentFlags: '--profile man --owner-only',
+    // Even a forged API payload cannot pick proxy URLs; Proxy Pool assigns them below.
     proxyUrls: ['http://1.2.3.4:8080', 'socks5://8.8.8.8:1080']
   });
+  assert.equal(created.state, 'waiting');
+  assert.equal(children.length, 0, 'Bot Fleet must not start a direct session while waiting for Proxy Pool');
+  assert.deepEqual(manager.list(primary)[1].config.proxyUrls, []);
+  const bot = await manager.setProxyAssignment(created.id, ['http://1.2.3.4:8080', 'socks5://8.8.8.8:1080']);
   assert.equal(bot.state, 'starting');
   assert.equal(children.length, 1);
   assert.equal(children[0].args[2], 'Secondary');
@@ -182,10 +188,12 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   const authFile = children[0].options.env.FILBOT_AUTH_FILE;
   await manager.removeBot(bot.id);
   assert.equal(manager.list(primary).length, 1);
-  const recreated = manager.addBot({
+  const recreatedWaiting = manager.addBot({
     host: 'mc.example.net', port: 25565, username: 'Secondary',
     version: '1.20.4', agentFlags: '--profile man --owner-only'
   });
+  assert.equal(recreatedWaiting.state, 'waiting');
+  const recreated = await manager.setProxyAssignment(recreatedWaiting.id, ['http://1.2.3.4:8080', 'socks5://8.8.8.8:1080']);
   assert.equal(children[1].options.env.FILBOT_AUTH_FILE, authFile,
     'removing and re-adding the same bot identity should reuse its private auth store');
   await manager.removeBot(recreated.id);

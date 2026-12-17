@@ -105,8 +105,13 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   }
 
   const children = [];
+  const proxyEndpoints = ['1.2.3.4:8080', '8.8.8.8:8080', '9.9.9.9:8080', '4.2.2.2:8080'];
   const dashboard = createDashboardBase({
     root, env, host: '127.0.0.1', port: 0,
+    fetch: async () => ({ ok: true, status: 200, text: async () => proxyEndpoints.join('\n') + '\n' }),
+    proxyProbe: async (url, target, settings, options) => options.login
+      ? { ok: true, loginProbe: { state: 'accepted' } }
+      : { ok: true, connectMs: 5, pingMs: 10 },
     fork: () => { const child = new FakeChild(); children.push(child); return child; }
   });
   const address = await dashboard.start();
@@ -172,14 +177,32 @@ test('Dashboard-First starts without a primary bot, persists settings and create
     body: JSON.stringify({
       host: 'mc.example.net', port: 25565, username: 'DashboardBot',
       version: '1.20.4', agentFlags: '--profile man --social-mode off',
-      proxyUrl: 'http://1.2.3.4:8080'
+      proxyUrl: 'http://1.2.3.4:8080', proxyUrls: ['http://1.2.3.4:8080', 'http://8.8.8.8:8080']
     })
   });
   assert.equal(add.status, 201);
-  const bot = (await add.json()).bot;
+  let bot = (await add.json()).bot;
   assert.equal(bot.username, 'DashboardBot');
-  assert.equal(bot.config.proxyUrl, 'http://1.2.3.4:8080');
-  assert.equal(children[0].options.env.FILBOT_PROXY_URL, 'http://1.2.3.4:8080');
+  assert.equal(bot.state, 'waiting', 'Bot Fleet waits for Proxy Pool and never starts a direct connection');
+  assert.deepEqual(bot.config.proxyUrls, [], 'client-supplied proxy URLs are ignored');
+  assert.equal(children.length, 0);
+  dashboard.proxyPool.updateSettings({
+    target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/http.txt'],
+    maxPingMs: 100, workers: 4, intervalMs: 5000, failureLimit: 3,
+    timeoutMs: 1000, qualitySamples: 1
+  });
+  await dashboard.proxyPool.pull();
+  await dashboard.proxyPool.test();
+  await dashboard.proxyPool.start();
+  const assignedBot = dashboard.botFleet.list()[0];
+  assert.equal(assignedBot.state, 'starting');
+  assert.equal(assignedBot.config.proxyUrls.length, 2);
+  assert.equal(children.length, 1);
+  assert.equal(children[0].options.env.FILBOT_PROXY_URL, undefined);
+  assert.ok(children[0].options.env.FILBOT_PROXY_WORKER_1_URL);
+  assert.ok(children[0].options.env.FILBOT_PROXY_WORKER_2_URL);
+  bot = assignedBot;
   const botStateDirectory = children[0].options.env.FILBOT_BOT_STATE_DIR;
   assert.ok(botStateDirectory.startsWith(path.join(root, 'data', 'fleet') + path.sep));
   assert.equal(children[0].options.env.FILBOT_AI_CONTEXT_SETTINGS_FILE, path.join(botStateDirectory, 'ai-context-settings.json'));
@@ -220,16 +243,22 @@ test('Dashboard-First starts without a primary bot, persists settings and create
     headers: { cookie, 'content-type': 'application/json' },
     body: JSON.stringify({
       host: 'mc.example.net', port: 25565, username: 'RenamedBot',
-      version: '1.20.4', agentFlags: '--profile cool-boy --social-mode off',
-      proxyUrl: 'http://1.2.3.4:8080'
+      version: '1.20.4', agentFlags: '--profile cool-boy --social-mode off'
     })
   });
   assert.equal(edit.status, 200);
   const updated = (await edit.json()).bot;
   assert.equal(updated.username, 'RenamedBot');
-  assert.equal(updated.config.proxyUrl, 'http://1.2.3.4:8080');
+  assert.equal(updated.state, 'waiting', 'changing server identity releases the old Proxy Pool assignment');
+  assert.deepEqual(updated.config.proxyUrls, []);
   assert.notEqual(updated.id, bot.id, 'a process restart creates a new dashboard session ID');
-  assert.equal(children.length, 2, 'editing configuration replaces the old process');
+  assert.equal(children.length, 1, 'a changed identity waits for a new Proxy Pool assignment');
+  await dashboard.proxyPool.stop();
+  await dashboard.proxyPool.start();
+  const assignedRenamedBot = dashboard.botFleet.list()[0];
+  assert.equal(assignedRenamedBot.username, 'RenamedBot');
+  assert.equal(assignedRenamedBot.config.proxyUrls.length, 2);
+  assert.equal(children.length, 2, 'Proxy Pool assigns a fresh pair after the bot identity changes');
 
   const afterEdit = await (await fetch(base + '/api/bots', { headers: { cookie } })).json();
   assert.equal(afterEdit.bots.length, 1);
@@ -242,7 +271,9 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   const botDefinitions = JSON.parse(await fs.readFile(botDefinitionsFile, 'utf8'));
   assert.equal(botDefinitions.bots.length, 1);
   assert.equal(botDefinitions.bots[0].username, 'RenamedBot');
-  assert.equal(botDefinitions.bots[0].proxyUrl, 'http://1.2.3.4:8080');
+  assert.equal(Object.hasOwn(botDefinitions.bots[0], 'proxyUrl'), false,
+    'Bot definitions do not persist proxy endpoints; Proxy Pool is the only assignment source');
+  assert.equal(Object.hasOwn(botDefinitions.bots[0], 'proxyUrls'), false);
 
   await dashboard.close();
 
@@ -254,11 +285,13 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   const restoredAddress = await restoredDashboard.start();
   t.after(() => restoredDashboard.close());
   assert.ok(restoredAddress.port > 0);
-  assert.equal(restoredChildren.length, 1, 'saved bot definitions are relaunched after dashboard restart');
+  assert.equal(restoredChildren.length, 1, 'saved Proxy Pool worker assignments are relaunched after dashboard restart');
   const restoredBot = restoredDashboard.botFleet.list()[0];
   assert.equal(restoredBot.username, 'RenamedBot');
-  assert.equal(restoredBot.config.proxyUrl, 'http://1.2.3.4:8080');
-  assert.equal(restoredChildren[0].options.env.FILBOT_PROXY_URL, 'http://1.2.3.4:8080');
+  assert.equal(restoredBot.config.proxyUrls.length, 2);
+  assert.equal(restoredChildren[0].options.env.FILBOT_PROXY_URL, undefined);
+  assert.equal(restoredChildren[0].options.env.FILBOT_PROXY_WORKER_1_URL, restoredBot.config.proxyUrls[0]);
+  assert.equal(restoredChildren[0].options.env.FILBOT_PROXY_WORKER_2_URL, restoredBot.config.proxyUrls[1]);
   assert.equal(restoredBot.connected, false, 'restored bot is a fresh runtime connection');
   const storageStatus = restoredDashboard.getStorageStatus();
   assert.equal(storageStatus.configuredBots, 1);

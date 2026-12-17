@@ -364,11 +364,17 @@ const isFleetChild = process.env.FILBOT_FLEET_CHILD === '1' && typeof process.se
 let reconnectWorkerPair;
 try {
   reconnectWorkerPair = createReconnectWorkerPair({
-    proxyUrls: [process.env.FILBOT_PROXY_WORKER_1_URL, process.env.FILBOT_PROXY_WORKER_2_URL],
+    proxyUrls: isFleetChild
+      ? [process.env.FILBOT_PROXY_WORKER_1_URL, process.env.FILBOT_PROXY_WORKER_2_URL]
+      : [],
     fallbackProxyUrl: process.env.FILBOT_PROXY_URL
   });
 } catch (error) {
   console.error('Invalid reconnect worker configuration: ' + error.message);
+  process.exit(2);
+}
+if (isFleetChild && !reconnectWorkerPair.status().enabled) {
+  console.error('Bot Fleet sessions require two Proxy Pool-assigned worker proxies; refusing a direct connection.');
   process.exit(2);
 }
 let connectionWorkerId = null;
@@ -3922,6 +3928,19 @@ function connect() {
     return;
   }
   if (bot && bot._client && bot._client.ended === false) return;
+  if (reconnectWorkerPair.status().enabled) {
+    const workerWaitMs = reconnectWorkerPair.getAvailableDelayMs();
+    if (workerWaitMs > 0) {
+      reconnectScheduledAt = Date.now() + workerWaitMs;
+      lastReconnectMode = 'paired_worker_cooldown';
+      lastReconnectDelayMs = workerWaitMs;
+      log('RECONNECT', 'Both Proxy Pool workers are cooling down. The next available worker will be tried in ' + workerWaitMs + ' ms.');
+      if (reconnectController && reconnectController.request({ delayMs: workerWaitMs })) return;
+      reconnectScheduledAt = null;
+      log('WARN', 'Could not schedule the next Proxy Pool worker after its cooldown.');
+      return;
+    }
+  }
   worldModel.clearSession();
   connectionSessionId = structuredLog ? structuredLog.newId() : null;
   diagnostic('connection', 'info', 'CONNECTION_ATTEMPT', {}, { sessionId: connectionSessionId });
@@ -4624,7 +4643,25 @@ function connect() {
     kickReconnectDelayOverrideMs = kickReconnectPolicy.delayMs;
     kickReconnectEligible = kickReconnectPolicy.autoReconnect;
     autoReconnectBlocked = !kickReconnectPolicy.autoReconnect;
-    if (kickReconnectPolicy.kind === 'server_rate_limit') {
+    const pairedRateLimitFailover = kickReconnectPolicy.kind === 'server_rate_limit' &&
+      reconnectWorkerPair.status().enabled && Boolean(connectionWorkerId);
+    if (pairedRateLimitFailover) {
+      const limitedWorkerId = connectionWorkerId;
+      const workerWasRateLimited = reconnectWorkerPair.markRateLimited(limitedWorkerId, kickReconnectPolicy.delayMs, detail);
+      if (workerWasRateLimited) connectionWorkerId = null;
+      const nextWorkerState = reconnectWorkerPair.status();
+      const nextDelayMs = reconnectWorkerPair.getAvailableDelayMs();
+      diagnostic('connection', 'warn', 'RECONNECT_WORKER_RATE_LIMITED', {
+        workerId: limitedWorkerId, blockedUntil: nextWorkerState.workers.find(worker => worker.id === limitedWorkerId)?.blockedUntil,
+        nextWorker: nextWorkerState.nextWorker, nextDelayMs
+      }, { sessionId: connectionSessionId });
+      log('WARN', 'Proxy Pool Worker ' + limitedWorkerId.slice(-1) + ' received a temporary login rate limit and is cooling down for ' +
+        Math.ceil(kickReconnectPolicy.delayMs / 1000) + ' seconds. ' +
+        (nextDelayMs === 0 && nextWorkerState.nextWorker
+          ? 'Failing over to Worker ' + nextWorkerState.nextWorker.slice(-1) + ' on its independent proxy.'
+          : 'No alternate worker is available; waiting ' + nextDelayMs + ' ms for the earliest worker cooldown to expire.') +
+        ' A server-wide/account-wide limit can still reject the alternate proxy.');
+    } else if (kickReconnectPolicy.kind === 'server_rate_limit') {
       const totalSeconds = Math.ceil(kickReconnectPolicy.delayMs / 1000);
       const minutes = Math.floor(totalSeconds / 60);
       const seconds = totalSeconds % 60;
@@ -4747,12 +4784,16 @@ function connect() {
       kickReconnectDelayOverrideMs = null;
       const workerPairEnabled = reconnectWorkerPair.status().enabled;
       const retryWindowAttempt = workerPairEnabled ? 1 : attempt;
-      const retryDelay = serverDelay === null
+      const pairedRateLimitFailover = workerPairEnabled && policy && policy.kind === 'server_rate_limit';
+      const availableWorkerDelayMs = pairedRateLimitFailover ? reconnectWorkerPair.getAvailableDelayMs() : null;
+      const retryDelay = serverDelay === null || (pairedRateLimitFailover && availableWorkerDelayMs === 0)
         ? getRandomizedLinearReconnectDelayMs(retryWindowAttempt)
-        : serverDelay;
+        : pairedRateLimitFailover ? availableWorkerDelayMs : serverDelay;
       const retryMode = serverDelay === null
         ? (workerPairEnabled ? 'paired_worker_fast_retry' : 'randomized_linear_backoff')
-        : (policy && policy.retryMode || 'server_retry_after');
+        : pairedRateLimitFailover
+          ? (availableWorkerDelayMs === 0 ? 'paired_worker_rate_limit_failover' : 'paired_worker_cooldown')
+          : (policy && policy.retryMode || 'server_retry_after');
       lastReconnectMode = retryMode;
       lastReconnectDelayMs = retryDelay;
       reconnectScheduledAt = Date.now() + retryDelay;
@@ -4763,7 +4804,9 @@ function connect() {
         ': automatic retry #' + attempt + ' in ' + retryDelay + ' ms (' +
         (retryMode === 'server_retry_after' ? 'server-provided retry-after' :
           retryMode === 'fixed_backoff' ? 'server-state backoff' :
-            retryMode === 'paired_worker_fast_retry' ? 'alternating worker fast-retry window' : 'randomized centisecond cooldown') + ').');
+            retryMode === 'paired_worker_fast_retry' ? 'alternating worker fast-retry window' :
+              retryMode === 'paired_worker_rate_limit_failover' ? 'alternate Proxy Pool worker failover' :
+                retryMode === 'paired_worker_cooldown' ? 'earliest per-worker rate-limit cooldown' : 'randomized centisecond cooldown') + ').');
       if (reconnectController) {
         if (!reconnectController.request({ delayMs: retryDelay })) {
           reconnectScheduledAt = null;

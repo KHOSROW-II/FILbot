@@ -51,6 +51,40 @@ test('failed connection attempts also rotate workers without creating concurrent
   assert.equal(pair.status().pendingWorker, 'worker-2');
 });
 
+test('a server rate limit cools down only the affected worker and fails over to the other proxy', () => {
+  let now = 1000;
+  const pair = createReconnectWorkerPair({ proxyUrls: [proxyOne, proxyTwo], now: () => now });
+
+  const first = pair.beginAttempt();
+  assert.equal(first.workerId, 'worker-1');
+  assert.equal(pair.markConnected(first.workerId), true);
+  assert.equal(pair.markRateLimited(first.workerId, 10 * 60 * 1000, 'temporary login rate limit'), true);
+  assert.equal(pair.status().workers[0].state, 'cooldown');
+  assert.equal(pair.status().nextWorker, 'worker-2');
+  assert.equal(pair.getAvailableDelayMs(), 0, 'the second proxy can be tried without inheriting Worker 1 cooldown');
+
+  const second = pair.beginAttempt();
+  assert.equal(second.workerId, 'worker-2');
+  assert.equal(second.proxyUrl, proxyTwo);
+  assert.equal(pair.markConnected(second.workerId), true);
+  assert.equal(pair.markDisconnected(second.workerId, 'normal disconnect'), true);
+  assert.equal(pair.status().nextWorker, 'worker-2',
+    'a healthy alternate remains selected while Worker 1 is cooling down');
+
+  const third = pair.beginAttempt();
+  assert.equal(third.workerId, 'worker-2');
+  assert.equal(pair.markConnected(third.workerId), true);
+  assert.equal(pair.markRateLimited(third.workerId, 10 * 60 * 1000, 'same account-wide limit'), true);
+  assert.equal(pair.status().nextWorker, null);
+  assert.equal(pair.getAvailableDelayMs(), 10 * 60 * 1000,
+    'when both proxies are blocked, the pool waits instead of hammering either route');
+
+  now += 10 * 60 * 1000;
+  assert.equal(pair.getAvailableDelayMs(), 0);
+  assert.equal(pair.status().nextWorker, 'worker-1');
+  assert.equal(pair.beginAttempt().workerId, 'worker-1');
+});
+
 test('legacy single-proxy and direct configurations retain one-worker behaviour', () => {
   const proxied = createReconnectWorkerPair({ fallbackProxyUrl: proxyOne });
   const first = proxied.beginAttempt();

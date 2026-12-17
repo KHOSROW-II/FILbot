@@ -177,6 +177,7 @@ function createBotFleetManager(options = {}) {
   const forkProcess = options.fork || fork;
   const maxBots = Number.isInteger(options.maxBots) ? Math.max(1, Math.min(8, options.maxBots)) : MAX_BOTS;
   const includePrimary = options.includePrimary !== false;
+  const requireProxyPool = options.requireProxyPool === true;
   const primaryConfig = options.primary && typeof options.primary === 'object'
     ? {
       host: normalizeHost(options.primary.host),
@@ -273,6 +274,11 @@ function createBotFleetManager(options = {}) {
   function spawnBot(config, options = {}) {
     if (closed) throw new Error('Bot fleet is shutting down');
     const offlineReason = String(options.offlineReason || '').trim();
+    const waitingForProxyPool = !offlineReason && requireProxyPool &&
+      !(Array.isArray(config.proxyUrls) && config.proxyUrls.length === 2);
+    const effectiveOfflineReason = offlineReason || (waitingForProxyPool
+      ? 'Waiting for Proxy Pool to assign two distinct healthy worker proxies'
+      : '');
     const reservedPrimary = includePrimary ? 1 : 0;
     if (bots.size + reservedPrimary >= maxBots) throw new Error('The panel supports up to ' + maxBots + ' bot sessions');
     if (primaryConfig && primaryConfig.host === config.host &&
@@ -327,26 +333,29 @@ function createBotFleetManager(options = {}) {
     ];
     // Definitions restored from an old allowlist remain visible but offline.
     // They never spawn a process until the operator explicitly authorizes and edits them.
-    const child = offlineReason ? null : forkProcess(path.join(root, 'src', 'scripts', 'connect.js'), args, {
+    const child = effectiveOfflineReason ? null : forkProcess(path.join(root, 'src', 'scripts', 'connect.js'), args, {
       cwd: root,
       env: childEnv,
       silent: true
     });
     const bot = {
       id, config, child,
-      state: offlineReason ? 'failed' : 'starting',
+      state: offlineReason ? 'failed' : waitingForProxyPool ? 'waiting' : 'starting',
       status: {
         connected: false,
         username: config.username,
         server: config.host + ':' + config.port,
-        state: offlineReason ? 'failed' : 'starting',
-        ...(offlineReason ? { authorized: false, error: offlineReason } : {})
+        state: offlineReason ? 'failed' : waitingForProxyPool ? 'waiting' : 'starting',
+        ...(offlineReason ? { authorized: false, error: offlineReason } : {}),
+        ...(waitingForProxyPool ? { proxyPoolAssignmentRequired: true, error: effectiveOfflineReason } : {})
       },
       chat: [], logs: [], pending: new Map(), createdAt: new Date().toISOString()
     };
     bots.set(id, bot);
     if (offlineReason) {
       publishLine(bot, 'logs', '[FLEET] Restored as offline: ' + offlineReason);
+    } else if (waitingForProxyPool) {
+      publishLine(bot, 'logs', '[FLEET] ' + effectiveOfflineReason + '. No direct Minecraft connection will be attempted.');
     }
     notifyChange();
 
@@ -447,7 +456,10 @@ function createBotFleetManager(options = {}) {
   }
 
   function addBot(input) {
-    const config = normalizeBotConfig(input, { root, env });
+    // Proxy endpoints are never accepted from the Bot Editor or its API payload.
+    // Only the Proxy Pool assignment callback may attach Worker 1 / Worker 2.
+    const botInput = requireProxyPool ? { ...input, proxyUrl: '', proxyUrls: [] } : input;
+    const config = normalizeBotConfig(botInput, { root, env });
     return spawnBot(config);
   }
 
@@ -455,14 +467,29 @@ function createBotFleetManager(options = {}) {
     const host = normalizeHost(input && input.host);
     const port = normalizePort(input && (input.port === undefined || input.port === '' ? 25565 : input.port));
     const authorization = authorizeServer(host, port, env.FILBOT_ALLOWED_SERVERS);
-    if (authorization.allowed) return addBot(input);
-    const config = normalizeBotConfig(input, { root, env, allowUnlisted: true });
+    const restoreInput = requireProxyPool ? { ...input, proxyUrl: '', proxyUrls: [] } : input;
+    if (authorization.allowed) return spawnBot(normalizeBotConfig(restoreInput, { root, env }));
+    const config = normalizeBotConfig(restoreInput, { root, env, allowUnlisted: true });
     return spawnBot(config, { offlineReason: formatAuthorizationFailure(authorization) });
   }
 
   async function updateBot(id, input) {
     const current = getBot(id);
-    const config = normalizeBotConfig(input, { root, env });
+    const inputHost = normalizeHost(input && input.host);
+    const inputPort = normalizePort(input && (input.port === undefined || input.port === '' ? 25565 : input.port));
+    const inputUsername = String(input && input.username || '').trim().toLowerCase();
+    const sameIdentity = current.config.host === inputHost && current.config.port === inputPort &&
+      current.config.username.toLowerCase() === inputUsername;
+    const retainedProxyUrls = requireProxyPool
+      ? (sameIdentity
+        ? (Array.isArray(current.config.proxyUrls) ? current.config.proxyUrls.slice(0, 2) : (current.config.proxyUrl ? [current.config.proxyUrl] : []))
+        : [])
+      : (Array.isArray(input.proxyUrls) ? input.proxyUrls.slice(0, 2) : (input.proxyUrl ? [input.proxyUrl] : []));
+    const config = normalizeBotConfig({
+      ...input,
+      proxyUrl: retainedProxyUrls[0] || '',
+      proxyUrls: retainedProxyUrls
+    }, { root, env });
     if (primaryConfig && primaryConfig.host === config.host &&
         primaryConfig.port === config.port &&
         primaryConfig.username === config.username.toLowerCase()) {
@@ -482,6 +509,28 @@ function createBotFleetManager(options = {}) {
     // settings. Apply edits by gracefully stopping the old process and
     // creating a fresh child with a new session ID and the same private auth
     // directory derived from its server+username identity.
+    await removeBot(current.id);
+    return spawnBot(config);
+  }
+
+  async function setProxyAssignment(id, proxyUrls) {
+    const current = getBot(id);
+    if (!Array.isArray(proxyUrls) || (proxyUrls.length !== 0 && proxyUrls.length !== 2)) {
+      throw new TypeError('Proxy Pool must assign either zero or two worker proxies');
+    }
+    const normalized = proxyUrls.map(value => String(value || '').trim());
+    if (normalized.length === 2 && normalized.some(value => !value)) {
+      throw new TypeError('Proxy Pool worker assignments must contain two proxy URLs');
+    }
+    const config = normalizeBotConfig({
+      ...current.config,
+      proxyUrl: normalized[0] || '',
+      proxyUrls: normalized
+    }, { root, env });
+    const existing = Array.isArray(current.config.proxyUrls)
+      ? current.config.proxyUrls.slice(0, 2)
+      : (current.config.proxyUrl ? [current.config.proxyUrl] : []);
+    if (JSON.stringify(existing) === JSON.stringify(config.proxyUrls)) return snapshot(current);
     await removeBot(current.id);
     return spawnBot(config);
   }
@@ -589,7 +638,7 @@ function createBotFleetManager(options = {}) {
       : sendPacket(id, action, payload)
   });
 
-  return Object.freeze({ addBot, restoreBot, updateBot, removeBot, request, sendCommand: (id, command) => request(id, 'command', { command }), sendPacket, packetStatus, packetCatalog, startPacketPool: input => packetWorkerPool.start(input), stopPacketPool: () => packetWorkerPool.stop(), packetPoolStatus: () => packetWorkerPool.status(), list, getStatus, getConsole, close });
+  return Object.freeze({ addBot, restoreBot, updateBot, setProxyAssignment, removeBot, request, sendCommand: (id, command) => request(id, 'command', { command }), sendPacket, packetStatus, packetCatalog, startPacketPool: input => packetWorkerPool.start(input), stopPacketPool: () => packetWorkerPool.stop(), packetPoolStatus: () => packetWorkerPool.status(), list, getStatus, getConsole, close });
 }
 
 module.exports = {

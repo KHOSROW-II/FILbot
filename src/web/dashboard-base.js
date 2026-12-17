@@ -175,8 +175,6 @@ function createDashboardBase(options = {}) {
       host: config.host, port: config.port, username: config.username, version: config.version,
       autoAuthAttempts: config.autoAuthAttempts, forceAuthMode: config.forceAuthMode || '',
       agentFlags: Array.isArray(config.agentFlags) ? config.agentFlags.slice() : [],
-      proxyUrl: config.proxyUrl || '',
-      proxyUrls: Array.isArray(config.proxyUrls) ? config.proxyUrls.slice(0, 2) : (config.proxyUrl ? [config.proxyUrl] : [])
     });
     const safeConfigs = Array.isArray(configs) ? configs.slice(0, 8).map(toSafeConfig) : [];
     const identity = config => String(config.host || '').toLowerCase() + ':' + Number(config.port || 25565) + '|' + String(config.username || '').toLowerCase();
@@ -207,6 +205,7 @@ function createDashboardBase(options = {}) {
     env: fleetEnv,
     maxBots: 8,
     includePrimary: false,
+    requireProxyPool: true,
     fork: options.fork,
     onChange: persistBotSessions
   });
@@ -283,7 +282,7 @@ function createDashboardBase(options = {}) {
     root,
     fetch: options.fetch,
     probe: options.proxyProbe,
-    getBotSessions: () => botFleet.list().filter(bot => !bot.primary),
+    getBotSessions: () => botFleet.list().filter(bot => !bot.primary && !(bot.status && bot.status.authorized === false)),
     authorizeTarget: (hostName, targetPort) => authorizeServer(hostName, targetPort, env.FILBOT_ALLOWED_SERVERS).allowed,
     onAssignments: async (assignments, context = {}) => {
       const assignmentKey = (username, hostName, targetPort) =>
@@ -300,7 +299,7 @@ function createDashboardBase(options = {}) {
           byServerUsername.set(assignmentKey(member.username, member.host, member.port), proxyUrls);
         }
       }
-      const current = botFleet.list().filter(bot => !bot.primary);
+      const current = botFleet.list().filter(bot => !bot.primary && !(bot.status && bot.status.authorized === false));
       for (const bot of current) {
         const assignmentKeyValue = assignmentKey(bot.username, bot.config && bot.config.host, bot.config && bot.config.port);
         const existingProxyUrls = Array.isArray(bot.config && bot.config.proxyUrls)
@@ -309,11 +308,7 @@ function createDashboardBase(options = {}) {
         const desiredProxyUrls = context.clear === true ? []
           : (byServerUsername.get(assignmentKeyValue) || existingProxyUrls);
         if (JSON.stringify(desiredProxyUrls) === JSON.stringify(existingProxyUrls)) continue;
-        await botFleet.updateBot(bot.id, {
-          ...bot.config,
-          proxyUrl: desiredProxyUrls[0] || '',
-          proxyUrls: desiredProxyUrls
-        });
+        await botFleet.setProxyAssignment(bot.id, desiredProxyUrls);
       }
       persistBotSessions(botFleet.list().filter(bot => !bot.primary).map(bot => bot.config));
     }
@@ -416,6 +411,9 @@ function createDashboardBase(options = {}) {
   let started = false;
   async function start() {
     if (started) return dashboard.address();
+    // Restored bot definitions are deliberately stripped of proxy URLs; reapply
+    // only pairs persisted by Proxy Pool before any Fleet process is launched.
+    await proxyPool.reapplyAssignments();
     const address = await dashboard.start();
     started = true;
     return address;

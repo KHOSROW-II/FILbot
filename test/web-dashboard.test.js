@@ -459,6 +459,9 @@ test('dashboard defaults to Overview and retains the chat and events console', a
   const response = await fetch(base + '/');
   assert.equal(response.status, 200);
   const html = await response.text();
+  assert.doesNotMatch(html, /id="botProxyWorker1"|id="botProxyWorker2"/,
+    'proxy endpoints are not editable in Bot Editor');
+  assert.match(html, /Proxy Pool automatically assigns two distinct healthy proxies/);
   assert.match(html, /id="overview" class="view"/);
   assert.match(html, /<button class="active" data-view="overview"/);
   assert.match(html, /id="console" class="view console-view hidden"/);
