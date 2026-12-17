@@ -267,3 +267,86 @@ test('Dashboard-First starts without a primary bot, persists settings and create
   assert.equal(storageStatus.writable, true);
   await restoredDashboard.close();
 });
+
+
+test('dashboard-base preserves and server-renders saved bots whose temporary host is no longer authorized', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-dashboard-stale-host-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const password = 'stale-host-dashboard-test-password';
+  const dataDirectory = path.join(root, 'data', 'dashboard-base');
+  await fs.mkdir(dataDirectory, { recursive: true });
+  await fs.writeFile(path.join(dataDirectory, 'settings.json'), JSON.stringify({
+    schemaVersion: 1,
+    allowedServers: ['current.example.net:25565'],
+    defaults: { version: '1.20.4', autoAuthAttempts: 0, forceAuthMode: '', agentFlags: '' }
+  }));
+  const savedDefinition = {
+    host: 'temporary-old.example.net',
+    port: 25565,
+    username: 'RememberedBot',
+    version: '1.20.4',
+    autoAuthAttempts: 0,
+    forceAuthMode: '',
+    agentFlags: [],
+    proxyUrl: ''
+  };
+  const botFile = path.join(dataDirectory, 'bots.json');
+  await fs.writeFile(botFile, JSON.stringify({ schemaVersion: 1, bots: [savedDefinition] }));
+  const env = {
+    FILBOT_WEB_DASHBOARD_PASSWORD: password,
+    FILBOT_ALLOWED_SERVERS: 'current.example.net:25565'
+  };
+  let forkCount = 0;
+  const createDashboard = () => createDashboardBase({
+    root,
+    env: { ...env },
+    host: '127.0.0.1',
+    port: 0,
+    fork: () => { forkCount += 1; throw new Error('an unapproved saved host must never fork'); }
+  });
+
+  const dashboard = createDashboard();
+  assert.equal(forkCount, 0);
+  assert.equal(dashboard.botFleet.list().length, 1);
+  const offline = dashboard.botFleet.list()[0];
+  assert.equal(offline.username, 'RememberedBot');
+  assert.equal(offline.connected, false);
+  assert.equal(offline.state, 'failed');
+  assert.equal(offline.status.authorized, false);
+  assert.equal(dashboard.getStorageStatus().configuredBots, 1);
+
+  const persisted = JSON.parse(await fs.readFile(botFile, 'utf8'));
+  assert.equal(persisted.bots.length, 1);
+  assert.equal(persisted.bots[0].username, 'RememberedBot');
+  assert.equal(persisted.bots[0].host, 'temporary-old.example.net');
+
+  const address = await dashboard.start();
+  const base = 'http://127.0.0.1:' + address.port;
+  const login = await fetch(base + '/api/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ credential: password })
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const serverRenderedPage = await fetch(base + '/', { headers: { cookie } });
+  assert.equal(serverRenderedPage.status, 200);
+  const html = await serverRenderedPage.text();
+  assert.match(html, /RememberedBot/);
+  assert.match(html, /data-bot-select="bot-[a-f0-9]{12}"/);
+  assert.match(html, /id="dashboard-bootstrap"/);
+
+  const anonymousPage = await fetch(base + '/');
+  const anonymousHtml = await anonymousPage.text();
+  assert.doesNotMatch(anonymousHtml, /RememberedBot/);
+  assert.match(anonymousHtml, /"rendered":false/);
+  await dashboard.close();
+
+  const restarted = createDashboard();
+  assert.equal(forkCount, 0);
+  assert.equal(restarted.botFleet.list().length, 1);
+  const afterRestart = JSON.parse(await fs.readFile(botFile, 'utf8'));
+  assert.equal(afterRestart.bots.length, 1);
+  assert.equal(afterRestart.bots[0].username, 'RememberedBot');
+  await restarted.close();
+});
