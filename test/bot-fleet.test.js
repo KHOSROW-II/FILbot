@@ -547,3 +547,75 @@ test('restoring a bot outside the current allowlist keeps it visible but never s
   assert.equal(reconnected.state, 'starting');
   await manager.close();
 });
+
+test('bot fleet only waits for Proxy Pool while Start assignments is active', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-fleet-pool-toggle-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const children = [];
+  let poolActive = false;
+  class FakeChild extends EventEmitter {
+    constructor() {
+      super();
+      this.stdout = new PassThrough();
+      this.stderr = new PassThrough();
+      this.exitCode = null;
+      this.connected = true;
+    }
+    send(message, callback) {
+      if (callback) callback(null);
+      if (message.action === 'stop') setImmediate(() => {
+        this.emit('message', { type: 'fleet:response', requestId: message.requestId, ok: true, result: { stopping: true } });
+        this.exitCode = 0;
+        this.connected = false;
+        this.emit('exit', 0, null);
+      });
+      return true;
+    }
+    kill() {
+      if (this.exitCode !== null) return false;
+      this.exitCode = 0;
+      this.connected = false;
+      this.emit('exit', 0, null);
+      return true;
+    }
+  }
+  const manager = createBotFleetManager({
+    root,
+    maxBots: 2,
+    requireProxyPool: true,
+    isProxyPoolActive: () => poolActive,
+    env: { FILBOT_ALLOWED_SERVERS: 'mc.example.net:25565' },
+    fork: (script, args, options) => {
+      const child = new FakeChild();
+      child.options = options;
+      children.push(child);
+      return child;
+    }
+  });
+  const created = manager.addBot({
+    host: 'mc.example.net', port: 25565, username: 'ToggleBot', version: '1.20.4',
+    proxyUrls: ['http://9.9.9.9:8080', 'http://8.8.8.8:8080']
+  });
+  assert.equal(created.state, 'starting', 'inactive assignments must not block a direct connection');
+  assert.equal(children.length, 1);
+  assert.deepEqual(created.config.proxyUrls, [], 'client-supplied proxy URLs remain ignored');
+  assert.equal(children[0].options.env.FILBOT_PROXY_WORKER_1_URL, undefined);
+
+  poolActive = true;
+  const assigned = await manager.setProxyAssignment(created.id, [
+    'http://1.2.3.4:8080', 'socks5://8.8.8.8:1080'
+  ]);
+  assert.equal(assigned.state, 'starting');
+  assert.equal(children.length, 2, 'activating assignments restarts the bot through its Pool pair');
+  assert.equal(children[1].options.env.FILBOT_PROXY_WORKER_1_URL, 'http://1.2.3.4:8080');
+  assert.equal(children[1].options.env.FILBOT_PROXY_WORKER_2_URL, 'socks5://8.8.8.8:1080');
+
+  poolActive = false;
+  const directAgain = await manager.setProxyAssignment(assigned.id, []);
+  assert.equal(directAgain.state, 'starting');
+  assert.deepEqual(directAgain.config.proxyUrls, []);
+  assert.equal(children.length, 3, 'stopping assignments returns the bot to a direct connection');
+  assert.equal(children[2].options.env.FILBOT_PROXY_WORKER_1_URL, undefined);
+  await manager.removeBot(directAgain.id);
+  await manager.close();
+});
