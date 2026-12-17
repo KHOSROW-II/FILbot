@@ -830,6 +830,13 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   assert.match(html, /#botDialog button\.primary:hover[^}]*background:#b4ed57/);
   assert.match(html, /border-radius:5px!important;background:#080b10!important/);
   assert.match(html, /id="botDrawerEdit"/);
+  assert.ok(html.includes("function parseBotServerEndpoint"), "bot editor must parse host and port separately");
+  assert.ok(html.includes('parseBotServerEndpoint(config.host||bot.server'), "editor must normalize saved host values");
+  assert.ok(html.includes('button.classList.remove("is-loading")'), "opening bot edit mode must clear stale loading state");
+  assert.ok(html.includes("Bot management v2"), "bot management must use the dedicated operational workspace design");
+  assert.ok(html.includes('data-view="console"><svg'), "console navigation must use an appropriate SVG icon");
+  assert.ok(html.includes('data-view="packets"><svg'), "packet navigation must use an appropriate SVG icon");
+  assert.ok(html.includes('id="botDrawerEdit" class="secondary"><svg'), "edit action must use an SVG icon");
   assert.match(html, /id="botDrawerOkay"/);
   assert.match(html, /id="botProfile"/);
   assert.match(html, /id="botChatMode"/);
