@@ -320,7 +320,7 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
 .bot-drawer-summary .bot-summary-status{grid-column:1/-1!important;display:flex!important;align-items:center!important;gap:8px!important;margin:0!important;padding:11px 13px!important;border-bottom:1px solid #272e38!important;font-size:10px!important;font-weight:800!important;letter-spacing:.12em!important;color:var(--bot-status-color)!important}
 .bot-drawer-summary .bot-summary-status:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 9px color-mix(in srgb,currentColor 35%,transparent)}
 .bot-summary-item{padding:11px 13px!important;border:0!important;border-radius:0!important;background:transparent!important;min-height:58px!important}
-.bot-summary-item:nth-of-type(3n){border-right:1px solid #272e38!important}
+.bot-summary-item:nth-of-type(3n+1){border-right:1px solid #272e38!important}
 .bot-summary-item:nth-of-type(n+5){border-top:1px solid #272e38!important}
 .bot-summary-label{font-size:8px!important;letter-spacing:.12em!important;color:#737e8d!important}
 .bot-summary-value{font-size:11px!important;font-weight:680!important;color:#e0e5ec!important}
