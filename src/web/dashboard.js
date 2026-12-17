@@ -2717,6 +2717,20 @@ function createWebDashboard(options = {}) {
     if (req.method === 'GET' && url.pathname === '/api/login/mode') {
       return send(res, 200, { mode: password ? 'dashboard_password' : 'temporary_owner_code' });
     }
+    if (req.method === 'GET' && url.pathname === '/assets/filbot-mascot.webp') {
+      try {
+        const mascot = await fs.readFile(path.join(__dirname, '..', '..', 'assets', 'filbot-mascot.webp'));
+        res.writeHead(200, {
+          'content-type': 'image/webp',
+          'cache-control': 'public, max-age=86400',
+          'x-content-type-options': 'nosniff'
+        });
+        res.end(mascot);
+        return;
+      } catch (_) {
+        return send(res, 404, { error: 'FILbot mascot asset not found' });
+      }
+    }
     if (req.method === 'GET' && url.pathname === '/assets/koxxh-logo.webp') {
       try {
         const logo = await fs.readFile(path.join(__dirname, '..', '..', 'assets', 'koxxh-logo.webp'));
