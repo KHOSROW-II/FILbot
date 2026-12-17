@@ -8,7 +8,7 @@ const { openProxyTunnel, parseProxyUrl } = require('../behavior/proxy-connector'
 const { parseServerEndpoint } = require('../behavior/server-authorization');
 
 const MAX_SOURCE_COUNT = 20;
-const MAX_PROXY_COUNT = 5000;
+const MAX_PROXY_COUNT = 10000;
 const MAX_PROXY_PING_MS = 5000;
 const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 const PROXY_TEST_BATCH_SIZE = 50;
@@ -789,7 +789,7 @@ function createProxyPool(options = {}) {
         }
       }
       if (reachedProxyLimit) {
-        failures.push('The 5,000 unique proxy limit was reached; remaining source files were skipped.');
+        failures.push('The 10,000 unique proxy inventory limit was reached; remaining source files were skipped.');
       }
       const existing = new Map(state.proxies.map(proxy => [proxy.url || proxy.endpoint, proxy]));
       state.proxies = [...unique.values()].map(item => {
