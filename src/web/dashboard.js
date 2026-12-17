@@ -1042,6 +1042,7 @@ async function loadProxyPool(resetPage=false){
   if(document.activeElement!==$("proxyPoolTimeout"))$("proxyPoolTimeout").value=String(s.timeoutMs??7000);
   if(document.activeElement!==$("proxyPoolQualitySamples"))$("proxyPoolQualitySamples").value=String(s.qualitySamples??3);
   const c=d.counts||{};
+  const b=d.buttons||{};
   $("proxyPoolTotal").textContent=String(c.received??c.total??0);
   $("proxyPoolActive").textContent=String(c.active||0);
   $("proxyPoolReserve").textContent=String(c.reserve||0);
@@ -1061,7 +1062,6 @@ async function loadProxyPool(resetPage=false){
   $("proxyPoolError").textContent=d.lastError||"";
   const sourceFiles=Array.isArray(d.sourceFiles)?d.sourceFiles:[];
   $("proxyPoolSaveStatus").textContent=sourceFiles.length+" source file snapshots cached";
-  const b=d.buttons||{};
   $("proxyPoolPull").disabled=b.pull==="running";
   $("proxyPoolPull").textContent=b.pull==="running"?"Pulling…":b.pull==="complete"?"Pull complete":b.pull==="failed"?"Pull failed":"Pull repositories";
   $("proxyPoolTest").disabled=b.test==="running"||!(c.total>0);
