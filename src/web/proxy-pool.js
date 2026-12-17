@@ -152,6 +152,12 @@ function decodeMcString(payload, offset) {
   return payload.subarray(offset + size.bytes, offset + size.bytes + size.value).toString('utf8');
 }
 
+function createPingPacket(payload = crypto.randomBytes(8)) {
+  const bytes = Buffer.from(payload);
+  if (bytes.length !== 8) throw new RangeError('Minecraft status ping payload must be exactly eight bytes');
+  return encodePacket(Buffer.concat([encodeVarInt(1), bytes]));
+}
+
 async function minecraftStatusProbe(proxyUrl, target, settings, options = {}) {
   const startedAt = Date.now();
   let socket;
@@ -159,14 +165,25 @@ async function minecraftStatusProbe(proxyUrl, target, settings, options = {}) {
     socket = await openProxyTunnel(proxyUrl, target.host, target.port, { timeoutMs: settings.timeoutMs });
     const connectMs = Date.now() - startedAt;
     socket.write(createHandshake(target.host, target.port, target.version, 1));
-    const pingStartedAt = Date.now();
     socket.write(encodePacket(encodeVarInt(0)));
+
     const response = await readFrame(socket, settings.timeoutMs);
     const packetId = parseVarInt(response);
     if (!packetId || packetId.value !== 0) throw new Error('Minecraft server did not return a status response');
     const jsonText = decodeMcString(response, packetId.bytes);
     let status;
     try { status = JSON.parse(jsonText); } catch (_) { throw new Error('Minecraft server returned invalid status JSON'); }
+
+    // Use the protocol's Ping Request/Ping Response pair for RTT. Timing the
+    // JSON status response alone includes server-side status serialization time.
+    const pingPayload = crypto.randomBytes(8);
+    const pingStartedAt = Date.now();
+    socket.write(createPingPacket(pingPayload));
+    const pong = await readFrame(socket, settings.timeoutMs);
+    const pongId = parseVarInt(pong);
+    if (!pongId || pongId.value !== 1) throw new Error('Minecraft server did not return a Ping Response');
+    const pongPayload = pong.subarray(pongId.bytes);
+    if (!pongPayload.equals(pingPayload)) throw new Error('Minecraft Ping Response payload did not match the request');
     const pingMs = Date.now() - pingStartedAt;
     return { ok: true, connectMs, pingMs, status };
   } finally {
@@ -1311,6 +1328,7 @@ module.exports = {
   encodePacket,
   readFrame,
   createHandshake,
+  createPingPacket,
   randomProbeUsername,
   createProbeUsernameAllocator,
   parseProxyCandidates,
