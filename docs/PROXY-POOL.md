@@ -11,7 +11,7 @@ Proxy Pool is an optional Dashboard-First subsystem for collecting public proxy 
 
 Repository discovery is bounded: at most 20 source URLs, 24 candidate text/JSON/CSV files per GitHub repository, 2 MiB per file, and 10,000 unique endpoints overall. Downloaded proxy-list snapshots are cached under data/proxy-pool/sources/ using hash-based filenames; source URLs and cache metadata are recorded in state.json. Only public IP-literal proxy endpoints are accepted. HTTP, HTTPS, SOCKS4/4a, SOCKS5/5h tunnels are supported; proxy username/password authentication is not supported. Bare IP:port lines are accepted only from clearly named protocol feeds such as http.txt, socks4.txt or socks5.txt. Ambiguous all.txt/list.txt feeds must include explicit schemes, otherwise bare entries are ignored instead of being silently mislabeled as HTTP.
 
-Bot Fleet worker proxies are provisioned exclusively by Proxy Pool. Bot Editor does not accept proxy URLs; it shows the currently assigned pair for diagnostics only. A Bot Fleet session without a complete pair stays offline and does not fall back to a direct Minecraft connection. Do not set `FILBOT_PROXY_WORKER_1_URL` or `FILBOT_PROXY_WORKER_2_URL` manually in `.env`.
+Bot Fleet worker proxies are provisioned exclusively by Proxy Pool. Bot Editor does not accept proxy URLs; it shows the currently assigned pair for diagnostics only. When **Start assignments** is off, Bot Fleet sessions connect directly. When assignments are active, a session without its complete pair stays in `waiting` and does not attempt a direct Minecraft connection. Starting assignments switches the session to its two assigned Pool proxies; stopping assignments clears the pair and returns the session to a direct connection. Manually supplied proxy URLs are always ignored. Do not set `FILBOT_PROXY_WORKER_1_URL` or `FILBOT_PROXY_WORKER_2_URL` manually in `.env`.
 
 ## Testing
 
@@ -31,7 +31,7 @@ The dashboard can add a curated set of public, auto-updated source feeds. These 
 
 “Clear invalid” removes failed/quarantined entries while preserving healthy and untested endpoints. “Clear Proxy Pool” removes all inventory entries, stops active assignments and disables Auto Setup, but preserves the configured source URLs and source snapshots.
 - data/dashboard-base/bots.json: Bot Fleet session identity and agent settings only. Proxy URLs are not duplicated here.
-- data/proxy-pool/state.json: the only persisted source for Worker 1 / Worker 2 proxy assignments and proxy endpoint inventory. On restart, Fleet sessions stay offline until these saved Pool assignments pass validation.
+- data/proxy-pool/state.json: the only persisted source for Worker 1 / Worker 2 proxy assignments and proxy endpoint inventory. On restart, active saved assignments are validated before the Fleet processes start; if assignments are inactive or fail validation, sessions connect directly.
 - data/dashboard-base/settings.json: dashboard settings and allowed server endpoints.
 
 These files are runtime data and should be included in the operator’s persistent deployment volume and backups. They should not be committed to Git. Free proxy services are untrusted third parties; do not route passwords, payment information, or other sensitive traffic through them.
@@ -39,4 +39,4 @@ These files are runtime data and should be included in the operator’s persiste
 
 Proxy Pool has one configured Minecraft test destination. Start therefore verifies that every managed Bot Fleet session targets that same host and port before assigning proxies; a proxy is not assigned based on a test against some other destination.
 
-If the reserve queue is empty after a worker proxy fails, the last complete pair is retained rather than silently dropping one worker or switching that bot to a direct connection. Stop / release clears assignments and leaves Bot Fleet sessions waiting offline for a fresh Proxy Pool assignment; they are not switched to direct connections. Starting assignments requires two unique active proxies per managed bot.
+If the reserve queue is empty after a worker proxy fails, the last complete pair is retained rather than silently dropping one worker while assignments remain active. Stop / release clears assignments and returns Bot Fleet sessions to direct connections. Starting assignments requires two unique active proxies per managed bot.
