@@ -468,3 +468,65 @@ test('bot update refuses to spawn a replacement if the old child survives SIGKIL
   child.emit('exit', 0, 'SIGKILL');
   await manager.close();
 });
+
+
+test('restoring a bot outside the current allowlist keeps it visible but never starts a child', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'filbot-fleet-restore-blocked-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const env = { FILBOT_ALLOWED_SERVERS: 'current.example.net:25565' };
+  const children = [];
+  class Child extends EventEmitter {
+    constructor() {
+      super();
+      this.stdout = new PassThrough();
+      this.stderr = new PassThrough();
+      this.exitCode = null;
+      this.connected = true;
+    }
+    send(message, callback) {
+      if (callback) callback(null);
+      setImmediate(() => {
+        if (message.action === 'stop') {
+          this.emit('message', { type: 'fleet:response', requestId: message.requestId, ok: true, result: { stopping: true } });
+          this.exitCode = 0;
+          this.connected = false;
+          this.emit('exit', 0, null);
+        } else if (message.requestId) {
+          this.emit('message', { type: 'fleet:response', requestId: message.requestId, ok: true, result: { accepted: true } });
+        }
+      });
+      return true;
+    }
+    kill() {
+      if (this.exitCode !== null) return false;
+      this.exitCode = 0;
+      this.connected = false;
+      this.emit('exit', 0, null);
+      return true;
+    }
+  }
+  const manager = createBotFleetManager({
+    root,
+    env,
+    fork: () => { const child = new Child(); children.push(child); return child; }
+  });
+  const saved = {
+    host: 'old.example.net', port: 25565, username: 'SavedOffline',
+    version: '1.20.4', autoAuthAttempts: 0, forceAuthMode: '',
+    agentFlags: [], proxyUrl: ''
+  };
+  const restored = manager.restoreBot(saved);
+  assert.equal(children.length, 0, 'an unapproved saved host must not start a child process');
+  assert.equal(restored.username, 'SavedOffline');
+  assert.equal(restored.connected, false);
+  assert.equal(restored.state, 'failed');
+  assert.equal(restored.status.authorized, false);
+  assert.match(restored.status.error, /allow|authoriz|approved|not listed/iu);
+
+  env.FILBOT_ALLOWED_SERVERS = 'old.example.net:25565';
+  const reconnected = await manager.updateBot(restored.id, saved);
+  assert.equal(children.length, 1, 'explicitly editing after allowlisting may start the process');
+  assert.equal(reconnected.username, 'SavedOffline');
+  assert.equal(reconnected.state, 'starting');
+  await manager.close();
+});
