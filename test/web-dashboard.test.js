@@ -821,8 +821,8 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   assert.match(html, /id="botChatMode"/);
   assert.match(html, /id="botAiModel"/);
   assert.match(html, /id="botAllowWorldChanges"/);
-  assert.match(html, /Create bot &amp; connect/);
-  assert.match(html, /Save changes &amp; restart/);
+  assert.match(html, /Create bot & connect/);
+  assert.match(html, /Save changes & restart/);
   assert.match(html, /id="botAgentFlags"/);
   assert.match(html, /bot-drawer-summary/);
   assert.match(html, /bot-drawer-nav-buttons/);
