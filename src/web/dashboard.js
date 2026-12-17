@@ -11,7 +11,7 @@ const { DEFAULT_CHAT_CONTEXT_SETTINGS, CHAT_CONTEXT_SETTING_KEYS, normalizeChatC
 const { parseDashboardAccessConfig, sectionForApiPath, sectionMessageFor } = require('./dashboard-access');
 
 const PAGE = String.raw`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/webp" href="/assets/filbot-mascot.webp">
 <title>FILbot Control</title><style>
 :root{color-scheme:dark;--bg:#0b0e13;--panel:#121821;--panel2:#0e141d;--line:#25303d;--muted:#8793a4;--text:#e7edf5;--accent:#a3e635;--blue:#8ba8ff;--red:#fb7185;--amber:#fbbf24;--green:#86efac}
 *{box-sizing:border-box}html,body{height:100%;margin:0}body{background:var(--bg);color:var(--text);font:13px/1.42 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}
@@ -177,9 +177,8 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
 
 /* Compact Bot Fleet workspace and consistent page chrome */
 .side .brand{min-height:44px;padding:5px 8px 10px;gap:8px;font-size:15px;font-weight:760;letter-spacing:-.03em}
-.side .brand .mark{width:26px;height:26px;flex:0 0 26px;border:0;border-radius:0;background:transparent;display:grid;place-items:center;box-shadow:none}
-.side .brand .mark svg{display:block;width:25px;height:25px;fill:#d4d4d8}
-.side .brand .mark svg .filbot-eye{fill:#101720}.side .brand .mark svg .filbot-antenna{fill:#a3e635}.side .brand .mark svg .filbot-glint{fill:#f8fafc}
+.side .brand .mark{width:34px;height:34px;flex:0 0 34px;border:0;border-radius:9px;background:transparent;display:grid;place-items:center;overflow:hidden;box-shadow:none}
+.side .brand .mark img{display:block;width:34px;height:34px;object-fit:contain}
 .side .brand-name{line-height:1}
 .side .brand-sub{display:none!important}
 .side .nav{gap:4px}
@@ -223,7 +222,7 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
 </style></head><body>
 <div id="login" class="login-screen"><div class="login-main"><div class="login-card"><div class="login-brand-line"><img class="login-logo" src="/assets/koxxh-logo.webp" alt="KOXXH logo"><div class="login-powered">Powered By KOXXH</div><div class="login-minor">(temporary minor project)</div></div><p class="login-disclaimer">This is a small, temporary project and will be removed from the team&#39;s official repositories in the future.</p><form id="loginForm" autocomplete="on"><input id="credential" type="password" aria-label="Dashboard password" autocomplete="current-password" maxlength="256" placeholder="Password" required><button id="loginSubmit" class="primary login-submit" type="submit"><span>Unlock dashboard</span><span aria-hidden="true">→</span></button></form><p id="loginError" class="small danger login-error" role="alert" aria-live="polite"></p></div></div></div>
 <div id="app" class="shell hidden"><aside class="side">
-<div class="brand"><span class="mark"><svg viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path d="M24 5.5c-1.6 0-2.8 1.2-2.8 2.8v3.2" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/><circle cx="24" cy="5.4" r="3" class="filbot-antenna"/><path d="M11 20.5c0-7.2 5.8-13 13-13s13 5.8 13 13v5.2c0 6.7-5.3 12.1-12 12.1h-2c-6.7 0-12-5.4-12-12.1z" fill="currentColor"/><ellipse cx="27.2" cy="22.4" rx="6.8" ry="7.5" class="filbot-eye"/><circle cx="29.2" cy="20.1" r="2.1" class="filbot-glint"/><path d="M8 46c.7-7.7 7.3-13.5 16-13.5S39.3 38.3 40 46H8Z" fill="currentColor"/><path d="M17 35.1c1.9 2.5 4.2 3.8 7 3.8s5.1-1.3 7-3.8" fill="none" stroke="#0e141d" stroke-width="2.2" stroke-linecap="round"/></svg></span><span class="brand-name">FILbot</span></div>
+<div class="brand"><span class="mark"><img src="/assets/filbot-mascot.webp" alt="" width="34" height="34"></span><span class="brand-name">FILbot</span></div>
 <div class="sub">Workspace</div><nav class="nav">
 <button class="active" data-view="overview"><span class="ico"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 9.5h17M9.5 9.5v11M14.5 9.5v4M14.5 17h3"/></svg></span> Overview</button>
 <button data-view="bots"><span class="ico"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="3.5"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/></svg></span> Bots</button>
