@@ -62,7 +62,7 @@ const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
 const {
-  getTransientReconnectDelayMs,
+  getRandomizedLinearReconnectDelayMs,
   getKickReconnectPolicy
 } = require('../behavior/reconnect-retry-policy');
 const { createOperatingSchedule } = require('../behavior/operating-schedule');
@@ -2782,7 +2782,7 @@ const COMMAND_HELP_NOTES = [
   '--owner-only         Ignore player chat/actions unless the sender authenticated as Owner',
   'Incoming TPA         Clear incoming requests that ask the bot to use /tpaccept are handled automatically',
   'Auto-auth            --auto-auth [1..10], default: 2 password arguments',
-  'Reconnect            Unexpected disconnects retry forever: 1s, 2s, 3s, …',
+  'Reconnect            Automatic retries use random centisecond delays: 0.50–2.50s first, then +1s windows.',
   'GameUp cooldown      Respects the server countdown; fallback is 10 minutes 1 second',
   'restart / .restart   Forces a fresh connection, even from a disconnected state',
   'Tab                  Complete local commands or server commands after cmd (terminal only)',
@@ -3909,7 +3909,7 @@ function connect() {
     : `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
   log('INFO', 'Creative follow flight sends the vanilla toggle only with server-granted mayFly; server ability updates and position corrections remain authoritative. Target-flight inference is heuristic, not vanilla equivalence.');
-  log('INFO', 'Follow intent is retained across manual reconnects. Unintentional connection ends retry indefinitely with a 1-second linear backoff; server login cooldown messages override that delay.');
+  log('INFO', 'Follow intent is retained across manual reconnects. Unexpected disconnects use randomized centisecond retry windows: 0.50–2.50s first, then each window advances by 1s. Server-provided cooldowns remain authoritative.');
   if (forceAuthMode) log('WARN', `Forced authentication mode: ${forceAuthMode.toUpperCase()} after 5 seconds from spawn.`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
   try {
@@ -4032,16 +4032,18 @@ function connect() {
     log('FATAL', error.stack || error.message);
     if (!shuttingDown && !scheduleOffline && !operatorDisconnected && !autoReconnectBlocked && reconnectController) {
       const attempt = ++kickReconnectAttempts;
-      const retryDelay = getTransientReconnectDelayMs(attempt);
+      const retryDelay = getRandomizedLinearReconnectDelayMs(attempt);
       lastConnectionEventReason = String(error && error.message || error || 'connection setup failed').slice(0, 400);
-      lastReconnectMode = 'bounded_exponential_backoff';
+      lastReconnectMode = 'randomized_linear_backoff';
       lastReconnectDelayMs = retryDelay;
       reconnectScheduledAt = Date.now() + retryDelay;
       diagnostic('connection', 'warn', 'CONNECTION_SETUP_RETRY_SCHEDULED', {
-        attempt, retryMode: lastReconnectMode, delayMs: retryDelay
+        attempt, retryMode: lastReconnectMode, delayMs: retryDelay,
+        minimumDelayMs: attempt === 1 ? 500 : Math.min(2147483640, attempt * 1000 + 500),
+        maximumDelayMs: attempt === 1 ? 2500 : Math.min(2147483640, attempt * 1000 + 1500)
       }, { sessionId: connectionSessionId });
       log('RECONNECT', 'Connection setup failed before Mineflayer could emit a disconnect event. Retry #' +
-        attempt + ' will start in ' + retryDelay + ' ms using capped exponential backoff.');
+        attempt + ' will start in ' + retryDelay + ' ms using a randomized centisecond cooldown window.');
       if (!reconnectController.request({ delayMs: retryDelay })) {
         reconnectScheduledAt = null;
         log('WARN', 'Automatic retry after connection setup failure could not be scheduled.');
@@ -4674,10 +4676,10 @@ function connect() {
       const serverDelay = kickReconnectDelayOverrideMs;
       kickReconnectDelayOverrideMs = null;
       const retryDelay = serverDelay === null
-        ? getTransientReconnectDelayMs(attempt)
+        ? getRandomizedLinearReconnectDelayMs(attempt)
         : serverDelay;
       const retryMode = serverDelay === null
-        ? 'bounded_exponential_backoff'
+        ? 'randomized_linear_backoff'
         : (policy && policy.retryMode || 'server_retry_after');
       lastReconnectMode = retryMode;
       lastReconnectDelayMs = retryDelay;
@@ -4688,7 +4690,7 @@ function connect() {
       log('RECONNECT', (reconnectCause === 'server_kick' ? 'Server kick' : 'Connection end') +
         ': automatic retry #' + attempt + ' in ' + retryDelay + ' ms (' +
         (retryMode === 'server_retry_after' ? 'server-provided retry-after' :
-          retryMode === 'fixed_backoff' ? 'server-state backoff' : 'capped exponential backoff') + ').');
+          retryMode === 'fixed_backoff' ? 'server-state backoff' : 'randomized centisecond cooldown') + ').');
       if (reconnectController) {
         if (!reconnectController.request({ delayMs: retryDelay })) {
           reconnectScheduledAt = null;
