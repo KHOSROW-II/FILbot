@@ -600,6 +600,7 @@ test('bot fleet only waits for Proxy Pool while Start assignments is active', as
   assert.equal(children.length, 1);
   assert.deepEqual(created.config.proxyUrls, [], 'client-supplied proxy URLs remain ignored');
   assert.equal(children[0].options.env.FILBOT_PROXY_WORKER_1_URL, undefined);
+  assert.equal(children[0].options.env.FILBOT_PROXY_POOL_ASSIGNMENTS_ACTIVE, '0');
 
   poolActive = true;
   const assigned = await manager.setProxyAssignment(created.id, [
@@ -609,6 +610,7 @@ test('bot fleet only waits for Proxy Pool while Start assignments is active', as
   assert.equal(children.length, 2, 'activating assignments restarts the bot through its Pool pair');
   assert.equal(children[1].options.env.FILBOT_PROXY_WORKER_1_URL, 'http://1.2.3.4:8080');
   assert.equal(children[1].options.env.FILBOT_PROXY_WORKER_2_URL, 'socks5://8.8.8.8:1080');
+  assert.equal(children[1].options.env.FILBOT_PROXY_POOL_ASSIGNMENTS_ACTIVE, '1');
 
   poolActive = false;
   const directAgain = await manager.setProxyAssignment(assigned.id, []);
@@ -616,6 +618,7 @@ test('bot fleet only waits for Proxy Pool while Start assignments is active', as
   assert.deepEqual(directAgain.config.proxyUrls, []);
   assert.equal(children.length, 3, 'stopping assignments returns the bot to a direct connection');
   assert.equal(children[2].options.env.FILBOT_PROXY_WORKER_1_URL, undefined);
+  assert.equal(children[2].options.env.FILBOT_PROXY_POOL_ASSIGNMENTS_ACTIVE, '0');
   await manager.removeBot(directAgain.id);
   await manager.close();
 });
