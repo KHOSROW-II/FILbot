@@ -145,9 +145,26 @@ function normalizeBotConfig(input, options = {}) {
     throw new TypeError('Force-auth requires auto-auth attempts');
   }
   const agentFlags = parseAgentFlags(input.agentFlags || '', { root: options.root, env });
-  const proxyUrl = String(input.proxyUrl || '').trim();
-  if (proxyUrl) parseProxyUrl(proxyUrl);
-  return { host, port, username, version, autoAuthAttempts, forceAuthMode, agentFlags, proxyUrl };
+  const legacyProxyUrl = String(input.proxyUrl || '').trim();
+  const rawProxyUrls = Array.isArray(input.proxyUrls)
+    ? input.proxyUrls.map(value => String(value || '').trim())
+    : null;
+  if (rawProxyUrls && rawProxyUrls.length > 2) throw new RangeError('A bot can have at most two reconnect worker proxies');
+  if (rawProxyUrls && rawProxyUrls.length === 2 && Boolean(rawProxyUrls[0]) !== Boolean(rawProxyUrls[1])) {
+    throw new TypeError('Configure both reconnect worker proxies or leave both empty');
+  }
+  const proxyUrls = rawProxyUrls
+    ? rawProxyUrls.filter(Boolean)
+    : (legacyProxyUrl ? [legacyProxyUrl] : []);
+  const parsedProxyUrls = proxyUrls.map(value => parseProxyUrl(value));
+  const normalizedProxyUrls = parsedProxyUrls.map(proxy => proxy.url);
+  if (parsedProxyUrls.length === 2 &&
+      (parsedProxyUrls[0].host.toLowerCase() === parsedProxyUrls[1].host.toLowerCase() &&
+        parsedProxyUrls[0].port === parsedProxyUrls[1].port)) {
+    throw new TypeError('Reconnect Worker 1 and Worker 2 must use different proxy endpoints');
+  }
+  const proxyUrl = normalizedProxyUrls[0] || '';
+  return { host, port, username, version, autoAuthAttempts, forceAuthMode, agentFlags, proxyUrl, proxyUrls: normalizedProxyUrls };
 }
 
 function safeLine(value) {
@@ -210,7 +227,8 @@ function createBotFleetManager(options = {}) {
         autoAuthAttempts: bot.config.autoAuthAttempts,
         forceAuthMode: bot.config.forceAuthMode,
         agentFlags: bot.config.agentFlags.slice(),
-        proxyUrl: bot.config.proxyUrl || ''
+        proxyUrl: bot.config.proxyUrl || '',
+        proxyUrls: Array.isArray(bot.config.proxyUrls) ? bot.config.proxyUrls.slice() : (bot.config.proxyUrl ? [bot.config.proxyUrl] : [])
       },
       agentFlags: bot.config.agentFlags.slice()
     };
@@ -290,8 +308,17 @@ function createBotFleetManager(options = {}) {
       FILBOT_AI_CONTEXT_SETTINGS_FILE: path.join(authDirectory, 'ai-context-settings.json'),
       FILBOT_TOOL_CONTROLS_FILE: path.join(authDirectory, 'tool-controls.json')
     };
-    if (config.proxyUrl) childEnv.FILBOT_PROXY_URL = config.proxyUrl;
-    else delete childEnv.FILBOT_PROXY_URL;
+    delete childEnv.FILBOT_PROXY_WORKER_1_URL;
+    delete childEnv.FILBOT_PROXY_WORKER_2_URL;
+    if (config.proxyUrls && config.proxyUrls.length === 2) {
+      childEnv.FILBOT_PROXY_WORKER_1_URL = config.proxyUrls[0];
+      childEnv.FILBOT_PROXY_WORKER_2_URL = config.proxyUrls[1];
+      delete childEnv.FILBOT_PROXY_URL;
+    } else if (config.proxyUrl) {
+      childEnv.FILBOT_PROXY_URL = config.proxyUrl;
+    } else {
+      delete childEnv.FILBOT_PROXY_URL;
+    }
     if (!config.autoAuthAttempts || !config.forceAuthMode) delete childEnv.FILBOT_AUTH_PASSWORD;
     const args = [
       config.host, String(config.port), config.username, config.version,

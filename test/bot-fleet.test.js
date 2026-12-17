@@ -49,6 +49,12 @@ test('bot configuration validates username, version and auth options', () => {
   assert.throws(() => normalizeBotConfig({ ...base, username: 'too-long-username-123' }, options), /Username/);
   assert.throws(() => normalizeBotConfig({ ...base, version: 'latest' }, options), /version/);
   assert.throws(() => normalizeBotConfig({ ...base, forceAuthMode: 'login' }, options), /requires auto-auth/);
+  const paired = normalizeBotConfig({ ...base, proxyUrls: ['http://1.2.3.4:8080', 'socks5://8.8.8.8:1080'] }, options);
+  assert.deepEqual(paired.proxyUrls, ['http://1.2.3.4:8080', 'socks5://8.8.8.8:1080']);
+  assert.equal(paired.proxyUrl, paired.proxyUrls[0]);
+  assert.throws(() => normalizeBotConfig({ ...base, proxyUrls: ['http://1.2.3.4:8080', 'http://1.2.3.4:8080'] }, options), /different proxy endpoints/);
+  assert.throws(() => normalizeBotConfig({ ...base, proxyUrls: ['http://1.2.3.4:8080', 'socks5://1.2.3.4:8080'] }, options), /different proxy endpoints/);
+  assert.throws(() => normalizeBotConfig({ ...base, proxyUrls: ['http://1.2.3.4:8080', ''] }, options), /both reconnect worker proxies/);
 });
 
 
@@ -109,7 +115,7 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   const bot = manager.addBot({
     host: 'mc.example.net', port: 25565, username: 'Secondary',
     version: '1.20.4', agentFlags: '--profile man --owner-only',
-    proxyUrl: 'http://1.2.3.4:8080'
+    proxyUrls: ['http://1.2.3.4:8080', 'socks5://8.8.8.8:1080']
   });
   assert.equal(bot.state, 'starting');
   assert.equal(children.length, 1);
@@ -117,7 +123,10 @@ test('bot fleet spawns an independent process, forwards status, commands and rem
   assert.equal(children[0].args[7], '--profile');
   assert.equal(children[0].options.env.FILBOT_WEB_DASHBOARD_ENABLED, 'false');
   assert.equal(children[0].options.env.FILBOT_FLEET_CHILD, '1');
-  assert.equal(children[0].options.env.FILBOT_PROXY_URL, 'http://1.2.3.4:8080');
+  assert.equal(children[0].options.env.FILBOT_PROXY_URL, undefined);
+  assert.equal(children[0].options.env.FILBOT_PROXY_WORKER_1_URL, 'http://1.2.3.4:8080');
+  assert.equal(children[0].options.env.FILBOT_PROXY_WORKER_2_URL, 'socks5://8.8.8.8:1080');
+  assert.deepEqual(manager.list(primary)[1].config.proxyUrls, ['http://1.2.3.4:8080', 'socks5://8.8.8.8:1080']);
   assert.equal(manager.list(primary)[1].config.proxyUrl, 'http://1.2.3.4:8080');
 
   children[0].emit('message', {

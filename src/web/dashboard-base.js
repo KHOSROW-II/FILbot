@@ -288,25 +288,31 @@ function createDashboardBase(options = {}) {
       const assignmentKey = (username, hostName, targetPort) =>
         String(hostName || '').toLowerCase() + ':' + Number(targetPort) + '\u0000' + String(username || '').toLowerCase();
       const byServerUsername = new Map();
-      for (const group of assignments) {
-        const proxyUrl = String(group.proxyUrl || '');
-        // Do not silently release a bot to its direct public IP if no reserve
-        // proxy exists. Preserve the last proxy until a replacement is ready.
-        if (!group.proxyId || !proxyUrl) continue;
-        for (const member of group.members || []) {
-          byServerUsername.set(assignmentKey(member.username, member.host, member.port), proxyUrl);
+      for (const assignment of assignments) {
+        const proxyUrls = Array.isArray(assignment.proxyUrls)
+          ? assignment.proxyUrls.map(value => String(value || '').trim())
+          : [];
+        // Apply only complete pairs. If no healthy reserve exists, preserve the
+        // previous pair rather than silently dropping a worker or using direct access.
+        if (proxyUrls.length !== 2 || !proxyUrls[0] || !proxyUrls[1]) continue;
+        for (const member of assignment.members || []) {
+          byServerUsername.set(assignmentKey(member.username, member.host, member.port), proxyUrls);
         }
       }
       const current = botFleet.list().filter(bot => !bot.primary);
       for (const bot of current) {
         const assignmentKeyValue = assignmentKey(bot.username, bot.config && bot.config.host, bot.config && bot.config.port);
-        const desiredProxyUrl = context.clear === true ? '' :
-          (byServerUsername.has(assignmentKeyValue)
-            ? byServerUsername.get(assignmentKeyValue)
-            : String((bot.config && bot.config.proxyUrl) || ''));
-        const existingProxyUrl = String((bot.config && bot.config.proxyUrl) || '');
-        if (desiredProxyUrl === existingProxyUrl) continue;
-        await botFleet.updateBot(bot.id, { ...bot.config, proxyUrl: desiredProxyUrl });
+        const existingProxyUrls = Array.isArray(bot.config && bot.config.proxyUrls)
+          ? bot.config.proxyUrls.slice(0, 2)
+          : (bot.config && bot.config.proxyUrl ? [bot.config.proxyUrl] : []);
+        const desiredProxyUrls = context.clear === true ? []
+          : (byServerUsername.get(assignmentKeyValue) || existingProxyUrls);
+        if (JSON.stringify(desiredProxyUrls) === JSON.stringify(existingProxyUrls)) continue;
+        await botFleet.updateBot(bot.id, {
+          ...bot.config,
+          proxyUrl: desiredProxyUrls[0] || '',
+          proxyUrls: desiredProxyUrls
+        });
       }
       persistBotSessions(botFleet.list().filter(bot => !bot.primary).map(bot => bot.config));
     }

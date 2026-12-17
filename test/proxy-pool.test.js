@@ -368,8 +368,8 @@ test('queued proxies are removed after three consecutive health-check failures',
   assert.equal(progress.counts.received, 2, 'received count remains the last pull total');
   assert.equal(progress.counts.removed, 2);
   await pool.setAutoSetup(false);
-});test('Proxy Pool Start assigns one unique proxy per five-session group and scopes members by server', async t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-groups-'));
+});test('Proxy Pool Start assigns two distinct proxy workers to every bot session', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-pairs-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const botSessions = Array.from({ length: 7 }, (_, index) => ({
     id: 'bot-' + index,
@@ -378,12 +378,12 @@ test('queued proxies are removed after three consecutive health-check failures',
     config: { host: 'mc.example.net', port: 25565, username: 'Bot' + index }
   }));
   let assignments = [];
+  const endpoints = Array.from({ length: 28 }, (_, index) => '1.2.3.' + (index + 4) + ':8080');
   const pool = createProxyPool({
     root,
     getBotSessions: () => botSessions,
     onAssignments: async groups => { assignments = groups; },
-    fetch: async () => ({ ok: true, status: 200, text: async () =>
-      '1.2.3.4:8080\n8.8.8.8:8080\n9.9.9.9:8080\n4.2.2.2:8080\n' }),
+    fetch: async () => ({ ok: true, status: 200, text: async () => endpoints.join('\n') + '\n' }),
     probe: async (url, target, settings, options) => options.login
       ? { ok: true, loginProbe: { state: 'accepted' } }
       : { ok: true, connectMs: 20, pingMs: 40 },
@@ -397,20 +397,43 @@ test('queued proxies are removed after three consecutive health-check failures',
   await pool.pull();
   await pool.test();
   const result = await pool.start();
-  assert.equal(result.groups.length, 2);
-  assert.deepEqual(result.groups.map(group => group.usernames.length), [5, 2]);
-  assert.equal(assignments.length, 2);
-  assert.equal(new Set(assignments.map(group => group.proxyId)).size, 2,
-    'one proxy must not be assigned to more than one group');
+  assert.equal(result.groups.length, 7);
+  assert.deepEqual(result.groups.map(group => group.usernames.length), Array(7).fill(1));
+  assert.equal(assignments.length, 7);
+  assert.ok(assignments.every(group => group.proxyIds.length === 2 && group.proxyUrls.length === 2));
+  const assignedProxyIds = assignments.flatMap(group => group.proxyIds);
+  assert.equal(assignedProxyIds.length, 14);
+  assert.equal(new Set(assignedProxyIds).size, 14,
+    'each worker gets a unique proxy, with no proxy shared between bot workers');
   assert.equal(assignments.reduce((sum, group) => sum + group.members.length, 0), 7);
   const members = assignments.flatMap(group => group.members);
   assert.equal(members.length, 7);
   assert.ok(members.every(member => member.host === 'mc.example.net' && member.port === 25565));
   await pool.stop();
-  assert.deepEqual(assignments, [], 'stop releases proxy assignments');
+  assert.deepEqual(assignments, [], 'stop releases both worker proxy assignments');
   pool.close();
 });
-
+test('Proxy Pool resets pre-pair group assignments during schema migration', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-migration-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const directory = path.join(root, 'data', 'proxy-pool');
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({
+    schemaVersion: 4,
+    running: true,
+    groups: [{ id: 'group-1', proxyId: 'legacy-proxy', usernames: ['LegacyBot'], members: [] }]
+  }));
+  const pool = createProxyPool({
+    root,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '' }),
+    authorizeTarget: () => true
+  });
+  const status = pool.dashboardStatus();
+  assert.equal(status.running, false);
+  assert.deepEqual(status.groups, []);
+  assert.match(status.lastError, /two proxies per bot/u);
+  pool.close();
+});
 
 test('Proxy Pool Start refuses sessions that do not match the configured test destination', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'filbot-proxy-target-mismatch-'));

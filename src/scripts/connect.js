@@ -61,6 +61,7 @@ const { MovementLogger } = require('../diagnostics/movement-logger');
 const { installFollowLookSmoothing } = require('../behavior/smooth-look');
 const { createFollowDiagnosticsSnapshot } = require('../behavior/follow-diagnostics');
 const { createReconnectController } = require('../behavior/reconnect-controller');
+const { createReconnectWorkerPair } = require('../behavior/reconnect-worker-pair');
 const {
   getRandomizedLinearReconnectDelayMs,
   getKickReconnectPolicy
@@ -360,6 +361,17 @@ let webDashboard = null;
 let botFleet = null;
 let loginIdentitySubmitted = false;
 const isFleetChild = process.env.FILBOT_FLEET_CHILD === '1' && typeof process.send === 'function';
+let reconnectWorkerPair;
+try {
+  reconnectWorkerPair = createReconnectWorkerPair({
+    proxyUrls: [process.env.FILBOT_PROXY_WORKER_1_URL, process.env.FILBOT_PROXY_WORKER_2_URL],
+    fallbackProxyUrl: process.env.FILBOT_PROXY_URL
+  });
+} catch (error) {
+  console.error('Invalid reconnect worker configuration: ' + error.message);
+  process.exit(2);
+}
+let connectionWorkerId = null;
 let fleetStatusTimer = null;
 const customPacketSender = new CustomPacketSender({
   getClient: () => bot && bot._client,
@@ -1216,6 +1228,7 @@ if (webDashboardEnabled) {
         ping: bot && bot.player && Number.isFinite(bot.player.ping) ? bot.player.ping : null,
         protocolState: bot && bot._client ? String(bot._client.state || 'unknown') : 'offline',
         lastDisconnectReason: lastConnectionEventReason,
+        reconnectWorkers: reconnectWorkerPair.status(),
         reconnect: {
           mode: lastReconnectMode,
           lastDelayMs: lastReconnectDelayMs,
@@ -3370,6 +3383,7 @@ function startFleetChildReporting() {
         ping: bot && bot.player && Number.isFinite(bot.player.ping) ? bot.player.ping : null,
         protocolState: bot && bot._client ? String(bot._client.state || 'unknown') : 'offline',
         lastDisconnectReason: lastConnectionEventReason,
+        reconnectWorkers: reconnectWorkerPair.status(),
         reconnect: {
           mode: lastReconnectMode,
           lastDelayMs: lastReconnectDelayMs,
@@ -3903,9 +3917,12 @@ function connect() {
   if (sessionLogger.filePath) log('INFO', 'Detailed diagnostics are being written to ' + path.relative(process.cwd(), sessionLogger.filePath));
   else log('WARN', 'Structured diagnostics are unavailable; logging status reports rejected records.');
   loadAuthStore();
-  const proxyConfigured = Boolean(String(process.env.FILBOT_PROXY_URL || '').trim());
+  const workerPairEnabled = reconnectWorkerPair.status().enabled;
+  const proxyConfigured = workerPairEnabled || Boolean(String(process.env.FILBOT_PROXY_URL || '').trim());
   log('INFO', proxyConfigured
-    ? `Connecting to ${host}:${port} through the configured proxy.`
+    ? (workerPairEnabled
+      ? `Two reconnect workers are configured with independent proxies; only the selected worker owns the Minecraft session.`
+      : `Connecting to ${host}:${port} through the configured proxy.`)
     : `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
   if (String(host).toLowerCase() === 'mc.gameup.ir' && !autoAuth) {
@@ -3915,14 +3932,24 @@ function connect() {
   log('INFO', 'Follow intent is retained across manual reconnects. Unexpected disconnects use randomized centisecond windows: 0.50–2.50s first, 2.50–3.50s second, 7–10s third, then both bounds advance by 1s per retry. Server-provided cooldowns remain authoritative.');
   if (forceAuthMode) log('WARN', `Forced authentication mode: ${forceAuthMode.toUpperCase()} after 5 seconds from spawn.`);
   log('INFO', 'If the network edge blocks this source IP, a client-side UI change cannot alter it.');
+  let workerAttempt = null;
   try {
+    workerAttempt = reconnectWorkerPair.beginAttempt();
+    connectionWorkerId = workerAttempt.workerId;
+    if (workerAttempt.paired) {
+      log('RECONNECT', `Worker ${workerAttempt.workerNumber} now owns the next Minecraft connection attempt.`);
+      diagnostic('connection', 'info', 'RECONNECT_WORKER_SELECTED', {
+        workerId: workerAttempt.workerId, attempt: workerAttempt.attempt
+      }, { sessionId: connectionSessionId });
+    }
     kickAnalyzer.clear();
     try { eventLoopDelay.reset(); } catch (_) {}
     bot = mineflayer.createBot(buildMineflayerOptions({
       host,
       port,
       username,
-      version
+      version,
+      proxyUrl: workerAttempt.proxyUrl || ''
     }));
     trackMineflayerLoginIdentity(bot && bot._client);
     sonarCompatibility = attachSonarCompatibility(bot, {
@@ -4032,6 +4059,14 @@ function connect() {
       }
     });
   } catch (error) {
+    if (workerAttempt) {
+      reconnectWorkerPair.markAttemptFailed(workerAttempt.workerId, error);
+      connectionWorkerId = null;
+      try {
+        if (bot && bot._client && bot._client.ended !== true) bot._client.end('connection setup failed');
+      } catch (_) {}
+      bot = null;
+    }
     log('FATAL', error.stack || error.message);
     if (!shuttingDown && !scheduleOffline && !operatorDisconnected && !autoReconnectBlocked && reconnectController) {
       const attempt = ++kickReconnectAttempts;
@@ -4169,6 +4204,7 @@ function connect() {
   movementTickEndCleanup = tickEndCompatibility.cleanup || null;
 
   bot.on('login', () => {
+    if (connectionWorkerId) reconnectWorkerPair.markConnected(connectionWorkerId);
     // A successful login resets the sequence of failed connection attempts.
     kickReconnectAttempts = 0;
     kickReconnectDelayOverrideMs = null;
@@ -4647,6 +4683,15 @@ function connect() {
 
   bot.on('end', reason => {
     if (connectionBot !== bot) return;
+    const endedWorkerId = connectionWorkerId;
+    if (endedWorkerId && reconnectWorkerPair.markDisconnected(endedWorkerId, reason || 'connection ended')) {
+      const workerState = reconnectWorkerPair.status();
+      log('RECONNECT', `Worker ${endedWorkerId.slice(-1)} released the session; ${workerState.enabled ? 'Worker ' + workerState.nextWorker.slice(-1) + ' is next.' : 'single-worker mode remains active.'}`);
+      diagnostic('connection', 'info', 'RECONNECT_WORKER_ROTATED', {
+        previousWorker: endedWorkerId, nextWorker: workerState.nextWorker
+      }, { sessionId: connectionSessionId });
+    }
+    connectionWorkerId = null;
     if (!kickReconnectPolicy && !kickReconnectEligible && reason) {
       lastConnectionEventReason = String(reason).slice(0, 400);
     }

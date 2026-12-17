@@ -498,10 +498,12 @@ function createProxyPool(options = {}) {
   if (typeof fetchImpl !== 'function') throw new TypeError('Proxy Pool requires a fetch implementation');
 
   const saved = safeJsonFileRead(statePath, {});
+  const requiresPairedWorkerMigration = Number(saved.schemaVersion || 1) < 5 &&
+    Array.isArray(saved.groups) && saved.groups.length > 0;
   const state = {
     ...defaultState(),
     ...saved,
-    schemaVersion: 4,
+    schemaVersion: 5,
     receivedCount: Number.isSafeInteger(saved.receivedCount) && saved.receivedCount >= 0
       ? saved.receivedCount
       : (Array.isArray(saved.proxies) ? saved.proxies.length : 0),
@@ -510,19 +512,25 @@ function createProxyPool(options = {}) {
       : 0,
     settings: loadProxyPoolSettings(saved),
     autoSetup: { enabled: Boolean(saved.autoSetup && saved.autoSetup.enabled) },
-    buttons: { pull: 'idle', test: 'idle', start: 'idle', ...((saved.buttons && saved.buttons) || {}) },
+    buttons: {
+      pull: 'idle', test: 'idle', start: 'idle', ...((saved.buttons && saved.buttons) || {}),
+      ...(requiresPairedWorkerMigration ? { start: 'idle' } : {})
+    },
     proxies: Array.isArray(saved.proxies) ? saved.proxies : [],
     sources: Array.isArray(saved.sources) ? saved.sources : [],
     activeQueue: Array.isArray(saved.activeQueue) ? saved.activeQueue : [],
     reserveQueue: Array.isArray(saved.reserveQueue) ? saved.reserveQueue : [],
     quarantinedQueue: Array.isArray(saved.quarantinedQueue) ? saved.quarantinedQueue : [],
     sourceFiles: Array.isArray(saved.sourceFiles) ? saved.sourceFiles : [],
-    groups: Array.isArray(saved.groups) ? saved.groups : [],
+    groups: requiresPairedWorkerMigration ? [] : (Array.isArray(saved.groups) ? saved.groups : []),
     testProgress: saved.testProgress && typeof saved.testProgress === 'object'
       ? saved.testProgress
       : defaultState().testProgress,
-    running: Boolean(saved.running)
+    running: requiresPairedWorkerMigration ? false : Boolean(saved.running)
   };
+  if (requiresPairedWorkerMigration) {
+    state.lastError = 'Proxy assignments were reset because the reconnect worker format now requires two proxies per bot. Run Start assignments again.';
+  }
   for (const key of ['pull', 'test', 'start']) {
     if (state.buttons[key] === 'running') state.buttons[key] = 'interrupted';
   }
@@ -1023,13 +1031,19 @@ function createProxyPool(options = {}) {
   }
 
   async function applyCurrentGroups() {
-    const assignments = state.groups.map(group => ({
-      id: group.id,
-      proxyId: group.proxyId,
-      usernames: [...group.usernames],
-      members: Array.isArray(group.members) ? clone(group.members) : [],
-      proxyUrl: getProxy(group.proxyId) && getProxy(group.proxyId).url
-    }));
+    const assignments = state.groups.map(group => {
+      const proxyIds = Array.isArray(group.proxyIds) ? group.proxyIds.slice(0, 2) : [group.proxyId];
+      const proxyUrls = proxyIds.map(id => id && getProxy(id) ? getProxy(id).url : null);
+      return {
+        id: group.id,
+        proxyId: proxyIds[0] || null,
+        proxyIds,
+        usernames: [...group.usernames],
+        members: Array.isArray(group.members) ? clone(group.members) : [],
+        proxyUrl: proxyUrls[0] || null,
+        proxyUrls
+      };
+    });
     await onAssignments(assignments, { clear: !state.running });
   }
 
@@ -1051,28 +1065,36 @@ function createProxyPool(options = {}) {
         ', because Proxy Pool tested each endpoint against that one server. Mismatched sessions: ' +
         mismatched.map(member => member.username + '@' + member.config.host + ':' + member.config.port).join(', '));
     }
-    const groups = [];
-    for (let index = 0; index < members.length; index += 5) groups.push(members.slice(index, index + 5));
-    if (state.activeQueue.length < groups.length) {
-      throw new Error('Not enough active proxies: ' + groups.length + ' unique proxies are required for ' + groups.length + ' username groups');
+    const requiredProxyCount = members.length * 2;
+    if (state.activeQueue.length < requiredProxyCount) {
+      throw new Error('Not enough active proxies: ' + requiredProxyCount + ' unique healthy proxies are required for ' + members.length + ' bot sessions (two per bot)');
     }
     const used = new Set();
-    const assignments = groups.map((group, index) => {
-      const proxyId = state.activeQueue[index];
-      const proxy = getProxy(proxyId);
-      if (!proxyId || !proxy || proxy.state !== 'healthy' || used.has(proxyId)) {
-        throw new Error('Proxy Pool cannot assign a missing, unhealthy or duplicate active proxy');
+    let nextActiveProxy = 0;
+    const assignments = members.map((member, index) => {
+      const proxyIds = [];
+      while (proxyIds.length < 2 && nextActiveProxy < state.activeQueue.length) {
+        const proxyId = state.activeQueue[nextActiveProxy++];
+        const proxy = getProxy(proxyId);
+        const endpointKey = proxy ? String(proxy.endpoint || (proxy.protocol + '://' + proxy.url)).toLowerCase() : '';
+        if (!proxyId || !proxy || proxy.state !== 'healthy' || !endpointKey || used.has(endpointKey)) continue;
+        used.add(endpointKey);
+        proxyIds.push(proxyId);
       }
-      used.add(proxyId);
+      if (proxyIds.length !== 2) {
+        throw new Error('Proxy Pool needs two distinct healthy proxy endpoints for every bot; only ' + used.size + ' unique endpoints are available');
+      }
       return {
-        id: 'group-' + (index + 1),
-        proxyId,
-        usernames: group.map(member => member.username),
-        members: group.map(member => ({
+        id: 'bot-' + member.id,
+        proxyId: proxyIds[0],
+        proxyIds,
+        usernames: [member.username],
+        members: [{
+          id: member.id,
           username: member.username,
           host: member.config.host,
           port: member.config.port
-        }))
+        }]
       };
     });
     state.buttons.start = 'running';
@@ -1114,9 +1136,16 @@ function createProxyPool(options = {}) {
   async function replaceFailedProxy(proxyId) {
     const activeIndex = state.activeQueue.indexOf(proxyId);
     if (activeIndex < 0) return false;
+    const assignedProxyIds = new Set(state.groups.flatMap(group =>
+      Array.isArray(group.proxyIds) ? group.proxyIds : [group.proxyId]
+    ).filter(id => id && id !== proxyId));
+    const assignedEndpointKeys = new Set([...assignedProxyIds].map(id => getProxy(id))
+      .filter(Boolean).map(proxy => String(proxy.endpoint || '').toLowerCase()));
     const reserveIndex = state.reserveQueue.findIndex(id => {
       const candidate = getProxy(id);
-      return candidate && candidate.state === 'healthy' &&
+      const endpointKey = candidate ? String(candidate.endpoint || '').toLowerCase() : '';
+      return candidate && candidate.state === 'healthy' && endpointKey &&
+        !assignedEndpointKeys.has(endpointKey) &&
         candidate.consecutiveFailures < state.settings.failureLimit;
     });
     state.activeQueue.splice(activeIndex, 1);
@@ -1126,11 +1155,23 @@ function createProxyPool(options = {}) {
       const replacement = getProxy(replacementId);
       if (replacement) replacement.state = 'healthy';
       for (const group of state.groups) {
-        if (group.proxyId === proxyId) group.proxyId = replacementId;
+        const workerProxyIds = Array.isArray(group.proxyIds) ? group.proxyIds.slice(0, 2) : [group.proxyId];
+        const workerIndex = workerProxyIds.indexOf(proxyId);
+        if (workerIndex >= 0) {
+          workerProxyIds[workerIndex] = replacementId;
+          group.proxyIds = workerProxyIds;
+          group.proxyId = workerProxyIds[0] || null;
+        }
       }
     } else {
       for (const group of state.groups) {
-        if (group.proxyId === proxyId) group.proxyId = null;
+        const workerProxyIds = Array.isArray(group.proxyIds) ? group.proxyIds.slice(0, 2) : [group.proxyId];
+        const workerIndex = workerProxyIds.indexOf(proxyId);
+        if (workerIndex >= 0) {
+          workerProxyIds[workerIndex] = null;
+          group.proxyIds = workerProxyIds;
+          group.proxyId = workerProxyIds[0] || null;
+        }
       }
     }
     // A queued proxy gets failureLimit consecutive chances. On the final failure,
@@ -1246,7 +1287,9 @@ function createProxyPool(options = {}) {
       const invalid = state.proxies.filter(proxy =>
         proxy.state === 'failed' || state.quarantinedQueue.includes(proxy.id)
       );
-      const assigned = new Set(state.groups.map(group => group.proxyId).filter(Boolean));
+      const assigned = new Set(state.groups.flatMap(group =>
+        Array.isArray(group.proxyIds) ? group.proxyIds : [group.proxyId]
+      ).filter(Boolean));
       if (invalid.some(proxy => assigned.has(proxy.id))) {
         throw new Error('Stop Proxy Pool assignments before clearing an invalid proxy that is still assigned');
       }
