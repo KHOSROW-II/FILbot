@@ -133,10 +133,10 @@ function getKickReconnectPolicy(reason) {
   if (isGameupAuthenticationTimeout(reason)) {
     return {
       kind: 'gameup_authentication_timeout',
-      autoReconnect: false,
-      retryMode: 'manual_required',
+      autoReconnect: true,
+      retryMode: 'randomized_linear_backoff',
       delayMs: null,
-      summary: 'GameUP authentication window expired. The account must complete /login or /register before the server deadline; automatic reconnect is paused to prevent repeated login-limit penalties.'
+      summary: 'GameUP authentication window expired; automatic reconnect remains enabled and will use the normal randomized retry window.'
     };
   }
 
