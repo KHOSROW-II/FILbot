@@ -309,6 +309,59 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
  .bot-form-section{padding:11px!important}
  .bot-form-actions #botFormStatus{max-width:100%}
 }
+/* Bot management v2 — compact operational console, aligned with the main charcoal UI. */
+#botDialog .bot-drawer{width:min(700px,96vw)!important;background:#090c11!important;border-color:#262b33!important;border-radius:7px 0 0 7px!important;padding:21px 22px 17px!important}
+.bot-drawer-head{padding-bottom:14px!important;border-bottom:1px solid #222831!important;margin-bottom:15px!important}
+.bot-drawer-heading{min-width:0}
+.bot-drawer-kicker{font-size:9px!important;color:#b8d66b!important;letter-spacing:.18em!important}
+.bot-drawer-head h2{font-size:21px!important;font-weight:760!important;letter-spacing:-.035em!important}
+.bot-drawer-head p{font-size:11px!important;color:#8993a1!important}
+.bot-drawer-summary{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:0!important;padding:0!important;margin:0 0 20px!important;background:#10141a!important;border:1px solid #272e38!important;border-radius:6px!important;overflow:hidden}
+.bot-drawer-summary .bot-summary-status{grid-column:1/-1!important;display:flex!important;align-items:center!important;gap:8px!important;margin:0!important;padding:11px 13px!important;border-bottom:1px solid #272e38!important;font-size:10px!important;font-weight:800!important;letter-spacing:.12em!important;color:var(--bot-status-color)!important}
+.bot-drawer-summary .bot-summary-status:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 9px color-mix(in srgb,currentColor 35%,transparent)}
+.bot-summary-item{padding:11px 13px!important;border:0!important;border-radius:0!important;background:transparent!important;min-height:58px!important}
+.bot-summary-item:nth-of-type(3n){border-right:1px solid #272e38!important}
+.bot-summary-item:nth-of-type(n+5){border-top:1px solid #272e38!important}
+.bot-summary-label{font-size:8px!important;letter-spacing:.12em!important;color:#737e8d!important}
+.bot-summary-value{font-size:11px!important;font-weight:680!important;color:#e0e5ec!important}
+.bot-drawer-nav{padding:0 0 17px!important;margin:0 0 14px!important;border:0!important}
+.bot-section-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:9px}
+.bot-section-heading>span{font-size:9px;font-weight:800;letter-spacing:.16em;color:#8993a1}
+.bot-section-heading small{font-size:9px;color:#687382}
+.bot-drawer-nav-buttons{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:7px!important;margin:0!important}
+.bot-drawer-nav-buttons button{
+ display:grid!important;grid-template-columns:30px minmax(0,1fr) 12px!important;align-items:center!important;gap:10px!important;
+ min-height:59px!important;padding:9px 11px!important;text-align:left!important;
+ border:1px solid #252c36!important;border-radius:5px!important;background:#0d1117!important;
+ color:#d5dbe4!important;box-shadow:none!important;transition:background .12s,border-color .12s!important;
+}
+.bot-drawer-nav-buttons button>svg{width:17px;height:17px;padding:6px;box-sizing:content-box;border:1px solid #303946;border-radius:4px;color:#a6b0bd;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round;background:#131922}
+.bot-drawer-nav-buttons button .bot-nav-copy{display:grid;gap:3px;min-width:0}
+.bot-drawer-nav-buttons button .bot-nav-copy strong{font-size:10px;font-weight:750;color:#dce2e9}
+.bot-drawer-nav-buttons button .bot-nav-copy small{font-size:9px;font-weight:450;color:#7f8997;white-space:normal}
+.bot-drawer-nav-buttons button>b{font-size:11px;font-weight:500;color:#596575}
+.bot-drawer-nav-buttons button:hover{transform:none!important;background:#141a22!important;border-color:#46515f!important;box-shadow:none!important}
+.bot-drawer-nav-buttons button:hover>svg{border-color:#58654a;color:#c3df82}
+.bot-drawer-nav-buttons button.active{background:#151c19!important;border-color:#657344!important;box-shadow:inset 2px 0 #b8d66b!important}
+.bot-drawer-nav-buttons button.active>svg{color:#c3df82;border-color:#657344;background:#1a2417}
+.bot-drawer-actions{display:flex!important;justify-content:flex-end!important;gap:8px!important;padding-top:13px!important;margin-top:0!important;border-top:1px solid #252c36!important}
+.bot-drawer-actions button{display:inline-flex!important;align-items:center!important;justify-content:center!important;gap:8px!important;min-height:35px!important;padding:0 13px!important;border-radius:5px!important;font-size:10px!important}
+.bot-drawer-actions button svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#botDrawerOkay{min-width:86px!important}
+.bot-drawer-actions #botDrawerEdit{min-width:130px!important}
+#botDialog .bot-drawer .icon{border-radius:5px!important}
+#botDialog .bot-drawer .icon svg{width:14px;height:14px}
+#botDialog .bot-drawer .icon{display:grid;place-items:center}
+.bot-drawer.is-editing .bot-drawer-head{border-bottom:1px solid #222831!important}
+.bot-drawer.is-editing .bot-form-section{border-radius:5px!important}
+#botFormStatus{font-size:10px!important}
+@media(max-width:680px){
+ #botDialog .bot-drawer{width:100vw!important;padding:15px 13px 12px!important;border-radius:0!important}
+ .bot-drawer-summary{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ .bot-drawer-summary .bot-summary-status{grid-column:1/-1!important}
+ .bot-drawer-nav-buttons{grid-template-columns:1fr!important}
+ .bot-drawer-nav-buttons button{min-height:53px!important}
+}
 </style></head><body>
 <div id="login" class="login-screen"><div class="login-main"><div class="login-card"><div class="login-brand-line"><img class="login-logo" src="/assets/koxxh-logo.webp" alt="KOXXH logo"><div class="login-powered">Powered By KOXXH</div><div class="login-minor">(temporary minor project)</div></div><p class="login-disclaimer">This is a small, temporary project and will be removed from the team&#39;s official repositories in the future.</p><form id="loginForm" autocomplete="on"><input id="credential" type="password" aria-label="Dashboard password" autocomplete="current-password" maxlength="256" placeholder="Password" required><button id="loginSubmit" class="primary login-submit" type="submit"><span>Unlock dashboard</span><span aria-hidden="true">→</span></button></form><p id="loginError" class="small danger login-error" role="alert" aria-live="polite"></p></div></div></div>
 <div id="app" class="shell hidden"><aside class="side">
@@ -464,7 +517,15 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
  <div class="card" style="padding:0"><div id="fileList" class="table-wrap"><div class="muted" style="padding:14px">Loading…</div></div></div>
 </section>
 </main></div>
-<div id="botDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="botDialogTitle"><div class="modal-card bot-drawer"><div class="bot-drawer-head"><div class="bot-drawer-heading"><div class="bot-drawer-kicker" id="botDrawerKicker">BOT WORKSPACE</div><h2 id="botDialogTitle">Bot session</h2><p id="botDialogDescription" class="small">Inspect this bot and manage its settings.</p></div><button id="closeBotDialog" type="button" class="icon" aria-label="Close bot details">×</button></div><div id="botDrawerSummary" class="bot-drawer-summary"></div><div id="botDrawerNav" class="bot-drawer-nav"><span class="bot-summary-label">WORKSPACE</span><div class="bot-drawer-nav-buttons"><button type="button" data-view="console"><span>⌘</span> Console</button><button type="button" data-view="tools"><span>⚒</span> Tools</button><button type="button" data-view="ai-context"><span>◉</span> AI context</button><button type="button" data-view="developer-tools"><span>⌁</span> Code tools</button><button type="button" data-view="packets"><span>◇</span> Packet Lab</button><button type="button" data-view="logs"><span>≋</span> Logs</button><button type="button" id="botDashboardSettingsTab" data-view="dashboard-settings"><span>⚙</span> Settings</button></div></div><div id="botPrimaryNotice" class="bot-primary-notice hidden">The primary bot inherits its connection and agent settings from the process environment. Its connection settings are read-only here.</div><form id="botForm" class="hidden" novalidate><div class="bot-form-scroll"><section class="bot-form-section"><div class="bot-form-section-head"><span class="bot-form-step">01</span><div><h3>Connection</h3><p>Where this Bot should connect.</p></div></div><p class="bot-form-hint">Server host and Minecraft username are required. Grey text is an example, not a saved value.</p><div class="modal-form"><label>Server host<input id="botHost" maxlength="253" required placeholder="mc.example.net"></label><label>Port<input id="botPort" type="number" min="1" max="65535" value="25565" required></label><label>Minecraft username<input id="botUsername" maxlength="16" required placeholder="BotTwo"></label><label>Minecraft version<input id="botVersion" value="1.20.4" required placeholder="1.20.4"></label><label>Auto-auth attempts<input id="botAutoAuth" type="number" min="0" max="10" value="0"></label><label>Force auth mode<select id="botForceAuth"><option value="">Disabled</option><option value="login">Login</option><option value="register">Register</option></select></label></div></section><section class="bot-form-section"><div class="bot-form-section-head"><span class="bot-form-step">02</span><div><h3>Agent behaviour</h3><p>Choose the runtime personality and chat modes.</p></div></div><div class="bot-agent-grid"><label>Profile<select id="botProfile"><option value="">Use default</option><option value="default">Default</option><option value="boy">Boy</option><option value="cool-girl">Cool girl</option><option value="man">Man</option><option value="cool-boy">Cool boy</option></select></label><label>Agent mode<select id="botAgent"><option value="">Use default</option><option value="default">Default</option><option value="off">Off</option><option value="llm">LLM</option><option value="hybrid">Hybrid</option><option value="assisted">Assisted</option></select></label><label>Chat mode<select id="botChatMode"><option value="">Use default</option><option value="off">Off</option><option value="ai">AI</option><option value="manual">Manual</option></select></label><label>Social mode<select id="botSocialMode"><option value="">Use default</option><option value="off">Off</option><option value="on">On</option><option value="auto">Auto</option></select></label><label>AI model<input id="botAiModel" placeholder="e.g. qwen2.5:7b"></label><label>AI base URL<input id="botAiBaseUrl" placeholder="http://127.0.0.1:11434"></label><label>AI timeout (ms)<input id="botAiTimeout" type="number" min="1" placeholder="Use default"></label></div><div class="bot-toggle-grid"><label class="bot-toggle"><input id="botOwnerOnly" type="checkbox"><span class="bot-toggle-mark"></span><span><strong>Owner only</strong><small>Restrict agent commands to the owner.</small></span></label><label class="bot-toggle"><input id="botAllowWorldChanges" type="checkbox"><span class="bot-toggle-mark"></span><span><strong>Allow world changes</strong><small>Permit configured world-changing actions.</small></span></label></div><details class="bot-advanced"><summary>Advanced flags <span>Preserve other supported CLI flags</span></summary><textarea id="botAgentFlags" spellcheck="false" placeholder="--chat-cooldown 60000 --ai-api-key-env GROK_API_KEY"></textarea></details></section></div><div class="modal-actions bot-form-actions"><span id="botFormStatus" class="small" aria-live="polite"></span><button type="button" id="cancelBotDialog">Cancel</button><button type="submit" class="primary" id="createBotSubmit">Add and connect</button></div></form><div id="botDrawerActions" class="bot-drawer-actions"><button type="button" id="botDrawerEdit" class="secondary">✎ &nbsp; Edit settings</button><button type="button" id="botDrawerOkay" class="primary">OK</button></div></div></div>
+<div id="botDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="botDialogTitle"><div class="modal-card bot-drawer"><div class="bot-drawer-head"><div class="bot-drawer-heading"><div class="bot-drawer-kicker" id="botDrawerKicker">BOT WORKSPACE</div><h2 id="botDialogTitle">Bot session</h2><p id="botDialogDescription" class="small">Inspect this bot and manage its settings.</p></div><button id="closeBotDialog" type="button" class="icon" aria-label="Close bot details">×</button></div><div id="botDrawerSummary" class="bot-drawer-summary"></div><div id="botDrawerNav" class="bot-drawer-nav"><div class="bot-section-heading"><span>OPERATIONS</span><small>Manage this session</small></div><div class="bot-drawer-nav-buttons">
+<button type="button" data-view="console"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5h16v11H4z M8 20h8 M12 16v4 M7 9l3 2-3 2 M13 13h3"/></svg><span class="bot-nav-copy"><strong>Console</strong><small>Live chat & commands</small></span><b>↗</b></button>
+<button type="button" data-view="tools"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.7 6.3a5 5 0 0 0-6.4 6.4L3 18l3 3 5.3-5.3a5 5 0 0 0 6.4-6.4l-3 3-3-3z"/></svg><span class="bot-nav-copy"><strong>Tools</strong><small>Runtime actions</small></span><b>↗</b></button>
+<button type="button" data-view="ai-context"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3a7 7 0 0 0-4 12.7V19h8v-3.3A7 7 0 0 0 12 3z M9 22h6 M9 9h.01 M15 9h.01 M9 13h6"/></svg><span class="bot-nav-copy"><strong>AI context</strong><small>Memory & behaviour</small></span><b>↗</b></button>
+<button type="button" data-view="developer-tools"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 8 4 12l4 4 M16 8l4 4-4 4 M14 5l-4 14"/></svg><span class="bot-nav-copy"><strong>Code tools</strong><small>Developer utilities</small></span><b>↗</b></button>
+<button type="button" data-view="packets"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9"/></svg><span class="bot-nav-copy"><strong>Packet Lab</strong><small>Traffic & packet inspection</small></span><b>↗</b></button>
+<button type="button" data-view="logs"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h5"/></svg><span class="bot-nav-copy"><strong>Logs</strong><small>Events & diagnostics</small></span><b>↗</b></button>
+<button type="button" id="botDashboardSettingsTab" data-view="dashboard-settings"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.7 2.9-.2-.1a1.7 1.7 0 0 0-1.8.2l-.2.1h-3.4l-.1-.2a1.7 1.7 0 0 0-1.6-1l-.2.1-2.9-1.7.1-.2a1.7 1.7 0 0 0-.2-1.8l-.1-.2v-3.4l.2-.1a1.7 1.7 0 0 0 1-1.6l-.1-.2 1.7-2.9.2.1a1.7 1.7 0 0 0 1.8-.2l.2-.1h3.4l.1.2a1.7 1.7 0 0 0 1.6 1l.2-.1 2.9 1.7-.1.2a1.7 1.7 0 0 0 .2 1.8l.1.2z"/></svg><span class="bot-nav-copy"><strong>Settings</strong><small>Connection & agent config</small></span><b>↗</b></button>
+</div></div><div id="botPrimaryNotice" class="bot-primary-notice hidden">The primary bot inherits its connection and agent settings from the process environment. Its connection settings are read-only here.</div><form id="botForm" class="hidden" novalidate><div class="bot-form-scroll"><section class="bot-form-section"><div class="bot-form-section-head"><span class="bot-form-step">01</span><div><h3>Connection</h3><p>Where this Bot should connect.</p></div></div><p class="bot-form-hint">Server host and Minecraft username are required. Grey text is an example, not a saved value.</p><div class="modal-form"><label>Server host<input id="botHost" maxlength="253" required placeholder="mc.example.net"></label><label>Port<input id="botPort" type="number" min="1" max="65535" value="25565" required></label><label>Minecraft username<input id="botUsername" maxlength="16" required placeholder="BotTwo"></label><label>Minecraft version<input id="botVersion" value="1.20.4" required placeholder="1.20.4"></label><label>Auto-auth attempts<input id="botAutoAuth" type="number" min="0" max="10" value="0"></label><label>Force auth mode<select id="botForceAuth"><option value="">Disabled</option><option value="login">Login</option><option value="register">Register</option></select></label></div></section><section class="bot-form-section"><div class="bot-form-section-head"><span class="bot-form-step">02</span><div><h3>Agent behaviour</h3><p>Choose the runtime personality and chat modes.</p></div></div><div class="bot-agent-grid"><label>Profile<select id="botProfile"><option value="">Use default</option><option value="default">Default</option><option value="boy">Boy</option><option value="cool-girl">Cool girl</option><option value="man">Man</option><option value="cool-boy">Cool boy</option></select></label><label>Agent mode<select id="botAgent"><option value="">Use default</option><option value="default">Default</option><option value="off">Off</option><option value="llm">LLM</option><option value="hybrid">Hybrid</option><option value="assisted">Assisted</option></select></label><label>Chat mode<select id="botChatMode"><option value="">Use default</option><option value="off">Off</option><option value="ai">AI</option><option value="manual">Manual</option></select></label><label>Social mode<select id="botSocialMode"><option value="">Use default</option><option value="off">Off</option><option value="on">On</option><option value="auto">Auto</option></select></label><label>AI model<input id="botAiModel" placeholder="e.g. qwen2.5:7b"></label><label>AI base URL<input id="botAiBaseUrl" placeholder="http://127.0.0.1:11434"></label><label>AI timeout (ms)<input id="botAiTimeout" type="number" min="1" placeholder="Use default"></label></div><div class="bot-toggle-grid"><label class="bot-toggle"><input id="botOwnerOnly" type="checkbox"><span class="bot-toggle-mark"></span><span><strong>Owner only</strong><small>Restrict agent commands to the owner.</small></span></label><label class="bot-toggle"><input id="botAllowWorldChanges" type="checkbox"><span class="bot-toggle-mark"></span><span><strong>Allow world changes</strong><small>Permit configured world-changing actions.</small></span></label></div><details class="bot-advanced"><summary>Advanced flags <span>Preserve other supported CLI flags</span></summary><textarea id="botAgentFlags" spellcheck="false" placeholder="--chat-cooldown 60000 --ai-api-key-env GROK_API_KEY"></textarea></details></section></div><div class="modal-actions bot-form-actions"><span id="botFormStatus" class="small" aria-live="polite"></span><button type="button" id="cancelBotDialog">Cancel</button><button type="submit" class="primary" id="createBotSubmit">Add and connect</button></div></form><div id="botDrawerActions" class="bot-drawer-actions"><button type="button" id="botDrawerEdit" class="secondary"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 16.5V20h3.5L19 8.5 15.5 5z M13.5 7l3.5 3.5"/></svg><span>Edit settings</span></button><button type="button" id="botDrawerOkay" class="primary">OK</button></div></div></div>
 <div id="toast" class="toast hidden"></div>
 <script id="dashboard-bootstrap" type="application/json">__DASHBOARD_BOOTSTRAP__</script>
 <script>
@@ -793,8 +854,22 @@ function closeBotDrawer(){
  editingBotId=null;editingBotProxyUrl="";setBotFormMode("view");
  $("botDialog").classList.add("hidden");$("botDialog").querySelector(".bot-drawer").classList.remove("is-creating","is-editing");
 }
+function parseBotServerEndpoint(server,fallbackPort){
+ const value=String(server||"").trim();
+ if(value.startsWith("[")){
+  const end=value.indexOf("]");
+  if(end>0){const host=value.slice(1,end);const match=value.slice(end+1).match(/^:(\\d{1,5})$/u);return {host,port:match?Number(match[1]):fallbackPort};}
+ }
+ const match=value.match(/^([^:]+):(\\d{1,5})$/u);
+ if(match)return {host:match[1],port:Number(match[2])};
+ return {host:value,port:fallbackPort};
+}
 async function openBotEditor(id){
  const bot=botSessions.find(item=>item.id===id);if(!bot)return;
+ const button=$("createBotSubmit");
+ button.disabled=false;button.classList.remove("is-loading");button.textContent="Save changes & restart";
+ $("botFormStatus").textContent="";$("botFormStatus").classList.remove("danger");
+ $("cancelBotDialog").disabled=false;$("closeBotDialog").disabled=false;
  const primary=bot.primary===true;const config=bot.config||{};editingBotId=primary?null:id;editingBotProxyUrl=String(config.proxyUrl||"");
  $("botDialogTitle").textContent=(bot.username||"Bot")+(primary?" · Primary":"");
  $("botDialogDescription").textContent=bot.server||"Server endpoint unavailable";
@@ -806,8 +881,10 @@ async function openBotEditor(id){
  const statusLine=document.createElement("div");statusLine.className="bot-summary-status";statusLine.textContent=statusText;summary.append(statusLine);
  const values=[["Server",bot.server||"—"],["Username",bot.username||"—"],["Version",config.version||"—"],["Proxy",config.proxyUrl||"Direct connection"],["Uptime",bot.status?.uptime||"—"],["Runtime state",bot.state||"Unknown"]];
  for(const [labelText,valueText] of values){const card=document.createElement("div");card.className="bot-summary-item";const label=document.createElement("div");label.className="bot-summary-label";label.textContent=labelText;const value=document.createElement("div");value.className="bot-summary-value";value.textContent=String(valueText);card.append(label,value);summary.append(card);}
- $("botForm").reset();$("botHost").value=bot.server?String(bot.server).replace(/:\\d+$/u,""):config.host||"";
- $("botPort").value=String(config.port||25565);$("botUsername").value=bot.username||"";
+ $("botForm").reset();
+ const endpoint=parseBotServerEndpoint(bot.server,Number(config.port)||25565);
+ $("botHost").value=String(config.host||endpoint.host||"");
+ $("botPort").value=String(Number(config.port)||endpoint.port||25565);$("botUsername").value=bot.username||"";
  $("botVersion").value=config.version||"1.20.4";$("botAutoAuth").value=String(config.autoAuthAttempts??0);
  $("botForceAuth").value=config.forceAuthMode||"";
  parseBotAgentFlags(Array.isArray(config.agentFlags)?config.agentFlags.join(" "):String(config.agentFlags||""));
@@ -819,6 +896,11 @@ async function openBotEditor(id){
 }
 $("botDrawerEdit").onclick=()=>{
  if(!editingBotId)return;
+ const button=$("createBotSubmit");
+ button.disabled=false;button.classList.remove("is-loading");button.textContent="Save changes & restart";
+ $("botFormStatus").textContent="";$("botFormStatus").classList.remove("danger");
+ for(const id of ["botHost","botPort","botUsername","botVersion","botAutoAuth"])$(id).removeAttribute("aria-invalid");
+ $("cancelBotDialog").disabled=false;$("closeBotDialog").disabled=false;
  setBotFormMode("edit");botFormInitialData=botFormData();botFormInitialSnapshot=JSON.stringify(botFormInitialData);updateBotFormDirty();$("botHost").focus();
 };
 $("botDrawerOkay").onclick=closeBotDrawer;
