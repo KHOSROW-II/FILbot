@@ -266,7 +266,7 @@ function createDashboardBase(options = {}) {
     }));
     const revokedSessions = botFleet.list().filter(bot => !bot.primary && bot.config &&
       !(bot.status && bot.status.authorized === false) &&
-      !allowed.has(bot.config.host + '|' + bot.config.port));
+      !allowed.has(bot.config.host + String.fromCharCode(0) + bot.config.port));
     if (revokedSessions.length) {
       const labels = revokedSessions.map(bot => bot.username + ' @ ' + bot.server).join(', ');
       throw new Error('Stop these bot sessions before removing their server from the allowlist: ' + labels);
