@@ -9,6 +9,7 @@ const {
   parseGameupRetryCountdownMs,
   getGameupLoginRetryDelayMs,
   getLinearReconnectDelayMs,
+  getRandomizedLinearReconnectDelayMs,
   getTransientReconnectDelayMs,
   getKickReconnectPolicy
 } = require('../src/behavior/reconnect-retry-policy');
@@ -84,7 +85,34 @@ test('linear retry delay increases by one second per failed attempt without an a
   assert.throws(() => getLinearReconnectDelayMs(0), /positive safe integer/);
 });
 
-test('uses bounded exponential backoff for ordinary transient failures', () => {
+test('randomized reconnect windows start at 0.50–2.50 seconds and advance by one second per attempt', () => {
+  const cases = [
+    [1, 500, 2500],
+    [2, 2500, 3500],
+    [3, 3500, 4500],
+    [4, 4500, 5500],
+    [5, 5500, 6500]
+  ];
+  for (const [attempt, minimum, maximum] of cases) {
+    assert.equal(getRandomizedLinearReconnectDelayMs(attempt, () => 0), minimum);
+    assert.equal(getRandomizedLinearReconnectDelayMs(attempt, () => 0.999999), maximum);
+    const middle = getRandomizedLinearReconnectDelayMs(attempt, () => 0.37);
+    assert.ok(middle >= minimum && middle <= maximum);
+    assert.equal(middle % 10, 0, 'delay must preserve centisecond precision');
+  }
+});
+
+test('randomized reconnect delays accept deterministic fractional-second values', () => {
+  assert.equal(getRandomizedLinearReconnectDelayMs(1, () => 0.08), 660);
+  assert.equal(getRandomizedLinearReconnectDelayMs(1, () => 0.43), 1360);
+  assert.equal(getRandomizedLinearReconnectDelayMs(1, () => 0.7), 1900);
+  assert.throws(() => getRandomizedLinearReconnectDelayMs(0), /positive safe integer/);
+  assert.throws(() => getRandomizedLinearReconnectDelayMs(1, () => 1), /\[0, 1\)/u);
+  assert.throws(() => getRandomizedLinearReconnectDelayMs(1, 'random'), /must be a function/u);
+  assert.ok(getRandomizedLinearReconnectDelayMs(Number.MAX_SAFE_INTEGER, () => 0.5) <= 2147483640);
+});
+
+test('uses bounded exponential backoff for ordinary transient failures when explicitly requested', () => {
   assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map(getTransientReconnectDelayMs),
     [1000, 2000, 4000, 8000, 16000, 32000, 60000]);
   assert.equal(getTransientReconnectDelayMs(1000), 60000);
