@@ -5,6 +5,10 @@ const LINEAR_RETRY_STEP_MS = 1000;
 const RANDOM_RETRY_CENTISECOND_MS = 10;
 const RANDOM_RETRY_FIRST_MIN_MS = 500;
 const RANDOM_RETRY_FIRST_MAX_MS = 2500;
+const RANDOM_RETRY_SECOND_MIN_MS = 2500;
+const RANDOM_RETRY_SECOND_MAX_MS = 3500;
+const RANDOM_RETRY_THIRD_MIN_MS = 7000;
+const RANDOM_RETRY_THIRD_MAX_MS = 10000;
 const RANDOM_RETRY_SUBSEQUENT_WINDOW_MS = 1000;
 const GAMEUP_LOGIN_TIMEOUT_FALLBACK_MS = 10 * 60 * 1000 + 1000;
 const TRANSIENT_RETRY_BASE_MS = 1000;
@@ -79,12 +83,19 @@ function getRandomizedLinearReconnectDelayMs(attempt, random = Math.random) {
   if (typeof random !== 'function') throw new TypeError('Reconnect random source must be a function');
 
   const maxTimerDelayMs = Math.floor(MAX_TIMEOUT_MS / RANDOM_RETRY_CENTISECOND_MS) * RANDOM_RETRY_CENTISECOND_MS;
-  const rawMinMs = attempt === 1
-    ? RANDOM_RETRY_FIRST_MIN_MS
-    : attempt * LINEAR_RETRY_STEP_MS + RANDOM_RETRY_FIRST_MIN_MS;
-  const rawMaxMs = attempt === 1
-    ? RANDOM_RETRY_FIRST_MAX_MS
-    : rawMinMs + RANDOM_RETRY_SUBSEQUENT_WINDOW_MS;
+  let rawMinMs;
+  let rawMaxMs;
+  if (attempt === 1) {
+    rawMinMs = RANDOM_RETRY_FIRST_MIN_MS;
+    rawMaxMs = RANDOM_RETRY_FIRST_MAX_MS;
+  } else if (attempt === 2) {
+    rawMinMs = RANDOM_RETRY_SECOND_MIN_MS;
+    rawMaxMs = RANDOM_RETRY_SECOND_MAX_MS;
+  } else {
+    const attemptsAfterThird = attempt - 3;
+    rawMinMs = RANDOM_RETRY_THIRD_MIN_MS + attemptsAfterThird * LINEAR_RETRY_STEP_MS;
+    rawMaxMs = RANDOM_RETRY_THIRD_MAX_MS + attemptsAfterThird * LINEAR_RETRY_STEP_MS;
+  }
   const minMs = Math.min(maxTimerDelayMs, rawMinMs);
   const maxMs = Math.min(maxTimerDelayMs, rawMaxMs);
   const sample = Number(random());
