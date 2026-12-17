@@ -501,7 +501,7 @@ function createProxyPool(options = {}) {
   const state = {
     ...defaultState(),
     ...saved,
-    schemaVersion: 3,
+    schemaVersion: 4,
     receivedCount: Number.isSafeInteger(saved.receivedCount) && saved.receivedCount >= 0
       ? saved.receivedCount
       : (Array.isArray(saved.proxies) ? saved.proxies.length : 0),
