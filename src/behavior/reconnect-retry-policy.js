@@ -134,9 +134,9 @@ function getKickReconnectPolicy(reason) {
     return {
       kind: 'gameup_authentication_timeout',
       autoReconnect: true,
-      retryMode: 'randomized_linear_backoff',
-      delayMs: null,
-      summary: 'GameUP authentication window expired; automatic reconnect remains enabled and will use the normal randomized retry window.'
+      retryMode: 'fixed_backoff',
+      delayMs: GAMEUP_FAST_REJOIN_RETRY_MS,
+      summary: 'GameUP authentication window expired; automatic reconnect remains enabled and waits 6 seconds to avoid the rapid-rejoin threshold.'
     };
   }
 
