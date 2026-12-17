@@ -704,6 +704,7 @@ function createProxyPool(options = {}) {
         active: state.activeQueue.length,
         reserve: state.reserveQueue.length,
         quarantined: state.quarantinedQueue.length,
+        invalid: state.proxies.filter(proxy => proxy.state === 'failed').length,
         assignedGroups: state.groups.length,
         usernamesAssigned: state.groups.reduce((sum, group) => sum + group.usernames.length, 0)
       },
