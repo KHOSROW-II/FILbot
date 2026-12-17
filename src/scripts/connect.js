@@ -3908,6 +3908,9 @@ function connect() {
     ? `Connecting to ${host}:${port} through the configured proxy.`
     : `Connecting directly to ${host}:${port}`);
   log('INFO', `Automatic authentication: ${autoAuth ? `enabled (${Math.min(10, Math.max(1, autoAuthAttempts))} registration password argument(s))` : 'disabled'}`);
+  if (String(host).toLowerCase() === 'mc.gameup.ir' && !autoAuth) {
+    log('WARN', 'GameUP requires /register for a new account or /login for an existing account. Automatic authentication is disabled; the server may expire the unauthenticated session and then impose a login cooldown. Start with --auto-auth and ensure the saved account password is available.');
+  }
   log('INFO', 'Creative follow flight sends the vanilla toggle only with server-granted mayFly; server ability updates and position corrections remain authoritative. Target-flight inference is heuristic, not vanilla equivalence.');
   log('INFO', 'Follow intent is retained across manual reconnects. Unexpected disconnects use randomized centisecond windows: 0.50–2.50s first, 2.50–3.50s second, 7–10s third, then both bounds advance by 1s per retry. Server-provided cooldowns remain authoritative.');
   if (forceAuthMode) log('WARN', `Forced authentication mode: ${forceAuthMode.toUpperCase()} after 5 seconds from spawn.`);
@@ -4569,6 +4572,14 @@ function connect() {
       const seconds = totalSeconds % 60;
       log('WARN', kickReconnectPolicy.summary + ' Retry in ' + minutes + ' minute(s) and ' +
         seconds + ' second(s).');
+    } else if (kickReconnectPolicy.kind === 'gameup_rapid_rejoin_limit') {
+      log('WARN', kickReconnectPolicy.summary + ' Retry in ' +
+        Math.ceil(kickReconnectPolicy.delayMs / 1000) + ' seconds.');
+    } else if (kickReconnectPolicy.kind === 'gameup_authentication_timeout') {
+      const authHint = autoAuth
+        ? 'Auto-auth was enabled, so inspect the authentication diagnostics and saved credentials before restarting; the server did not confirm successful authentication.'
+        : 'Automatic authentication is disabled. Restart with --auto-auth; an existing account needs its saved password for /login, while a new account can be registered and its generated password is stored by FILbot.';
+      log('ERROR', kickReconnectPolicy.summary + ' ' + authHint);
     } else if (kickReconnectPolicy.autoReconnect) {
       log('INFO', 'Kick classified as ' + kickReconnectPolicy.kind + '. ' + kickReconnectPolicy.summary);
     } else {
