@@ -234,7 +234,7 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
 .login-aside{background:#101013!important;background-image:none!important}
 .login-screen{background:#09090b!important;background-image:none!important}
 .mark{flex:0 0 32px!important;width:32px!important;height:32px!important;overflow:hidden!important;border:1px solid #29313b!important;border-radius:8px!important;background:#050607!important}
-.mark img{display:block;width:32px!important;height:32px!important;object-fit:contain!important;background:#050607!important;mix-blend-mode:multiply}
+.mark img{display:block;width:32px!important;height:32px!important;object-fit:contain!important;background:#050607!important;mix-blend-mode:normal}
 @media(prefers-reduced-motion:reduce){.bot-drawer{animation:none!important}*{scroll-behavior:auto!important;transition:none!important}}
 </style></head><body>
 <div id="login" class="login-screen"><div class="login-main"><div class="login-card"><div class="login-brand-line"><img class="login-logo" src="/assets/koxxh-logo.webp" alt="KOXXH logo"><div class="login-powered">Powered By KOXXH</div><div class="login-minor">(temporary minor project)</div></div><p class="login-disclaimer">This is a small, temporary project and will be removed from the team&#39;s official repositories in the future.</p><form id="loginForm" autocomplete="on"><input id="credential" type="password" aria-label="Dashboard password" autocomplete="current-password" maxlength="256" placeholder="Password" required><button id="loginSubmit" class="primary login-submit" type="submit"><span>Unlock dashboard</span><span aria-hidden="true">→</span></button></form><p id="loginError" class="small danger login-error" role="alert" aria-live="polite"></p></div></div></div>
@@ -761,7 +761,7 @@ $("botForm").onsubmit=async event=>{
   const endpoint=updateId?"/api/bots/"+encodeURIComponent(updateId):"/api/bots";
   const result=await(await api(endpoint,{method:updateId?"PATCH":"POST",headers:{"content-type":"application/json"},body:JSON.stringify(data)})).json();
   closeBotDrawer();$("botForm").reset();$("botPort").value="25565";$("botVersion").value="1.20.4";$("botAutoAuth").value="0";
-  activeBotId=result.bot.id;await loadBots();await refreshCurrent();toast(updateId?"Bot settings saved; process restarted":"Bot process started");
+  activeBotId=result.bot.id;botListLastRefresh=0;void loadBots();void refreshCurrent();toast(updateId?"Bot settings saved; process restarted":"Bot process started");
  }catch(error){toast(error.message);button.disabled=false;button.classList.remove("is-loading");updateBotFormDirty()}
 };
 async function loadProxyPool(resetPage=false){
