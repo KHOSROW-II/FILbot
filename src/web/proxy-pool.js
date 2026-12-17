@@ -19,7 +19,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   workers: PROXY_TEST_BATCH_SIZE,
   intervalMs: 5000,
   failureLimit: 3,
-  timeoutMs: 7000
+  timeoutMs: 7000,
+  qualitySamples: 3
 });
 
 function defaultState() {
@@ -240,8 +241,9 @@ function inferProxyProtocolFromSource(source) {
   const name = pathname.split('/').pop() || pathname;
   if (/socks5/u.test(name) || /socks5/u.test(pathname)) return 'socks5';
   if (/socks4/u.test(name) || /socks4/u.test(pathname)) return 'socks4';
-  if (/https?/u.test(name) || /\/https?\//u.test(pathname)) return 'http';
-  return 'http';
+  // These feeds contain HTTP CONNECT endpoints (including feeds named https.txt).
+  if (/^(?:http|https)(?:[-_][a-z0-9._-]+)?\.txt$/u.test(name)) return 'http';
+  return null;
 }
 
 function parseProxyCandidates(text, source) {
@@ -258,6 +260,9 @@ function parseProxyCandidates(text, source) {
     while ((match = pattern.exec(input)) !== null) {
       const candidate = match[0].replace(/[)\]}.,]+$/u, '');
       const explicitProtocol = /^[a-z][a-z0-9+.-]*:\/\//iu.test(candidate);
+      // Bare IP:port entries are only safe to ingest when the filename identifies
+      // their protocol. Mixed/unknown feeds must use explicit schemes instead.
+      if (!explicitProtocol && !defaultProtocol) continue;
       const normalizedCandidate = explicitProtocol ? candidate : defaultProtocol + '://' + candidate;
       try { values.add(parseProxyUrl(normalizedCandidate).url); } catch (_) {}
       if (values.size >= MAX_PROXY_COUNT) break;
@@ -598,6 +603,12 @@ function createProxyPool(options = {}) {
       source: proxy.source,
       state: proxy.state,
       pingMs: Number.isFinite(proxy.pingMs) ? proxy.pingMs : null,
+      avgPingMs: Number.isFinite(proxy.avgPingMs) ? proxy.avgPingMs : null,
+      jitterMs: Number.isFinite(proxy.jitterMs) ? proxy.jitterMs : null,
+      lossRate: Number.isFinite(proxy.lossRate) ? proxy.lossRate : null,
+      qualityScore: Number.isFinite(proxy.qualityScore) ? proxy.qualityScore : null,
+      successfulSamples: Number.isFinite(proxy.successfulSamples) ? proxy.successfulSamples : null,
+      qualitySamples: Number.isFinite(proxy.qualitySamples) ? proxy.qualitySamples : null,
       connectMs: Number.isFinite(proxy.connectMs) ? proxy.connectMs : null,
       consecutiveFailures: Number(proxy.consecutiveFailures || 0),
       checks: Number(proxy.checks || 0),
@@ -632,6 +643,7 @@ function createProxyPool(options = {}) {
         active: state.activeQueue.length,
         reserve: state.reserveQueue.length,
         quarantined: state.quarantinedQueue.length,
+        invalid: state.proxies.filter(proxy => proxy.state === 'failed').length,
         assignedGroups: state.groups.length,
         usernamesAssigned: state.groups.reduce((sum, group) => sum + group.usernames.length, 0)
       },
@@ -705,16 +717,18 @@ function createProxyPool(options = {}) {
     const intervalMs = input.intervalMs === undefined ? state.settings.intervalMs : Number(input.intervalMs);
     const failureLimit = input.failureLimit === undefined ? state.settings.failureLimit : Number(input.failureLimit);
     const timeoutMs = input.timeoutMs === undefined ? state.settings.timeoutMs : Number(input.timeoutMs);
+    const qualitySamples = input.qualitySamples === undefined ? state.settings.qualitySamples : Number(input.qualitySamples);
     if (!Number.isInteger(maxPingMs) || maxPingMs < 1 || maxPingMs > MAX_PROXY_PING_MS) throw new RangeError('Maximum ping must be between 1 and 5000 ms');
     if (!Number.isInteger(workers) || workers < 1 || workers > PROXY_TEST_BATCH_SIZE) throw new RangeError('Proxy test workers must be between 1 and 50');
     if (!Number.isInteger(intervalMs) || intervalMs < 5000 || intervalMs > 60000) throw new RangeError('Auto Setup interval must be between 5 and 60 seconds');
     if (!Number.isInteger(failureLimit) || failureLimit < 1 || failureLimit > 10) throw new RangeError('Failure threshold must be between 1 and 10');
     if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 30000) throw new RangeError('Proxy timeout must be between 500 and 30000 ms');
+    if (!Number.isInteger(qualitySamples) || qualitySamples < 1 || qualitySamples > 7) throw new RangeError('Quality samples must be between 1 and 7');
     const sourceInput = input.sources === undefined ? state.sources : input.sources;
     const sources = normalizeSourceList(sourceInput);
     state.settings = {
       target: { host: target.host, port: target.port, version },
-      maxPingMs, workers, intervalMs, failureLimit, timeoutMs
+      maxPingMs, workers, intervalMs, failureLimit, timeoutMs, qualitySamples
     };
     state.sources = sources;
     persist();
@@ -771,6 +785,12 @@ function createProxyPool(options = {}) {
           source: item.source,
           state: 'untested',
           pingMs: null,
+          avgPingMs: null,
+          jitterMs: null,
+          lossRate: null,
+          qualityScore: null,
+          successfulSamples: null,
+          qualitySamples: null,
           connectMs: null,
           consecutiveFailures: 0,
           checks: 0,
@@ -806,37 +826,96 @@ function createProxyPool(options = {}) {
     if (!/^player_\d{4}$/u.test(String(testUsername || ''))) {
       return { ok: false, error: 'A unique four-digit probe username is required' };
     }
-    try {
-      const statusResult = probe
-        ? await probe(proxy.url, target, state.settings, { login: false, username: testUsername })
-        : await minecraftStatusProbe(proxy.url, target, state.settings);
-      if (!statusResult || statusResult.ok !== true) throw new Error(statusResult && statusResult.error || 'Proxy could not reach the Minecraft status endpoint');
-      const connectMs = Number(statusResult.connectMs);
-      const pingMs = Number(statusResult.pingMs);
-      if (!Number.isFinite(connectMs) || connectMs < 0 || !Number.isFinite(pingMs) || pingMs < 0) {
-        throw new Error('Proxy returned invalid timing measurements');
+
+    const sampleCount = Math.max(1, Math.min(7, Number(state.settings.qualitySamples) || 3));
+    const samples = [];
+    const errors = [];
+    for (let index = 0; index < sampleCount; index += 1) {
+      try {
+        const statusResult = probe
+          ? await probe(proxy.url, target, state.settings, {
+            login: false, username: testUsername, sample: index + 1, sampleCount
+          })
+          : await minecraftStatusProbe(proxy.url, target, state.settings);
+        if (!statusResult || statusResult.ok !== true) {
+          throw new Error(statusResult && statusResult.error || 'Proxy could not reach the Minecraft status endpoint');
+        }
+        const connectMs = Number(statusResult.connectMs);
+        const pingMs = Number(statusResult.pingMs);
+        if (!Number.isFinite(connectMs) || connectMs < 0 || !Number.isFinite(pingMs) || pingMs < 0) {
+          throw new Error('Proxy returned invalid timing measurements');
+        }
+        samples.push({ connectMs, pingMs });
+      } catch (error) {
+        errors.push(String(error && error.message || error).slice(0, 140));
       }
-      if (pingMs > state.settings.maxPingMs) {
-        return {
-          ok: false, username: testUsername, connectMs, pingMs,
-          error: 'Server status ping ' + Math.round(pingMs) + ' ms exceeds the ' + state.settings.maxPingMs + ' ms limit'
-        };
-      }
-      let login = { state: 'not_requested', detail: 'Status probe only' };
-      if (loginProbe) {
-        login = probe
+    }
+
+    const successfulSamples = samples.length;
+    const requiredSamples = Math.max(1, Math.ceil(sampleCount * 0.67));
+    const pings = samples.map(sample => sample.pingMs).sort((a, b) => a - b);
+    const mean = values => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+    const median = values => {
+      if (!values.length) return null;
+      const middle = Math.floor(values.length / 2);
+      return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+    };
+    const avgPingMs = mean(pings);
+    const pingMs = median(pings);
+    const connectMs = mean(samples.map(sample => sample.connectMs));
+    const jitterMs = pings.length
+      ? Math.sqrt(pings.reduce((sum, value) => sum + Math.pow(value - avgPingMs, 2), 0) / pings.length)
+      : null;
+    const lossRate = ((sampleCount - successfulSamples) / sampleCount) * 100;
+    const latencyFactor = pingMs === null ? 0 : Math.exp(-pingMs / Math.max(250, state.settings.maxPingMs));
+    const jitterFactor = jitterMs === null ? 0 : Math.exp(-jitterMs / Math.max(100, (pingMs || 0) + 50));
+    const qualityScore = Math.round(100 * (successfulSamples / sampleCount) * latencyFactor * jitterFactor);
+
+    let login = { state: 'not_requested', detail: 'Login probe was not requested' };
+    if (loginProbe && successfulSamples > 0) {
+      try {
+        const loginResult = probe
           ? await probe(proxy.url, target, state.settings, { login: true, username: testUsername })
           : await minecraftLoginProbe(proxy.url, target, state.settings, testUsername);
-        if (!login || login.ok === false) throw new Error(login && login.error || 'Minecraft login probe was rejected');
-        login = login.loginProbe || login;
-        if (!['accepted', 'online_mode_auth_required'].includes(login.state)) {
-          throw new Error(login.detail || 'Minecraft login probe did not reach an accepted login stage');
+        const candidate = loginResult && (loginResult.loginProbe || loginResult);
+        if (!loginResult || loginResult.ok === false) {
+          login = { state: 'probe_failed', detail: String(loginResult && loginResult.error || 'Login-stage probe failed').slice(0, 180) };
+        } else if (candidate && ['accepted', 'online_mode_auth_required'].includes(candidate.state)) {
+          login = candidate;
+        } else {
+          login = {
+            state: 'rejected',
+            detail: String(candidate && (candidate.detail || candidate.error) || 'Server rejected the generated probe identity').slice(0, 180)
+          };
         }
+      } catch (error) {
+        // Login-stage policy/whitelist rejections do not invalidate a working proxy tunnel.
+        login = { state: 'probe_failed', detail: String(error && error.message || error).slice(0, 180) };
       }
-      return { ok: true, username: testUsername, connectMs, pingMs, loginProbe: login, durationMs: Date.now() - started };
-    } catch (error) {
-      return { ok: false, username: testUsername, error: String(error && error.message || error).slice(0, 220), durationMs: Date.now() - started };
     }
+
+    let error = null;
+    if (successfulSamples < requiredSamples) {
+      error = 'Status stability too low: ' + successfulSamples + '/' + sampleCount +
+        ' successful samples. ' + (errors[0] || 'Proxy connection was intermittent');
+    } else if (pingMs > state.settings.maxPingMs) {
+      error = 'Median status ping ' + Math.round(pingMs) + ' ms exceeds the ' + state.settings.maxPingMs + ' ms limit';
+    }
+    return {
+      ok: !error,
+      username: testUsername,
+      connectMs,
+      pingMs,
+      avgPingMs,
+      jitterMs,
+      lossRate,
+      qualityScore,
+      successfulSamples,
+      qualitySamples: sampleCount,
+      loginProbe: login,
+      error,
+      durationMs: Date.now() - started
+    };
   }
 
   async function test() {
@@ -866,6 +945,12 @@ function createProxyPool(options = {}) {
           proxy.lastCheckedAt = new Date().toISOString();
           proxy.connectMs = Number.isFinite(result.connectMs) ? result.connectMs : null;
           proxy.pingMs = Number.isFinite(result.pingMs) ? result.pingMs : null;
+          proxy.avgPingMs = Number.isFinite(result.avgPingMs) ? result.avgPingMs : null;
+          proxy.jitterMs = Number.isFinite(result.jitterMs) ? result.jitterMs : null;
+          proxy.lossRate = Number.isFinite(result.lossRate) ? result.lossRate : null;
+          proxy.qualityScore = Number.isFinite(result.qualityScore) ? result.qualityScore : null;
+          proxy.successfulSamples = Number.isFinite(result.successfulSamples) ? result.successfulSamples : null;
+          proxy.qualitySamples = Number.isFinite(result.qualitySamples) ? result.qualitySamples : null;
           proxy.lastError = result.ok ? null : result.error;
           proxy.loginProbe = result.loginProbe || null;
           proxy.probeUsername = username;
@@ -880,7 +965,8 @@ function createProxyPool(options = {}) {
         }
       }
       const healthy = state.proxies.filter(proxy => proxy.state === 'healthy')
-        .sort((a, b) => a.pingMs - b.pingMs || a.connectMs - b.connectMs);
+        .sort((a, b) => (b.qualityScore || 0) - (a.qualityScore || 0) ||
+          a.pingMs - b.pingMs || a.connectMs - b.connectMs);
       const activeCount = Math.ceil(healthy.length / 2);
       state.activeQueue = healthy.slice(0, activeCount).map(proxy => proxy.id);
       state.reserveQueue = healthy.slice(activeCount).map(proxy => proxy.id);
@@ -1124,6 +1210,50 @@ function createProxyPool(options = {}) {
     runAutoHealthCycle().catch(() => {});
   }
 
+  async function clearInvalid() {
+    if (operationPromise) throw new Error('Wait for the current Proxy Pool operation to finish before clearing invalid proxies');
+    const wasAutoSetupEnabled = state.autoSetup.enabled;
+    if (wasAutoSetupEnabled) {
+      stopAutoTimer();
+      const pendingCycles = [cyclePromise, reserveCyclePromise, autoHealthCyclePromise].filter(Boolean);
+      if (pendingCycles.length) await Promise.allSettled(pendingCycles);
+    }
+
+    try {
+      const invalid = state.proxies.filter(proxy =>
+        proxy.state === 'failed' || state.quarantinedQueue.includes(proxy.id)
+      );
+      const assigned = new Set(state.groups.map(group => group.proxyId).filter(Boolean));
+      if (invalid.some(proxy => assigned.has(proxy.id))) {
+        throw new Error('Stop Proxy Pool assignments before clearing an invalid proxy that is still assigned');
+      }
+      for (const proxy of invalid) removeProxyFromInventory(proxy.id);
+      await persistAsync();
+      return { removed: invalid.length, remaining: state.proxies.length };
+    } finally {
+      if (wasAutoSetupEnabled && !closed) startAutoTimer();
+    }
+  }
+
+  async function clearAll() {
+    if (operationPromise) throw new Error('Wait for the current Proxy Pool operation to finish before clearing the pool');
+    if (state.running || state.autoSetup.enabled) await stop();
+    const removed = state.proxies.length;
+    for (const proxy of [...state.proxies]) removeProxyFromInventory(proxy.id);
+    state.proxies = [];
+    state.activeQueue = [];
+    state.reserveQueue = [];
+    state.quarantinedQueue = [];
+    state.groups = [];
+    state.running = false;
+    state.buttons.test = 'idle';
+    state.buttons.start = 'idle';
+    state.testProgress = { ...defaultState().testProgress };
+    rebuildProxyIndex();
+    await persistAsync();
+    return { removed, remaining: 0 };
+  }
+
   async function setAutoSetup(enabled) {
     if (operationPromise) throw new Error('Wait for the current Proxy Pool operation to finish before changing Auto Setup');
     const nextEnabled = Boolean(enabled);
@@ -1157,6 +1287,8 @@ function createProxyPool(options = {}) {
     test,
     start,
     stop,
+    clearInvalid,
+    clearAll,
     setAutoSetup,
     healthCycle,
     reserveHealthCycle,
