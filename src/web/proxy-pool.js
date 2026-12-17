@@ -11,7 +11,7 @@ const MAX_SOURCE_COUNT = 20;
 const MAX_PROXY_COUNT = 10000;
 const MAX_PROXY_PING_MS = 5000;
 const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
-const PROXY_TEST_BATCH_SIZE = 50;
+const PROXY_TEST_BATCH_SIZE = 1000;
 const PROBE_USERNAME_SPACE = 10000;
 const DEFAULT_SETTINGS = Object.freeze({
   target: { host: '', port: 25565, version: '1.20.4' },
@@ -25,7 +25,7 @@ const DEFAULT_SETTINGS = Object.freeze({
 
 function defaultState() {
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     receivedCount: 0,
     removedCount: 0,
     sources: [],
@@ -469,6 +469,11 @@ function loadProxyPoolSettings(saved) {
   };
   const savedVersion = Number(saved && saved.schemaVersion || 1);
   if (!saved || savedVersion < 2) settings.workers = PROXY_TEST_BATCH_SIZE;
+  // Version 3's maximum was 50. Upgrade that old cap/default to the new
+  // requested capacity, while preserving deliberately lower custom settings.
+  if (saved && savedVersion < 4 && Number(settings.workers) === 50) {
+    settings.workers = PROXY_TEST_BATCH_SIZE;
+  }
   // Version 2 used 150 ms as its default ceiling. Migrate only that old default;
   // other explicitly configured values are preserved.
   if (saved && savedVersion < 3 && Number(settings.maxPingMs) === 150) {
@@ -737,7 +742,7 @@ function createProxyPool(options = {}) {
     const timeoutMs = input.timeoutMs === undefined ? state.settings.timeoutMs : Number(input.timeoutMs);
     const qualitySamples = input.qualitySamples === undefined ? state.settings.qualitySamples : Number(input.qualitySamples);
     if (!Number.isInteger(maxPingMs) || maxPingMs < 1 || maxPingMs > MAX_PROXY_PING_MS) throw new RangeError('Maximum ping must be between 1 and 5000 ms');
-    if (!Number.isInteger(workers) || workers < 1 || workers > PROXY_TEST_BATCH_SIZE) throw new RangeError('Proxy test workers must be between 1 and 50');
+    if (!Number.isInteger(workers) || workers < 1 || workers > PROXY_TEST_BATCH_SIZE) throw new RangeError('Proxy test workers must be between 1 and 1000');
     if (!Number.isInteger(intervalMs) || intervalMs < 5000 || intervalMs > 60000) throw new RangeError('Auto Setup interval must be between 5 and 60 seconds');
     if (!Number.isInteger(failureLimit) || failureLimit < 1 || failureLimit > 10) throw new RangeError('Failure threshold must be between 1 and 10');
     if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 30000) throw new RangeError('Proxy timeout must be between 500 and 30000 ms');
