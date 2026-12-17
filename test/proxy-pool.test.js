@@ -131,9 +131,7 @@ test('Proxy Pool pulls sources, runs randomized Minecraft login probes, splits q
   assert.equal(tested.reserve, 2);
   const snapshot = pool.status();
   assert.equal(new Set([...snapshot.activeQueue, ...snapshot.reserveQueue].map(item => item.id)).size, 4);
-  assert.equal(probeUsernames.length, 4);
-  assert.ok(probeUsernames.every(name => /^player_\d{1,4}$/u.test(name)));
-  assert.equal(new Set(probeUsernames).size, 4, 'every proxy in a full test run must get a unique username');
+  assert.equal(probeUsernames.length, 0, 'status checks must not send synthetic login attempts');
   assert.equal(tested.uniqueUsernames, 4);
   assert.equal(pool.status().testProgress.stage, 'complete');
   assert.equal(pool.status().testProgress.completed, 4);
