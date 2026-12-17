@@ -4577,8 +4577,8 @@ function connect() {
         Math.ceil(kickReconnectPolicy.delayMs / 1000) + ' seconds.');
     } else if (kickReconnectPolicy.kind === 'gameup_authentication_timeout') {
       const authHint = autoAuth
-        ? 'Automatic reconnect will proceed. Check the authentication diagnostics because the server did not confirm successful /login or /register.'
-        : 'Automatic reconnect will proceed, but auto-auth is disabled. The next session will time out again unless /login or /register is completed; configure Auto-auth and the correct Login/Register mode in the Bot editor.';
+        ? 'Automatic reconnect will proceed after the six-second safety delay. Check the authentication diagnostics because the server did not confirm successful /login or /register.'
+        : 'Automatic reconnect will proceed after six seconds, but auto-auth is disabled. The next session will time out again unless /login or /register is completed; configure Auto-auth and the correct Login/Register mode in the Bot editor.';
       log('WARN', kickReconnectPolicy.summary + ' ' + authHint);
     } else if (kickReconnectPolicy.autoReconnect) {
       log('INFO', 'Kick classified as ' + kickReconnectPolicy.kind + '. ' + kickReconnectPolicy.summary);
