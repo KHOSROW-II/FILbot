@@ -484,19 +484,19 @@ body.visitor-mode input[type=checkbox]:disabled,body.visitor-mode input[type=rad
  <div class="section-head"><span class="small" id="proxyPoolUpdatedAt">Not loaded</span></div>
  <div class="proxy-pool-layout">
   <div class="proxy-pool-card"><form id="proxyPoolForm" style="display:grid;gap:11px">
-   <label class="settings-field">Proxy repository URLs (one GitHub repository or raw file URL per line)<textarea id="proxyPoolSources" class="proxy-source-list" spellcheck="false" placeholder="https://github.com/example/free-proxy-list&#10;https://raw.githubusercontent.com/example/proxies/main/socks5.txt"></textarea></label>
+   <label class="settings-field">Proxy repository URLs (one GitHub repository or raw file URL per line)<textarea id="proxyPoolSources" class="proxy-source-list" spellcheck="false" placeholder="https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt&#10;https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt"></textarea></label><div class="proxy-pool-actions"><button type="button" id="proxyPoolAddSources">Add recommended sources</button><span class="small">Protocol-specific feeds are preferred; mixed lists must include explicit schemes.</span></div>
    <div><h3 class="settings-group-title">Minecraft test target</h3><div class="proxy-pool-grid"><label>Server host<input id="proxyPoolHost" maxlength="253" placeholder="mc.example.net" required></label><label>Port<input id="proxyPoolPort" type="number" min="1" max="65535" value="25565" required></label><label>Minecraft version<input id="proxyPoolVersion" value="1.20.4" required></label><label>Maximum status ping (ms)<input id="proxyPoolMaxPing" type="number" min="1" max="5000" value="1000" required><span class="small">1,000 ms is a practical starting point for public proxies; lower limits reject distant routes.</span></label></div></div>
-   <div><h3 class="settings-group-title">Workers and health policy</h3><div class="proxy-pool-grid"><label>Concurrent tests per batch<input id="proxyPoolWorkers" type="number" min="1" max="50" value="50"></label><label>Auto Setup interval (ms)<input id="proxyPoolInterval" type="number" min="5000" max="60000" step="1000" value="5000"></label><label>Remove after consecutive failures<input id="proxyPoolFailures" type="number" min="1" max="10" value="3"><span class="small">Default: remove from inventory after 3 consecutive failed health checks. A successful check resets the counter.</span></label><label>Proxy connection timeout (ms)<input id="proxyPoolTimeout" type="number" min="500" max="30000" step="250" value="7000"><span class="small">Connection timeout only; this is not the ping limit.</span></label></div></div>
+   <div><h3 class="settings-group-title">Workers and health policy</h3><div class="proxy-pool-grid"><label>Concurrent tests per batch<input id="proxyPoolWorkers" type="number" min="1" max="50" value="50"></label><label>Auto Setup interval (ms)<input id="proxyPoolInterval" type="number" min="5000" max="60000" step="1000" value="5000"></label><label>Remove after consecutive failures<input id="proxyPoolFailures" type="number" min="1" max="10" value="3"><span class="small">Default: remove from inventory after 3 consecutive failed health checks. A successful check resets the counter.</span></label><label>Proxy connection timeout (ms)<input id="proxyPoolTimeout" type="number" min="500" max="30000" step="250" value="7000"><span class="small">Connection timeout only; this is not the ping limit.</span></label><label>Status quality samples<input id="proxyPoolQualitySamples" type="number" min="1" max="7" step="1" value="3"><span class="small">Repeated status checks estimate jitter and intermittent failures.</span></label></div></div>
    <div class="proxy-pool-actions"><button type="submit" class="primary" id="proxyPoolSave">Save configuration</button><span class="small" id="proxyPoolSaveStatus" aria-live="polite"></span></div>
   </form>
-  <div class="proxy-pool-actions"><button type="button" id="proxyPoolPull">Pull repositories</button><button type="button" id="proxyPoolTest">Test all proxies</button><span id="proxyPoolTestProgress" class="small" aria-live="polite">50-proxy batches · unique usernames</span><button type="button" id="proxyPoolAuto">Auto Setup: OFF</button><button type="button" class="primary" id="proxyPoolStart">Start assignments</button><button type="button" id="proxyPoolStop">Stop / release</button></div>
-  <p class="small" style="margin:9px 0 0">Manual Test sends a short Login probe using a generated <code>player_####</code> name after status ping. Auto Setup health checks use status pings only. Target must be authorized in Dashboard Settings.</p><div id="proxyPoolError" class="proxy-error" role="status" aria-live="polite"></div></div>
+  <div class="proxy-pool-actions"><button type="button" id="proxyPoolPull">Pull repositories</button><button type="button" id="proxyPoolTest">Test all proxies</button><span id="proxyPoolTestProgress" class="small" aria-live="polite">3 status samples · jitter-aware ranking</span><button type="button" id="proxyPoolAuto">Auto Setup: OFF</button><button type="button" class="primary" id="proxyPoolStart">Start assignments</button><button type="button" id="proxyPoolStop">Stop / release</button><button type="button" id="proxyPoolClearInvalid">Clear invalid (0)</button><button type="button" id="proxyPoolClear" class="danger">Clear Proxy Pool</button></div>
+  <p class="small" style="margin:9px 0 0">Manual Test repeats Minecraft Status probes to estimate latency, jitter and failed samples. Login-stage results are diagnostic only and do not mark a reachable tunnel invalid. Auto Setup health checks use status pings only. Target must be authorized in Dashboard Settings.</p><div id="proxyPoolError" class="proxy-error" role="status" aria-live="polite"></div></div>
   <div class="proxy-pool-card"><div class="section-head"><div><h3 class="section-title">Pool overview</h3><div class="section-note">Healthy proxies are split between active and reserve queues.</div></div><span class="count" id="proxyPoolRunning">STOPPED</span></div>
    <div class="proxy-pool-kpis"><div class="proxy-pool-kpi"><div class="label">Fetched</div><strong id="proxyPoolTotal">0</strong></div><div class="proxy-pool-kpi"><div class="label">Main queue</div><strong id="proxyPoolActive">0</strong></div><div class="proxy-pool-kpi"><div class="label">Waiting queue</div><strong id="proxyPoolReserve">0</strong></div><div class="proxy-pool-kpi"><div class="label">Removed</div><strong id="proxyPoolRemoved">0</strong></div></div>
    <div class="section" style="margin-top:12px"><div class="section-head"><h3 class="section-title">Assigned groups</h3><span class="count" id="proxyPoolGroupCount">0</span></div><div id="proxyPoolGroups" class="proxy-groups"><div class="small">No assignments yet.</div></div></div>
   </div>
  </div>
- <div class="proxy-pool-card section"><div class="section-head"><div><h3 class="section-title">Proxy inventory</h3><div class="section-note">Browse the pool in pages; only the visible page is refreshed live.</div></div><span class="count" id="proxyPoolProxyCount">0</span></div><div class="proxy-pool-actions"><span class="small" id="proxyPoolPageInfo">No proxies loaded</span><button type="button" id="proxyPoolPrev" disabled>Previous</button><button type="button" id="proxyPoolNext" disabled>Next</button></div><div class="proxy-table-wrap"><table class="proxy-table"><thead><tr><th>Endpoint</th><th>Protocol</th><th>State</th><th>Ping</th><th>Connect</th><th>Consecutive failures</th><th>Last checked</th><th>Login probe</th></tr></thead><tbody id="proxyPoolTable"><tr><td colspan="8" class="small">Pull a repository to load proxy endpoints.</td></tr></tbody></table></div></div>
+ <div class="proxy-pool-card section"><div class="section-head"><div><h3 class="section-title">Proxy inventory</h3><div class="section-note">Browse the pool in pages; only the visible page is refreshed live.</div></div><span class="count" id="proxyPoolProxyCount">0</span></div><div class="proxy-pool-actions"><span class="small" id="proxyPoolPageInfo">No proxies loaded</span><button type="button" id="proxyPoolPrev" disabled>Previous</button><button type="button" id="proxyPoolNext" disabled>Next</button></div><div class="proxy-table-wrap"><table class="proxy-table"><thead><tr><th>Endpoint</th><th>Protocol</th><th>State</th><th>Median ping</th><th>Jitter</th><th>Loss</th><th>Quality</th><th>Connect</th><th>Failures</th><th>Last checked</th><th>Login probe</th></tr></thead><tbody id="proxyPoolTable"><tr><td colspan="11" class="small">Pull a repository to load proxy endpoints.</td></tr></tbody></table></div></div>
  <div class="proxy-pool-layout section"><div class="proxy-pool-card"><div class="section-head"><h3 class="section-title">Main queue</h3><span class="count" id="proxyPoolActiveListCount">0</span></div><div id="proxyPoolActiveList" class="proxy-queue-list"><div class="small">No active proxies.</div></div></div><div class="proxy-pool-card"><div class="section-head"><h3 class="section-title">Waiting queue</h3><span class="count" id="proxyPoolReserveListCount">0</span></div><div id="proxyPoolReserveList" class="proxy-queue-list"><div class="small">No reserve proxies.</div></div></div></div>
 </section>
 
@@ -1040,11 +1040,15 @@ async function loadProxyPool(resetPage=false){
   if(document.activeElement!==$("proxyPoolInterval"))$("proxyPoolInterval").value=String(s.intervalMs??5000);
   if(document.activeElement!==$("proxyPoolFailures"))$("proxyPoolFailures").value=String(s.failureLimit??3);
   if(document.activeElement!==$("proxyPoolTimeout"))$("proxyPoolTimeout").value=String(s.timeoutMs??7000);
+  if(document.activeElement!==$("proxyPoolQualitySamples"))$("proxyPoolQualitySamples").value=String(s.qualitySamples??3);
   const c=d.counts||{};
   $("proxyPoolTotal").textContent=String(c.received??c.total??0);
   $("proxyPoolActive").textContent=String(c.active||0);
   $("proxyPoolReserve").textContent=String(c.reserve||0);
   $("proxyPoolRemoved").textContent=String(c.removed||0);
+  $("proxyPoolClearInvalid").textContent="Clear invalid ("+String(c.invalid??c.quarantined??0)+")";
+  $("proxyPoolClearInvalid").disabled=!(c.invalid||c.quarantined)||b.test==="running"||b.pull==="running";
+  $("proxyPoolClear").disabled=!(c.total>0)||b.test==="running"||b.pull==="running";
   $("proxyPoolGroupCount").textContent=String(c.assignedGroups||0);
   $("proxyPoolProxyCount").textContent=String(c.total||0);
   $("proxyPoolActiveListCount").textContent=String(c.active||0);
@@ -1063,7 +1067,7 @@ async function loadProxyPool(resetPage=false){
   $("proxyPoolTest").disabled=b.test==="running"||!(c.total>0);
   const progress=d.testProgress||{};
   $("proxyPoolTest").textContent=b.test==="running"?"Testing "+(progress.completed||0)+"/"+(progress.total||c.total||0):b.test==="complete"?"Test complete":b.test==="failed"?"Test failed":"Test all proxies";
-  $("proxyPoolTestProgress").textContent=progress.stage==="running"?"Batch "+(progress.batch||0)+"/"+(progress.batches||0)+" · "+(progress.completed||0)+"/"+(progress.total||0)+" tested":progress.stage==="complete"?"Completed "+(progress.completed||0)+" unique username probes in "+(progress.batches||0)+" batches":progress.stage==="interrupted"?"Previous test interrupted at "+(progress.completed||0)+"/"+(progress.total||0):"50-proxy batches · unique usernames";
+  $("proxyPoolTestProgress").textContent=progress.stage==="running"?"Batch "+(progress.batch||0)+"/"+(progress.batches||0)+" · "+(progress.completed||0)+"/"+(progress.total||0)+" tested":progress.stage==="complete"?"Completed "+(progress.completed||0)+" proxies · "+(s.qualitySamples??3)+" status samples each":progress.stage==="interrupted"?"Previous test interrupted at "+(progress.completed||0)+"/"+(progress.total||0):"3 status samples · jitter-aware ranking";
   $("proxyPoolStart").disabled=Boolean(d.running)||!(c.active>0);
   $("proxyPoolStart").textContent=b.start==="running"?"Assigning…":d.running?"Assignments running":b.start==="failed"?"Start failed":"Start assignments";
   $("proxyPoolStop").disabled=!d.running&&!(d.autoSetup&&d.autoSetup.enabled);
@@ -1083,12 +1087,12 @@ async function loadProxyPool(resetPage=false){
   const proxies=Array.isArray(data.items)?data.items:[];
   if(!proxies.length){
    const row=document.createElement("tr");const cell=document.createElement("td");
-   cell.colSpan=8;cell.className="small";cell.textContent="No proxy endpoints found. Add sources and Pull.";
+   cell.colSpan=11;cell.className="small";cell.textContent="No proxy endpoints found. Add sources and Pull.";
    row.append(cell);table.append(row);
   }
   for(const p of proxies){
    const row=document.createElement("tr");
-   const vals=[p.endpoint,p.protocol,p.state,Number.isFinite(p.pingMs)?p.pingMs+" ms":"—",Number.isFinite(p.connectMs)?p.connectMs+" ms":"—",String(p.consecutiveFailures||0),p.lastCheckedAt?new Date(p.lastCheckedAt).toLocaleTimeString():"—",p.loginProbe&&p.loginProbe.state||"—"];
+   const vals=[p.endpoint,p.protocol,p.state,Number.isFinite(p.pingMs)?Math.round(p.pingMs)+" ms":"—",Number.isFinite(p.jitterMs)?Math.round(p.jitterMs)+" ms":"—",Number.isFinite(p.lossRate)?p.lossRate.toFixed(0)+"%":"—",Number.isFinite(p.qualityScore)?p.qualityScore+"/100":"—",Number.isFinite(p.connectMs)?Math.round(p.connectMs)+" ms":"—",String(p.consecutiveFailures||0),p.lastCheckedAt?new Date(p.lastCheckedAt).toLocaleTimeString():"—",p.loginProbe&&p.loginProbe.state||"—"];
    vals.forEach((v,i)=>{
     const cell=document.createElement("td");cell.textContent=String(v);
     if(i===2){const state=document.createElement("span");state.className="proxy-state "+p.state;state.textContent=p.state;cell.replaceChildren(state)}
@@ -1117,6 +1121,7 @@ async function runProxyPoolRequest(action,body,id){
    else if(action==="pull")toast("Pulled "+(d.result&&d.result.found||0)+" unique proxies");
    else if(action==="start")toast("Proxy assignments started");
    else if(action==="stop")toast("Proxy assignments released");
+   else if(action==="clear"||action==="clear-invalid")toast("Removed "+(d.result&&d.result.removed||0)+" proxy entries");
    return d;
   }catch(e){$("proxyPoolError").textContent=e.message;toast(e.message);throw e}
   finally{
@@ -1124,9 +1129,32 @@ async function runProxyPoolRequest(action,body,id){
    await loadProxyPool(action==="pull");
   }
  }
+const RECOMMENDED_PROXY_SOURCES=[
+ "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
+ "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks4.txt",
+ "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt",
+ "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
+ "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks4.txt",
+ "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt",
+ "https://raw.githubusercontent.com/Dahono-com/free-proxy-list/main/proxies/http.txt",
+ "https://raw.githubusercontent.com/Dahono-com/free-proxy-list/main/proxies/socks4.txt",
+ "https://raw.githubusercontent.com/Dahono-com/free-proxy-list/main/proxies/socks5.txt",
+ "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.txt",
+ "https://raw.githubusercontent.com/proxmint/free-proxy-list/main/proxies/all.txt",
+ "https://raw.githubusercontent.com/maximilianfeix/free-proxy-list/main/all.txt",
+ "https://raw.githubusercontent.com/hproxy-com/free-proxy-list/main/http.txt",
+ "https://raw.githubusercontent.com/hproxy-com/free-proxy-list/main/socks5.txt",
+ "https://raw.githubusercontent.com/gproxynet/free-proxy-list/main/http.txt",
+ "https://raw.githubusercontent.com/gproxynet/free-proxy-list/main/socks5.txt",
+ "https://raw.githubusercontent.com/FusionProxies/free-proxy-list/main/proxies/http.txt",
+ "https://raw.githubusercontent.com/FusionProxies/free-proxy-list/main/proxies/socks5.txt"
+];
 function parseProxySourceTextarea(value){const start=/(?=https:\/\/(?:raw\.githubusercontent\.com|github\.com|gist\.githubusercontent\.com|gitlab\.com)(?:\/|$))/iu;const entries=String(value||"").split(/\r?\n/u).flatMap(line=>line.split(start)).map(line=>line.trim()).filter(Boolean);return [...new Set(entries)]}
-$("proxyPoolForm").onsubmit=async e=>{e.preventDefault();if(proxyPoolSaving)return;proxyPoolSaving=true;const button=$("proxyPoolSave"),original=button.textContent;button.disabled=true;button.classList.add("is-loading");button.textContent="Saving…";const body={sources:parseProxySourceTextarea($("proxyPoolSources").value),target:{host:$("proxyPoolHost").value.trim(),port:Number($("proxyPoolPort").value),version:$("proxyPoolVersion").value.trim()},maxPingMs:Number($("proxyPoolMaxPing").value),workers:Number($("proxyPoolWorkers").value),intervalMs:Number($("proxyPoolInterval").value),failureLimit:Number($("proxyPoolFailures").value),timeoutMs:Number($("proxyPoolTimeout").value)};try{const r=await api("/api/proxy-pool/config",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});const d=await r.json();proxyPoolState=d.status;renderProxyPool(d.status);$("proxyPoolSaveStatus").textContent="Saved to data/proxy-pool/state.json";toast("Proxy Pool configuration saved")}catch(e){$("proxyPoolSaveStatus").textContent=e.message;toast(e.message)}finally{proxyPoolSaving=false;button.disabled=false;button.classList.remove("is-loading");button.textContent=original}};
+$("proxyPoolForm").onsubmit=async e=>{e.preventDefault();if(proxyPoolSaving)return;proxyPoolSaving=true;const button=$("proxyPoolSave"),original=button.textContent;button.disabled=true;button.classList.add("is-loading");button.textContent="Saving…";const body={sources:parseProxySourceTextarea($("proxyPoolSources").value),target:{host:$("proxyPoolHost").value.trim(),port:Number($("proxyPoolPort").value),version:$("proxyPoolVersion").value.trim()},maxPingMs:Number($("proxyPoolMaxPing").value),workers:Number($("proxyPoolWorkers").value),intervalMs:Number($("proxyPoolInterval").value),failureLimit:Number($("proxyPoolFailures").value),timeoutMs:Number($("proxyPoolTimeout").value),qualitySamples:Number($("proxyPoolQualitySamples").value)};try{const r=await api("/api/proxy-pool/config",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});const d=await r.json();proxyPoolState=d.status;renderProxyPool(d.status);$("proxyPoolSaveStatus").textContent="Saved to data/proxy-pool/state.json";toast("Proxy Pool configuration saved")}catch(e){$("proxyPoolSaveStatus").textContent=e.message;toast(e.message)}finally{proxyPoolSaving=false;button.disabled=false;button.classList.remove("is-loading");button.textContent=original}};
+$("proxyPoolAddSources").onclick=()=>{const current=parseProxySourceTextarea($("proxyPoolSources").value);const merged=[...new Set([...current,...RECOMMENDED_PROXY_SOURCES])];$("proxyPoolSources").value=merged.join("\n");$("proxyPoolSaveStatus").textContent=(merged.length-current.length)+" recommended source URLs added · Save configuration to keep them";toast((merged.length-current.length)+" recommended proxy sources added")};
 $("proxyPoolPull").onclick=()=>runProxyPoolRequest("pull",{},"proxyPoolPull").catch(()=>{});$("proxyPoolTest").onclick=()=>runProxyPoolRequest("test",{},"proxyPoolTest").catch(()=>{});$("proxyPoolStart").onclick=()=>runProxyPoolRequest("start",{},"proxyPoolStart").catch(()=>{});$("proxyPoolStop").onclick=()=>runProxyPoolRequest("stop",{},"proxyPoolStop").catch(()=>{});$("proxyPoolAuto").onclick=async()=>{const enabled=!(proxyPoolState&&proxyPoolState.autoSetup&&proxyPoolState.autoSetup.enabled);await runProxyPoolRequest("auto-setup",{enabled},"proxyPoolAuto").catch(()=>{})};
+$("proxyPoolClearInvalid").onclick=()=>{const count=proxyPoolState&&proxyPoolState.counts&&(proxyPoolState.counts.invalid??proxyPoolState.counts.quarantined)||0;if(!count||!confirm("Remove "+count+" failed/quarantined proxies from inventory? Healthy and untested proxies will remain."))return;runProxyPoolRequest("clear-invalid",{},"proxyPoolClearInvalid").catch(()=>{})};
+$("proxyPoolClear").onclick=()=>{const count=proxyPoolState&&proxyPoolState.counts&&proxyPoolState.counts.total||0;if(!count||!confirm("Clear all "+count+" proxy entries? This also stops assignments and disables Auto Setup. Saved source URLs will be kept."))return;runProxyPoolRequest("clear",{},"proxyPoolClear").catch(()=>{})};
 
 const PACKET_BYTES_PER_MB=1024*1024;
 function packetUnitValueToBytes(inputId,unitId){
@@ -3312,6 +3340,22 @@ function createWebDashboard(options = {}) {
           return send(res, 200, { ok: true, result: summary, status: proxyPool.dashboardStatus() });
         } catch (error) {
           return send(res, 400, { error: String(error && error.message || 'Proxy testing failed').slice(0, 500), status: proxyPool.dashboardStatus() });
+        }
+      }
+      if (req.method === 'POST' && url.pathname === '/api/proxy-pool/clear-invalid') {
+        try {
+          const result = await proxyPool.clearInvalid();
+          return send(res, 200, { ok: true, result, status: proxyPool.dashboardStatus() });
+        } catch (error) {
+          return send(res, 400, { error: String(error && error.message || 'Could not clear invalid proxies').slice(0, 400), status: proxyPool.dashboardStatus() });
+        }
+      }
+      if (req.method === 'POST' && url.pathname === '/api/proxy-pool/clear') {
+        try {
+          const result = await proxyPool.clearAll();
+          return send(res, 200, { ok: true, result, status: proxyPool.dashboardStatus() });
+        } catch (error) {
+          return send(res, 400, { error: String(error && error.message || 'Could not clear Proxy Pool').slice(0, 400), status: proxyPool.dashboardStatus() });
         }
       }
       if (req.method === 'POST' && url.pathname === '/api/proxy-pool/auto-setup') {
