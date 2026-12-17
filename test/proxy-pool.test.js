@@ -105,7 +105,7 @@ test('Proxy Pool pulls sources, runs randomized Minecraft login probes, splits q
   });
   pool.updateSettings({
     target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
-    sources: ['https://raw.githubusercontent.com/example/proxies/main/list.txt'],
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/http.txt'],
     maxPingMs: 100, workers: 2, intervalMs: 5000, failureLimit: 3
   });
   const pulled = await pool.pull();
@@ -133,7 +133,7 @@ test('Proxy Pool pulls sources, runs randomized Minecraft login probes, splits q
   pool.close();
   const stored = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   assert.equal(stored.settings.maxPingMs, 100);
-  assert.deepEqual(stored.sources, ['https://raw.githubusercontent.com/example/proxies/main/list.txt']);
+  assert.deepEqual(stored.sources, ['https://raw.githubusercontent.com/example/proxies/main/http.txt']);
   assert.equal(stored.sourceFiles.length, 1);
   assert.equal(stored.proxies.length, 4);
   assert.equal(stored.activeQueue.length, 2);
@@ -216,7 +216,7 @@ test('dashboard status is compact and proxy inventory is paginated', async t => 
   });
   pool.updateSettings({
     target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
-    sources: ['https://raw.githubusercontent.com/example/proxies/main/list.txt']
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/http.txt']
   });
   await pool.pull();
   const compact = pool.dashboardStatus();
@@ -320,7 +320,7 @@ test('queued proxies are removed after three consecutive health-check failures',
   t.after(() => pool.close());
   pool.updateSettings({
     target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
-    sources: ['https://raw.githubusercontent.com/example/proxies/main/list.txt'],
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/http.txt'],
     maxPingMs: 1000, workers: 2, intervalMs: 60000, failureLimit: 3, timeoutMs: 3000
   });
   await pool.pull();
@@ -378,7 +378,7 @@ test('queued proxies are removed after three consecutive health-check failures',
   });
   pool.updateSettings({
     target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
-    sources: ['https://raw.githubusercontent.com/example/proxies/main/list.txt'],
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/http.txt'],
     maxPingMs: 100, workers: 4, intervalMs: 5000, failureLimit: 3
   });
   await pool.pull();
@@ -416,7 +416,7 @@ test('Proxy Pool Start refuses sessions that do not match the configured test de
   });
   pool.updateSettings({
     target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
-    sources: ['https://raw.githubusercontent.com/example/proxies/main/list.txt'],
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/http.txt'],
     maxPingMs: 100, workers: 1, intervalMs: 5000, failureLimit: 3
   });
   await pool.pull();
@@ -453,7 +453,7 @@ test('Proxy Pool tests in waves of 50 with unique player usernames across all wa
   });
   pool.updateSettings({
     target: { host: 'mc.example.net', port: 25565, version: '1.20.4' },
-    sources: ['https://raw.githubusercontent.com/example/proxies/main/list.txt'],
+    sources: ['https://raw.githubusercontent.com/example/proxies/main/http.txt'],
     maxPingMs: 100, workers: 50, intervalMs: 5000, failureLimit: 3
   });
   await pool.pull();
