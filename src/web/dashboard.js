@@ -498,7 +498,17 @@ function loadBots(){
    const changed=nextSnapshot!==botSessionsSnapshot;
    botSessions=nextBots;botSessionsSnapshot=nextSnapshot;botListLastRefresh=Date.now();
    if(!botSessions.some(bot=>bot.id===activeBotId)){const firstBot=botSessions.find(bot=>!bot.primary);activeBotId=firstBot?firstBot.id:"primary";}
-   if(changed){renderBotSessions();renderPacketPoolWorkers();renderOverviewFleet();}
+   if(changed){
+    if(data.rendered&&typeof data.rendered.workspaceHtml==="string"&&typeof data.rendered.overviewHtml==="string"){
+     $("botWorkspaceList").innerHTML=data.rendered.workspaceHtml;
+     $("overviewBotList").innerHTML=data.rendered.overviewHtml;
+     $("botsHeaderCount").textContent=String(botSessions.length);
+     $("overviewBotCount").textContent=String(botSessions.length);
+     const counts=data.counts||{};
+     for(const [id,key] of [["fleetTotal","total"],["fleetConnected","connected"],["fleetConnecting","connecting"],["fleetOffline","offline"]])$(id).textContent=String(counts[key]??0);
+    }else{renderBotSessions();renderOverviewFleet();}
+    renderPacketPoolWorkers();
+   }
   }catch(error){if(!String(error.message).includes("Session expired"))toast(error.message)}
  })().finally(()=>{botListLoadPromise=null});
  return botListLoadPromise;
@@ -2411,6 +2421,15 @@ function createWebDashboard(options = {}) {
     }).join('');
   }
 
+  function getBotFleetCounts(bots) {
+    const counts = { total: bots.length, connected: 0, connecting: 0, offline: 0 };
+    for (const bot of bots) {
+      const state = getBotVisualState(bot);
+      counts[state === 'waiting' ? 'connecting' : state] += 1;
+    }
+    return counts;
+  }
+
   function renderOverviewBotItems(bots, activeBotId) {
     if (!bots.length) return '<div class="feed-empty">No bot sessions configured yet.</div>';
     return bots.map(bot => {
@@ -2451,11 +2470,16 @@ function createWebDashboard(options = {}) {
     const bootstrap = JSON.stringify({ rendered, bots, activeBotId })
       .replace(/</gu, '\\u003c')
       .replace(/&/gu, '\\u0026');
+    const counts = getBotFleetCounts(bots);
     return PAGE
       .replace('<!--BOT_WORKSPACE_ITEMS-->', renderBotWorkspaceItems(bots, activeBotId))
       .replace('<!--OVERVIEW_BOT_ITEMS-->', renderOverviewBotItems(bots, activeBotId))
       .replace('<span id="botsHeaderCount" class="count">0</span>', '<span id="botsHeaderCount" class="count">' + bots.length + '</span>')
       .replace('<span class="count" id="overviewBotCount">0</span>', '<span class="count" id="overviewBotCount">' + bots.length + '</span>')
+      .replace('id="fleetTotal">0</div>', 'id="fleetTotal">' + counts.total + '</div>')
+      .replace('id="fleetConnected">0</div>', 'id="fleetConnected">' + counts.connected + '</div>')
+      .replace('id="fleetConnecting">0</div>', 'id="fleetConnecting">' + counts.connecting + '</div>')
+      .replace('id="fleetOffline">0</div>', 'id="fleetOffline">' + counts.offline + '</div>')
       .replace('__DASHBOARD_BOOTSTRAP__', bootstrap);
   }
 
@@ -2998,7 +3022,18 @@ function createWebDashboard(options = {}) {
       if (!botFleet) return send(res, 503, { error: 'Bot session manager is unavailable' });
       let primaryStatus = {};
       try { primaryStatus = getStatus('primary') || {}; } catch (_) {}
-      return send(res, 200, { bots: botFleet.list(primaryStatus) });
+      const bots = botFleet.list(primaryStatus);
+      const requestedActiveBotId = String(req.headers['x-filbot-active-bot'] || 'primary');
+      const activeId = bots.some(bot => bot.id === requestedActiveBotId)
+        ? requestedActiveBotId : ((bots.find(bot => !bot.primary) || bots[0] || {}).id || 'primary');
+      return send(res, 200, {
+        bots,
+        counts: getBotFleetCounts(bots),
+        rendered: {
+          workspaceHtml: renderBotWorkspaceItems(bots, activeId),
+          overviewHtml: renderOverviewBotItems(bots, activeId)
+        }
+      });
     }
     if (req.method === 'POST' && url.pathname === '/api/bots') {
       if (!botFleet) return send(res, 503, { error: 'Bot session manager is unavailable' });
