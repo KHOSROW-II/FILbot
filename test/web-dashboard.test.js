@@ -726,7 +726,11 @@ test('dashboard routes authenticated bot-session and packet actions to the selec
 
   const listed = await fetch(base + '/api/bots', { headers: { cookie } });
   assert.equal(listed.status, 200);
-  assert.deepEqual((await listed.json()).bots.map(bot => bot.id), ['primary', child.id]);
+  const listedPayload = await listed.json();
+  assert.deepEqual(listedPayload.bots.map(bot => bot.id), ['primary', child.id]);
+  assert.equal(listedPayload.counts.total, 2);
+  assert.match(listedPayload.rendered.workspaceHtml, /BotTwo/);
+  assert.match(listedPayload.rendered.overviewHtml, /BotTwo/);
 
   const created = await fetch(base + '/api/bots', {
     method: 'POST', headers,
