@@ -500,6 +500,8 @@ function createProxyPool(options = {}) {
   const authorizeTarget = typeof options.authorizeTarget === 'function' ? options.authorizeTarget : () => true;
   const idleValue = Number((options.env || process.env).FILBOT_PROXY_POOL_CHECK_IDLE_MS);
   const proxyCheckIdleMs = Number.isInteger(idleValue) && idleValue >= 0 ? Math.min(idleValue, 3600000) : DEFAULT_PROXY_CHECK_IDLE_MS;
+  const concurrencyValue = Number((options.env || process.env).FILBOT_PROXY_POOL_CHECK_CONCURRENCY);
+  const proxyCheckConcurrency = Number.isInteger(concurrencyValue) && concurrencyValue >= 1 ? Math.min(concurrencyValue, 10) : 5;
   if (typeof fetchImpl !== 'function') throw new TypeError('Proxy Pool requires a fetch implementation');
 
   const saved = safeJsonFileRead(statePath, {});
@@ -972,7 +974,7 @@ function createProxyPool(options = {}) {
       const results = [];
       const batchResults = await runBatched(state.proxies, {
         batchSize: PROXY_CHECK_BATCH_SIZE, idleMs: proxyCheckIdleMs,
-        concurrency: Math.min(PROXY_CHECK_BATCH_SIZE, state.settings.workers),
+        concurrency: Math.min(proxyCheckConcurrency, state.settings.workers),
         onProgress: p => { state.testProgress.batch = p.batch; state.testProgress.completed = p.completed; }
       }, async proxy => {
         proxy.state = 'testing';
@@ -1220,7 +1222,7 @@ function createProxyPool(options = {}) {
     if (closed || operationPromise || !state.autoSetup.enabled || !state.proxies.length || !queue.length) return false;
     const target = getTarget();
     const monitored = [...new Set(queue)].map(getProxy).filter(Boolean);
-    await runBatched(monitored, { batchSize: PROXY_CHECK_BATCH_SIZE, idleMs: proxyCheckIdleMs, concurrency: Math.min(PROXY_CHECK_BATCH_SIZE, state.settings.workers) }, async proxy => {
+    await runBatched(monitored, { batchSize: PROXY_CHECK_BATCH_SIZE, idleMs: proxyCheckIdleMs, concurrency: Math.min(proxyCheckConcurrency, state.settings.workers) }, async proxy => {
       proxy.state = 'testing';
       const result = probe
         ? await probe(proxy.url, target, state.settings, { login: false, health: true, queue: queueName })
