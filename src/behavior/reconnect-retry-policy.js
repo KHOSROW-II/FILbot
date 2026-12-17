@@ -211,9 +211,9 @@ function getKickReconnectPolicy(reason) {
   return {
     kind: 'transient_kick',
     autoReconnect: true,
-    retryMode: 'bounded_exponential_backoff',
+    retryMode: 'randomized_linear_backoff',
     delayMs: null,
-    summary: 'Unclassified kick; using bounded exponential reconnect backoff.'
+    summary: 'Unclassified kick; using randomized centisecond cooldown windows that increase by one second per retry.'
   };
 }
 
