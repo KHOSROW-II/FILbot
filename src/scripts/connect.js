@@ -4577,9 +4577,9 @@ function connect() {
         Math.ceil(kickReconnectPolicy.delayMs / 1000) + ' seconds.');
     } else if (kickReconnectPolicy.kind === 'gameup_authentication_timeout') {
       const authHint = autoAuth
-        ? 'Auto-auth was enabled, so inspect the authentication diagnostics and saved credentials before restarting; the server did not confirm successful authentication.'
-        : 'Automatic authentication is disabled. Restart with --auto-auth; an existing account needs its saved password for /login, while a new account can be registered and its generated password is stored by FILbot.';
-      log('ERROR', kickReconnectPolicy.summary + ' ' + authHint);
+        ? 'Automatic reconnect will proceed. Check the authentication diagnostics because the server did not confirm successful /login or /register.'
+        : 'Automatic reconnect will proceed, but auto-auth is disabled. The next session will time out again unless /login or /register is completed; configure Auto-auth and the correct Login/Register mode in the Bot editor.';
+      log('WARN', kickReconnectPolicy.summary + ' ' + authHint);
     } else if (kickReconnectPolicy.autoReconnect) {
       log('INFO', 'Kick classified as ' + kickReconnectPolicy.kind + '. ' + kickReconnectPolicy.summary);
     } else {
