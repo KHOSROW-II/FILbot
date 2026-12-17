@@ -812,7 +812,8 @@ test('dashboard renders the minimal KOXXH login, Overview-first shell and compac
   const html = await response.text();
   assert.match(html, /id="botWorkspaceList"/);
   assert.match(html, /data-view="bots"/);
-  assert.match(html, /class="filbot-eye"/);
+  assert.match(html, /src="\/assets\/filbot-mascot\.webp"/);
+  assert.match(html, /rel="icon" type="image\/webp" href="\/assets\/filbot-mascot\.webp"/);
   assert.match(html, /id="addBotButton"/);
   assert.match(html, /id="botForm" class="hidden"/);
   assert.match(html, /id="botDrawerEdit"/);
