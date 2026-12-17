@@ -5,7 +5,10 @@ const assert = require('node:assert/strict');
 const { flattenChatComponentText } = require('../src/behavior/chat-component-text');
 const {
   GAMEUP_LOGIN_TIMEOUT_FALLBACK_MS,
+  GAMEUP_FAST_REJOIN_RETRY_MS,
   isGameupTemporaryLoginTimeout,
+  isGameupAuthenticationTimeout,
+  isGameupRapidReconnectLimit,
   parseGameupRetryCountdownMs,
   getGameupLoginRetryDelayMs,
   getLinearReconnectDelayMs,
@@ -19,6 +22,27 @@ const prefix = 'Emkane Login Be Soorate Movaghat Be Dalile Talash Haye Timeout Z
 test('recognizes the GameUp temporary login timeout kick', () => {
   assert.equal(isGameupTemporaryLoginTimeout(prefix), true);
   assert.equal(isGameupTemporaryLoginTimeout('Banned from this server'), false);
+});
+
+test('recognizes GameUP authentication-window expiry and pauses blind reconnects', () => {
+  const reason = 'Zaman hoviat tamam shod!';
+  assert.equal(isGameupAuthenticationTimeout(reason), true);
+  assert.equal(getKickReconnectPolicy(reason).kind, 'gameup_authentication_timeout');
+  assert.equal(getKickReconnectPolicy(reason).autoReconnect, false);
+  assert.equal(getKickReconnectPolicy(reason).retryMode, 'manual_required');
+  assert.equal(isGameupAuthenticationTimeout('Connection timed out'), false);
+});
+
+test('recognizes GameUP rapid rejoin rejection and waits longer than five seconds', () => {
+  const reason = 'Khili sari darid vared mishid, chand sanei sabr konid.';
+  assert.equal(isGameupRapidReconnectLimit(reason), true);
+  const policy = getKickReconnectPolicy(reason);
+  assert.equal(policy.kind, 'gameup_rapid_rejoin_limit');
+  assert.equal(policy.autoReconnect, true);
+  assert.equal(policy.retryMode, 'fixed_backoff');
+  assert.equal(policy.delayMs, GAMEUP_FAST_REJOIN_RETRY_MS);
+  assert.ok(policy.delayMs > 5000);
+  assert.equal(isGameupRapidReconnectLimit('Invalid password'), false);
 });
 
 test('parses the exact retry countdown from the GameUp kick text', () => {
